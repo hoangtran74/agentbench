@@ -1,0 +1,8 @@
+google-genai
+openai
+anthropic
+httpx
+fastapi
+uvicorn
+python-multipart
+ddgs

@@ -1,0 +1,1522 @@
+import os
+import re
+import sys
+import json
+import glob
+import time
+import uuid
+import shlex
+import atexit
+import base64
+import socket
+import threading
+import subprocess
+import httpx
+from datetime import datetime
+from fastapi import FastAPI, UploadFile, File
+from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse, JSONResponse
+from pydantic import BaseModel
+from google import genai
+from google.genai import types
+from openai import OpenAI
+import anthropic
+from ddgs import DDGS
+import uvicorn
+
+app = FastAPI()
+
+# ---------------------------------------------------------------------------
+# WORKSPACE LAYOUT
+# ---------------------------------------------------------------------------
+WORKSPACE_DIR = "/app/workspace"
+
+CATEGORIES = {
+    "agents": "Sub-agent definitions. One <id>.json per agent (name, role, tools, model_profile).",
+    "models": "Model profiles. One <name>.json per profile (provider, model, temperature, base_url).",
+    "tools":  "Custom Python tools. <name>.py defines run(**kwargs) and <name>.json holds its description + parameters.",
+    "apps":   "Applications. One folder per app: apps/<app>/ (main.py = server on $PORT, or index.html = static page).",
+    "data":   "Everything else: notes, reports, datasets, uploads.",
+}
+for _c in CATEGORIES:
+    os.makedirs(os.path.join(WORKSPACE_DIR, _c), exist_ok=True)
+
+AGENTS_DIR = os.path.join(WORKSPACE_DIR, "agents")
+MODELS_DIR = os.path.join(WORKSPACE_DIR, "models")
+TOOLS_DIR = os.path.join(WORKSPACE_DIR, "tools")
+APPS_DIR = os.path.join(WORKSPACE_DIR, "apps")
+LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
+os.makedirs(LOG_DIR, exist_ok=True)
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+VALID_PROVIDERS = ("genai", "openai", "claude", "ollama")
+MAX_TOOL_ROUNDS = 20
+TOOL_TIMEOUT = int(os.environ.get("TOOL_TIMEOUT", "120") or 120)  # seconds for custom tools
+MODEL_TIMEOUT = 120  # seconds per LLM API call
+
+
+def clean_env(key: str, default: str = "") -> str:
+    return (os.environ.get(key) or default).strip().strip('"').strip("'")
+
+
+try:
+    _lo, _hi = (int(x) for x in clean_env("APP_PORT_RANGE", "8100-8110").split("-"))
+except Exception:
+    _lo, _hi = 8100, 8110
+APP_PORTS = list(range(_lo, _hi + 1))
+
+ENGINE_CONFIG = {
+    "provider": clean_env("ENGINE_PROVIDER", "genai"),
+    "model": clean_env("MODEL_NAME", "gemini-3.5-flash-lite"),
+    "temperature": 0.3,
+    "keys": {
+        "genai": clean_env("GEMINI_API_KEY") or clean_env("OPENAI_API_KEY"),
+        "openai": clean_env("OPENAI_API_KEY"),
+        "claude": clean_env("ANTHROPIC_API_KEY"),
+        "ollama": "ollama"
+    },
+    "urls": {
+        "genai": "https://generativelanguage.googleapis.com",
+        "openai": clean_env("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+        "claude": "https://api.anthropic.com",
+        "ollama": clean_env("OLLAMA_BASE_URL", "http://host.docker.internal:11434")
+    }
+}
+
+CONSOLE_LOGS = []
+CHAT_HISTORY = []
+PENDING_APPROVALS = {}
+RUNNING_APPS = {}
+
+
+def log_console(source: str, message: str):
+    ts = datetime.now().strftime("%H:%M:%S")
+    CONSOLE_LOGS.append({"time": ts, "source": source, "message": message})
+    if len(CONSOLE_LOGS) > 250:
+        CONSOLE_LOGS.pop(0)
+
+
+# ---------------------------------------------------------------------------
+# AGENT REGISTRY (backed by workspace/agents/*.json, hot-reloaded every turn)
+# ---------------------------------------------------------------------------
+DEFAULT_AGENTS = {
+    "default": {
+        "name": "General Assistant",
+        "role": "Helpful hybrid AI assistant with access to local workspace files and live web news."
+    },
+    "analyst": {
+        "name": "File Analyst",
+        "role": "Carefully inspects local workspace files, summarizes data, and cites exact filenames."
+    },
+    "reporter": {
+        "name": "News Reporter",
+        "role": "Uses search_news to gather current events and presents clear, cited summaries."
+    },
+    "coder": {
+        "name": "Python Developer",
+        "role": "Writes clean, well-structured Python code and inspects scripts in the workspace."
+    }
+}
+
+AGENTS = {}
+AGENTS_LOCK = threading.Lock()
+
+
+def seed_default_agents():
+    for aid, a in DEFAULT_AGENTS.items():
+        p = os.path.join(AGENTS_DIR, f"{aid}.json")
+        if not os.path.exists(p):
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({**a, "tools": [], "model_profile": ""}, f, indent=2)
+
+
+def refresh_agents():
+    found = {}
+    for p in sorted(glob.glob(os.path.join(AGENTS_DIR, "*.json"))):
+        aid = os.path.basename(p)[:-5]
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            found[aid] = {
+                "name": str(d.get("name") or aid),
+                "role": str(d.get("role") or ""),
+                "tools": [str(t) for t in (d.get("tools") or [])],
+                "model_profile": str(d.get("model_profile") or ""),
+            }
+        except Exception as e:
+            log_console("AGENTS", f"Skipped invalid agent file {aid}.json: {e}")
+    if "default" not in found:
+        found["default"] = {**DEFAULT_AGENTS["default"], "tools": [], "model_profile": ""}
+    with AGENTS_LOCK:
+        AGENTS.clear()
+        AGENTS.update(found)
+
+
+def get_agent(agent_id: str) -> dict:
+    with AGENTS_LOCK:
+        return dict(AGENTS.get(agent_id) or AGENTS["default"])
+
+
+def list_agents() -> dict:
+    refresh_agents()
+    with AGENTS_LOCK:
+        return {k: dict(v) for k, v in AGENTS.items()}
+
+
+seed_default_agents()
+refresh_agents()
+
+
+# ---------------------------------------------------------------------------
+# PATH HELPERS
+# ---------------------------------------------------------------------------
+def safe_path(rel: str) -> str:
+    """Resolve a workspace-relative path and make sure it cannot escape the workspace."""
+    rel = (rel or "").replace("\\", "/").lstrip("/")
+    root = os.path.realpath(WORKSPACE_DIR)
+    full = os.path.realpath(os.path.join(root, rel))
+    if full != root and not full.startswith(root + os.sep):
+        raise ValueError("Path escapes the workspace.")
+    return full
+
+
+def clean_parts(path: str) -> list:
+    parts = [p for p in (path or "").replace("\\", "/").split("/") if p not in ("", ".")]
+    if ".." in parts:
+        raise ValueError("'..' is not allowed in paths.")
+    return parts
+
+
+def normalize_rel(path: str, category: str = "") -> str:
+    """Return a workspace-relative path that always lives inside a category folder."""
+    parts = clean_parts(path)
+    if not parts:
+        raise ValueError("Empty path.")
+    if parts[0] in CATEGORIES:
+        return "/".join(parts)
+    cat = category if category in CATEGORIES else "data"
+    return "/".join([cat] + parts)
+
+
+def resolve_existing(path: str):
+    """Find an existing file: as given, then inside data/ (backward-compat with flat workspaces)."""
+    p = (path or "").replace("\\", "/").strip().lstrip("/")
+    for cand in (p, "data/" + p):
+        try:
+            full = safe_path(cand)
+        except ValueError:
+            continue
+        if os.path.exists(full):
+            return full
+    return None
+
+
+def rel_of(full: str) -> str:
+    return os.path.relpath(full, WORKSPACE_DIR).replace(os.sep, "/")
+
+
+def sandbox_env(**extra) -> dict:
+    """Minimal environment for generated code: API keys are NOT inherited unless allow-listed."""
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": "/tmp",
+        "PYTHONUNBUFFERED": "1",
+        "WORKSPACE_DIR": WORKSPACE_DIR,
+    }
+    for k in clean_env("SANDBOX_PASSTHROUGH_ENV").split(","):
+        k = k.strip()
+        if k and k in os.environ:
+            env[k] = os.environ[k]
+    env.update({k: str(v) for k, v in extra.items()})
+    return env
+
+
+# ---------------------------------------------------------------------------
+# VALIDATION (keeps every artifact in the right category with the right shape)
+# ---------------------------------------------------------------------------
+BUILTIN_TOOL_NAMES = {
+    "list_files", "read_file", "write_file", "edit_file", "search_news",
+    "create_agent", "create_model", "create_tool", "create_app",
+    "run_python", "manage_app", "delegate_task",
+}
+
+
+def validate_content(rel: str, content: str):
+    """Return an error string if the file would be misplaced or malformed, else None."""
+    parts = rel.split("/")
+    cat = parts[0]
+    name = parts[-1]
+    stem, _, ext = name.rpartition(".")
+    top_level = len(parts) == 2
+
+    if cat in ("agents", "models", "tools") and not top_level:
+        return f"Files in {cat}/ must sit directly in the folder (e.g. {cat}/<name>.json), not in subfolders."
+
+    if cat == "agents":
+        if ext != "json":
+            return "agents/ only holds <id>.json files. Use create_agent."
+        if not SLUG_RE.match(stem):
+            return "Agent id must be lowercase letters, digits, '-' or '_' (max 40 chars)."
+    if cat == "models":
+        if ext != "json":
+            return "models/ only holds <name>.json files. Use create_model."
+        if not SLUG_RE.match(stem):
+            return "Model profile name must be lowercase letters, digits, '-' or '_'."
+    if cat == "tools":
+        if ext not in ("py", "json"):
+            return "tools/ only holds <name>.py + <name>.json pairs. Use create_tool."
+        if not TOOL_NAME_RE.match(stem):
+            return "Tool name must be snake_case: lowercase letters, digits, '_' (start with a letter)."
+        if stem in BUILTIN_TOOL_NAMES:
+            return f"'{stem}' is a built-in tool name; choose another."
+
+    if ext == "py":
+        try:
+            compile(content, rel, "exec")
+        except SyntaxError as e:
+            return f"Python syntax error in {rel} line {e.lineno}: {e.msg}"
+        if cat == "tools" and not re.search(r"^def\s+run\s*\(", content, re.M):
+            return "Tool modules must define `def run(**kwargs):` returning a string (or JSON-serialisable value)."
+
+    if ext == "json":
+        try:
+            data = json.loads(content)
+        except Exception as e:
+            return f"Invalid JSON in {rel}: {e}"
+        if cat == "agents" and not (isinstance(data, dict) and data.get("name") and data.get("role")):
+            return "Agent JSON needs at least 'name' and 'role'."
+        if cat == "models":
+            if not (isinstance(data, dict) and data.get("provider") and data.get("model")):
+                return "Model profile JSON needs 'provider' and 'model'."
+            if data["provider"] not in VALID_PROVIDERS:
+                return f"provider must be one of {VALID_PROVIDERS}."
+        if cat == "tools":
+            if not (isinstance(data, dict) and data.get("description")):
+                return "Tool JSON needs a 'description'."
+            if not isinstance(data.get("parameters", {}), dict):
+                return "Tool JSON 'parameters' must be a JSON-schema object."
+    return None
+
+
+# ---------------------------------------------------------------------------
+# WRITE / EDIT WITH OPTIONAL USER APPROVAL
+# ---------------------------------------------------------------------------
+def write_workspace_file(rel: str, content: str) -> str:
+    full = safe_path(rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8") as f:
+        f.write(content)
+    log_console("FILES", f"Wrote {len(content)} chars to {rel}")
+    return f"Successfully saved {rel}."
+
+
+def stage_approval(kind: str, rel: str, preview: str, **data) -> dict:
+    approval_id = uuid.uuid4().hex[:10]
+    rec = {
+        "id": approval_id, "kind": kind, "path": rel, "preview": preview,
+        "status": "pending", "created_at": datetime.now().strftime("%H:%M:%S"), **data
+    }
+    PENDING_APPROVALS[approval_id] = rec
+    log_console("DIRECTOR", f"Queued {kind} of '{rel}' for user approval [{approval_id}]")
+    return rec
+
+
+def do_write(rel: str, content: str, require_approval: bool):
+    err = validate_content(rel, content)
+    if err:
+        log_console("FILES", f"Rejected write to {rel}: {err}")
+        return f"Error: {err}", []
+    if require_approval:
+        rec = stage_approval("write", rel, content[:600], content=content)
+        return (f"'{rel}' ({len(content)} chars) is staged and awaiting user approval. "
+                "It does NOT exist in the workspace yet, so it cannot be read, run or used until approved."), [rec]
+    return write_workspace_file(rel, content), []
+
+
+def do_edit(rel_in: str, old: str, new: str, require_approval: bool):
+    full = resolve_existing(rel_in)
+    if not full or not os.path.isfile(full):
+        return f"Error: {rel_in} does not exist. Use list_files.", []
+    rel = rel_of(full)
+    with open(full, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+    n = content.count(old) if old else 0
+    if n != 1:
+        return (f"Error: old_text must match exactly once in {rel} (found {n}). "
+                "Read the file again and copy the exact text."), []
+    err = validate_content(rel, content.replace(old, new, 1))
+    if err:
+        return f"Error: edit would break the file: {err}", []
+    if require_approval:
+        rec = stage_approval("edit", rel, f"- {old}\n+ {new}"[:600], old_text=old, new_text=new)
+        return f"Edit to '{rel}' is staged and awaiting user approval.", [rec]
+    write_workspace_file(rel, content.replace(old, new, 1))
+    return f"Edited {rel}.", []
+
+
+def apply_approval(ap: dict):
+    """Execute a staged approval. Returns (ok, message)."""
+    if ap["kind"] == "write":
+        err = validate_content(ap["path"], ap["content"])
+        if err:
+            return False, err
+        write_workspace_file(ap["path"], ap["content"])
+        return True, "saved"
+    full = resolve_existing(ap["path"])
+    if not full:
+        return False, f"{ap['path']} no longer exists."
+    with open(full, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+    if content.count(ap["old_text"]) != 1:
+        return False, "File changed since the edit was staged; text no longer matches once."
+    new_content = content.replace(ap["old_text"], ap["new_text"], 1)
+    err = validate_content(ap["path"], new_content)
+    if err:
+        return False, err
+    write_workspace_file(ap["path"], new_content)
+    return True, "edited"
+
+
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
+VIDEO_EXTS = (".mp4", ".webm", ".mov", ".m4v", ".avi", ".mkv", ".mpeg", ".mpg")
+IMAGES_DIR = os.path.join(WORKSPACE_DIR, "data", "images")
+os.makedirs(IMAGES_DIR, exist_ok=True)
+
+
+def image_snapshot() -> dict:
+    snap = {}
+    for root, dirs, files in os.walk(WORKSPACE_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+        for fn in files:
+            if fn.lower().endswith(IMAGE_EXTS):
+                p = os.path.join(root, fn)
+                try:
+                    snap[p] = os.stat(p).st_mtime_ns
+                except OSError:
+                    pass
+    return snap
+
+
+def image_markers(before: dict, after: dict) -> str:
+    """Stream markers for images that appeared or changed while a tool ran (UI renders preview + download)."""
+    out = ""
+    for p, mt in sorted(after.items()):
+        if before.get(p) != mt:
+            payload = {"path": rel_of(p), "name": os.path.basename(p), "v": mt}
+            b64 = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+            out += f"\n[[IMAGE:{b64}]]"
+    return out
+
+
+def video_snapshot() -> dict:
+    """Track workspace video files so completed renders can be previewed in Chat."""
+    snap = {}
+    for root, dirs, files in os.walk(WORKSPACE_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+        for fn in files:
+            if fn.lower().endswith(VIDEO_EXTS):
+                p = os.path.join(root, fn)
+                try:
+                    stat = os.stat(p)
+                    snap[p] = (stat.st_mtime_ns, stat.st_size)
+                except OSError:
+                    pass
+    return snap
+
+
+def video_markers(before: dict, after: dict) -> str:
+    """Emit a chat marker for each new or changed video file."""
+    out = ""
+    for p, info in sorted(after.items()):
+        if before.get(p) != info:
+            payload = {"path": rel_of(p), "name": os.path.basename(p), "v": info[0]}
+            b64 = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+            out += f"\n[[VIDEO:{b64}]]"
+    return out
+
+
+# ---------------------------------------------------------------------------
+# BASIC WORKSPACE TOOLS
+# ---------------------------------------------------------------------------
+def tool_list_files(category: str = "") -> str:
+    out = []
+    for root, dirs, files in os.walk(WORKSPACE_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+        for fn in files:
+            rel = rel_of(os.path.join(root, fn))
+            if category and not rel.startswith(category.strip("/") + "/"):
+                continue
+            out.append(rel)
+        if len(out) >= 500:
+            break
+    out.sort()
+    log_console("FILES", f"Listed {len(out)} file(s){' in ' + category if category else ''}")
+    return json.dumps(out)
+
+
+def tool_read_file(path: str) -> str:
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full):
+        log_console("FILES", f"Read failed: {path} not found")
+        return f"Error: {path} does not exist. Use list_files to see exact paths."
+    with open(full, "r", encoding="utf-8", errors="replace") as f:
+        raw = f.read()
+    content = raw[:12000]
+    if len(raw) > 12000:
+        content += "\n...[truncated at 12000 chars - use edit_file for targeted changes rather than rewriting the whole file]"
+    log_console("FILES", f"Read {len(content)} chars from {rel_of(full)}")
+    return content
+
+
+def tool_search_news(query: str) -> str:
+    log_console("NEWS", f"Searching live news for: {query}")
+    try:
+        results = DDGS().news(query, max_results=5)
+        if not results:
+            return "No recent news articles found for that query."
+        return "\n".join(
+            f"- {r.get('title')} ({r.get('source')}, {r.get('date')}): {r.get('body')} [{r.get('url')}]"
+            for r in results
+        )
+    except Exception as e:
+        log_console("NEWS", f"Search error: {e}")
+        return f"News search failed: {e}"
+
+
+# ---------------------------------------------------------------------------
+# BUILDERS: agents, model profiles, tools, apps
+# ---------------------------------------------------------------------------
+def tool_create_agent(args: dict, require_approval: bool):
+    aid = str(args.get("id", "")).strip().lower()
+    tools = args.get("tools") or []
+    if isinstance(tools, str):
+        tools = [t.strip() for t in tools.split(",") if t.strip()]
+    data = {
+        "name": args.get("name", aid),
+        "role": args.get("role", ""),
+        "tools": list(tools),
+        "model_profile": args.get("model_profile", "") or "",
+    }
+    return do_write(f"agents/{aid}.json", json.dumps(data, indent=2), require_approval)
+
+
+def tool_create_model(args: dict, require_approval: bool):
+    name = str(args.get("name", "")).strip().lower()
+    data = {
+        "description": args.get("description", ""),
+        "provider": args.get("provider", ""),
+        "model": args.get("model", ""),
+        "temperature": float(args.get("temperature", 0.3) if args.get("temperature") is not None else 0.3),
+    }
+    if args.get("base_url"):
+        data["base_url"] = args["base_url"]
+    return do_write(f"models/{name}.json", json.dumps(data, indent=2), require_approval)
+
+
+def tool_create_tool(args: dict, require_approval: bool):
+    name = str(args.get("name", "")).strip()
+    raw_params = args.get("parameters_json") or "{}"
+    try:
+        params = json.loads(raw_params) if isinstance(raw_params, str) else dict(raw_params)
+        if not isinstance(params, dict):
+            raise ValueError("must be a JSON object")
+    except Exception as e:
+        return f"Error: parameters_json is not valid JSON schema: {e}", []
+    params.setdefault("type", "object")
+    params.setdefault("properties", {})
+    meta = {"description": args.get("description", ""), "parameters": params}
+    code = args.get("code", "")
+    # validate both files before writing either one
+    for rel, content in ((f"tools/{name}.py", code), (f"tools/{name}.json", json.dumps(meta, indent=2))):
+        err = validate_content(rel, content)
+        if err:
+            return f"Error: {err}", []
+    msg1, a1 = do_write(f"tools/{name}.py", code, require_approval)
+    msg2, a2 = do_write(f"tools/{name}.json", json.dumps(meta, indent=2), require_approval)
+    suffix = "" if require_approval else f" Tool '{name}' is live now: agents can call it on their very next step."
+    return f"{msg1} {msg2}{suffix}", a1 + a2
+
+
+def tool_create_app(args: dict, require_approval: bool):
+    name = str(args.get("name", "")).strip().lower()
+    if not SLUG_RE.match(name):
+        return "Error: app name must be lowercase letters, digits, '-' or '_'.", []
+    files = args.get("files") or []
+    if not files:
+        return "Error: provide at least one file in 'files'.", []
+    planned = []
+    try:
+        for f in files:
+            parts = clean_parts(f.get("path", ""))
+            if not parts:
+                return "Error: every file needs a path.", []
+            planned.append(("apps/" + name + "/" + "/".join(parts), f.get("content", "")))
+    except ValueError as e:
+        return f"Error: {e}", []
+    paths = [p for p, _ in planned]
+    entry = next((p.split("/", 2)[2] for p in paths if p.endswith("/main.py") and p.count("/") == 2), None) \
+        or next((p.split("/", 2)[2] for p in paths if p.endswith("/index.html") and p.count("/") == 2), paths[0].split("/", 2)[2])
+    manifest = json.dumps({"name": name, "description": args.get("description", ""), "entry": entry}, indent=2)
+    planned.append((f"apps/{name}/app.json", manifest))
+    for rel, content in planned:
+        err = validate_content(rel, content)
+        if err:
+            return f"Error: {err}", []
+    msgs, approvals = [], []
+    for rel, content in planned:
+        m, a = do_write(rel, content, require_approval)
+        msgs.append(m)
+        approvals += a
+    kind = "server (main.py, listens on $PORT)" if entry == "main.py" else "static page"
+    tail = "" if require_approval else f" Start it with manage_app(action='run', name='{name}')."
+    return f"Created app '{name}' ({kind}) with {len(planned)} file(s).{tail}", approvals
+
+
+# ---------------------------------------------------------------------------
+# RUNNING CODE: dynamic tools, scripts, apps
+# ---------------------------------------------------------------------------
+TOOL_RUNNER = (
+    "import sys, json, importlib.util\n"
+    "path, args = sys.argv[1], json.loads(sys.argv[2])\n"
+    "spec = importlib.util.spec_from_file_location('dyn_tool', path)\n"
+    "mod = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(mod)\n"
+    "out = mod.run(**args)\n"
+    "print(out if isinstance(out, str) else json.dumps(out, default=str))\n"
+)
+
+
+def load_dynamic_tools() -> dict:
+    """Re-read tools/*.json on every call, so new and edited tools are live immediately."""
+    tools = {}
+    for jp in sorted(glob.glob(os.path.join(TOOLS_DIR, "*.json"))):
+        name = os.path.basename(jp)[:-5]
+        if name in BUILTIN_TOOL_NAMES or not TOOL_NAME_RE.match(name):
+            continue
+        if not os.path.exists(os.path.join(TOOLS_DIR, name + ".py")):
+            continue
+        try:
+            with open(jp, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            params = meta.get("parameters") or {"type": "object", "properties": {}}
+            params.setdefault("type", "object")
+            params.setdefault("properties", {})
+            tools[name] = {"description": meta.get("description", name), "parameters": params}
+        except Exception as e:
+            log_console("TOOLS", f"Skipped invalid tool {name}: {e}")
+    return tools
+
+
+def run_dynamic_tool(name: str, args: dict) -> str:
+    path = os.path.join(TOOLS_DIR, name + ".py")
+    log_console("TOOLS", f"Running custom tool {name}({args})")
+    try:
+        r = subprocess.run(
+            [sys.executable, "-c", TOOL_RUNNER, path, json.dumps(args)],
+            cwd=IMAGES_DIR, env=sandbox_env(), capture_output=True, text=True, timeout=TOOL_TIMEOUT
+        )
+    except subprocess.TimeoutExpired:
+        return f"Error: tool '{name}' timed out after {TOOL_TIMEOUT}s (set TOOL_TIMEOUT to allow longer)."
+    if r.returncode != 0:
+        return f"Error: tool '{name}' failed (exit {r.returncode}):\n{r.stderr[-2500:]}"
+    return (r.stdout or "(no output)")[:8000]
+
+
+def tool_run_python(path: str, args: str = "", timeout=60) -> str:
+    full = resolve_existing(path)
+    if not full or not full.endswith(".py") or not os.path.isfile(full):
+        return f"Error: {path} is not an existing .py file in the workspace."
+    try:
+        t = max(1, min(int(timeout or 60), 120))
+    except Exception:
+        t = 60
+    log_console("RUN", f"python {rel_of(full)} {args}")
+    try:
+        r = subprocess.run(
+            [sys.executable, full] + shlex.split(args or ""),
+            cwd=os.path.dirname(full), env=sandbox_env(), capture_output=True, text=True, timeout=t
+        )
+    except subprocess.TimeoutExpired:
+        return f"Error: timed out after {t}s."
+    out = f"exit code: {r.returncode}\n--- stdout ---\n{r.stdout[-4000:]}\n--- stderr ---\n{r.stderr[-2500:]}"
+    return out
+
+
+def _app_dir(name: str) -> str:
+    if not SLUG_RE.match(name or ""):
+        raise ValueError("Invalid app name.")
+    return safe_path(f"apps/{name}")
+
+
+def _app_log(name: str) -> str:
+    return os.path.join(LOG_DIR, f"{name}.log")
+
+
+def _tail(path: str, n: int = 3000) -> str:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - n))
+            return f.read().decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+
+
+def _is_running(name: str) -> bool:
+    info = RUNNING_APPS.get(name)
+    return bool(info and info["proc"].poll() is None)
+
+
+def _port_free(p: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.2)
+        return s.connect_ex(("127.0.0.1", p)) != 0
+
+
+def app_start(name: str) -> str:
+    d = _app_dir(name)
+    if not os.path.isdir(d):
+        return f"Error: apps/{name}/ does not exist."
+    if _is_running(name):
+        return f"'{name}' is already running at http://localhost:{RUNNING_APPS[name]['port']}"
+    if os.path.exists(os.path.join(d, "main.py")):
+        used = {i["port"] for n, i in RUNNING_APPS.items() if _is_running(n)}
+        port = next((p for p in APP_PORTS if p not in used and _port_free(p)), None)
+        if port is None:
+            return f"Error: no free port in {APP_PORTS[0]}-{APP_PORTS[-1]}. Stop another app first."
+        logf = open(_app_log(name), "ab")
+        proc = subprocess.Popen(
+            [sys.executable, "main.py"], cwd=d, env=sandbox_env(PORT=port),
+            stdout=logf, stderr=subprocess.STDOUT
+        )
+        RUNNING_APPS[name] = {"proc": proc, "port": port, "started": time.time()}
+        time.sleep(1.5)
+        if proc.poll() is not None:
+            RUNNING_APPS.pop(name, None)
+            return f"Error: '{name}' exited immediately (code {proc.returncode}). Log:\n{_tail(_app_log(name))}"
+        log_console("APPS", f"Started {name} on port {port}")
+        return f"'{name}' is running at http://localhost:{port} (host port {port})."
+    if os.path.exists(os.path.join(d, "index.html")):
+        return f"'{name}' is a static app, served at /apps/{name}/ - nothing to start."
+    return f"Error: apps/{name}/ has neither main.py nor index.html."
+
+
+def app_stop(name: str) -> str:
+    _app_dir(name)
+    info = RUNNING_APPS.pop(name, None)
+    if not info or info["proc"].poll() is not None:
+        return f"'{name}' is not running."
+    info["proc"].terminate()
+    try:
+        info["proc"].wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        info["proc"].kill()
+    log_console("APPS", f"Stopped {name}")
+    return f"Stopped '{name}'."
+
+
+def tool_manage_app(action: str, name: str = "") -> str:
+    action = (action or "").lower()
+    if action == "status":
+        apps = list_apps_info()
+        return json.dumps(apps) if apps else "No apps yet."
+    if action == "run":
+        return app_start(name)
+    if action == "stop":
+        return app_stop(name)
+    if action == "restart":
+        app_stop(name)
+        return app_start(name)
+    if action == "logs":
+        _app_dir(name)
+        return _tail(_app_log(name)) or "(no logs yet)"
+    return "Error: action must be run, stop, restart, status or logs."
+
+
+def list_apps_info() -> list:
+    out = []
+    for d in sorted(glob.glob(os.path.join(APPS_DIR, "*"))):
+        if not os.path.isdir(d):
+            continue
+        name = os.path.basename(d)
+        manifest = {}
+        try:
+            with open(os.path.join(d, "app.json"), "r", encoding="utf-8") as f:
+                manifest = json.load(f)
+        except Exception:
+            pass
+        kind = "server" if os.path.exists(os.path.join(d, "main.py")) else (
+            "static" if os.path.exists(os.path.join(d, "index.html")) else "empty")
+        running = _is_running(name)
+        out.append({
+            "name": name,
+            "description": manifest.get("description", ""),
+            "type": kind,
+            "running": running,
+            "port": RUNNING_APPS[name]["port"] if running else None,
+        })
+    return out
+
+
+@atexit.register
+def _stop_all_apps():
+    for info in list(RUNNING_APPS.values()):
+        try:
+            info["proc"].terminate()
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# DELEGATION (Director -> sub agents)
+# ---------------------------------------------------------------------------
+def run_agent_blocking(agent_id: str, task: str, require_approval: bool, depth: int):
+    refresh_agents()
+    with AGENTS_LOCK:
+        known = list(AGENTS.keys())
+    if agent_id not in known:
+        return f"Error: unknown agent '{agent_id}'. Known agents: {known}", []
+    log_console("DIRECTOR", f"Delegating to [{agent_id}]: {task[:120]}")
+    approvals = []
+    text = "".join(stream_agent_turn(
+        agent_id, [{"role": "user", "content": task}], save_to_chat=False,
+        require_write_approval=require_approval, depth=depth, approvals_out=approvals
+    ))
+    return (text.strip() or "(sub agent returned no text)")[:6000], approvals
+
+
+# ---------------------------------------------------------------------------
+# TOOL SCHEMAS + DISPATCH
+# ---------------------------------------------------------------------------
+def _fn(name, description, properties=None, required=None):
+    params = {"type": "object", "properties": properties or {}}
+    if required:
+        params["required"] = required
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": params}}
+
+
+_S = {"type": "string"}
+CATEGORY_ENUM = {"type": "string", "enum": list(CATEGORIES.keys()),
+                 "description": "Folder category. " + " | ".join(f"{k}: {v}" for k, v in CATEGORIES.items())}
+
+BUILTIN_TOOLS = [
+    _fn("list_files", "List files in the workspace (relative paths, e.g. tools/x.py). Optionally filter by category.",
+        {"category": CATEGORY_ENUM}),
+    _fn("read_file", "Read a workspace file by relative path (e.g. apps/todo/main.py).",
+        {"path": _S}, ["path"]),
+    _fn("write_file", "Create or overwrite a text file. Files are always placed inside a category folder "
+        "(agents, models, tools, apps, data). For apps use path '<app>/<file>' with category 'apps'.",
+        {"path": _S, "content": _S, "category": CATEGORY_ENUM}, ["path", "content"]),
+    _fn("edit_file", "Modify an existing file by replacing text that occurs exactly once. Prefer this over rewriting whole files.",
+        {"path": _S, "old_text": _S, "new_text": _S}, ["path", "old_text", "new_text"]),
+    _fn("search_news", "Search the web for current news headlines and recent events.",
+        {"query": _S}, ["query"]),
+    _fn("create_agent", "Create or update a sub agent (saved to agents/<id>.json, usable immediately in Chat and via delegate_task).",
+        {"id": {"type": "string", "description": "slug: lowercase letters, digits, - or _"},
+         "name": _S, "role": {"type": "string", "description": "System instructions for the agent."},
+         "tools": {"type": "array", "items": _S, "description": "Optional allow-list of tool names. Empty = all tools."},
+         "model_profile": {"type": "string", "description": "Optional name of a profile in models/."}},
+        ["id", "name", "role"]),
+    _fn("create_model", "Create or update a model profile (saved to models/<name>.json) that agents can reference via model_profile.",
+        {"name": _S, "provider": {"type": "string", "enum": list(VALID_PROVIDERS)}, "model": _S,
+         "temperature": {"type": "number"}, "base_url": _S, "description": _S},
+        ["name", "provider", "model"]),
+    _fn("create_tool", "Create or update a custom Python tool (saves tools/<name>.py + tools/<name>.json). "
+        "The code must define `def run(**kwargs)` returning a string. It becomes callable by agents immediately.",
+        {"name": {"type": "string", "description": "snake_case tool name"},
+         "description": _S,
+         "parameters_json": {"type": "string", "description": 'JSON-schema string, e.g. {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}'},
+         "code": {"type": "string", "description": "Full Python source of the module."}},
+        ["name", "description", "code"]),
+    _fn("create_app", "Create an application in apps/<name>/. Include main.py (a server reading the PORT env var, "
+        "FastAPI/uvicorn/httpx are installed) or index.html (static). Then launch it with manage_app.",
+        {"name": _S, "description": _S,
+         "files": {"type": "array", "description": "Files relative to the app folder.",
+                   "items": {"type": "object", "properties": {"path": _S, "content": _S}, "required": ["path", "content"]}}},
+        ["name", "files"]),
+    _fn("run_python", "Run a .py file from the workspace and return its output (60s default timeout). Use it to test tools and scripts.",
+        {"path": _S, "args": {"type": "string", "description": "Command-line arguments"}, "timeout": {"type": "integer"}},
+        ["path"]),
+    _fn("manage_app", "Run, stop, restart, check status of, or read logs from an app in apps/.",
+        {"action": {"type": "string", "enum": ["run", "stop", "restart", "status", "logs"]}, "name": _S},
+        ["action"]),
+    _fn("delegate_task", "Hand a task to a registered sub agent and receive its final answer. The sub agent can use "
+        "every tool and every tool/model/app created so far.",
+        {"agent_id": _S, "task": {"type": "string", "description": "Complete, self-contained instructions."}},
+        ["agent_id", "task"]),
+]
+CORE_TOOLS = {"list_files", "read_file"}
+
+
+def build_tool_schemas(agent: dict, depth: int) -> list:
+    schemas = [t for t in BUILTIN_TOOLS if not (depth > 0 and t["function"]["name"] == "delegate_task")]
+    for name, meta in load_dynamic_tools().items():
+        schemas.append(_fn(name, meta["description"], meta["parameters"]["properties"],
+                           meta["parameters"].get("required")))
+    allow = set(agent.get("tools") or [])
+    if allow:
+        schemas = [t for t in schemas if t["function"]["name"] in allow or t["function"]["name"] in CORE_TOOLS]
+    return schemas
+
+
+def run_tool_dispatch(fn: str, args: dict, require_write_approval: bool = False, depth: int = 0):
+    """Returns (result_text, [approval records])."""
+    try:
+        if fn == "list_files":
+            return tool_list_files(args.get("category", "")), []
+        if fn == "read_file":
+            return tool_read_file(args.get("path") or args.get("filename", "")), []
+        if fn == "search_news":
+            return tool_search_news(args.get("query", "")), []
+        if fn == "write_file":
+            rel = normalize_rel(args.get("path") or args.get("filename", ""), args.get("category", ""))
+            return do_write(rel, args.get("content", ""), require_write_approval)
+        if fn == "edit_file":
+            return do_edit(args.get("path", ""), args.get("old_text", ""), args.get("new_text", ""), require_write_approval)
+        if fn == "create_agent":
+            return tool_create_agent(args, require_write_approval)
+        if fn == "create_model":
+            return tool_create_model(args, require_write_approval)
+        if fn == "create_tool":
+            return tool_create_tool(args, require_write_approval)
+        if fn == "create_app":
+            return tool_create_app(args, require_write_approval)
+        if fn == "run_python":
+            return tool_run_python(args.get("path", ""), args.get("args", ""), args.get("timeout", 60)), []
+        if fn == "manage_app":
+            return tool_manage_app(args.get("action", ""), args.get("name", "")), []
+        if fn == "delegate_task" and depth == 0:
+            return run_agent_blocking(args.get("agent_id", ""), args.get("task", ""), require_write_approval, depth + 1)
+        if fn in load_dynamic_tools():
+            return run_dynamic_tool(fn, args), []
+        return "Unknown tool.", []
+    except Exception as e:
+        log_console("ERROR", f"Tool {fn} failed: {e}")
+        return f"Tool error: {e}", []
+
+
+# ---------------------------------------------------------------------------
+# ENGINE RESOLUTION (global engine, optionally overridden by an agent's model profile)
+# ---------------------------------------------------------------------------
+def resolve_engine(agent: dict):
+    provider = ENGINE_CONFIG["provider"]
+    model = ENGINE_CONFIG["model"]
+    temp = float(ENGINE_CONFIG["temperature"])
+    base_url = ENGINE_CONFIG["urls"].get(provider, "")
+    prof_name = agent.get("model_profile")
+    if prof_name:
+        try:
+            with open(os.path.join(MODELS_DIR, f"{prof_name}.json"), "r", encoding="utf-8") as f:
+                prof = json.load(f)
+            provider = prof.get("provider", provider)
+            model = prof.get("model", model)
+            temp = float(prof.get("temperature", temp))
+            base_url = prof.get("base_url") or ENGINE_CONFIG["urls"].get(provider, "")
+        except Exception as e:
+            log_console("ENGINE", f"Model profile '{prof_name}' unavailable ({e}); using global engine")
+    return provider, model, temp, base_url, ENGINE_CONFIG["keys"].get(provider, "")
+
+
+WORKSPACE_GUIDE = (
+    "You work inside a shared workspace organised in category folders: "
+    "agents/ (sub-agent .json), models/ (model profile .json), tools/ (<name>.py + <name>.json), "
+    "apps/<app>/ (applications), data/ (notes, reports, datasets). "
+    "Use list_files/read_file to inspect, edit_file for small changes, run_python and manage_app to test and run things. "
+    "Anything in tools/, agents/ and models/ is picked up live - no restart needed. "
+    "When code produces images or drawings, save them under $WORKSPACE_DIR/data/images/ (custom tools start with that as their working directory); "
+    "the UI then shows a preview with a download button automatically."
+)
+
+
+def approval_marker(ap: dict) -> str:
+    payload = {"id": ap["id"], "filename": ap["path"], "kind": ap["kind"], "preview": ap["preview"][:600]}
+    b64 = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+    return f"\n[[APPROVAL:{b64}]]"
+
+
+# ---------------------------------------------------------------------------
+# STREAMING GENERATOR ACROSS ALL 4 ENGINES
+# ---------------------------------------------------------------------------
+def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
+                      require_write_approval: bool = False, extra_system: str = "",
+                      depth: int = 0, approvals_out=None):
+    refresh_agents()
+    agent = get_agent(agent_id)
+    provider, model, temp, base_url, api_key = resolve_engine(agent)
+    openai_tools = build_tool_schemas(agent, depth)
+    claude_tools = [
+        {"name": t["function"]["name"], "description": t["function"]["description"],
+         "input_schema": t["function"]["parameters"]}
+        for t in openai_tools
+    ]
+
+    sys_prompt = f"You are {agent['name']}. {agent['role']}\n\n{WORKSPACE_GUIDE}"
+    if extra_system:
+        sys_prompt += "\n\n" + extra_system
+    indent = "  " * depth
+    log_console("ENGINE", f"{indent}Streaming via [{provider}] model={model} as [{agent['name']}]")
+
+    full_reply = ""
+    staged = []
+    hit_limit = True
+    fail_counts = {}
+
+    def run_one(fn, args):
+        """Run a tool; return (result, short status suffix shown in the stream)."""
+        before_images = image_snapshot() if depth == 0 else None
+        before_videos = video_snapshot() if depth == 0 else None
+        res, aps = run_tool_dispatch(fn, args, require_write_approval, depth)
+        staged.extend(aps)
+        if before_images is not None:
+            media = image_markers(before_images, image_snapshot())
+            media += video_markers(before_videos, video_snapshot())
+        else:
+            media = ""
+        head = res[:80]
+        bad = res.startswith(("Error", "Tool error")) or "timed out" in head or "failed (exit" in head
+        if bad:
+            key = fn + json.dumps(args, sort_keys=True, default=str)
+            fail_counts[key] = fail_counts.get(key, 0) + 1
+            if fail_counts[key] >= 3:
+                res += ("\n[System note: this exact call has now failed 3 times. Do not retry it. "
+                        "Change your approach or report the problem to the user.]")
+            return res, " ✗ " + res[:160].replace("\n", " ") + media
+        return res, " ✓" + media
+
+    try:
+        # 1. GOOGLE GENAI SDK
+        if provider == "genai":
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+            contents = []
+            for m in history:
+                role = "user" if m["role"] == "user" else "model"
+                contents.append(types.Content(role=role, parts=[types.Part.from_text(text=m["content"])]))
+
+            genai_tools = [
+                types.Tool(function_declarations=[
+                    types.FunctionDeclaration(
+                        name=t["function"]["name"],
+                        description=t["function"]["description"],
+                        parameters=t["function"]["parameters"] if t["function"]["parameters"].get("properties") else None
+                    ) for t in openai_tools
+                ])
+            ]
+            config_kwargs = {"system_instruction": sys_prompt, "tools": genai_tools}
+            if "3.8" not in model:
+                config_kwargs["temperature"] = temp
+
+            for _round in range(MAX_TOOL_ROUNDS):
+                for attempt in range(3):
+                    try:
+                        stream = client.models.generate_content_stream(
+                            model=model,
+                            contents=contents,
+                            config=types.GenerateContentConfig(**config_kwargs)
+                        )
+                        break
+                    except Exception as e:
+                        if "429" in str(e) and attempt < 2:
+                            wait_s = 5 * (attempt + 1)
+                            yield f"*[Rate limited - retrying in {wait_s}s...]*\n\n"
+                            time.sleep(wait_s)
+                        else:
+                            raise
+
+                fn_calls = []
+                model_parts = []
+                for chunk in stream:
+                    if not chunk.candidates:
+                        continue
+                    cand = chunk.candidates[0]
+                    if cand.content and cand.content.parts:
+                        for part in cand.content.parts:
+                            model_parts.append(part)
+                            if part.text:
+                                full_reply += part.text
+                                yield part.text
+                            if part.function_call:
+                                fn_calls.append(part.function_call)
+
+                if not fn_calls:
+                    hit_limit = False
+                    break
+                contents.append(types.Content(role="model", parts=model_parts))
+                resp_parts = []
+                for fc in fn_calls:
+                    fn = fc.name
+                    args = dict(fc.args) if fc.args else {}
+                    log_console("AGENT", f"{indent}Tool call -> {fn}({str(args)[:300]})")
+                    yield f"\n*[Running {fn}...]*"
+                    res, suffix = run_one(fn, args)
+                    yield suffix
+                    resp_parts.append(types.Part.from_function_response(name=fn, response={"result": res}))
+                yield "\n\n"
+                contents.append(types.Content(role="user", parts=resp_parts))
+
+        # 2. OPENAI & OLLAMA (OpenAI-compatible)
+        elif provider in ("openai", "ollama"):
+            url = f"{base_url.rstrip('/')}/v1" if provider == "ollama" and not base_url.rstrip("/").endswith("/v1") else base_url
+            client = OpenAI(api_key=api_key or "ollama", base_url=url, timeout=MODEL_TIMEOUT)
+            msgs = [{"role": "system", "content": sys_prompt}] + [{"role": m["role"], "content": m["content"]} for m in history]
+
+            for _round in range(MAX_TOOL_ROUNDS):
+                kwargs = {"model": model, "messages": msgs, "tools": openai_tools, "stream": True}
+                if not model.startswith(("o1", "o3", "gpt-5")):
+                    kwargs["temperature"] = temp
+
+                stream = client.chat.completions.create(**kwargs)
+                tool_chunks = {}
+                turn_text = ""
+
+                for chunk in stream:
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    if delta.content:
+                        turn_text += delta.content
+                        full_reply += delta.content
+                        yield delta.content
+                    if delta.tool_calls:
+                        for tc in delta.tool_calls:
+                            idx = tc.index
+                            if idx not in tool_chunks:
+                                tool_chunks[idx] = {"id": tc.id or f"call_{idx}", "name": "", "arguments": ""}
+                            if tc.id:
+                                tool_chunks[idx]["id"] = tc.id
+                            if tc.function:
+                                if tc.function.name:
+                                    tool_chunks[idx]["name"] += tc.function.name
+                                if tc.function.arguments:
+                                    tool_chunks[idx]["arguments"] += tc.function.arguments
+
+                if not tool_chunks:
+                    hit_limit = False
+                    break
+                ordered = [tool_chunks[k] for k in sorted(tool_chunks.keys())]
+                msgs.append({
+                    "role": "assistant",
+                    "content": turn_text or None,
+                    "tool_calls": [
+                        {"id": t["id"], "type": "function", "function": {"name": t["name"], "arguments": t["arguments"] or "{}"}}
+                        for t in ordered
+                    ]
+                })
+                for t in ordered:
+                    fn = t["name"]
+                    try:
+                        args = json.loads(t["arguments"] or "{}")
+                    except Exception:
+                        args = {}
+                    log_console("AGENT", f"{indent}Tool call -> {fn}({str(args)[:300]})")
+                    yield f"\n*[Running {fn}...]*"
+                    res, suffix = run_one(fn, args)
+                    yield suffix
+                    msgs.append({"role": "tool", "tool_call_id": t["id"], "content": res})
+                yield "\n\n"
+
+        # 3. ANTHROPIC CLAUDE
+        elif provider == "claude":
+            client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
+            msgs = [{"role": m["role"], "content": m["content"]} for m in history]
+
+            for _round in range(MAX_TOOL_ROUNDS):
+                with client.messages.stream(
+                    model=model,
+                    max_tokens=8192,
+                    system=sys_prompt,
+                    messages=msgs,
+                    tools=claude_tools,
+                    temperature=temp
+                ) as stream:
+                    for text in stream.text_stream:
+                        full_reply += text
+                        yield text
+                    final_msg = stream.get_final_message()
+
+                tool_uses = [b for b in final_msg.content if b.type == "tool_use"]
+                if not tool_uses:
+                    hit_limit = False
+                    break
+                msgs.append({"role": "assistant", "content": final_msg.content})
+                tool_results = []
+                for tu in tool_uses:
+                    fn = tu.name
+                    args = tu.input or {}
+                    log_console("AGENT", f"{indent}Tool call -> {fn}({str(args)[:300]})")
+                    yield f"\n*[Running {fn}...]*"
+                    res, suffix = run_one(fn, args)
+                    yield suffix
+                    tool_results.append({"type": "tool_result", "tool_use_id": tu.id, "content": res})
+                yield "\n\n"
+                msgs.append({"role": "user", "content": tool_results})
+
+        if hit_limit:
+            note = f"\n\n*[Stopped after {MAX_TOOL_ROUNDS} tool rounds.]*"
+            full_reply += note
+            yield note
+
+        if save_to_chat and full_reply.strip():
+            CHAT_HISTORY.append({"role": "assistant", "content": full_reply})
+
+        if approvals_out is not None:
+            approvals_out.extend(staged)
+        else:
+            for ap in staged:
+                yield approval_marker(ap)
+
+    except Exception as e:
+        err_msg = f"\n\n**Error calling {provider} API:** {e}"
+        log_console("ERROR", str(e))
+        if approvals_out is not None:
+            approvals_out.extend(staged)
+        yield err_msg
+
+
+# ---------------------------------------------------------------------------
+# REQUEST SCHEMAS
+# ---------------------------------------------------------------------------
+class ChatReq(BaseModel):
+    agent_id: str
+    message: str
+
+class DirectorReq(BaseModel):
+    goal: str
+    auto_approve: bool = False
+
+class AgentReq(BaseModel):
+    id: str
+    name: str
+    role: str
+    tools: list[str] = []
+    model_profile: str = ""
+
+class EngineReq(BaseModel):
+    provider: str
+    base_url: str
+    model: str
+    temperature: float
+    api_key: str = ""
+
+class ModelsReq(BaseModel):
+    provider: str
+    base_url: str = ""
+    api_key: str = ""
+
+
+DIRECTOR_GUIDE = """You are the Director. You BUILD and ORCHESTRATE: sub agents, model profiles, tools and applications.
+
+Workspace categories (always use the dedicated builder so files land in the right place):
+- create_agent  -> agents/<id>.json
+- create_model  -> models/<name>.json
+- create_tool   -> tools/<name>.py + tools/<name>.json (run(**kwargs) -> str; agents can call it immediately)
+- create_app    -> apps/<name>/... (main.py reads PORT and serves HTTP, or index.html for a static page)
+- write_file/edit_file with category 'data' for notes, reports and datasets.
+
+Method: 1) short plan, 2) build the pieces, 3) give each sub agent the tools it needs, 4) use delegate_task so a sub agent uses/tests what you built, 5) if something fails, read the error, fix with edit_file, and retest, 6) launch apps with manage_app and report the URL.
+Existing sub agents:
+{agents}
+"""
+
+
+# ---------------------------------------------------------------------------
+# ROUTES
+# ---------------------------------------------------------------------------
+@app.get("/")
+def index():
+    return FileResponse("index.html")
+
+
+@app.post("/api/chat")
+def api_chat(req: ChatReq):
+    CHAT_HISTORY.append({"role": "user", "content": req.message})
+    recent = CHAT_HISTORY[-12:]
+    return StreamingResponse(
+        stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False),
+        media_type="text/event-stream"
+    )
+
+
+@app.post("/api/chat/clear")
+def api_chat_clear():
+    CHAT_HISTORY.clear()
+    log_console("CHAT", "Cleared chat history")
+    return {"status": "cleared"}
+
+
+@app.post("/api/director")
+def api_director(req: DirectorReq):
+    log_console("DIRECTOR", f"New objective received (auto_approve={req.auto_approve}): {req.goal}")
+    agents = list_agents()
+    agent_summary = "\n".join(
+        f"- {k}: {v['name']} ({v['role']}) tools={v['tools'] or 'all'} model_profile={v['model_profile'] or 'global'}"
+        for k, v in agents.items()
+    )
+    if req.auto_approve:
+        mode = ("Writes are saved immediately. Everything you create is live, so you can delegate to the new "
+                "sub agents, run tools and launch apps in this same run.")
+    else:
+        mode = ("Writes are STAGED for user approval and do not exist until approved. Build everything needed, "
+                "then tell the user what to approve and how to try it afterwards (Chat tab, Apps tab). "
+                "Do not try to run or delegate against files that are still staged.")
+    system = DIRECTOR_GUIDE.format(agents=agent_summary) + "\n" + mode
+    return StreamingResponse(
+        stream_agent_turn("default", [{"role": "user", "content": f"Objective: {req.goal}"}],
+                          save_to_chat=False, require_write_approval=not req.auto_approve,
+                          extra_system=system),
+        media_type="text/event-stream"
+    )
+
+
+@app.post("/api/director/approvals/{approval_id}/approve")
+def api_approve_file(approval_id: str):
+    ap = PENDING_APPROVALS.get(approval_id)
+    if not ap:
+        return {"status": "error", "message": "Approval request not found."}
+    if ap["status"] != "pending":
+        return {"status": ap["status"], "filename": ap["path"]}
+    ok, msg = apply_approval(ap)
+    if not ok:
+        return {"status": "error", "message": msg, "filename": ap["path"]}
+    ap["status"] = "approved"
+    log_console("DIRECTOR", f"User APPROVED {ap['kind']}: {ap['path']}")
+    return {"status": "approved", "filename": ap["path"]}
+
+
+@app.post("/api/director/approvals/{approval_id}/reject")
+def api_reject_file(approval_id: str):
+    ap = PENDING_APPROVALS.get(approval_id)
+    if not ap:
+        return {"status": "error", "message": "Approval request not found."}
+    ap["status"] = "rejected"
+    log_console("DIRECTOR", f"User REJECTED {ap['kind']}: {ap['path']}")
+    return {"status": "rejected", "filename": ap["path"]}
+
+
+@app.get("/api/agents")
+def api_get_agents():
+    return list_agents()
+
+
+@app.post("/api/agents")
+def api_save_agent(req: AgentReq):
+    aid = req.id.strip().lower()
+    if not SLUG_RE.match(aid):
+        return {"status": "error", "message": "Agent ID must be lowercase letters, digits, '-' or '_'."}
+    data = {"name": req.name, "role": req.role, "tools": req.tools, "model_profile": req.model_profile.strip()}
+    write_workspace_file(f"agents/{aid}.json", json.dumps(data, indent=2))
+    log_console("AGENTS", f"Saved agent profile: {req.name} ({aid})")
+    return {"status": "saved", "agents": list_agents()}
+
+
+@app.get("/api/models")
+def api_model_profiles():
+    out = []
+    for p in sorted(glob.glob(os.path.join(MODELS_DIR, "*.json"))):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            out.append({"name": os.path.basename(p)[:-5], "provider": d.get("provider"), "model": d.get("model")})
+        except Exception:
+            continue
+    return {"profiles": out}
+
+
+@app.get("/api/tools")
+def api_custom_tools():
+    return {"tools": [{"name": k, "description": v["description"]} for k, v in load_dynamic_tools().items()]}
+
+
+@app.get("/api/files")
+def api_get_files():
+    return {"files": json.loads(tool_list_files()), "categories": CATEGORIES}
+
+
+@app.post("/api/upload")
+async def api_upload(file: UploadFile = File(...)):
+    rel = "data/" + os.path.basename(file.filename)
+    dest = safe_path(rel)
+    with open(dest, "wb") as f:
+        f.write(await file.read())
+    log_console("FILES", f"Uploaded file: {rel}")
+    return {"status": "ok"}
+
+
+@app.get("/api/images")
+def api_images():
+    items = []
+    for p, mt in image_snapshot().items():
+        try:
+            size = os.path.getsize(p)
+        except OSError:
+            size = 0
+        items.append({"path": rel_of(p), "name": os.path.basename(p), "size": size,
+                      "mtime": mt // 1_000_000_000, "v": mt})
+    items.sort(key=lambda i: i["v"], reverse=True)
+    return {"images": items}
+
+
+@app.get("/api/image/{path:path}")
+def api_image(path: str):
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full) or not full.lower().endswith(IMAGE_EXTS):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    # 'sandbox' stops scripts in SVGs from running if the file is opened directly
+    return FileResponse(full, headers={"Content-Security-Policy": "sandbox", "Cache-Control": "no-cache"})
+
+
+@app.get("/api/preview/{path:path}")
+def api_preview(path: str):
+    """Serve workspace media inline so browser audio/video players can stream it."""
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    ext = os.path.splitext(full)[1].lower()
+    media_types = {
+        ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg",
+        ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac",
+        ".opus": "audio/ogg", ".mp4": "video/mp4", ".webm": "video/webm",
+        ".mov": "video/quicktime", ".m4v": "video/mp4", ".mpeg": "video/mpeg",
+        ".mpg": "video/mpeg"
+    }
+    media_type = media_types.get(ext)
+    if not media_type:
+        return JSONResponse({"error": "unsupported media type"}, status_code=415)
+    return FileResponse(full, media_type=media_type)
+
+
+@app.get("/api/download/{path:path}")
+def api_download(path: str):
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(full, filename=os.path.basename(full), content_disposition_type="attachment")
+
+
+@app.delete("/api/files/{filename:path}")
+def api_delete_file(filename: str):
+    full = resolve_existing(filename)
+    if full and os.path.isfile(full):
+        os.remove(full)
+        log_console("FILES", f"Deleted file: {rel_of(full)}")
+    return {"status": "deleted"}
+
+
+# ---- apps ----
+@app.get("/api/apps")
+def api_list_apps():
+    return {"apps": list_apps_info(), "port_range": [APP_PORTS[0], APP_PORTS[-1]]}
+
+
+@app.post("/api/apps/{name}/run")
+def api_run_app(name: str):
+    return {"message": app_start(name)}
+
+
+@app.post("/api/apps/{name}/stop")
+def api_stop_app(name: str):
+    return {"message": app_stop(name)}
+
+
+@app.get("/api/apps/{name}/logs")
+def api_app_logs(name: str):
+    return {"logs": tool_manage_app("logs", name)}
+
+
+@app.get("/apps/{name}")
+def app_static_root(name: str):
+    return RedirectResponse(f"/apps/{name}/")
+
+
+@app.get("/apps/{name}/{path:path}")
+def app_static(name: str, path: str = ""):
+    try:
+        base = _app_dir(name)
+        full = safe_path(f"apps/{name}/{path or 'index.html'}")
+    except ValueError:
+        return JSONResponse({"error": "bad path"}, status_code=400)
+    if os.path.isdir(full):
+        full = os.path.join(full, "index.html")
+    if not os.path.isfile(full) or not full.startswith(base):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(full)
+
+
+@app.get("/api/console")
+def api_console():
+    return {"logs": CONSOLE_LOGS}
+
+
+@app.get("/api/engine")
+def api_get_engine():
+    p = ENGINE_CONFIG["provider"]
+    return {
+        "provider": p,
+        "base_url": ENGINE_CONFIG["urls"].get(p, ""),
+        "model": ENGINE_CONFIG["model"],
+        "temperature": ENGINE_CONFIG["temperature"],
+        "has_key": bool(ENGINE_CONFIG["keys"].get(p)),
+        "urls": ENGINE_CONFIG["urls"],
+        "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()}
+    }
+
+
+@app.post("/api/engine")
+def api_set_engine(req: EngineReq):
+    p = req.provider.strip().lower()
+    ENGINE_CONFIG["provider"] = p
+    ENGINE_CONFIG["urls"][p] = req.base_url.strip()
+    ENGINE_CONFIG["model"] = req.model.strip()
+    ENGINE_CONFIG["temperature"] = req.temperature
+    if req.api_key.strip():
+        ENGINE_CONFIG["keys"][p] = req.api_key.strip()
+    log_console("ENGINE", f"Applied provider={p}, model={ENGINE_CONFIG['model']}")
+    return {"status": "updated"}
+
+
+@app.post("/api/engine/models")
+def api_list_models(req: ModelsReq):
+    p = req.provider.strip().lower()
+    key = req.api_key.strip() or ENGINE_CONFIG["keys"].get(p, "")
+    url = req.base_url.strip() or ENGINE_CONFIG["urls"].get(p, "")
+    models = []
+    try:
+        if p == "genai":
+            if not key:
+                return {"models": [], "error": "Enter a Gemini API key first."}
+            client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
+            for m in client.models.list():
+                name = getattr(m, "name", "")
+                if name.startswith("models/"):
+                    name = name.split("/", 1)[1]
+                actions = getattr(m, "supported_actions", []) or []
+                if not actions or "generateContent" in actions:
+                    models.append(name)
+        elif p == "openai":
+            if not key:
+                return {"models": [], "error": "Enter an OpenAI API key first."}
+            client = OpenAI(api_key=key, base_url=url or "https://api.openai.com/v1")
+            resp = client.models.list()
+            models = sorted([m.id for m in resp.data if any(x in m.id for x in ("gpt", "o1", "o3", "o4"))])
+        elif p == "claude":
+            if not key:
+                return {"models": [], "error": "Enter an Anthropic API key first."}
+            client = anthropic.Anthropic(api_key=key, base_url=url or "https://api.anthropic.com")
+            resp = client.models.list()
+            models = [m.id for m in resp.data]
+        elif p == "ollama":
+            target = (url or "http://host.docker.internal:11434").rstrip("/")
+            if target.endswith("/v1"):
+                target = target[:-3]
+            r = httpx.get(f"{target}/api/tags", timeout=5.0)
+            r.raise_for_status()
+            models = [m["name"] for m in r.json().get("models", [])]
+        log_console("ENGINE", f"Fetched {len(models)} model(s) for {p}")
+        return {"models": models}
+    except Exception as e:
+        log_console("ENGINE", f"Model fetch failed for {p}: {e}")
+        return {"models": [], "error": str(e)}
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)

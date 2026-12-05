@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Agent Bench</title>
+    <style>
+        * { box-sizing: border-box; }
+        :root { --user-bubble: #1f6feb; }
+        body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #0f1117; color: #e6edf3; display: flex; flex-direction: column; height: 100vh; }
+        header { background: #161b22; border-bottom: 1px solid #30363d; padding: 12px 20px; display: flex; align-items: center; gap: 24px; }
+        header h1 { font-size: 18px; margin: 0; color: #58a6ff; }
+        nav { display: flex; gap: 8px; }
+        nav button { background: transparent; border: 1px solid transparent; color: #8b949e; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 500; }
+        nav button.active { background: #1f6feb22; color: #58a6ff; border-color: #1f6feb; }
+        main { flex: 1; padding: 20px; overflow-y: auto; max-width: 1000px; width: 100%; margin: 0 auto; }
+        .panel { display: none; }
+        .panel.active { display: block; }
+        .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+        input, textarea, select { width: 100%; background: #0d1117; border: 1px solid #30363d; color: #e6edf3; padding: 8px 10px; border-radius: 6px; margin-top: 6px; margin-bottom: 12px; }
+        button.primary { background: #238636; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+        button.secondary { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 500; }
+        button.danger { background: #da3633; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+        button.mic-btn { background: #21262d; color: #e6edf3; border: 1px solid #30363d; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-size: 15px; }
+        button.mic-btn.recording { background: #da3633; border-color: #f85149; animation: pulse 1.1s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+
+        #chatBox { height: 440px; overflow-y: auto; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px; }
+        .msg-row { display: flex; width: 100%; }
+        .msg-row.user { justify-content: flex-end; }
+        .msg-row.agent { justify-content: flex-start; }
+        .bubble { max-width: 78%; padding: 10px 14px; border-radius: 12px; line-height: 1.5; word-wrap: break-word; }
+        .msg-row.user .bubble { background: var(--user-bubble); color: #ffffff; border-bottom-right-radius: 3px; }
+        .msg-row.agent .bubble { background: #161b22; border: 1px solid #30363d; color: #e6edf3; border-bottom-left-radius: 3px; }
+        .bubble p { margin: 0 0 8px 0; }
+        .bubble p:last-child { margin-bottom: 0; }
+        .bubble ul { margin: 4px 0 8px 18px; padding: 0; }
+        .bubble a { color: #58a6ff; }
+        .code-wrap { position: relative; margin: 8px 0; }
+        .code-wrap pre { background: #090c10; border: 1px solid #30363d; border-radius: 6px; padding: 28px 10px 10px 10px; overflow-x: auto; margin: 0; font-family: monospace; font-size: 13px; }
+        .copy-btn { position: absolute; top: 5px; right: 6px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 4px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+
+        .thinking-dots { display: inline-flex; align-items: center; gap: 4px; padding: 4px 2px; }
+        .thinking-dots span { width: 7px; height: 7px; background: #8b949e; border-radius: 50%; display: inline-block; animation: bounce 1.3s infinite ease-in-out both; }
+        .thinking-dots span:nth-child(1) { animation-delay: -0.32s; }
+        .thinking-dots span:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes bounce { 0%, 80%, 100% { transform: scale(0.4); opacity: 0.4; } 40% { transform: scale(1.0); opacity: 1; } }
+
+        .swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #30363d; cursor: pointer; display: inline-block; }
+        .log-line { font-family: monospace; font-size: 13px; padding: 4px 0; border-bottom: 1px solid #21262d; }
+        .badge { background: #30363d; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-right: 6px; }
+        .badge-ok { background: #23863633; color: #3fb950; border: 1px solid #238636; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
+        .badge-warn { background: #da363333; color: #f85149; border: 1px solid #da3633; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
+
+        .approval-card { background: #0d1117; border: 1px solid #d29922; border-radius: 8px; padding: 12px 14px; margin-top: 14px; }
+        .approval-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .approval-preview { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; font-family: monospace; font-size: 12px; max-height: 150px; overflow-y: auto; white-space: pre-wrap; color: #8b949e; margin-bottom: 10px; }
+        .approval-actions { display: flex; gap: 8px; align-items: center; }
+    
+        .cat-title { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 4px; }
+        .cat-title b { color: #58a6ff; text-transform: uppercase; font-size: 12px; letter-spacing: .05em; }
+        .cat-title span { color: #8b949e; font-size: 12px; }
+        .file-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid #21262d; font-family: monospace; font-size: 13px; }
+        .app-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #30363d; }
+        .app-row .actions { display: flex; gap: 6px; align-items: center; }
+        .app-row a.secondary { text-decoration: none; display: inline-block; }
+        .img-gallery { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+        .img-card { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 8px; max-width: 100%; }
+        .img-card img { display: block; max-width: 100%; max-height: 440px; border-radius: 4px; background: #f6f8fa; }
+        .video-chat-card { width: min(720px, 100%); }
+        .video-chat-card video { display:block; width:100%; max-height:460px; background:#000; border-radius:6px; }
+        .img-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; font-size: 12px; color: #8b949e; }
+        .img-actions a, .file-row .actions a { text-decoration: none; display: inline-block; }
+        .file-row .actions { display: flex; gap: 6px; align-items: center; }
+        .img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; margin-top: 14px; }
+        .thumb { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+        .thumb .pic { height: 160px; background: #f6f8fa; display: flex; align-items: center; justify-content: center; cursor: zoom-in; }
+        .thumb .pic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+        .thumb .meta { padding: 8px 10px 4px; font-size: 12px; color: #8b949e; word-break: break-all; }
+        .thumb .meta b { display: block; color: #e6edf3; font-weight: 500; font-size: 13px; }
+        .thumb .row { display: flex; gap: 6px; padding: 6px 10px 10px; }
+        .thumb .row a, .thumb .row button { font-size: 12px; padding: 4px 8px; text-decoration: none; }
+        .lightbox { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.82); z-index: 100; align-items: center; justify-content: center; padding: 20px; }
+        .lightbox.open { display: flex; }
+        .lb-inner { max-width: 94vw; max-height: 94vh; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+        .lb-inner img { max-width: 94vw; max-height: 80vh; background: #f6f8fa; border-radius: 6px; }
+        .lb-bar { display: flex; gap: 10px; align-items: center; justify-content: space-between; width: 100%; color: #c9d1d9; font-size: 13px; flex-wrap: wrap; }
+        .lb-bar .group { display: flex; gap: 6px; align-items: center; }
+        .lb-bar a.secondary { text-decoration: none; display: inline-block; }
+        .files-layout { display:grid; grid-template-columns:220px minmax(0,1fr); gap:16px; align-items:start; }
+        .files-sidebar { background:#0d1117; border:1px solid #30363d; border-radius:10px; padding:10px; position:sticky; top:8px; }
+        .files-nav-label { color:#8b949e; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; padding:10px 10px 6px; }
+        .files-nav-btn { width:100%; display:flex; align-items:center; gap:10px; text-align:left; border:0; background:transparent; color:#c9d1d9; padding:9px 11px; border-radius:7px; cursor:pointer; font:inherit; }
+        .files-nav-btn:hover { background:#161b22; }
+        .files-nav-btn.active { background:#1f6feb26; color:#79c0ff; font-weight:600; }
+        .files-nav-btn .nav-icon { width:20px; text-align:center; }
+        .files-content { min-width:0; }
+        .media-subnav { margin-left:14px; padding-left:10px; border-left:1px solid #30363d; }
+        .media-subnav .files-nav-btn { font-size:13px; padding:7px 10px; }
+        .media-section-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+        .media-player { width:100%; max-height:360px; background:#090c10; border-radius:6px; }
+
+        .file-tree { display:flex; flex-direction:column; gap:2px; }
+        .tree-folder { margin:2px 0; }
+        .tree-folder-toggle { width:100%; display:flex; align-items:center; gap:9px; text-align:left; padding:8px 10px; border:0; border-radius:6px; background:transparent; color:#c9d1d9; cursor:pointer; font:inherit; }
+        .tree-folder-toggle:hover, .tree-file:hover { background:#161b22; }
+        .tree-chevron { width:14px; color:#8b949e; display:inline-block; transition:transform .15s ease; }
+        .tree-folder-toggle[aria-expanded="false"] .tree-chevron { transform:rotate(-90deg); }
+        .tree-folder-icon { width:18px; text-align:center; }
+        .tree-folder-children { margin-left:18px; padding-left:12px; border-left:1px solid #30363d; }
+        .tree-file { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:7px 10px; border-radius:6px; border-bottom:1px solid #21262d; font-family:monospace; font-size:12px; }
+        .tree-file-name { min-width:0; overflow-wrap:anywhere; color:#c9d1d9; }
+        .tree-file-actions { display:flex; gap:6px; align-items:center; flex-shrink:0; }
+        .tree-file-actions a, .tree-file-actions button { font-size:11px; padding:4px 8px; }
+        @media (max-width:680px) { .tree-file { align-items:flex-start; flex-direction:column; } .tree-file-actions { flex-wrap:wrap; } }
+
+        @media (max-width:680px) { .files-layout { grid-template-columns:1fr; } .files-sidebar { position:static; } .files-sidebar-inner { display:flex; flex-wrap:wrap; gap:4px; } .files-nav-label { width:100%; } .media-subnav { display:flex; margin:0; padding:0; border:0; } .files-nav-btn { width:auto; } }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Agent Bench</h1>
+        <nav>
+            <button type="button" class="active" onclick="showTab('director', this)">Director</button>
+            <button type="button" onclick="showTab('agents', this)">Agents</button>
+            <button type="button" onclick="showTab('chat', this)">Chat</button>
+            <button type="button" onclick="showTab('files', this)">Files</button>
+            <button type="button" onclick="showTab('apps', this)">Apps</button>
+            <button type="button" onclick="showTab('console', this)">Console</button>
+            <button type="button" onclick="showTab('engine', this)">Engine</button>
+        </nav>
+    </header>
+
+    <main>
+        <!-- DIRECTOR TAB -->
+        <div id="director" class="panel active">
+            <div class="card">
+                <h3>Director — Autonomous Task Orchestrator</h3>
+                <p style="color:#8b949e; font-size:14px;">Assign a goal. The Director can build sub agents, model profiles, tools and apps, filing each in the right workspace folder (agents/, models/, tools/, apps/, data/), then hand work to the sub agents. With auto-approve off, every file waits for your Approve / Reject below.</p>
+                <div style="display:flex; gap:8px; align-items:flex-start;">
+                    <textarea id="directorGoal" rows="3" style="margin:0;" placeholder="e.g., Build a news_digest sub agent with a custom headline-fetching tool, then a small dashboard app that shows its output"></textarea>
+                    <button type="button" class="mic-btn" id="dirMicBtn" title="Voice input" onclick="toggleMic('directorGoal', 'dirMicBtn', false)">🎤</button>
+                </div>
+                <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
+                    <button type="button" class="primary" onclick="runDirector()">Run Objective</button>
+                    <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()">🔇 Voice: OFF</button>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-approve writes (build, run and test in one go)</label>
+                </div>
+            </div>
+            <div class="card">
+                <h4>Director Output</h4>
+                <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117;">Ready.</div>
+                <div id="directorApprovals"></div>
+            </div>
+        </div>
+
+        <!-- AGENTS TAB -->
+        <div id="agents" class="panel">
+            <div class="card">
+                <h3>Create / Edit Agent</h3>
+                <label>Agent ID (slug)</label>
+                <input id="agId" placeholder="e.g., reviewer">
+                <label>Display Name</label>
+                <input id="agName" placeholder="e.g., Code Reviewer">
+                <label>System Instructions / Role</label>
+                <textarea id="agRole" rows="3" placeholder="You review local files for bugs and security issues."></textarea>
+                <label>Allowed tools (comma-separated, blank = all, including custom tools)</label>
+                <input id="agTools" placeholder="e.g., read_file, edit_file, my_custom_tool">
+                <label>Model profile (optional, from models/)</label>
+                <input id="agModel" list="modelProfiles" placeholder="blank = use the Engine tab settings">
+                <datalist id="modelProfiles"></datalist>
+                <button type="button" class="primary" onclick="saveAgent()">Save Agent</button>
+            </div>
+            <div class="card">
+                <h3>Registered Agents</h3>
+                <div id="agentList"></div>
+            </div>
+        </div>
+
+        <!-- CHAT TAB -->
+        <div id="chat" class="panel">
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <label style="margin:0; white-space:nowrap;">Active Agent:</label>
+                        <select id="chatAgentSelect" style="margin:0; width:210px;"></select>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <span class="swatch" style="background:#1f6feb;" onclick="setBubbleColor('#1f6feb')" title="Blue"></span>
+                        <span class="swatch" style="background:#238636;" onclick="setBubbleColor('#238636')" title="Green"></span>
+                        <span class="swatch" style="background:#8957e5;" onclick="setBubbleColor('#8957e5')" title="Purple"></span>
+                        <span class="swatch" style="background:#da3633;" onclick="setBubbleColor('#da3633')" title="Red"></span>
+                        <span class="swatch" style="background:#484f58;" onclick="setBubbleColor('#484f58')" title="Slate"></span>
+                        <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()">🔇 Voice: OFF</button>
+                        <button type="button" class="secondary" onclick="clearChat()">Clear Chat</button>
+                    </div>
+                </div>
+                <div id="chatBox"></div>
+                <div style="display:flex; gap:8px;">
+                    <input id="chatInput" style="margin:0;" placeholder="Message your agent..." onkeydown="if(event.key==='Enter') sendChat()">
+                    <button type="button" class="mic-btn" id="chatMicBtn" title="Speak message" onclick="toggleMic('chatInput', 'chatMicBtn', true)">🎤</button>
+                    <button type="button" class="primary" onclick="sendChat()">Send</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- FILES TAB: Google Drive-style workspace and nested Media -->
+        <div id="files" class="panel">
+            <div class="files-layout">
+                <aside class="files-sidebar">
+                    <div class="files-nav-label">Workspace</div>
+                    <div class="files-sidebar-inner">
+                        <button type="button" class="files-nav-btn active" data-files-view="all" onclick="showFilesView('all', this)"><span class="nav-icon">📁</span> My files</button>
+                        <div class="files-nav-label">Media</div>
+                        <div class="media-subnav">
+                            <button type="button" class="files-nav-btn" data-files-view="images" onclick="showFilesView('images', this)"><span class="nav-icon">🖼️</span> Images</button>
+                            <button type="button" class="files-nav-btn" data-files-view="audio" onclick="showFilesView('audio', this)"><span class="nav-icon">🎵</span> Audio</button>
+                            <button type="button" class="files-nav-btn" data-files-view="videos" onclick="showFilesView('videos', this)"><span class="nav-icon">🎬</span> Videos</button>
+                        </div>
+                    </div>
+                </aside>
+                <section class="files-content">
+                    <div class="card">
+                        <div class="media-section-heading">
+                            <div>
+                                <h3 id="filesViewTitle" style="margin:0;">My files</h3>
+                                <p id="filesViewDescription" style="color:#8b949e;font-size:13px;margin:5px 0 0;">Browse and manage everything in your workspace.</p>
+                            </div>
+                            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                                <input type="file" id="fileUpload" onchange="uploadFile()" style="max-width:230px;margin:0;">
+                                <button type="button" class="secondary" onclick="refreshFilesView()">Refresh</button>
+                            </div>
+                        </div>
+                        <div id="fileList" style="margin-top:14px;"></div>
+                        <div id="mediaImages" style="display:none;">
+                            <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+                                <input id="imgFilter" placeholder="Filter by name..." style="margin:0;width:220px;" oninput="renderImages()">
+                            </div>
+                            <div id="imgGrid" class="img-grid"></div>
+                        </div>
+                        <div id="mediaAudio" class="img-grid" style="display:none;"></div>
+                        <div id="mediaVideos" class="img-grid" style="display:none;"></div>
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <!-- APPS TAB -->
+        <div id="apps" class="panel">
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h3 style="margin:0;">Workspace Apps</h3>
+                    <button type="button" class="secondary" onclick="loadApps()">Refresh</button>
+                </div>
+                <p style="color:#8b949e; font-size:13px;">Apps built into <code>apps/</code>. Static pages open at <code>/apps/&lt;name&gt;/</code>; server apps (main.py) run in the container on a port from the published range.</p>
+                <div id="appList"></div>
+            </div>
+        </div>
+
+        <!-- CONSOLE TAB -->
+        <div id="console" class="panel">
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h3 style="margin:0;">System & Tool Execution Console</h3>
+                    <button type="button" class="primary" onclick="loadConsole()">Refresh</button>
+                </div>
+                <div id="consoleBox" style="margin-top:12px; max-height:480px; overflow-y:auto;"></div>
+            </div>
+        </div>
+
+        <!-- ENGINE TAB -->
+        <div id="engine" class="panel">
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <h3 style="margin:0;">Engine Configuration</h3>
+                    <span id="keyStatusBadge" class="badge-warn">Checking key...</span>
+                </div>
+
+                <label>AI Engine Provider</label>
+                <select id="engProvider" onchange="onProviderChange()">
+                    <option value="genai">Google GenAI (Gemini)</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="claude">Anthropic Claude</option>
+                    <option value="ollama">Ollama (Local)</option>
+                </select>
+
+                <label>API Base URL</label>
+                <input id="engUrl" placeholder="https://generativelanguage.googleapis.com">
+
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <label>Available Models</label>
+                    <button type="button" class="secondary" style="padding:3px 10px; font-size:12px;" onclick="fetchModels()">↻ Fetch Live Models</button>
+                </div>
+                <select id="engModelSelect" onchange="document.getElementById('engModel').value = this.value">
+                    <option value="">-- Click "Fetch Live Models" or type below --</option>
+                </select>
+
+                <label>Selected Model Name</label>
+                <input id="engModel" placeholder="gemini-3.5-flash-lite">
+
+                <label>Temperature (0.0 - 1.0)</label>
+                <input id="engTemp" type="number" step="0.1" min="0" max="1">
+
+                <label>API Key (leave blank to keep saved key)</label>
+                <input id="engKey" type="password" placeholder="Paste API key...">
+
+                <button type="button" class="primary" onclick="saveEngine()">Apply Engine Settings</button>
+            </div>
+        </div>
+    </main>
+
+    <div id="lightbox" class="lightbox" onclick="if (event.target === this) closeLightbox()">
+        <div class="lb-inner">
+            <img id="lbImg" alt="">
+            <div class="lb-bar">
+                <span id="lbCaption"></span>
+                <span class="group">
+                    <button type="button" class="secondary" onclick="stepLightbox(-1)">◀</button>
+                    <button type="button" class="secondary" onclick="stepLightbox(1)">▶</button>
+                    <a id="lbDownload" class="secondary" href="#" download>⬇ Download</a>
+                    <button type="button" class="secondary" onclick="closeLightbox()">✕ Close</button>
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ttsEnabled = false;
+        let recognition = null;
+        let engineState = { urls: {}, keys_status: {} };
+        const APPROVAL_RE = /\[\[(?:APPROVAL|IMAGE|VIDEO):[A-Za-z0-9_=\-]*(\]\]|$)/g;
+        const TOOL_OK_RE = /\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\* ✓/g;
+        function cleanStream(raw) {
+            // hide successful tool-status lines and internal markers; failed calls (✗) stay visible
+            return raw.replace(APPROVAL_RE, '').replace(TOOL_OK_RE, '').replace(/\n{3,}/g, '\n\n').replace(/^\s+/, '');
+        }
+        const IMG_MARK_RE = /\[\[IMAGE:([A-Za-z0-9_=\-]+)\]\]/g;
+        const VIDEO_MARK_RE = /\[\[VIDEO:([A-Za-z0-9_\-=]+)\]\]/g;
+        const DOTS_HTML = '<div class="thinking-dots"><span></span><span></span><span></span></div>';
+
+        const DEFAULT_URLS = {
+            genai: 'https://generativelanguage.googleapis.com',
+            openai: 'https://api.openai.com/v1',
+            claude: 'https://api.anthropic.com',
+            ollama: 'http://host.docker.internal:11434'
+        };
+
+        function showTab(id, btn) {
+            document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+            btn.classList.add('active');
+            if (id === 'agents' || id === 'chat') loadAgents();
+            if (id === 'files') showFilesView(currentFilesView || 'all');
+            if (id === 'apps') loadApps();
+            if (id === 'console') loadConsole();
+            if (id === 'engine') loadEngine();
+        }
+
+        function setBubbleColor(hex) {
+            document.documentElement.style.setProperty('--user-bubble', hex);
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        function renderMarkdown(raw) {
+            let text = escapeHtml(raw);
+            text = text.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
+                return `<div class="code-wrap"><button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>${code}</code></pre></div>`;
+            });
+            text = text.replace(/`([^`]+)`/g, '<code style="background:#090c10;padding:2px 5px;border-radius:4px;">$1</code>');
+            text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+            text = text.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+            text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+            text = text.replace(/^\s*-\s+(.*)$/gm, '<li>$1</li>');
+            text = text.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
+            text = text.replace(/\n/g, '<br>');
+            return text;
+        }
+
+        function copyCode(btn) {
+            const code = btn.nextElementSibling.innerText;
+            navigator.clipboard.writeText(code);
+            btn.innerText = 'Copied!';
+            setTimeout(() => btn.innerText = 'Copy', 1500);
+        }
+
+        function toggleTTS() {
+            ttsEnabled = !ttsEnabled;
+            const label = ttsEnabled ? '🔊 Voice: ON' : '🔇 Voice: OFF';
+            document.getElementById('chatVoiceToggle').innerText = label;
+            document.getElementById('dirVoiceToggle').innerText = label;
+            if (!ttsEnabled && window.speechSynthesis) {
+                window.speechSynthesis.cancel();
+            }
+        }
+
+        function speakText(raw) {
+            if (!ttsEnabled || !window.speechSynthesis) return;
+            window.speechSynthesis.cancel();
+            const clean = raw
+                .replace(APPROVAL_RE, '')
+                .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
+                .replace(/https?:\/\/\S+/g, '')
+                .replace(/[*#_`>\[\]]/g, '')
+                .trim();
+            if (!clean) return;
+            const utter = new SpeechSynthesisUtterance(clean);
+            window.speechSynthesis.speak(utter);
+        }
+
+        function toggleMic(targetInputId, btnId, autoSend) {
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) {
+                alert('Speech recognition is not supported in this browser. Try Chrome or Edge.');
+                return;
+            }
+            const btn = document.getElementById(btnId);
+            if (recognition) {
+                recognition.stop();
+                recognition = null;
+                btn.classList.remove('recording');
+                return;
+            }
+            recognition = new SpeechRec();
+            recognition.lang = 'en-US';
+            recognition.interimResults = false;
+            btn.classList.add('recording');
+
+            recognition.onresult = (event) => {
+                const transcript = event.results[0][0].transcript;
+                const el = document.getElementById(targetInputId);
+                el.value = (el.value ? el.value + ' ' : '') + transcript;
+                if (autoSend) sendChat();
+            };
+            recognition.onerror = () => {
+                btn.classList.remove('recording');
+                recognition = null;
+            };
+            recognition.onend = () => {
+                btn.classList.remove('recording');
+                recognition = null;
+            };
+            recognition.start();
+        }
+
+        async function streamIntoElement(url, payload, targetEl, onComplete) {
+            targetEl.innerHTML = DOTS_HTML;
+            let accumulated = '';
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload)
+                });
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder();
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    accumulated += decoder.decode(value, { stream: true });
+                    const displayOnly = cleanStream(accumulated);
+                    if (displayOnly.trim()) {
+                        targetEl.innerHTML = renderMarkdown(displayOnly) + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + DOTS_HTML;
+                    }
+                    const box = document.getElementById('chatBox');
+                    if (box) box.scrollTop = box.scrollHeight;
+                }
+                const cleanFinal = cleanStream(accumulated).trim();
+                targetEl.innerHTML = renderMarkdown(cleanFinal || 'Done.') + imageCardsHtml(accumulated) + videoCardsHtml(accumulated);
+                if (onComplete) onComplete(accumulated);
+                speakText(cleanFinal);
+            } catch (err) {
+                targetEl.innerHTML = renderMarkdown('**Stream error:** ' + err.message);
+            }
+        }
+
+        function encPath(p) { return p.split('/').map(encodeURIComponent).join('/'); }
+
+        function imageCardHtml(path, v) {
+            const e = encPath(path);
+            const name = path.split('/').pop();
+            return `<div class="img-card">
+                <a href="/api/image/${e}?v=${v || ''}" target="_blank" rel="noopener"><img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}"></a>
+                <div class="img-actions"><span>${escapeHtml(path)}</span>
+                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a></div>
+            </div>`;
+        }
+
+        function imageCardsHtml(raw) {
+            const seen = new Set();
+            let html = '';
+            for (const m of raw.matchAll(IMG_MARK_RE)) {
+                try {
+                    const im = decodeApproval(m[1]);
+                    if (seen.has(im.path)) continue;
+                    seen.add(im.path);
+                    html += imageCardHtml(im.path, im.v);
+                } catch (e) {}
+            }
+            return html ? `<div class="img-gallery">${html}</div>` : '';
+        }
+
+        function videoCardHtml(path, v) {
+            const e = encPath(path);
+            const name = path.split('/').pop();
+            return `<div class="img-card video-chat-card">
+                <video controls playsinline preload="metadata" src="/api/preview/${e}?v=${v || ''}" aria-label="Preview ${escapeHtml(name)}"></video>
+                <div class="img-actions"><span>${escapeHtml(path)}</span>
+                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a></div>
+            </div>`;
+        }
+
+        function videoCardsHtml(raw) {
+            const seen = new Set();
+            let html = '';
+            for (const m of raw.matchAll(VIDEO_MARK_RE)) {
+                try {
+                    const video = decodeApproval(m[1]);
+                    if (seen.has(video.path)) continue;
+                    seen.add(video.path);
+                    html += videoCardHtml(video.path, video.v);
+                } catch (e) {}
+            }
+            return html ? `<div class="img-gallery video-gallery">${html}</div>` : '';
+        }
+
+        function decodeApproval(b64) {
+            const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+            return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+        }
+
+        function renderDirectorApprovals(rawStream) {
+            const container = document.getElementById('directorApprovals');
+            const matches = [...rawStream.matchAll(/\[\[APPROVAL:([A-Za-z0-9_=\-]+)\]\]/g)];
+            if (!matches.length) return;
+            const ids = [];
+            for (const m of matches) {
+                try {
+                    const ap = decodeApproval(m[1]);
+                    ids.push(ap.id);
+                    const label = ap.kind === 'edit' ? 'Edit Request' : 'File Creation Request';
+                    const card = document.createElement('div');
+                    card.className = 'approval-card';
+                    card.id = 'ap-card-' + ap.id;
+                    card.innerHTML = `
+                        <div class="approval-header">
+                            <div><strong>Workspace ${label}:</strong> <code>${escapeHtml(ap.filename)}</code></div>
+                            <span class="badge" id="ap-status-${ap.id}">Pending Approval</span>
+                        </div>
+                        <div class="approval-preview">${escapeHtml(ap.preview || '')}</div>
+                        <div class="approval-actions" id="ap-actions-${ap.id}">
+                            <button type="button" class="primary" onclick="handleApproval('${ap.id}', 'approve')">✓ Approve & Save</button>
+                            <button type="button" class="danger" onclick="handleApproval('${ap.id}', 'reject')">✕ Reject</button>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                } catch (e) {}
+            }
+            if (ids.length > 1) {
+                const bar = document.createElement('div');
+                bar.style.marginTop = '12px';
+                bar.innerHTML = `<button type="button" class="primary">✓ Approve all ${ids.length}</button>`;
+                bar.firstElementChild.onclick = async () => {
+                    for (const id of ids) {
+                        const st = document.getElementById('ap-status-' + id);
+                        if (st && st.innerText === 'Pending Approval') await handleApproval(id, 'approve');
+                    }
+                    bar.remove();
+                };
+                container.appendChild(bar);
+            }
+        }
+
+        async function handleApproval(id, action) {
+            const res = await fetch(`/api/director/approvals/${id}/${action}`, { method: 'POST' });
+            const data = await res.json();
+            const badge = document.getElementById('ap-status-' + id);
+            const actions = document.getElementById('ap-actions-' + id);
+            if (data.status === 'approved') {
+                badge.className = 'badge-ok';
+                badge.innerText = '✓ Approved & Saved';
+                actions.innerHTML = `<span style="color:#3fb950; font-size:13px;">Saved <code>${escapeHtml(data.filename)}</code> to workspace. It is live now.</span>`;
+                if (/\.(png|jpe?g|gif|webp|svg)$/i.test(data.filename)) {
+                    actions.innerHTML += `<div class="img-gallery">${imageCardHtml(data.filename, Date.now())}</div>`;
+                }
+            } else if (data.status === 'error') {
+                actions.innerHTML = `<span style="color:#f85149; font-size:13px;">Could not apply: ${escapeHtml(data.message || 'unknown error')}</span>`;
+            } else {
+                badge.className = 'badge-warn';
+                badge.innerText = '✕ Rejected';
+                actions.innerHTML = `<span style="color:#f85149; font-size:13px;">Change discarded.</span>`;
+            }
+        }
+
+        async function runDirector() {
+            const goal = document.getElementById('directorGoal').value.trim();
+            if (!goal) return;
+            const auto_approve = document.getElementById('dirAutoApprove').checked;
+            document.getElementById('directorApprovals').innerHTML = '';
+            const out = document.getElementById('directorOut');
+            await streamIntoElement('/api/director', { goal, auto_approve }, out, (fullRaw) => {
+                renderDirectorApprovals(fullRaw);
+            });
+        }
+
+        async function sendChat() {
+            const input = document.getElementById('chatInput');
+            const message = input.value.trim();
+            const agent_id = document.getElementById('chatAgentSelect').value || 'default';
+            if (!message) return;
+            if (window.speechSynthesis) window.speechSynthesis.cancel();
+            input.value = '';
+
+            const box = document.getElementById('chatBox');
+            const userRow = document.createElement('div');
+            userRow.className = 'msg-row user';
+            userRow.innerHTML = `<div class="bubble">${escapeHtml(message)}</div>`;
+            box.appendChild(userRow);
+
+            const agentRow = document.createElement('div');
+            agentRow.className = 'msg-row agent';
+            const agentBubble = document.createElement('div');
+            agentBubble.className = 'bubble';
+            agentRow.appendChild(agentBubble);
+            box.appendChild(agentRow);
+            box.scrollTop = box.scrollHeight;
+
+            await streamIntoElement('/api/chat', { agent_id, message }, agentBubble);
+        }
+
+        async function clearChat() {
+            if (window.speechSynthesis) window.speechSynthesis.cancel();
+            await fetch('/api/chat/clear', { method: 'POST' });
+            document.getElementById('chatBox').innerHTML = '';
+        }
+
+        async function loadAgents() {
+            const res = await fetch('/api/agents');
+            const agents = await res.json();
+            const list = document.getElementById('agentList');
+            const sel = document.getElementById('chatAgentSelect');
+            const currentSel = sel.value;
+            list.innerHTML = '';
+            sel.innerHTML = '';
+            for (const [id, ag] of Object.entries(agents)) {
+                const extra = `tools: ${(ag.tools && ag.tools.length) ? ag.tools.join(', ') : 'all'} · model: ${ag.model_profile || 'engine default'}`;
+                list.innerHTML += `<div style="padding:8px 0; border-bottom:1px solid #30363d;"><b>${escapeHtml(ag.name)}</b> <span class="badge">${escapeHtml(id)}</span><div style="color:#8b949e; font-size:13px;">${escapeHtml(ag.role)}</div><div style="color:#6e7681; font-size:12px;">${escapeHtml(extra)}</div></div>`;
+                sel.innerHTML += `<option value="${escapeHtml(id)}">${escapeHtml(ag.name)}</option>`;
+            }
+            if (currentSel && agents[currentSel]) sel.value = currentSel;
+            try {
+                const mr = await fetch('/api/models');
+                const md = await mr.json();
+                const dl = document.getElementById('modelProfiles');
+                if (dl) dl.innerHTML = md.profiles.map(p => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.provider + ' / ' + p.model)}</option>`).join('');
+            } catch (e) {}
+        }
+
+        async function saveAgent() {
+            const id = document.getElementById('agId').value.trim();
+            const name = document.getElementById('agName').value.trim();
+            const role = document.getElementById('agRole').value.trim();
+            const tools = document.getElementById('agTools').value.split(',').map(t => t.trim()).filter(Boolean);
+            const model_profile = document.getElementById('agModel').value.trim();
+            if (!id || !name) return;
+            const res = await fetch('/api/agents', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ id, name, role, tools, model_profile })
+            });
+            const data = await res.json();
+            if (data.status === 'error') alert(data.message);
+            loadAgents();
+        }
+
+        const CATEGORY_ORDER = ['agents', 'models', 'tools', 'apps', 'data'];
+        let currentFilesView = 'all';
+        const MEDIA_EXTENSIONS = {
+            images: /\.(png|jpe?g|gif|webp|svg|bmp|avif|tif?f)$/i,
+            audio: /\.(mp3|wav|ogg|m4a|aac|flac|opus|wma)$/i,
+            videos: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg)$/i
+        };
+
+        function showFilesView(view, btn) {
+            currentFilesView = view;
+            document.querySelectorAll('.files-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.filesView === view));
+            const titles = {
+                all: ['My files', 'Browse and manage everything in your workspace.'],
+                images: ['Images', 'All workspace images and generated artwork.'],
+                audio: ['Audio', 'Audio files stored in your workspace.'],
+                videos: ['Videos', 'Video files stored in your workspace.']
+            };
+            document.getElementById('filesViewTitle').innerText = titles[view][0];
+            document.getElementById('filesViewDescription').innerText = titles[view][1];
+            document.getElementById('fileList').style.display = view === 'all' ? 'block' : 'none';
+            document.getElementById('mediaImages').style.display = view === 'images' ? 'block' : 'none';
+            document.getElementById('mediaAudio').style.display = view === 'audio' ? 'grid' : 'none';
+            document.getElementById('mediaVideos').style.display = view === 'videos' ? 'grid' : 'none';
+            refreshFilesView();
+        }
+
+        function refreshFilesView() {
+            if (currentFilesView === 'images') return loadImages();
+            return loadFiles();
+        }
+
+        function toggleFileFolder(button) {
+            const expanded = button.getAttribute('aria-expanded') === 'true';
+            button.setAttribute('aria-expanded', String(!expanded));
+            const children = document.getElementById(button.getAttribute('aria-controls'));
+            if (children) children.style.display = expanded ? 'none' : 'block';
+        }
+
+        async function loadFiles() {
+            const res = await fetch('/api/files');
+            const data = await res.json();
+            const files = data.files || [];
+            if (currentFilesView === 'audio' || currentFilesView === 'videos') {
+                const kind = currentFilesView;
+                const matches = files.filter(f => MEDIA_EXTENSIONS[kind].test(f));
+                const target = document.getElementById(kind === 'audio' ? 'mediaAudio' : 'mediaVideos');
+                target.innerHTML = matches.length ? matches.map(f => {
+                    const enc = encPath(f);
+                    const name = f.split('/').pop();
+                    const player = kind === 'audio'
+                        ? `<audio class="media-player" controls preload="metadata" src="/api/preview/${enc}"></audio>`
+                        : `<video class="media-player" controls preload="metadata" src="/api/preview/${enc}"></video>`;
+                    return `<div class="thumb"><div style="padding:12px;">${player}</div><div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}</div><div class="row"><a class="secondary" href="/api/download/${enc}" download>⬇ Download</a><button type="button" class="danger" onclick="delFile('${enc}')">Delete</button></div></div>`;
+                }).join('') : '<div style="color:#8b949e;">No ' + kind + ' files found in the workspace.</div>';
+                return;
+            }
+            const tree = { folders: new Map(), files: [], path: '' };
+            for (const filePath of files) {
+                const parts = filePath.split('/').filter(Boolean);
+                let node = tree;
+                for (const part of parts.slice(0, -1)) {
+                    if (!node.folders.has(part)) {
+                        node.folders.set(part, {
+                            folders: new Map(), files: [],
+                            path: (node.path ? node.path + '/' : '') + part
+                        });
+                    }
+                    node = node.folders.get(part);
+                }
+                if (parts.length) node.files.push(filePath);
+            }
+
+            function countTreeFiles(node) {
+                return node.files.length + [...node.folders.values()]
+                    .reduce((sum, child) => sum + countTreeFiles(child), 0);
+            }
+
+            function renderTreeNode(node, depth = 0) {
+                let out = '';
+                const folders = [...node.folders.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+                for (const [folderName, folderNode] of folders) {
+                    const folderId = 'tree-' + encodeURIComponent(folderNode.path);
+                    const expanded = depth === 0;
+                    out += `<div class="tree-folder">
+                        <button type="button" class="tree-folder-toggle" aria-expanded="${expanded}" aria-controls="${folderId}" onclick="toggleFileFolder(this)">
+                            <span class="tree-chevron">▾</span><span class="tree-folder-icon">📁</span><strong>${escapeHtml(folderName)}</strong><span style="color:#6e7681;font-size:11px;">${countTreeFiles(folderNode)} items</span>
+                        </button>
+                        <div class="tree-folder-children" id="${folderId}" style="display:${expanded ? 'block' : 'none'};">
+                            ${renderTreeNode(folderNode, depth + 1)}
+                        </div>
+                    </div>`;
+                }
+                for (const filePath of node.files.sort((a, b) => a.localeCompare(b))) {
+                    const enc = encPath(filePath);
+                    const isImg = MEDIA_EXTENSIONS.images.test(filePath);
+                    const name = filePath.split('/').pop();
+                    out += `<div class="tree-file">
+                        <span class="tree-file-name">📄 ${escapeHtml(name)}</span>
+                        <span class="tree-file-actions">
+                            ${isImg ? `<a class="secondary" href="/api/image/${enc}" target="_blank" rel="noopener">Preview</a>` : ''}
+                            <a class="secondary" href="/api/download/${enc}" download>Download</a>
+                            <button type="button" class="danger" onclick="delFile('${enc}')">Delete</button>
+                        </span>
+                    </div>`;
+                }
+                return out;
+            }
+
+            const html = `<div class="file-tree">${renderTreeNode(tree)}</div>`;
+            document.getElementById('fileList').innerHTML = files.length ? html : 'No files in workspace.';
+        }
+
+        async function uploadFile() {
+            const input = document.getElementById('fileUpload');
+            const file = input.files.item(0);
+            if (!file) return;
+            const fd = new FormData();
+            fd.append('file', file);
+            await fetch('/api/upload', { method: 'POST', body: fd });
+            input.value = '';
+            loadFiles();
+        }
+
+        async function delFile(name) {
+            await fetch('/api/files/' + name, { method: 'DELETE' });
+            loadFiles();
+        }
+
+        async function loadConsole() {
+            const res = await fetch('/api/console');
+            const data = await res.json();
+            document.getElementById('consoleBox').innerHTML = data.logs.slice().reverse().map(l =>
+                `<div class="log-line"><span style="color:#8b949e;">[${l.time}]</span> <span class="badge">${escapeHtml(l.source)}</span> ${escapeHtml(l.message)}</div>`
+            ).join('');
+        }
+
+        function updateKeyBadge(provider) {
+            const badge = document.getElementById('keyStatusBadge');
+            if (provider === 'ollama') {
+                badge.className = 'badge-ok';
+                badge.innerText = '✓ Local Ollama (No Key Needed)';
+            } else if (engineState.keys_status && engineState.keys_status[provider]) {
+                badge.className = 'badge-ok';
+                badge.innerText = '✓ API Key Active';
+            } else {
+                badge.className = 'badge-warn';
+                badge.innerText = '⚠ No API Key Set';
+            }
+        }
+
+        function onProviderChange() {
+            const p = document.getElementById('engProvider').value;
+            document.getElementById('engUrl').value = (engineState.urls && engineState.urls[p]) || DEFAULT_URLS[p] || '';
+            document.getElementById('engModelSelect').innerHTML = '<option value="">-- Click "Fetch Live Models" --</option>';
+            updateKeyBadge(p);
+        }
+
+        async function loadEngine() {
+            const res = await fetch('/api/engine');
+            engineState = await res.json();
+            document.getElementById('engProvider').value = engineState.provider || 'genai';
+            document.getElementById('engUrl').value = engineState.base_url || DEFAULT_URLS[engineState.provider];
+            document.getElementById('engModel').value = engineState.model || '';
+            document.getElementById('engTemp').value = engineState.temperature;
+            updateKeyBadge(engineState.provider || 'genai');
+        }
+
+        async function fetchModels() {
+            const provider = document.getElementById('engProvider').value;
+            const base_url = document.getElementById('engUrl').value;
+            const api_key = document.getElementById('engKey').value;
+            const sel = document.getElementById('engModelSelect');
+            sel.innerHTML = '<option value="">Loading models...</option>';
+
+            const res = await fetch('/api/engine/models', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ provider, base_url, api_key })
+            });
+            const data = await res.json();
+            if (data.error) {
+                sel.innerHTML = `<option value="">Error: ${escapeHtml(data.error)}</option>`;
+                return;
+            }
+            if (!data.models || !data.models.length) {
+                sel.innerHTML = '<option value="">No models found</option>';
+                return;
+            }
+            sel.innerHTML = '<option value="">-- Select an available model --</option>' +
+                data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+            const current = document.getElementById('engModel').value;
+            if (current && data.models.includes(current)) {
+                sel.value = current;
+            }
+        }
+
+        async function saveEngine() {
+            const provider = document.getElementById('engProvider').value;
+            await fetch('/api/engine', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    provider,
+                    base_url: document.getElementById('engUrl').value,
+                    model: document.getElementById('engModel').value,
+                    temperature: parseFloat(document.getElementById('engTemp').value || 0.3),
+                    api_key: document.getElementById('engKey').value
+                })
+            });
+            document.getElementById('engKey').value = '';
+            await loadEngine();
+            alert('Engine settings applied.');
+        }
+
+        let imageItems = [];
+        let visibleImages = [];
+        let lbIndex = -1;
+
+        function fmtSize(n) {
+            if (n < 1024) return n + ' B';
+            if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+            return (n / 1048576).toFixed(1) + ' MB';
+        }
+
+        async function loadImages() {
+            const res = await fetch('/api/images');
+            const data = await res.json();
+            imageItems = data.images || [];
+            renderImages();
+        }
+
+        function renderImages() {
+            const q = (document.getElementById('imgFilter').value || '').toLowerCase();
+            visibleImages = imageItems.filter(i => i.path.toLowerCase().includes(q));
+            const grid = document.getElementById('imgGrid');
+            if (!visibleImages.length) {
+                grid.innerHTML = '<div style="color:#8b949e;">' + (imageItems.length ? 'No images match the filter.' : 'No images yet. Ask an agent to draw or generate one.') + '</div>';
+                return;
+            }
+            grid.innerHTML = visibleImages.map((im, i) => {
+                const e = encPath(im.path);
+                return `<div class="thumb">
+                    <div class="pic" onclick="openLightbox(${i})"><img loading="lazy" src="/api/image/${e}?v=${im.v}" alt="${escapeHtml(im.name)}"></div>
+                    <div class="meta"><b>${escapeHtml(im.name)}</b>${escapeHtml(im.path)}<br>${fmtSize(im.size)} · ${new Date(im.mtime * 1000).toLocaleString()}</div>
+                    <div class="row">
+                        <a class="secondary" href="/api/download/${e}" download="${escapeHtml(im.name)}">⬇ Download</a>
+                        <button type="button" class="danger" onclick="deleteImage(${i})">Delete</button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function openLightbox(i) {
+            if (i < 0 || i >= visibleImages.length) return;
+            lbIndex = i;
+            const im = visibleImages[i];
+            const e = encPath(im.path);
+            document.getElementById('lbImg').src = `/api/image/${e}?v=${im.v}`;
+            document.getElementById('lbCaption').innerText = `${im.path} · ${fmtSize(im.size)} · ${i + 1}/${visibleImages.length}`;
+            const dl = document.getElementById('lbDownload');
+            dl.href = `/api/download/${e}`;
+            dl.setAttribute('download', im.name);
+            document.getElementById('lightbox').classList.add('open');
+        }
+
+        function closeLightbox() {
+            document.getElementById('lightbox').classList.remove('open');
+            lbIndex = -1;
+        }
+
+        function stepLightbox(d) {
+            if (lbIndex < 0 || !visibleImages.length) return;
+            openLightbox((lbIndex + d + visibleImages.length) % visibleImages.length);
+        }
+
+        async function deleteImage(i) {
+            const im = visibleImages[i];
+            if (!im || !confirm('Delete ' + im.path + '?')) return;
+            await fetch('/api/files/' + encPath(im.path), { method: 'DELETE' });
+            loadImages();
+        }
+
+        document.addEventListener('keydown', (ev) => {
+            if (lbIndex < 0) return;
+            if (ev.key === 'Escape') closeLightbox();
+            if (ev.key === 'ArrowLeft') stepLightbox(-1);
+            if (ev.key === 'ArrowRight') stepLightbox(1);
+        });
+
+        async function loadApps() {
+            const res = await fetch('/api/apps');
+            const data = await res.json();
+            const el = document.getElementById('appList');
+            if (!data.apps.length) { el.innerHTML = '<div style="color:#8b949e;">No apps yet. Ask the Director to build one.</div>'; return; }
+            el.innerHTML = data.apps.map(a => {
+                const status = a.type === 'static' ? '<span class="badge-ok">static</span>'
+                    : a.running ? `<span class="badge-ok">running :${a.port}</span>`
+                    : '<span class="badge">stopped</span>';
+                let actions = '';
+                if (a.type === 'static') {
+                    actions = `<a class="secondary" href="/apps/${encodeURIComponent(a.name)}/" target="_blank" rel="noopener">Open</a>`;
+                } else if (a.type === 'server') {
+                    actions = a.running
+                        ? `<a class="secondary" href="${location.protocol}//${location.hostname}:${a.port}" target="_blank" rel="noopener">Open</a>
+                           <button type="button" class="danger" onclick="appAction('${a.name}','stop')">Stop</button>`
+                        : `<button type="button" class="primary" onclick="appAction('${a.name}','run')">Run</button>`;
+                }
+                return `<div class="app-row"><div><b>${escapeHtml(a.name)}</b> ${status}<div style="color:#8b949e; font-size:13px;">${escapeHtml(a.description || a.type)}</div></div><div class="actions">${actions}</div></div>`;
+            }).join('');
+        }
+
+        async function appAction(name, action) {
+            const res = await fetch(`/api/apps/${encodeURIComponent(name)}/${action}`, { method: 'POST' });
+            const data = await res.json();
+            if (action === 'run' && /^Error/.test(data.message)) alert(data.message);
+            loadApps();
+        }
+
+        loadAgents();
+        loadEngine();
+    </script>
+</body>
+</html>
