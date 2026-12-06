@@ -54,9 +54,108 @@ MAX_TOOL_ROUNDS = 20
 TOOL_TIMEOUT = int(os.environ.get("TOOL_TIMEOUT", "120") or 120)  # seconds for custom tools
 MODEL_TIMEOUT = 120  # seconds per LLM API call
 
+# ---------------------------------------------------------------------------
+# CHAT MEDIA FEATURES (preview features, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Video creation options shown in Chat when Video mode is selected.
+VIDEO_LENGTHS = {"short": 5, "medium": 10, "long": 15}  # label -> seconds
+VIDEO_QUALITIES = {
+    "standard": "720p",
+    "hd": "1080p",
+    "ultra": "4K",
+}
+VIDEO_VIEWS = {
+    "landscape": "16:9",
+    "portrait": "9:16",
+    "square": "1:1",
+    "cinematic": "21:9",
+}
+DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape"}
+
+# Chat attachments: at most 5 files, 6 MB each.
+MAX_CHAT_ATTACHMENTS = 5
+MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024
+TEXT_ATTACHMENT_EXTS = (
+    ".txt", ".md", ".json", ".csv", ".py", ".js", ".ts", ".html", ".css",
+    ".xml", ".yaml", ".yml", ".log", ".rst", ".sh",
+)
+
+# Professional prompt-refinement styles (16), grouped by category.
+# Each style: (id, label, category, mode, template). The template is the
+# deterministic fallback used when no LLM key is configured; it adds only
+# generic style conventions around the user's own draft and invents no
+# new subject matter. When an LLM is available the draft is rewritten by
+# the configured engine instead (see refine_prompt_with_engine).
+REFINE_STYLES = {
+    "image-photorealistic": ("Photorealistic photo", "image", "image",
+        "Photorealistic photo: {draft}. Shot on a full-frame camera, natural lighting, "
+        "sharp focus, realistic textures and colours, candid composition."),
+    "image-product": ("Product shot", "image", "image",
+        "Professional product photograph: {draft}. Clean studio lighting, neutral background, "
+        "product centred and in sharp focus, true-to-life colours, e-commerce ready."),
+    "image-cinematic": ("Cinematic film still", "image", "image",
+        "Cinematic film still: {draft}. Dramatic lighting, shallow depth of field, "
+        "anamorphic framing, film grain, moody colour grade."),
+    "image-editorial": ("Editorial illustration", "image", "image",
+        "Editorial illustration: {draft}. Bold composition, clear visual hierarchy, "
+        "magazine-ready, consistent illustration style."),
+    "image-3d": ("3D render", "image", "image",
+        "High-quality 3D render: {draft}. Detailed modelling, physically based materials, "
+        "soft studio lighting, clean background, crisp edges."),
+    "image-poster": ("Poster/infographic", "image", "image",
+        "Poster / infographic: {draft}. Clear headline hierarchy, legible typography, "
+        "balanced layout, high contrast, print-ready."),
+    "video-cinematic": ("Cinematic shot", "video", "video",
+        "Cinematic video shot: {draft}. Smooth camera movement, dramatic lighting, "
+        "shallow depth of field, filmic colour grade, 24fps look."),
+    "video-product": ("Product demo/commercial", "video", "video",
+        "Product demo / commercial video: {draft}. Clean studio setting, smooth product "
+        "reveal, clear call to action, bright even lighting."),
+    "video-social": ("Social short", "video", "video",
+        "Vertical social-media short: {draft}. Fast hook in the first seconds, bold "
+        "on-screen text, punchy pacing, mobile-first framing."),
+    "video-documentary": ("Documentary/explainer", "video", "video",
+        "Documentary / explainer video: {draft}. Natural lighting, steady handheld or "
+        "tripod shots, clear narration pacing, informative framing."),
+    "video-animation": ("Animation", "video", "video",
+        "Animated video: {draft}. Smooth motion, expressive characters, consistent "
+        "art style, clear storytelling beats."),
+    "doc-spec": ("Technical specification", "documentation", "auto",
+        "Technical specification for: {draft}. Include an overview, requirements, "
+        "architecture, interfaces, edge cases, and acceptance criteria."),
+    "doc-guide": ("User guide", "documentation", "auto",
+        "User guide for: {draft}. Write in plain language with step-by-step instructions, "
+        "prerequisites, examples, and troubleshooting."),
+    "doc-report": ("Business report/memo", "documentation", "auto",
+        "Business report / memo about: {draft}. Include an executive summary, key findings, "
+        "recommendation, and next steps, in a professional tone."),
+    "doc-api": ("API documentation", "documentation", "auto",
+        "API documentation for: {draft}. Include endpoints, request/response fields in a "
+        "table, example calls, and error codes."),
+    "doc-meeting": ("Meeting notes", "documentation", "auto",
+        "Meeting notes for: {draft}. Include attendees, agenda, decisions made, "
+        "and action items with owners."),
+}
+
+# Actual-video jobs (in-memory; a job is created by POST /api/video/actual
+# and polled with GET /api/video/jobs/{job_id}).
+VIDEO_JOBS = {}
+VIDEO_JOBS_LOCK = threading.Lock()
+
+# Video generation provider. Only "genai" (Gemini Veo image-to-video) is
+# implemented; it is key-gated on GEMINI_API_KEY and model-gated on
+# VIDEO_MODEL (default veo-3.0-generate-001). No key is ever hard-coded:
+# without a configured provider/key the job fails closed with an
+# explanation instead of producing a fake video.
+# (Assigned below, after clean_env is defined.)
+
 
 def clean_env(key: str, default: str = "") -> str:
     return (os.environ.get(key) or default).strip().strip('"').strip("'")
+
+
+VIDEO_PROVIDER = clean_env("VIDEO_PROVIDER", "genai")
+VIDEO_MODEL = clean_env("VIDEO_MODEL", "veo-3.0-generate-001")
 
 
 try:
@@ -433,6 +532,228 @@ def video_markers(before: dict, after: dict) -> str:
             b64 = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
             out += f"\n[[VIDEO:{b64}]]"
     return out
+
+
+# ---------------------------------------------------------------------------
+# VIDEO OPTIONS / ACTUAL-VIDEO JOBS
+# ---------------------------------------------------------------------------
+def validate_video_options(opts: dict):
+    """Validate/normalise video options. Returns (options, error)."""
+    opts = opts or {}
+    length = str(opts.get("length", DEFAULT_VIDEO_OPTIONS["length"])).lower()
+    quality = str(opts.get("quality", DEFAULT_VIDEO_OPTIONS["quality"])).lower()
+    view = str(opts.get("view", DEFAULT_VIDEO_OPTIONS["view"])).lower()
+    if length not in VIDEO_LENGTHS:
+        return None, f"Invalid video length '{length}': choose short, medium or long."
+    if quality not in VIDEO_QUALITIES:
+        return None, f"Invalid video quality '{quality}': choose standard, hd or ultra."
+    if view not in VIDEO_VIEWS:
+        return None, f"Invalid video view '{view}': choose landscape, portrait, square or cinematic."
+    return {"length": length, "quality": quality, "view": view}, None
+
+
+def video_options_label(opts: dict) -> str:
+    """Human-readable badge, e.g. '10s · HD 1080p · Landscape 16:9'."""
+    if not opts:
+        return ""
+    secs = VIDEO_LENGTHS.get(opts.get("length", ""), "")
+    qual = VIDEO_QUALITIES.get(opts.get("quality", ""), "")
+    view = VIDEO_VIEWS.get(opts.get("view", ""), "")
+    label = {"short": "Short", "medium": "Medium", "long": "Long"}.get(opts.get("length", ""), "")
+    view_label = {"landscape": "Landscape", "portrait": "Portrait",
+                  "square": "Square", "cinematic": "Cinematic"}.get(opts.get("view", ""), "")
+    parts = []
+    if secs:
+        parts.append(f"{label} {secs}s" if label else f"{secs}s")
+    if qual:
+        parts.append({"standard": "Standard 720p", "hd": "HD 1080p", "ultra": "Ultra 4K"}.get(opts.get("quality", ""), qual))
+    if view:
+        parts.append(f"{view_label} {view}" if view_label else view)
+    return " · ".join(parts)
+
+
+def video_provider_status() -> dict:
+    """Describe the configured video provider without exposing any key."""
+    provider = VIDEO_PROVIDER.lower()
+    if provider == "genai":
+        return {"provider": "genai", "model": VIDEO_MODEL,
+                "has_key": bool(ENGINE_CONFIG["keys"].get("genai")),
+                "error": None if ENGINE_CONFIG["keys"].get("genai") else
+                "No Gemini API key is configured. Set GEMINI_API_KEY to generate actual videos."}
+    return {"provider": provider, "model": VIDEO_MODEL, "has_key": False,
+            "error": f"Video provider '{provider}' is not supported. Set VIDEO_PROVIDER=genai."}
+
+
+def _download_veo_video(client, generated_video) -> bytes:
+    """Download the bytes of a Veo generated video, tolerating SDK shape changes."""
+    video = getattr(generated_video, "video", generated_video)
+    # Newer SDK: client.files.download(file=video) returns bytes.
+    for attr in ("uri", "gcs_uri"):
+        uri = getattr(video, attr, None)
+        if uri:
+            try:
+                data = client.files.download(file=video)
+                if isinstance(data, (bytes, bytearray)):
+                    return bytes(data)
+            except Exception:
+                pass
+            # Fall back to a plain HTTP fetch of the URI if it is reachable.
+            try:
+                r = httpx.get(uri, timeout=120)
+                r.raise_for_status()
+                return r.content
+            except Exception:
+                pass
+    data = getattr(video, "video_bytes", None) or getattr(video, "bytes", None)
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data)
+    raise RuntimeError("Veo returned a video I could not download (unexpected response shape).")
+
+
+def _run_actual_video_job(job_id: str):
+    """Background worker: generate one real video ONLY from the preview frame.
+
+    Fail-closed: if the preview frame cannot be retrieved, or no video
+    provider/key is configured, or generation fails, the job is marked
+    failed with an explanation and no substitute source is used.
+    """
+    with VIDEO_JOBS_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+    if not job:
+        return
+    try:
+        preview_full = resolve_existing(job["preview_path"])
+        if not preview_full or not os.path.isfile(preview_full):
+            raise RuntimeError(
+                "The preview starting image could not be found, so no actual video "
+                "was generated. Ask the agent to create the video preview again.")
+        if not preview_full.lower().endswith(IMAGE_EXTS):
+            raise RuntimeError("The preview starting image is not an image file.")
+        status = video_provider_status()
+        if status["error"]:
+            raise RuntimeError(status["error"])
+        if status["provider"] != "genai":
+            raise RuntimeError(status["error"] or "Unsupported video provider.")
+
+        with open(preview_full, "rb") as f:
+            image_bytes = f.read()
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".webp": "image/webp", ".gif": "image/gif"}.get(
+            os.path.splitext(preview_full)[1].lower(), "image/png")
+        opts = job["options"]
+        # Motion-only prompt: the picture is the source; text only directs motion.
+        motion_prompt = (job.get("prompt") or "").strip()
+        if not motion_prompt:
+            motion_prompt = "Animate this exact image: gentle, natural motion that keeps the scene, subject and framing identical to the first frame."
+        else:
+            motion_prompt = (
+                "Animate this exact image as the first frame, keeping the scene, subject "
+                "and framing identical to it. Motion only: " + motion_prompt)
+        client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
+                              http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+        operation = client.models.generate_videos(
+            model=VIDEO_MODEL,
+            prompt=motion_prompt,
+            image=types.Image(image_bytes=image_bytes, mime_type=mime),
+            config=types.GenerateVideosConfig(
+                aspect_ratio=VIDEO_VIEWS[opts["view"]],
+                duration_seconds=VIDEO_LENGTHS[opts["length"]],
+                resolution=VIDEO_QUALITIES[opts["quality"]],
+            ),
+        )
+        # Poll the long-running operation (Veo typically takes a minute or two).
+        deadline = time.time() + 600
+        while not getattr(operation, "done", False):
+            if time.time() > deadline:
+                raise RuntimeError("Video generation timed out after 10 minutes.")
+            time.sleep(20)
+            operation = client.operations.get(operation)
+        if getattr(operation, "error", None):
+            raise RuntimeError(f"Video generation failed: {operation.error}")
+        result = getattr(operation, "response", None) or getattr(operation, "result", None)
+        generated = getattr(result, "generated_videos", None) or []
+        if not generated:
+            raise RuntimeError("Video generation finished without producing a video.")
+        video_bytes = _download_veo_video(client, generated[0])
+        if not video_bytes:
+            raise RuntimeError("Video generation finished but the video was empty.")
+
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        slug = re.sub(r"[^a-z0-9_-]", "-", os.path.splitext(os.path.basename(job["preview_path"]))[0].lower())[:40] or "video"
+        rel = f"data/videos/{slug}-{stamp}.mp4"
+        full = safe_path(rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(video_bytes)
+        meta = {"preview_path": job["preview_path"], "video_path": rel,
+                "options": opts, "prompt": job.get("prompt", ""),
+                "length_label": video_options_label(opts)}
+        with open(os.path.join(os.path.dirname(full), os.path.basename(full) + ".meta.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=2)
+        with VIDEO_JOBS_LOCK:
+            job.update({"status": "ready", "video_path": rel, "error": None})
+        log_console("VIDEO", f"Actual video ready: {rel} (from {job['preview_path']})")
+    except Exception as e:
+        with VIDEO_JOBS_LOCK:
+            job.update({"status": "failed", "error": str(e)})
+        log_console("VIDEO", f"Actual video failed for {job.get('preview_path')}: {e}")
+
+
+def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
+    """Rewrite a draft in a professional style.
+
+    Uses the configured LLM engine when a key is available; otherwise falls
+    back to a deterministic template that adds only generic style
+    conventions around the user's own draft and invents no new subject
+    matter. Returns {refined, style, category, mode, used_llm}.
+    """
+    style = REFINE_STYLES.get(style_id)
+    if not style:
+        return {"error": f"Unknown refine style '{style_id}'."}
+    label, category, mode, template = style
+    fallback = template.format(draft=draft.strip())
+    provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
+    if not api_key:
+        return {"refined": fallback, "style": style_id, "label": label,
+                "category": category, "mode": mode, "used_llm": False,
+                "note": "No LLM key is configured, so a style template was used."}
+    system = (
+        f"You are a professional prompt engineer. Rewrite the user's draft as a "
+        f"{label} prompt ({category}). Keep the user's subject exactly as given; "
+        f"do not invent new subjects, objects, people or settings. Add only "
+        f"professional conventions for this style (composition, lighting, camera, "
+        f"structure, tone). Return only the refined prompt, no explanation.")
+    try:
+        if provider == "genai":
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+            resp = client.models.generate_content(
+                model=model, contents=[types.Content(role="user", parts=[types.Part.from_text(text=draft)])],
+                config=types.GenerateContentConfig(system_instruction=system, temperature=temp))
+            refined = (resp.text or "").strip()
+        elif provider in ("openai", "ollama"):
+            url = f"{base_url.rstrip('/')}/v1" if provider == "ollama" and not base_url.rstrip("/").endswith("/v1") else base_url
+            client = OpenAI(api_key=api_key or "ollama", base_url=url, timeout=MODEL_TIMEOUT)
+            resp = client.chat.completions.create(
+                model=model, temperature=temp,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
+            refined = (resp.choices[0].message.content or "").strip()
+        elif provider == "claude":
+            client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
+            resp = client.messages.create(model=model, max_tokens=2048, system=system,
+                                          messages=[{"role": "user", "content": draft}], temperature=temp)
+            refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+        else:
+            refined = ""
+        if not refined:
+            raise RuntimeError("Empty response from engine.")
+        return {"refined": refined, "style": style_id, "label": label,
+                "category": category, "mode": mode, "used_llm": True}
+    except Exception as e:
+        log_console("REFINE", f"LLM refine failed ({e}); using template fallback.")
+        return {"refined": fallback, "style": style_id, "label": label,
+                "category": category, "mode": mode, "used_llm": False,
+                "note": f"LLM refine failed ({e}); a style template was used instead."}
 
 
 # ---------------------------------------------------------------------------
@@ -940,7 +1261,9 @@ def approval_marker(ap: dict) -> str:
 # ---------------------------------------------------------------------------
 def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                       require_write_approval: bool = False, extra_system: str = "",
-                      depth: int = 0, approvals_out=None):
+                      depth: int = 0, approvals_out=None, media_attachments: list = None):
+    # media_attachments: [{path, mime_type, data_b64}] — attached images shown
+    # to the model (vision) alongside the latest user message.
     refresh_agents()
     agent = get_agent(agent_id)
     provider, model, temp, base_url, api_key = resolve_engine(agent)
@@ -989,9 +1312,18 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         if provider == "genai":
             client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
             contents = []
-            for m in history:
+            for i, m in enumerate(history):
                 role = "user" if m["role"] == "user" else "model"
-                contents.append(types.Content(role=role, parts=[types.Part.from_text(text=m["content"])]))
+                parts = [types.Part.from_text(text=m["content"])]
+                # Attached images go with the latest user message (vision).
+                if role == "user" and i == len(history) - 1 and media_attachments:
+                    for att in media_attachments:
+                        try:
+                            parts.append(types.Part.from_bytes(
+                                data=base64.b64decode(att["data_b64"]), mime_type=att["mime_type"]))
+                        except Exception:
+                            pass
+                contents.append(types.Content(role=role, parts=parts))
 
             genai_tools = [
                 types.Tool(function_declarations=[
@@ -1059,6 +1391,14 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             url = f"{base_url.rstrip('/')}/v1" if provider == "ollama" and not base_url.rstrip("/").endswith("/v1") else base_url
             client = OpenAI(api_key=api_key or "ollama", base_url=url, timeout=MODEL_TIMEOUT)
             msgs = [{"role": "system", "content": sys_prompt}] + [{"role": m["role"], "content": m["content"]} for m in history]
+            if media_attachments and msgs:
+                last = msgs[-1]
+                if last["role"] == "user":
+                    content = [{"type": "text", "text": last["content"]}]
+                    for att in media_attachments:
+                        content.append({"type": "image_url", "image_url": {
+                            "url": f"data:{att['mime_type']};base64,{att['data_b64']}"}})
+                    last["content"] = content
 
             for _round in range(MAX_TOOL_ROUNDS):
                 kwargs = {"model": model, "messages": msgs, "tools": openai_tools, "stream": True}
@@ -1119,6 +1459,14 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         elif provider == "claude":
             client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
             msgs = [{"role": m["role"], "content": m["content"]} for m in history]
+            if media_attachments and msgs:
+                last = msgs[-1]
+                if last["role"] == "user":
+                    content = [{"type": "text", "text": last["content"]}]
+                    for att in media_attachments:
+                        content.append({"type": "image", "source": {
+                            "type": "base64", "media_type": att["mime_type"], "data": att["data_b64"]}})
+                    last["content"] = content
 
             for _round in range(MAX_TOOL_ROUNDS):
                 with client.messages.stream(
@@ -1176,9 +1524,35 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
 # ---------------------------------------------------------------------------
 # REQUEST SCHEMAS
 # ---------------------------------------------------------------------------
+class ChatAttachment(BaseModel):
+    # One file previously uploaded with POST /api/chat/attachments.
+    path: str  # workspace-relative path, e.g. data/uploads/note.txt
+    name: str = ""
+    size: int = 0
+    content_type: str = ""
+
+
 class ChatReq(BaseModel):
     agent_id: str
-    message: str
+    message: str = ""
+    attachments: list[ChatAttachment] = []
+    media_mode: str = "auto"  # auto | image | video
+    video_length: str = "short"
+    video_quality: str = "standard"
+    video_view: str = "landscape"
+
+
+class RefineReq(BaseModel):
+    draft: str
+    style: str
+
+
+class VideoActualReq(BaseModel):
+    preview_path: str
+    prompt: str = ""
+    length: str = "short"
+    quality: str = "standard"
+    view: str = "landscape"
 
 class DirectorReq(BaseModel):
     goal: str
@@ -1229,12 +1603,201 @@ def index():
 
 @app.post("/api/chat")
 def api_chat(req: ChatReq):
-    CHAT_HISTORY.append({"role": "user", "content": req.message})
+    # Attachments travel with the message: text files are inlined for the
+    # agent, images are passed to the model as vision input (see
+    # stream_agent_turn), and a files-only message (empty text) is allowed.
+    media_attachments = []
+    attachment_context = []
+    if req.attachments:
+        if len(req.attachments) > MAX_CHAT_ATTACHMENTS:
+            return JSONResponse({"error": f"At most {MAX_CHAT_ATTACHMENTS} files per message."}, status_code=400)
+        for att in req.attachments:
+            full = resolve_existing(att.path)
+            if not full or not os.path.isfile(full):
+                return JSONResponse({"error": f"Attachment not found: {att.path}"}, status_code=400)
+            ext = os.path.splitext(full)[1].lower()
+            if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+                mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                        ".gif": "image/gif", ".webp": "image/webp"}[ext]
+                try:
+                    with open(full, "rb") as f:
+                        data = f.read(MAX_ATTACHMENT_BYTES)
+                    media_attachments.append({
+                        "path": att.path, "mime_type": mime,
+                        "data_b64": base64.b64encode(data).decode("ascii")})
+                    attachment_context.append(f"- {att.name or att.path} (image, {os.path.getsize(full)} bytes, attached for vision)")
+                except Exception as e:
+                    attachment_context.append(f"- {att.name or att.path} (image, could not be read: {e})")
+            elif ext in TEXT_ATTACHMENT_EXTS:
+                try:
+                    with open(full, "r", encoding="utf-8", errors="replace") as f:
+                        text = f.read(12000)
+                    attachment_context.append(
+                        f"- {att.name or att.path} (text file):\n```\n{text}\n```")
+                except Exception as e:
+                    attachment_context.append(f"- {att.name or att.path} (could not be read: {e})")
+            else:
+                attachment_context.append(
+                    f"- {att.name or att.path} ({os.path.getsize(full)} bytes, stored in the workspace)")
+    message = (req.message or "").strip()
+    if not message and not req.attachments:
+        return JSONResponse({"error": "Message or attachment required."}, status_code=400)
+    display_message = message or ("📎 " + ", ".join(a.name or a.path for a in req.attachments))
+    if attachment_context:
+        message = (message + "\n\n[Attached files]\n" + "\n".join(attachment_context)) if message \
+            else "[Attached files]\n" + "\n".join(attachment_context)
+    # Video options travel with the turn so the agent generates the preview
+    # frame in the requested view/quality, and the UI can badge the reply.
+    video_opts, video_err = validate_video_options({
+        "length": req.video_length, "quality": req.video_quality, "view": req.video_view})
+    extra_system = ""
+    if req.media_mode in ("image", "video"):
+        extra_system = (f"The user is creating {'an image' if req.media_mode == 'image' else 'a video'} "
+                        f"in this turn (media mode: {req.media_mode}). ")
+        if req.media_mode == "video" and video_opts:
+            extra_system += (
+                f"Video options: length {VIDEO_LENGTHS[video_opts['length']]}s, "
+                f"quality {VIDEO_QUALITIES[video_opts['quality']]}, "
+                f"view {VIDEO_VIEWS[video_opts['view']]} ({video_opts['view']}). "
+                f"When you create the video preview image, save it under "
+                f"data/videos/previews/ in that aspect ratio and quality, and "
+                f"say so in your reply. Do not claim the still preview is a playable video.")
+        extra_system += ("Save generated images under data/images/ (or data/videos/previews/ "
+                         "for video previews); the UI shows a preview with a download button automatically.")
+    elif video_err:
+        log_console("CHAT", f"Ignoring invalid video options: {video_err}")
+    CHAT_HISTORY.append({"role": "user", "content": display_message})
     recent = CHAT_HISTORY[-12:]
+    # The enriched message (with attachment contents) is what the agent sees.
+    recent = recent[:-1] + [{"role": "user", "content": message}]
     return StreamingResponse(
-        stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False),
+        stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
+                          extra_system=extra_system, media_attachments=media_attachments or None),
         media_type="text/event-stream"
     )
+
+
+@app.post("/api/refine-prompt")
+def api_refine_prompt(req: RefineReq):
+    draft = (req.draft or "").strip()
+    if not draft:
+        return JSONResponse({"error": "Draft prompt required."}, status_code=400)
+    if req.style not in REFINE_STYLES:
+        return JSONResponse({"error": f"Unknown refine style '{req.style}'."}, status_code=400)
+    result = refine_prompt_with_engine(draft, req.style)
+    if "error" in result:
+        return JSONResponse({"error": result["error"]}, status_code=400)
+    return result
+
+
+@app.get("/api/refine-styles")
+def api_refine_styles():
+    styles = []
+    for style_id, (label, category, mode, _template) in REFINE_STYLES.items():
+        styles.append({"id": style_id, "label": label, "category": category, "mode": mode})
+    return {"styles": styles}
+
+
+@app.post("/api/chat/attachments")
+async def api_chat_attachments(files: list[UploadFile] = File(...)):
+    """Upload up to 5 files (6 MB each) for a Chat message.
+
+    Files are saved under data/uploads/ and also appear in Files. Returns
+    metadata the client sends back with POST /api/chat.
+    """
+    if len(files) > MAX_CHAT_ATTACHMENTS:
+        return JSONResponse({"error": f"At most {MAX_CHAT_ATTACHMENTS} files per message."}, status_code=400)
+    out = []
+    for file in files:
+        data = await file.read()
+        if len(data) > MAX_ATTACHMENT_BYTES:
+            return JSONResponse(
+                {"error": f"'{file.filename}' is larger than 6 MB."}, status_code=400)
+        name = os.path.basename(file.filename or "upload")
+        rel = "data/uploads/" + name
+        dest = safe_path(rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(data)
+        ext = os.path.splitext(name)[1].lower()
+        kind = "image" if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp") else (
+            "video" if ext in VIDEO_EXTS else ("text" if ext in TEXT_ATTACHMENT_EXTS else "file"))
+        out.append({"path": rel, "name": name, "size": len(data),
+                    "content_type": file.content_type or "", "kind": kind})
+        log_console("CHAT", f"Chat attachment uploaded: {rel} ({len(data)} bytes)")
+    return {"attachments": out}
+
+
+@app.post("/api/video/actual")
+def api_video_actual(req: VideoActualReq):
+    """Start generating the actual video from a preview frame only.
+
+    The preview starting image (preview_path) is the ONLY source: the
+    background job retrieves that exact file first and fails closed if it
+    cannot. Text-to-video, a new starting image and any other source are
+    not used. Poll GET /api/video/jobs/{job_id} for the result.
+    """
+    opts, err = validate_video_options(
+        {"length": req.length, "quality": req.quality, "view": req.view})
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    preview_full = resolve_existing(req.preview_path)
+    if not preview_full or not os.path.isfile(preview_full):
+        return JSONResponse(
+            {"error": "The preview starting image could not be found, so no actual video was generated. "
+                      "Ask the agent to create the video preview again."}, status_code=400)
+    if not preview_full.lower().endswith(IMAGE_EXTS):
+        return JSONResponse({"error": "The preview starting image must be an image file."}, status_code=400)
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "pending", "preview_path": req.preview_path,
+           "prompt": req.prompt or "", "options": opts, "video_path": None, "error": None,
+           "created_at": datetime.now().strftime("%H:%M:%S")}
+    with VIDEO_JOBS_LOCK:
+        VIDEO_JOBS[job_id] = job
+    log_console("VIDEO", f"Actual-video job {job_id} started from {req.preview_path} ({video_options_label(opts)})")
+    thread = threading.Thread(target=_run_actual_video_job, args=(job_id,), daemon=True)
+    thread.start()
+    return {"job_id": job_id, "status": "pending", "options": opts,
+            "label": video_options_label(opts)}
+
+
+@app.get("/api/video/jobs/{job_id}")
+def api_video_job(job_id: str):
+    with VIDEO_JOBS_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Video job not found."}, status_code=404)
+    out = dict(job)
+    if job.get("video_path"):
+        out["video_url"] = f"/api/preview/{job['video_path']}"
+        out["download_url"] = f"/api/download/{job['video_path']}"
+    return out
+
+
+@app.get("/api/video/provider")
+def api_video_provider():
+    return video_provider_status()
+
+
+@app.get("/api/videos")
+def api_videos():
+    """List workspace video files, with length/quality/view metadata when a
+    matching .meta.json sidecar (written by an actual-video job) exists."""
+    items = []
+    for p, info in video_snapshot().items():
+        rel = rel_of(p)
+        meta = {}
+        try:
+            with open(p + ".meta.json", "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            pass
+        items.append({"path": rel, "name": os.path.basename(p), "size": info[1],
+                      "mtime": info[0] // 1_000_000_000, "v": info[0],
+                      "options": meta.get("options") or {}, "label": meta.get("length_label") or "",
+                      "preview_path": meta.get("preview_path") or ""})
+    items.sort(key=lambda i: i["v"], reverse=True)
+    return {"videos": items}
 
 
 @app.post("/api/chat/clear")

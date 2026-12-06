@@ -114,6 +114,34 @@
         @media (max-width:680px) { .tree-file { align-items:flex-start; flex-direction:column; } .tree-file-actions { flex-wrap:wrap; } }
 
         @media (max-width:680px) { .files-layout { grid-template-columns:1fr; } .files-sidebar { position:static; } .files-sidebar-inner { display:flex; flex-wrap:wrap; gap:4px; } .files-nav-label { width:100%; } .media-subnav { display:flex; margin:0; padding:0; border:0; } .files-nav-btn { width:auto; } }
+
+        /* Chat media features: mode picker, video options, refine bar, uploads */
+        .mode-btn.active { background: #1f6feb22; color: #58a6ff; border-color: #1f6feb; }
+        .video-opts { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
+        .video-opts label { display: block; font-size: 12px; color: #8b949e; margin: 0 0 2px; }
+        .video-opts select { margin: 0; width: 150px; }
+        .opts-badge { background: #1f6feb22; color: #79c0ff; border: 1px solid #1f6feb; padding: 2px 8px; border-radius: 12px; font-size: 12px; white-space: nowrap; }
+        .refine-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+        .refine-bar select { margin: 0; flex: 1; min-width: 200px; }
+        .refine-review { background: #0d1117; border: 1px solid #d29922; border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; }
+        .refine-review .refined-text { font-size: 13px; color: #e6edf3; white-space: pre-wrap; margin: 6px 0 10px; }
+        .composer-wrap { position: relative; flex: 1; display: flex; }
+        .composer-wrap input { padding-left: 38px; }
+        .composer-wrap.drag-over input { border-color: #58a6ff; outline: 2px solid #1f6feb55; }
+        .attach-btn { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 16px; padding: 4px 6px; z-index: 1; }
+        .attach-btn:hover { color: #e6edf3; }
+        .attach-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+        .attach-chip { display: flex; align-items: center; gap: 6px; background: #0d1117; border: 1px solid #30363d; border-radius: 16px; padding: 4px 6px 4px 8px; font-size: 12px; color: #c9d1d9; max-width: 220px; }
+        .attach-chip img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
+        .attach-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .attach-chip button { background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 13px; padding: 0 2px; }
+        .attach-chip button:hover { color: #f85149; }
+        .msg-attachments { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+        .msg-attachments img { max-width: 160px; max-height: 120px; border-radius: 6px; }
+        .msg-attachments video { max-width: 220px; max-height: 160px; border-radius: 6px; background: #000; }
+        .preview-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #d29922; text-transform: uppercase; margin-bottom: 6px; }
+        .actual-video-status { font-size: 13px; color: #8b949e; margin-top: 8px; }
+        .actual-video-status .error { color: #f85149; }
     </style>
 </head>
 <body>
@@ -194,9 +222,58 @@
                         <button type="button" class="secondary" onclick="clearChat()">Clear Chat</button>
                     </div>
                 </div>
+                <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
+                    <span style="font-size:13px; color:#8b949e;">Create:</span>
+                    <button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">Auto-detect</button>
+                    <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">Image</button>
+                    <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">Video</button>
+                </div>
+                <div id="videoOptionsPanel" class="video-opts" style="display:none;">
+                    <div><label>Length</label>
+                        <select id="videoLength" onchange="onVideoOptionsChange()">
+                            <option value="short" selected>Short 5s</option>
+                            <option value="medium">Medium 10s</option>
+                            <option value="long">Long 15s</option>
+                        </select></div>
+                    <div><label>Quality</label>
+                        <select id="videoQuality" onchange="onVideoOptionsChange()">
+                            <option value="standard" selected>Standard 720p</option>
+                            <option value="hd">HD 1080p</option>
+                            <option value="ultra">Ultra 4K</option>
+                        </select></div>
+                    <div><label>View type</label>
+                        <select id="videoView" onchange="onVideoOptionsChange()">
+                            <option value="landscape" selected>Landscape 16:9</option>
+                            <option value="portrait">Portrait 9:16</option>
+                            <option value="square">Square 1:1</option>
+                            <option value="cinematic">Cinematic 21:9</option>
+                        </select></div>
+                    <span class="opts-badge" id="videoOptsBadge">Short 5s · Standard 720p · Landscape 16:9</span>
+                </div>
                 <div id="chatBox"></div>
+                <div class="refine-bar">
+                    <span style="font-size:13px; color:#8b949e;">✦ Refine prompt:</span>
+                    <select id="refineStyleSelect" aria-label="Refine style"><option value="">-- Choose a professional style --</option></select>
+                    <button type="button" class="secondary" onclick="refinePrompt()">Refine</button>
+                </div>
+                <div id="refineReview" class="refine-review" style="display:none;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                        <strong style="font-size:13px;">Refined prompt (<span id="refineStyleLabel"></span>)</strong>
+                        <span id="refineNote" style="font-size:12px; color:#8b949e;"></span>
+                    </div>
+                    <div class="refined-text" id="refineText"></div>
+                    <div style="display:flex; gap:8px;">
+                        <button type="button" class="primary" onclick="useRefinedPrompt()">Use refined prompt</button>
+                        <button type="button" class="secondary" onclick="discardRefinedPrompt()">Discard</button>
+                    </div>
+                </div>
+                <div id="chatAttachChips" class="attach-chips"></div>
                 <div style="display:flex; gap:8px;">
-                    <input id="chatInput" style="margin:0;" placeholder="Message your agent..." onkeydown="if(event.key==='Enter') sendChat()">
+                    <div class="composer-wrap" id="composerWrap">
+                        <button type="button" class="attach-btn" title="Attach files (up to 5, 6 MB each)" onclick="document.getElementById('chatFileInput').click()">📎</button>
+                        <input type="file" id="chatFileInput" multiple hidden onchange="onChatFilesChosen(this)">
+                        <input id="chatInput" style="margin:0;" placeholder="Message your agent..." onkeydown="if(event.key==='Enter') sendChat()">
+                    </div>
                     <button type="button" class="mic-btn" id="chatMicBtn" title="Speak message" onclick="toggleMic('chatInput', 'chatMicBtn', true)">🎤</button>
                     <button type="button" class="primary" onclick="sendChat()">Send</button>
                 </div>
@@ -327,6 +404,14 @@
         let ttsEnabled = false;
         let recognition = null;
         let engineState = { urls: {}, keys_status: {} };
+
+        // Chat media features (ported from the hosted preview).
+        let chatMediaMode = 'auto';  // auto | image | video
+        let videoOptions = { length: 'short', quality: 'standard', view: 'landscape' };
+        let lastVideoOptionsLabel = 'Short 5s · Standard 720p · Landscape 16:9';
+        let lastChatMessage = '';
+        let chatPendingFiles = [];  // File objects not yet uploaded
+        let pendingRefined = null;  // {refined, style, label, mode, note}
         const APPROVAL_RE = /\[\[(?:APPROVAL|IMAGE|VIDEO):[A-Za-z0-9_=\-]*(\]\]|$)/g;
         const TOOL_OK_RE = /\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\* ✓/g;
         function cleanStream(raw) {
@@ -478,14 +563,109 @@
 
         function encPath(p) { return p.split('/').map(encodeURIComponent).join('/'); }
 
+        function isVideoPreviewPath(path) {
+            return /(^|\/)data\/videos\/previews\//.test(path) || path.indexOf('videos/previews/') !== -1;
+        }
+
+        function videoOptionsLabel(opts) {
+            const secs = { short: 5, medium: 10, long: 15 }[opts.length] || 5;
+            const label = { short: 'Short', medium: 'Medium', long: 'Long' }[opts.length] || 'Short';
+            const qual = { standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[opts.quality] || 'Standard 720p';
+            const view = { landscape: 'Landscape 16:9', portrait: 'Portrait 9:16', square: 'Square 1:1', cinematic: 'Cinematic 21:9' }[opts.view] || 'Landscape 16:9';
+            return `${label} ${secs}s · ${qual} · ${view}`;
+        }
+
         function imageCardHtml(path, v) {
             const e = encPath(path);
             const name = path.split('/').pop();
+            if (isVideoPreviewPath(path)) {
+                // Video preview: a still frame, honestly labelled — never a fake
+                // playable video. "View actual video" animates from this exact
+                // frame only (see startActualVideo).
+                return `<div class="img-card video-chat-card">
+                    <div class="preview-label">Video preview — still frame</div>
+                    <a href="/api/image/${e}?v=${v || ''}" target="_blank" rel="noopener"><img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}"></a>
+                    <div class="img-actions"><span>${escapeHtml(path)}</span>
+                        <span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>
+                    <div class="img-actions"><a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download frame</a>
+                        <button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button></div>
+                    <div class="actual-video-status"></div>
+                </div>`;
+            }
             return `<div class="img-card">
                 <a href="/api/image/${e}?v=${v || ''}" target="_blank" rel="noopener"><img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}"></a>
                 <div class="img-actions"><span>${escapeHtml(path)}</span>
                     <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a></div>
             </div>`;
+        }
+
+        async function startActualVideo(btn, previewPath) {
+            const card = btn.closest('.img-card');
+            const statusEl = card ? card.querySelector('.actual-video-status') : null;
+            btn.disabled = true;
+            btn.innerText = 'Generating actual video…';
+            if (statusEl) statusEl.innerText = 'Generating the actual video from this preview frame only. This usually takes a minute or two…';
+            let res;
+            try {
+                res = await fetch('/api/video/actual', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ preview_path: previewPath, prompt: lastChatMessage || '', ...videoOptions })
+                });
+            } catch (err) {
+                btn.disabled = false;
+                btn.innerText = '▶ View actual video';
+                if (statusEl) statusEl.innerHTML = `<span class="error">Could not start video generation: ${escapeHtml(err.message)}</span>`;
+                return;
+            }
+            const data = await res.json();
+            if (!res.ok || data.error) {
+                btn.disabled = false;
+                btn.innerText = '▶ Retry actual video';
+                if (statusEl) statusEl.innerHTML = `<span class="error">${escapeHtml(data.error || 'Video generation failed.')}</span>`;
+                return;
+            }
+            pollActualVideo(data.job_id, btn, statusEl, card, previewPath);
+        }
+
+        async function pollActualVideo(jobId, btn, statusEl, card, previewPath) {
+            const started = Date.now();
+            const timer = setInterval(async () => {
+                let data;
+                try {
+                    const res = await fetch(`/api/video/jobs/${encodeURIComponent(jobId)}`);
+                    data = await res.json();
+                } catch (err) {
+                    clearInterval(timer);
+                    btn.disabled = false;
+                    btn.innerText = '▶ Retry actual video';
+                    if (statusEl) statusEl.innerHTML = `<span class="error">Lost contact while polling the video job.</span>`;
+                    return;
+                }
+                if (data.status === 'ready' && data.video_path) {
+                    clearInterval(timer);
+                    const e = encPath(data.video_path);
+                    const player = document.createElement('div');
+                    player.innerHTML = `<video controls playsinline preload="metadata" src="/api/preview/${e}" poster="/api/image/${encPath(previewPath)}"></video>
+                        <div class="img-actions"><span>${escapeHtml(data.video_path)}</span>
+                        <a class="secondary" href="/api/download/${e}" download>⬇ Download video</a></div>`;
+                    if (card) card.appendChild(player);
+                    btn.style.display = 'none';
+                    if (statusEl) statusEl.innerText = 'Actual video ready — generated from the preview frame above.';
+                } else if (data.status === 'failed') {
+                    clearInterval(timer);
+                    btn.disabled = false;
+                    btn.innerText = '▶ Retry actual video';
+                    if (statusEl) statusEl.innerHTML = `<span class="error">${escapeHtml(data.error || 'Video generation failed.')}</span>`;
+                } else if (Date.now() - started > 600000) {
+                    clearInterval(timer);
+                    btn.disabled = false;
+                    btn.innerText = '▶ Retry actual video';
+                    if (statusEl) statusEl.innerHTML = `<span class="error">Video generation timed out after 10 minutes.</span>`;
+                } else if (statusEl) {
+                    statusEl.innerText = 'Generating the actual video from this preview frame only…';
+                }
+            }, 3000);
         }
 
         function imageCardsHtml(raw) {
@@ -605,18 +785,160 @@
             });
         }
 
+        // --- Chat media mode & video options ---
+        function setMediaMode(mode, btn) {
+            chatMediaMode = mode;
+            document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+            document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
+        }
+
+        function onVideoOptionsChange() {
+            videoOptions = {
+                length: document.getElementById('videoLength').value,
+                quality: document.getElementById('videoQuality').value,
+                view: document.getElementById('videoView').value
+            };
+            lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
+            document.getElementById('videoOptsBadge').innerText = lastVideoOptionsLabel;
+        }
+
+        // --- Refine prompt ---
+        async function loadRefineStyles() {
+            const sel = document.getElementById('refineStyleSelect');
+            try {
+                const res = await fetch('/api/refine-styles');
+                const data = await res.json();
+                const groups = { image: 'Image', video: 'Video', documentation: 'Documentation' };
+                sel.innerHTML = '<option value="">-- Choose a professional style --</option>' +
+                    Object.entries(groups).map(([cat, label]) =>
+                        `<optgroup label="${label}">` + (data.styles || []).filter(s => s.category === cat)
+                            .map(s => `<option value="${escapeHtml(s.id)}" data-mode="${escapeHtml(s.mode)}">${escapeHtml(s.label)}</option>`).join('') + '</optgroup>'
+                    ).join('');
+            } catch (e) {
+                sel.innerHTML = '<option value="">-- Refine styles unavailable --</option>';
+            }
+        }
+
+        async function refinePrompt() {
+            const input = document.getElementById('chatInput');
+            const draft = input.value.trim();
+            const sel = document.getElementById('refineStyleSelect');
+            const style = sel.value;
+            const review = document.getElementById('refineReview');
+            if (!draft) { alert('Type a prompt first, then refine it.'); return; }
+            if (!style) { alert('Choose a refine style first.'); return; }
+            const res = await fetch('/api/refine-prompt', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ draft, style })
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not refine the prompt.'); return; }
+            pendingRefined = { refined: data.refined, style: data.style, label: data.label, mode: data.mode, note: data.note || '' };
+            document.getElementById('refineStyleLabel').innerText = data.label;
+            document.getElementById('refineText').innerText = data.refined;
+            document.getElementById('refineNote').innerText = data.note || (data.used_llm ? 'Rewritten by the engine.' : '');
+            review.style.display = 'block';
+        }
+
+        function useRefinedPrompt() {
+            if (!pendingRefined) return;
+            document.getElementById('chatInput').value = pendingRefined.refined;
+            if (pendingRefined.mode === 'image' || pendingRefined.mode === 'video') {
+                const btn = document.querySelector(`.mode-btn[data-mode="${pendingRefined.mode}"]`);
+                setMediaMode(pendingRefined.mode, btn);
+            }
+            discardRefinedPrompt();
+            document.getElementById('chatInput').focus();
+        }
+
+        function discardRefinedPrompt() {
+            pendingRefined = null;
+            document.getElementById('refineReview').style.display = 'none';
+        }
+
+        // --- Chat attachments (paperclip + drag-and-drop) ---
+        function fmtChatSize(n) {
+            if (n < 1024) return n + ' B';
+            if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+            return (n / (1024 * 1024)).toFixed(1) + ' MB';
+        }
+
+        function onChatFilesChosen(input) {
+            addChatFiles([...input.files]);
+            input.value = '';
+        }
+
+        function addChatFiles(files) {
+            for (const file of files) {
+                if (chatPendingFiles.length >= 5) { alert('At most 5 files per message.'); break; }
+                if (file.size > 6 * 1024 * 1024) { alert(`'${file.name}' is larger than 6 MB.`); continue; }
+                chatPendingFiles.push(file);
+            }
+            renderAttachChips();
+        }
+
+        function removeChatFile(i) {
+            chatPendingFiles.splice(i, 1);
+            renderAttachChips();
+        }
+
+        function renderAttachChips() {
+            const wrap = document.getElementById('chatAttachChips');
+            wrap.innerHTML = chatPendingFiles.map((f, i) => {
+                const thumb = f.type.startsWith('image/') ? `<img src="${URL.createObjectURL(f)}" alt="">` : '📄';
+                return `<span class="attach-chip">${thumb}<span title="${escapeHtml(f.name)}">${escapeHtml(f.name)} · ${fmtChatSize(f.size)}</span><button type="button" onclick="removeChatFile(${i})" title="Remove">✕</button></span>`;
+            }).join('');
+        }
+
+        async function uploadChatFiles() {
+            if (!chatPendingFiles.length) return [];
+            const fd = new FormData();
+            for (const f of chatPendingFiles) fd.append('files', f);
+            const res = await fetch('/api/chat/attachments', { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!res.ok || data.error) throw new Error(data.error || 'Attachment upload failed.');
+            return data.attachments || [];
+        }
+
+        function attachmentPreviewHtml(att) {
+            const e = encPath(att.path);
+            if (att.kind === 'image') return `<img src="/api/image/${e}" alt="${escapeHtml(att.name)}">`;
+            if (att.kind === 'video') return `<video controls preload="metadata" src="/api/preview/${e}"></video>`;
+            return `<span>📎 ${escapeHtml(att.name)}</span>`;
+        }
+
         async function sendChat() {
             const input = document.getElementById('chatInput');
             const message = input.value.trim();
             const agent_id = document.getElementById('chatAgentSelect').value || 'default';
-            if (!message) return;
+            if (!message && !chatPendingFiles.length) return;
             if (window.speechSynthesis) window.speechSynthesis.cancel();
+            lastChatMessage = message;
+            lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
             input.value = '';
+
+            // Upload attachments first; they travel with the message.
+            let attachments = [];
+            try {
+                attachments = await uploadChatFiles();
+            } catch (err) {
+                alert(err.message);
+                input.value = message;  // keep the draft so it can be retried
+                return;
+            }
+            const sentFiles = chatPendingFiles.slice();
+            chatPendingFiles = [];
+            renderAttachChips();
 
             const box = document.getElementById('chatBox');
             const userRow = document.createElement('div');
             userRow.className = 'msg-row user';
-            userRow.innerHTML = `<div class="bubble">${escapeHtml(message)}</div>`;
+            const attachHtml = attachments.length
+                ? `<div class="msg-attachments">${attachments.map(attachmentPreviewHtml).join('')}</div>` : '';
+            const badgeHtml = chatMediaMode === 'video'
+                ? `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>` : '';
+            userRow.innerHTML = `<div class="bubble">${attachHtml}${message ? escapeHtml(message) : escapeHtml('📎 ' + attachments.map(a => a.name).join(', '))}${badgeHtml}</div>`;
             box.appendChild(userRow);
 
             const agentRow = document.createElement('div');
@@ -627,7 +949,21 @@
             box.appendChild(agentRow);
             box.scrollTop = box.scrollHeight;
 
-            await streamIntoElement('/api/chat', { agent_id, message }, agentBubble);
+            await streamIntoElement('/api/chat', {
+                agent_id, message,
+                attachments: attachments.map(a => ({ path: a.path, name: a.name, size: a.size, content_type: a.content_type })),
+                media_mode: chatMediaMode,
+                video_length: videoOptions.length,
+                video_quality: videoOptions.quality,
+                video_view: videoOptions.view
+            }, agentBubble, () => {
+                if (chatMediaMode === 'video') {
+                    const badge = document.createElement('div');
+                    badge.style.marginTop = '8px';
+                    badge.innerHTML = `<span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span>`;
+                    agentBubble.appendChild(badge);
+                }
+            });
         }
 
         async function clearChat() {
@@ -995,6 +1331,15 @@
 
         loadAgents();
         loadEngine();
+        loadRefineStyles();
+        // Drag-and-drop files onto the chat composer.
+        (function () {
+            const wrap = document.getElementById('composerWrap');
+            if (!wrap) return;
+            ['dragenter', 'dragover'].forEach(ev => wrap.addEventListener(ev, e => { e.preventDefault(); wrap.classList.add('drag-over'); }));
+            ['dragleave', 'drop'].forEach(ev => wrap.addEventListener(ev, e => { e.preventDefault(); wrap.classList.remove('drag-over'); }));
+            wrap.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.files.length) addChatFiles([...e.dataTransfer.files]); });
+        })();
     </script>
 </body>
 </html>
