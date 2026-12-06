@@ -142,15 +142,43 @@
         .preview-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #d29922; text-transform: uppercase; margin-bottom: 6px; }
         .actual-video-status { font-size: 13px; color: #8b949e; margin-top: 8px; }
         .actual-video-status .error { color: #f85149; }
+        /* Director & Chat combined workspace + flow dashboard */
+        .dc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 8px var(--flow-width, 350px); align-items: start; gap: 0; }
+        .dc-left { min-width: 0; }
+        .dc-divider { cursor: col-resize; border: 0; padding: 0; background: transparent; position: relative; min-height: 200px; }
+        .dc-divider::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: #30363d; border-radius: 2px; }
+        .dc-divider:hover::after, .dc-divider:focus-visible::after { background: #58a6ff; }
+        .dc-divider:focus-visible { outline: 2px solid #1f6feb; outline-offset: -2px; }
+        .flow-dash { position: sticky; top: 8px; }
+        .flow-dash .card { margin-bottom: 12px; }
+        .sankey-wrap { width: 100%; overflow: hidden; }
+        .sankey-wrap svg { display: block; width: 100%; height: auto; }
+        .route-line { font-size: 12px; color: #8b949e; }
+        .audio-panel { background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
+        .audio-panel h4 { margin: 0 0 8px; font-size: 13px; }
+        .audio-panel label { font-size: 12px; color: #8b949e; display: block; margin: 8px 0 2px; }
+        .audio-panel select, .audio-panel input { margin: 0 0 6px; }
+        .vp-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #21262d; font-size: 13px; flex-wrap: wrap; }
+        .vp-row audio { max-width: 180px; height: 32px; }
+        .recording-label { color: #f85149; font-weight: 600; font-size: 13px; }
+        .tree-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+        .tree-actions button, .tree-actions a { font-size: 11px; padding: 3px 7px; }
+        .tree-folder-head { display: flex; align-items: center; gap: 6px; }
+        .tree-folder-head .tree-folder-toggle { flex: 1; min-width: 0; }
+        .drag-over-folder { outline: 2px dashed #58a6ff; outline-offset: 2px; }
+        @media (max-width: 900px) {
+            .dc-layout { grid-template-columns: 1fr; }
+            .dc-divider { display: none; }
+            .flow-dash { position: static; }
+        }
     </style>
 </head>
 <body>
     <header>
         <h1>Agent Bench</h1>
         <nav>
-            <button type="button" class="active" onclick="showTab('director', this)">Director</button>
+            <button type="button" class="active" onclick="showTab('directorChat', this)">Director &amp; Chat</button>
             <button type="button" onclick="showTab('agents', this)">Agents</button>
-            <button type="button" onclick="showTab('chat', this)">Chat</button>
             <button type="button" onclick="showTab('files', this)">Files</button>
             <button type="button" onclick="showTab('apps', this)">Apps</button>
             <button type="button" onclick="showTab('console', this)">Console</button>
@@ -159,8 +187,10 @@
     </header>
 
     <main>
-        <!-- DIRECTOR TAB -->
-        <div id="director" class="panel active">
+        <!-- DIRECTOR & CHAT TAB -->
+        <div id="directorChat" class="panel active">
+            <div class="dc-layout" id="dcLayout">
+                <div class="dc-left">
             <div class="card">
                 <h3>Director — Autonomous Task Orchestrator</h3>
                 <p style="color:#8b949e; font-size:14px;">Assign a goal. The Director can build sub agents, model profiles, tools and apps, filing each in the right workspace folder (agents/, models/, tools/, apps/, data/), then hand work to the sub agents. With auto-approve off, every file waits for your Approve / Reject below.</p>
@@ -179,38 +209,13 @@
                 <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117;">Ready.</div>
                 <div id="directorApprovals"></div>
             </div>
-        </div>
 
-        <!-- AGENTS TAB -->
-        <div id="agents" class="panel">
-            <div class="card">
-                <h3>Create / Edit Agent</h3>
-                <label>Agent ID (slug)</label>
-                <input id="agId" placeholder="e.g., reviewer">
-                <label>Display Name</label>
-                <input id="agName" placeholder="e.g., Code Reviewer">
-                <label>System Instructions / Role</label>
-                <textarea id="agRole" rows="3" placeholder="You review local files for bugs and security issues."></textarea>
-                <label>Allowed tools (comma-separated, blank = all, including custom tools)</label>
-                <input id="agTools" placeholder="e.g., read_file, edit_file, my_custom_tool">
-                <label>Model profile (optional, from models/)</label>
-                <input id="agModel" list="modelProfiles" placeholder="blank = use the Engine tab settings">
-                <datalist id="modelProfiles"></datalist>
-                <button type="button" class="primary" onclick="saveAgent()">Save Agent</button>
-            </div>
-            <div class="card">
-                <h3>Registered Agents</h3>
-                <div id="agentList"></div>
-            </div>
-        </div>
-
-        <!-- CHAT TAB -->
-        <div id="chat" class="panel">
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
                     <div style="display:flex; gap:10px; align-items:center;">
-                        <label style="margin:0; white-space:nowrap;">Active Agent:</label>
-                        <select id="chatAgentSelect" style="margin:0; width:210px;"></select>
+                        <span style="font-size:13px; color:#8b949e;">Agent:</span>
+                        <span class="badge-ok">Auto agent selection</span>
+                        <span class="route-line" id="lastRouteLine"></span>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center;">
                         <span class="swatch" style="background:#1f6feb;" onclick="setBubbleColor('#1f6feb')" title="Blue"></span>
@@ -227,6 +232,7 @@
                     <button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">Auto-detect</button>
                     <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">Image</button>
                     <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">Video</button>
+                    <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
                 </div>
                 <div id="videoOptionsPanel" class="video-opts" style="display:none;">
                     <div><label>Length</label>
@@ -249,6 +255,35 @@
                             <option value="cinematic">Cinematic 21:9</option>
                         </select></div>
                     <span class="opts-badge" id="videoOptsBadge">Short 5s · Standard 720p · Landscape 16:9</span>
+                </div>
+                <div id="audioPanel" class="audio-panel" style="display:none;">
+                    <h4>🎙️ Voice profiles &amp; text to speech</h4>
+                    <label>Speak with</label>
+                    <select id="speakVoiceSelect">
+                        <option value="default" selected>Your voice (default)</option>
+                        <option value="aria">Aria — warm, friendly (F)</option>
+                        <option value="helio">Helio — gentle, friendly (M)</option>
+                    </select>
+                    <label>Or use a voice profile</label>
+                    <select id="speakProfileSelect"><option value="">Default voice (no profile)</option></select>
+                    <div id="voiceProfileList"></div>
+                    <h4 style="margin-top:12px;">Create a voice profile — record your voice</h4>
+                    <label>Profile name</label>
+                    <input id="vpName" placeholder="e.g. My voice">
+                    <label>Speaks with</label>
+                    <select id="vpVoiceSelect">
+                        <option value="default" selected>Your voice (default)</option>
+                        <option value="aria">Aria — warm, friendly (F)</option>
+                        <option value="helio">Helio — gentle, friendly (M)</option>
+                    </select>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+                        <button type="button" class="mic-btn" id="vpRecordBtn" onclick="toggleVoiceRecording()">● Record</button>
+                        <span id="vpRecordingLabel" class="recording-label" style="display:none;"></span>
+                        <audio id="vpPreview" controls style="display:none; max-width:220px; height:32px;"></audio>
+                        <button type="button" class="primary" id="vpSaveBtn" onclick="saveVoiceProfile()" disabled>Save profile</button>
+                        <button type="button" class="secondary" onclick="discardVoiceRecording()">Discard</button>
+                    </div>
+                    <div style="font-size:12px; color:#8b949e; margin-top:6px;">10–30 seconds is plenty. Your recording is stored as your voice sample; speech is spoken with the voice above — it is not a voice clone.</div>
                 </div>
                 <div id="chatBox"></div>
                 <div class="refine-bar">
@@ -275,8 +310,47 @@
                         <input id="chatInput" style="margin:0;" placeholder="Message your agent..." onkeydown="if(event.key==='Enter') sendChat()">
                     </div>
                     <button type="button" class="mic-btn" id="chatMicBtn" title="Speak message" onclick="toggleMic('chatInput', 'chatMicBtn', true)">🎤</button>
-                    <button type="button" class="primary" onclick="sendChat()">Send</button>
+                    <button type="button" class="primary" id="chatSendBtn" onclick="sendChat()">Send</button>
                 </div>
+            </div>
+                </div>
+                <div class="dc-divider" id="dcDivider" role="separator" aria-orientation="vertical"
+                     aria-label="Resize Agent flow panel" tabindex="0"
+                     title="Drag to resize the Agent flow panel (240–760px). Arrow keys resize, Home or double-click resets to 350px."></div>
+                <aside class="flow-dash" aria-label="Agent flow dashboard">
+                    <div class="card">
+                        <h3 style="margin:0 0 4px;">Agent flow — Sankey diagram</h3>
+                        <p style="color:#8b949e; font-size:12px; margin:0 0 10px;">Flow runs top to bottom. Nodes working at the same time sit side by side. Drag the divider on the left edge to resize this panel.</p>
+                        <div class="sankey-wrap" id="sankeyWrap"><div style="color:#8b949e; font-size:13px;">No flow yet — send a message and the flow will appear here.</div></div>
+                    </div>
+                    <div class="card">
+                        <h4 style="margin:0 0 6px;">Latest routing decision</h4>
+                        <div id="latestRoute" style="font-size:13px; color:#c9d1d9;">No message routed yet.</div>
+                    </div>
+                </aside>
+            </div>
+        </div>
+
+        <!-- AGENTS TAB -->
+        <div id="agents" class="panel">
+            <div class="card">
+                <h3>Create / Edit Agent</h3>
+                <label>Agent ID (slug)</label>
+                <input id="agId" placeholder="e.g., reviewer">
+                <label>Display Name</label>
+                <input id="agName" placeholder="e.g., Code Reviewer">
+                <label>System Instructions / Role</label>
+                <textarea id="agRole" rows="3" placeholder="You review local files for bugs and security issues."></textarea>
+                <label>Allowed tools (comma-separated, blank = all, including custom tools)</label>
+                <input id="agTools" placeholder="e.g., read_file, edit_file, my_custom_tool">
+                <label>Model profile (optional, from models/)</label>
+                <input id="agModel" list="modelProfiles" placeholder="blank = use the Engine tab settings">
+                <datalist id="modelProfiles"></datalist>
+                <button type="button" class="primary" onclick="saveAgent()">Save Agent</button>
+            </div>
+            <div class="card">
+                <h3>Registered Agents</h3>
+                <div id="agentList"></div>
             </div>
         </div>
 
@@ -304,6 +378,7 @@
                             </div>
                             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                                 <input type="file" id="fileUpload" onchange="uploadFile()" style="max-width:230px;margin:0;">
+                                <button type="button" class="secondary" onclick="newFolder()">＋ New Folder</button>
                                 <button type="button" class="secondary" onclick="refreshFilesView()">Refresh</button>
                             </div>
                         </div>
@@ -434,7 +509,8 @@
             document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
             document.getElementById(id).classList.add('active');
             btn.classList.add('active');
-            if (id === 'agents' || id === 'chat') loadAgents();
+            if (id === 'agents') loadAgents();
+            if (id === 'directorChat') { loadAgents(); loadVoiceProfiles(); renderFlow(); }
             if (id === 'files') showFilesView(currentFilesView || 'all');
             if (id === 'apps') loadApps();
             if (id === 'console') loadConsole();
@@ -790,6 +866,10 @@
             chatMediaMode = mode;
             document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
             document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
+            document.getElementById('audioPanel').style.display = mode === 'audio' ? 'block' : 'none';
+            document.getElementById('chatSendBtn').innerText = mode === 'audio' ? '🔊 Speak' : mode === 'video' ? 'Create Video' : mode === 'image' ? 'Create Image' : 'Send';
+            document.getElementById('chatInput').placeholder = mode === 'audio' ? 'Type the text to read aloud...' : "Message your agent...";
+            if (mode === 'audio') loadVoiceProfiles();
         }
 
         function onVideoOptionsChange() {
@@ -911,7 +991,8 @@
         async function sendChat() {
             const input = document.getElementById('chatInput');
             const message = input.value.trim();
-            const agent_id = document.getElementById('chatAgentSelect').value || 'default';
+            if (chatMediaMode === 'audio') { await speakChat(message); input.value = ''; return; }
+            const agent_id = 'auto';  // Director & Chat auto-routes server-side
             if (!message && !chatPendingFiles.length) return;
             if (window.speechSynthesis) window.speechSynthesis.cancel();
             lastChatMessage = message;
@@ -963,6 +1044,8 @@
                     badge.innerHTML = `<span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span>`;
                     agentBubble.appendChild(badge);
                 }
+                updateRouteLine();
+                renderFlow();
             });
         }
 
@@ -976,16 +1059,11 @@
             const res = await fetch('/api/agents');
             const agents = await res.json();
             const list = document.getElementById('agentList');
-            const sel = document.getElementById('chatAgentSelect');
-            const currentSel = sel.value;
             list.innerHTML = '';
-            sel.innerHTML = '';
             for (const [id, ag] of Object.entries(agents)) {
                 const extra = `tools: ${(ag.tools && ag.tools.length) ? ag.tools.join(', ') : 'all'} · model: ${ag.model_profile || 'engine default'}`;
                 list.innerHTML += `<div style="padding:8px 0; border-bottom:1px solid #30363d;"><b>${escapeHtml(ag.name)}</b> <span class="badge">${escapeHtml(id)}</span><div style="color:#8b949e; font-size:13px;">${escapeHtml(ag.role)}</div><div style="color:#6e7681; font-size:12px;">${escapeHtml(extra)}</div></div>`;
-                sel.innerHTML += `<option value="${escapeHtml(id)}">${escapeHtml(ag.name)}</option>`;
             }
-            if (currentSel && agents[currentSel]) sel.value = currentSel;
             try {
                 const mr = await fetch('/api/models');
                 const md = await mr.json();
@@ -1015,7 +1093,7 @@
         let currentFilesView = 'all';
         const MEDIA_EXTENSIONS = {
             images: /\.(png|jpe?g|gif|webp|svg|bmp|avif|tif?f)$/i,
-            audio: /\.(mp3|wav|ogg|m4a|aac|flac|opus|wma)$/i,
+            audio: /\.(mp3|wav|ogg|m4a|aac|flac|opus|wma|webm)$/i,
             videos: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg)$/i
         };
 
@@ -1094,10 +1172,16 @@
                 for (const [folderName, folderNode] of folders) {
                     const folderId = 'tree-' + encodeURIComponent(folderNode.path);
                     const expanded = depth === 0;
-                    out += `<div class="tree-folder">
+                    const isRoot = depth === 0;
+                    const folderActions = isRoot ? '' : `<span class="tree-actions">
+                        <button type="button" class="secondary" onclick="renameWorkspacePath('${escapeHtml(folderNode.path)}', true)">Rename</button>
+                        <button type="button" class="secondary" onclick="moveWorkspacePath('${escapeHtml(folderNode.path)}')">Move</button>
+                        <button type="button" class="danger" onclick="deleteWorkspacePath('${escapeHtml(folderNode.path)}', true, ${countTreeFiles(folderNode)})">Delete</button></span>`;
+                    out += `<div class="tree-folder" draggable="${isRoot ? 'false' : 'true'}" ondragstart="dragWorkspaceItem(event, '${escapeHtml(folderNode.path)}', true)">
+                        <div class="tree-folder-head" ondragover="event.preventDefault(); this.classList.add('drag-over-folder');" ondragleave="this.classList.remove('drag-over-folder');" ondrop="dropWorkspaceItem(event, '${escapeHtml(folderNode.path)}')">
                         <button type="button" class="tree-folder-toggle" aria-expanded="${expanded}" aria-controls="${folderId}" onclick="toggleFileFolder(this)">
                             <span class="tree-chevron">▾</span><span class="tree-folder-icon">📁</span><strong>${escapeHtml(folderName)}</strong><span style="color:#6e7681;font-size:11px;">${countTreeFiles(folderNode)} items</span>
-                        </button>
+                        </button>${folderActions}</div>
                         <div class="tree-folder-children" id="${folderId}" style="display:${expanded ? 'block' : 'none'};">
                             ${renderTreeNode(folderNode, depth + 1)}
                         </div>
@@ -1107,12 +1191,14 @@
                     const enc = encPath(filePath);
                     const isImg = MEDIA_EXTENSIONS.images.test(filePath);
                     const name = filePath.split('/').pop();
-                    out += `<div class="tree-file">
+                    out += `<div class="tree-file" draggable="true" ondragstart="dragWorkspaceItem(event, '${escapeHtml(filePath)}', false)">
                         <span class="tree-file-name">📄 ${escapeHtml(name)}</span>
                         <span class="tree-file-actions">
                             ${isImg ? `<a class="secondary" href="/api/image/${enc}" target="_blank" rel="noopener">Preview</a>` : ''}
                             <a class="secondary" href="/api/download/${enc}" download>Download</a>
-                            <button type="button" class="danger" onclick="delFile('${enc}')">Delete</button>
+                            <button type="button" class="secondary" onclick="renameWorkspacePath('${escapeHtml(filePath)}', false)">Rename</button>
+                            <button type="button" class="secondary" onclick="moveWorkspacePath('${escapeHtml(filePath)}')">Move</button>
+                            <button type="button" class="danger" onclick="deleteWorkspacePath('${escapeHtml(filePath)}', false, 0)">Delete</button>
                         </span>
                     </div>`;
                 }
@@ -1135,8 +1221,77 @@
         }
 
         async function delFile(name) {
-            await fetch('/api/files/' + name, { method: 'DELETE' });
+            if (!confirm('Delete ' + decodeURIComponent(name) + '?')) return;
+            await fetch('/api/files/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: decodeURIComponent(name), recursive: false }) });
             loadFiles();
+        }
+
+        async function newFolder() {
+            const path = prompt('New folder path (e.g. data/projects/ideas):', 'data/');
+            if (!path) return;
+            const res = await fetch('/api/files/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not create the folder.'); return; }
+            loadFiles();
+        }
+
+        async function renameWorkspacePath(path, isFolder) {
+            const next = prompt('Rename to (full path):', path);
+            if (!next || next === path) return;
+            const res = await fetch('/api/files/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_path: path, new_path: next }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not rename.'); return; }
+            loadFiles();
+        }
+
+        async function moveWorkspacePath(path) {
+            const target = prompt('Move into folder (e.g. data/projects):', 'data');
+            if (target === null) return;
+            const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: path, target_folder: target }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
+            loadFiles();
+        }
+
+        async function deleteWorkspacePath(path, isFolder, count) {
+            const msg = isFolder
+                ? `Delete folder ${path} and the ${count} item(s) inside it? This cannot be undone.`
+                : `Delete ${path}? This cannot be undone.`;
+            if (!confirm(msg)) return;
+            const res = await fetch('/api/files/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, recursive: isFolder }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not delete.'); return; }
+            loadFiles();
+        }
+
+        function dragWorkspaceItem(ev, path, isFolder) {
+            ev.dataTransfer.setData('text/plain', JSON.stringify({ path, isFolder }));
+            ev.dataTransfer.effectAllowed = 'move';
+        }
+
+        async function dropWorkspaceItem(ev, targetFolder) {
+            ev.preventDefault();
+            ev.currentTarget.classList.remove('drag-over-folder');
+            let raw = '';
+            try { raw = ev.dataTransfer.getData('text/plain'); } catch (e) {}
+            if (raw) {
+                try {
+                    const item = JSON.parse(raw);
+                    const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: item.path, target_folder: targetFolder }) });
+                    const data = await res.json();
+                    if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
+                    loadFiles();
+                    return;
+                } catch (e) {}
+            }
+            if (ev.dataTransfer && ev.dataTransfer.files.length) {
+                for (const file of ev.dataTransfer.files) {
+                    const fd = new FormData();
+                    fd.append('file', file);
+                    await fetch('/api/upload', { method: 'POST', body: fd });
+                }
+                loadFiles();
+            }
         }
 
         async function loadConsole() {
@@ -1329,9 +1484,342 @@
             loadApps();
         }
 
+        // --- Flow dashboard: vertical Sankey (nodes = bar + name + status + count) ---
+        let flowWidth = Math.min(760, Math.max(240, parseInt(localStorage.getItem('agent-bench-flow-width') || '350', 10) || 350));
+        const FLOW_COLORS = ['#1f6feb', '#8957e5', '#d29922', '#238636', '#da3633', '#2da44e', '#bc4c00', '#8250df', '#0a7ea4', '#a40e4c', '#57606a', '#1a7f37'];
+        function flowColor(id) {
+            let h = 0;
+            for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+            return FLOW_COLORS[h % FLOW_COLORS.length];
+        }
+        function applyFlowWidth() {
+            const layout = document.getElementById('dcLayout');
+            if (layout) layout.style.setProperty('--flow-width', flowWidth + 'px');
+            localStorage.setItem('agent-bench-flow-width', String(flowWidth));
+        }
+        function updateRouteLine() {
+            fetch('/api/flow').then(r => r.json()).then(data => {
+                const lr = data.last_route || {};
+                const line = lr.agent_name
+                    ? `Last message → ${lr.agent_name}: ${lr.reason || ''}`
+                    : 'Auto agent selection — send a message to see the route.';
+                const el = document.getElementById('lastRouteLine');
+                if (el) el.innerText = line;
+                const latest = document.getElementById('latestRoute');
+                if (latest) latest.innerText = lr.agent_name
+                    ? `${lr.at || ''} — “${lr.message || ''}” → ${lr.agent_name}. ${lr.reason || ''}`
+                    : 'No message routed yet.';
+            }).catch(() => {});
+        }
+        async function renderFlow() {
+            const wrap = document.getElementById('sankeyWrap');
+            if (!wrap) return;
+            let data;
+            try {
+                const res = await fetch('/api/flow');
+                data = await res.json();
+            } catch (e) { return; }
+            const nodes = data.nodes || [];
+            const links = data.links || [];
+            if (!links.length) {
+                wrap.innerHTML = '<div style="color:#8b949e; font-size:13px;">No flow yet — send a message and the flow will appear here.</div>';
+                return;
+            }
+            const byId = {};
+            nodes.forEach(n => byId[n.id] = n);
+            const layers = [
+                nodes.filter(n => n.id === 'you' || n.id === 'director'),
+                nodes.filter(n => n.id === 'router'),
+                nodes.filter(n => n.id.startsWith('agent:')),
+                nodes.filter(n => n.id.startsWith('out:'))
+            ].filter(l => l.length);
+            const W = Math.max(220, (document.querySelector('.flow-dash') || wrap).clientWidth - 32);
+            const nodeH = 46, layerGap = 48, pad = 4;
+            const H = layers.length * nodeH + (layers.length - 1) * layerGap;
+            const geom = {}; // id -> {x, y, w}
+            const ns = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(ns, 'svg');
+            svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+            svg.setAttribute('role', 'img');
+            svg.setAttribute('aria-label', 'Agent flow Sankey diagram');
+            // Compute widths per layer: flow share, raised to a label-fit minimum,
+            // then remaining width shared across every node in the layer.
+            layers.forEach((layer, li) => {
+                const total = layer.reduce((s, n) => s + (n.count || 0), 0);
+                const gapTotal = (layer.length - 1) * 6;
+                const avail = W - gapTotal;
+                let widths = layer.map(n => total ? Math.max(30, (n.count / total) * avail) : avail / layer.length);
+                const labelMin = layer.map(n => {
+                    const need = Math.max(String(n.label).length, (String(n.status).length + String(n.count).length + 3)) * 6.2 + 18;
+                    return layer.length >= 4 ? need / 2 : need; // dense rows stagger name/status over two lines
+                });
+                let headroom = avail - widths.reduce((a, b) => a + b, 0);
+                widths = widths.map((w, i) => {
+                    if (headroom > 0 && w < labelMin[i]) {
+                        const add = Math.min(headroom, labelMin[i] - w);
+                        headroom -= add;
+                        return w + add;
+                    }
+                    return w;
+                });
+                if (headroom > 0) widths = widths.map(w => w + headroom / layer.length);
+                const sum = widths.reduce((a, b) => a + b, 0);
+                if (sum > avail) widths = widths.map(w => w * avail / sum);
+                let x = 0;
+                const y = li * (nodeH + layerGap);
+                layer.forEach((n, i) => {
+                    geom[n.id] = { x, y, w: widths[i] };
+                    x += widths[i] + 6;
+                });
+            });
+            // Ribbons (links) first, so nodes draw on top.
+            links.forEach(l => {
+                const s = geom[l.source], t = geom[l.target];
+                if (!s || !t) return;
+                const sOut = links.filter(x => x.source === l.source).reduce((a, x) => a + x.value, 0) || 1;
+                const tIn = links.filter(x => x.target === l.target).reduce((a, x) => a + x.value, 0) || 1;
+                const sBefore = links.filter(x => x.source === l.source && x.target < l.target).reduce((a, x) => a + x.value, 0);
+                const tBefore = links.filter(x => x.target === l.target && x.source < l.source).reduce((a, x) => a + x.value, 0);
+                const sx0 = s.x + (sBefore / sOut) * s.w, sx1 = s.x + ((sBefore + l.value) / sOut) * s.w;
+                const tx0 = t.x + (tBefore / tIn) * t.w, tx1 = t.x + ((tBefore + l.value) / tIn) * t.w;
+                const y0 = s.y + nodeH, y1 = t.y, ym = (y0 + y1) / 2;
+                const path = document.createElementNS(ns, 'path');
+                path.setAttribute('d', `M ${sx0} ${y0} C ${sx0} ${ym}, ${tx0} ${ym}, ${tx0} ${y1} L ${tx1} ${y1} C ${tx1} ${ym}, ${sx1} ${ym}, ${sx1} ${y0} Z`);
+                path.setAttribute('fill', flowColor(l.source));
+                path.setAttribute('opacity', '0.35');
+                const title = document.createElementNS(ns, 'title');
+                title.textContent = `${byId[l.source]?.label || l.source} → ${byId[l.target]?.label || l.target}: ${l.value}`;
+                path.appendChild(title);
+                svg.appendChild(path);
+            });
+            // Nodes: coloured bar + name + status dot/word + count (no descriptions).
+            Object.entries(geom).forEach(([id, g]) => {
+                const n = byId[id];
+                const y = g.y;
+                const bar = document.createElementNS(ns, 'rect');
+                bar.setAttribute('x', g.x); bar.setAttribute('y', y);
+                bar.setAttribute('width', Math.max(2, g.w)); bar.setAttribute('height', 10);
+                bar.setAttribute('rx', 3); bar.setAttribute('fill', flowColor(id));
+                svg.appendChild(bar);
+                const chars = Math.max(3, Math.floor((g.w - 6) / 6.2));
+                const name = String(n.label).length > chars ? String(n.label).slice(0, Math.max(0, chars - 1)) + '…' : String(n.label);
+                const nameEl = document.createElementNS(ns, 'text');
+                nameEl.setAttribute('x', g.x + 2); nameEl.setAttribute('y', y + 26);
+                nameEl.setAttribute('fill', '#e6edf3'); nameEl.setAttribute('font-size', '11');
+                nameEl.textContent = name;
+                svg.appendChild(nameEl);
+                const dot = document.createElementNS(ns, 'circle');
+                dot.setAttribute('cx', g.x + 6); dot.setAttribute('cy', y + 38); dot.setAttribute('r', 3.5);
+                dot.setAttribute('fill', n.status === 'Working' ? '#f85149' : n.status === 'Active' ? '#3fb950' : n.status === 'Failed' ? '#f85149' : '#8b949e');
+                svg.appendChild(dot);
+                const st = document.createElementNS(ns, 'text');
+                st.setAttribute('x', g.x + 13); st.setAttribute('y', y + 42);
+                st.setAttribute('fill', '#8b949e'); st.setAttribute('font-size', '11');
+                st.textContent = `${n.status} · ${n.count}`;
+                svg.appendChild(st);
+                const title = document.createElementNS(ns, 'title');
+                title.textContent = `${n.label} — ${n.status} · ${n.count}`;
+                svg.appendChild(title);
+            });
+            wrap.innerHTML = '';
+            wrap.appendChild(svg);
+        }
+        function initFlowResize() {
+            applyFlowWidth();
+            const divider = document.getElementById('dcDivider');
+            if (!divider) return;
+            let dragging = false, startX = 0, startW = 0;
+            divider.addEventListener('pointerdown', e => {
+                dragging = true; startX = e.clientX; startW = flowWidth;
+                divider.setPointerCapture(e.pointerId);
+            });
+            divider.addEventListener('pointermove', e => {
+                if (!dragging) return;
+                flowWidth = Math.min(760, Math.max(240, startW + (startX - e.clientX)));
+                applyFlowWidth();
+                renderFlow();
+            });
+            divider.addEventListener('pointerup', () => { dragging = false; });
+            divider.addEventListener('dblclick', () => { flowWidth = 350; applyFlowWidth(); renderFlow(); });
+            divider.addEventListener('keydown', e => {
+                const step = e.shiftKey ? 40 : 10;
+                if (e.key === 'ArrowLeft') { flowWidth = Math.min(760, flowWidth + step); }
+                else if (e.key === 'ArrowRight') { flowWidth = Math.max(240, flowWidth - step); }
+                else if (e.key === 'Home') { flowWidth = 350; }
+                else return;
+                e.preventDefault();
+                applyFlowWidth();
+                renderFlow();
+            });
+            if (window.ResizeObserver) {
+                new ResizeObserver(() => renderFlow()).observe(document.querySelector('.flow-dash') || document.getElementById('sankeyWrap'));
+            }
+        }
+
+        // --- Audio: voice profiles + text to speech ---
+        let voiceProfiles = [];
+        let selectedProfileId = '';
+        let mediaRecorder = null, recordedChunks = [], recordedBlob = null, recordingStart = 0, recordingTimer = null;
+        async function loadVoiceProfiles() {
+            try {
+                const res = await fetch('/api/voice-profiles');
+                const data = await res.json();
+                voiceProfiles = data.profiles || [];
+            } catch (e) { voiceProfiles = []; }
+            const list = document.getElementById('voiceProfileList');
+            if (list) {
+                list.innerHTML = voiceProfiles.length ? voiceProfiles.map(p => {
+                    const rec = p.recording_url ? `<audio controls preload="metadata" src="${p.recording_url}"></audio>` : '<span style="color:#8b949e; font-size:12px;">Example profile — no recording yet</span>';
+                    const using = selectedProfileId === p.id;
+                    return `<div class="vp-row"><b>${escapeHtml(p.name)}</b><span style="color:#8b949e;">${escapeHtml(p.voice_label || '')}</span>${rec}
+                        <button type="button" class="secondary" onclick="useVoiceProfile('${p.id}')">${using ? 'Speaking with this ✓' : 'Use for speech'}</button>
+                        <button type="button" class="danger" onclick="deleteVoiceProfile('${p.id}')">Delete</button></div>`;
+                }).join('') : '<div style="color:#8b949e; font-size:13px;">No voice profiles yet — record one below.</div>';
+            }
+            const sel = document.getElementById('speakProfileSelect');
+            if (sel) {
+                sel.innerHTML = '<option value="">Default voice (no profile)</option>' +
+                    voiceProfiles.map(p => `<option value="${p.id}" ${selectedProfileId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} — ${escapeHtml(p.voice_label || '')}</option>`).join('');
+                sel.onchange = () => { selectedProfileId = sel.value; loadVoiceProfiles(); };
+            }
+        }
+        function useVoiceProfile(id) {
+            selectedProfileId = id;
+            loadVoiceProfiles();
+        }
+        async function deleteVoiceProfile(id) {
+            if (!confirm('Delete this voice profile?')) return;
+            await fetch(`/api/voice-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            if (selectedProfileId === id) selectedProfileId = '';
+            loadVoiceProfiles();
+        }
+        async function toggleVoiceRecording() {
+            const btn = document.getElementById('vpRecordBtn');
+            const label = document.getElementById('vpRecordingLabel');
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+                return;
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                alert('Microphone recording is not available in this browser.');
+                return;
+            }
+            let stream;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch (err) {
+                alert('Microphone access was blocked or unavailable: ' + err.message);
+                return;
+            }
+            recordedChunks = [];
+            mediaRecorder = new MediaRecorder(stream);
+            mediaRecorder.ondataavailable = e => { if (e.data.size) recordedChunks.push(e.data); };
+            mediaRecorder.onstop = () => {
+                stream.getTracks().forEach(t => t.stop());
+                recordedBlob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+                const preview = document.getElementById('vpPreview');
+                preview.src = URL.createObjectURL(recordedBlob);
+                preview.style.display = 'block';
+                document.getElementById('vpSaveBtn').disabled = false;
+                btn.innerText = '● Record';
+                btn.classList.remove('recording');
+                label.style.display = 'none';
+                clearInterval(recordingTimer);
+            };
+            mediaRecorder.start();
+            recordingStart = Date.now();
+            btn.innerText = '■ Stop';
+            btn.classList.add('recording');
+            label.style.display = 'inline';
+            recordingTimer = setInterval(() => {
+                label.innerText = 'Recording ' + Math.floor((Date.now() - recordingStart) / 1000) + 's…';
+            }, 500);
+        }
+        function discardVoiceRecording() {
+            recordedBlob = null;
+            document.getElementById('vpPreview').style.display = 'none';
+            document.getElementById('vpSaveBtn').disabled = true;
+        }
+        async function saveVoiceProfile() {
+            const name = document.getElementById('vpName').value.trim();
+            if (!name) { alert('Give the profile a name first.'); return; }
+            if (!recordedBlob) { alert('Record your voice first.'); return; }
+            const fd = new FormData();
+            fd.append('name', name);
+            fd.append('voice_id', document.getElementById('vpVoiceSelect').value);
+            fd.append('duration_ms', String(Date.now() - recordingStart));
+            fd.append('recording', recordedBlob, 'recording.webm');
+            const res = await fetch('/api/voice-profiles', { method: 'POST', body: fd });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not save the profile.'); return; }
+            document.getElementById('vpName').value = '';
+            discardVoiceRecording();
+            selectedProfileId = data.profile.id;
+            loadVoiceProfiles();
+        }
+        async function speakChat(text) {
+            const box = document.getElementById('chatBox');
+            const userRow = document.createElement('div');
+            userRow.className = 'msg-row user';
+            userRow.innerHTML = `<div class="bubble">${escapeHtml(text)}<div style="margin-top:6px;"><span class="opts-badge">TEXT TO SPEECH</span></div></div>`;
+            box.appendChild(userRow);
+            const agentRow = document.createElement('div');
+            agentRow.className = 'msg-row agent';
+            const agentBubble = document.createElement('div');
+            agentBubble.className = 'bubble';
+            agentBubble.innerHTML = '<div class="actual-video-status">SPEECH GENERATING…</div>';
+            agentRow.appendChild(agentBubble);
+            box.appendChild(agentRow);
+            box.scrollTop = box.scrollHeight;
+            let data;
+            try {
+                const res = await fetch('/api/speech', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text, profile_id: selectedProfileId || '', voice_id: document.getElementById('speakVoiceSelect').value })
+                });
+                data = await res.json();
+                if (!res.ok || data.error) throw new Error(data.error || 'Could not start speech.');
+            } catch (err) {
+                agentBubble.innerHTML = `<div class="actual-video-status"><span class="error">SPEECH FAILED: ${escapeHtml(err.message)}</span></div><button type="button" class="secondary" onclick="speakChat(${JSON.stringify(text)})">Retry speech</button>`;
+                return;
+            }
+            const started = Date.now();
+            const timer = setInterval(async () => {
+                let job;
+                try {
+                    const res = await fetch(`/api/speech/jobs/${encodeURIComponent(data.job_id)}`);
+                    job = await res.json();
+                } catch (err) {
+                    clearInterval(timer);
+                    agentBubble.innerHTML = `<div class="actual-video-status"><span class="error">Lost contact while polling the speech job.</span></div><button type="button" class="secondary" onclick="speakChat(${JSON.stringify(text)})">Retry speech</button>`;
+                    return;
+                }
+                if (job.status === 'ready' && job.audio_path) {
+                    clearInterval(timer);
+                    const e = encPath(job.audio_path);
+                    agentBubble.innerHTML = `<div class="preview-label">Text to speech</div>
+                        <audio controls preload="metadata" src="/api/preview/${e}" style="width:100%;"></audio>
+                        <div style="font-size:13px; color:#8b949e; margin-top:6px;">${escapeHtml(job.voice_label || '')}${job.profile_name ? ' · ' + escapeHtml(job.profile_name) : ''}</div>
+                        <div style="font-size:13px; margin-top:4px;"><b>Spoken text:</b> ${escapeHtml(text)}</div>
+                        <div class="img-actions"><a class="secondary" href="/api/preview/${e}" target="_blank" rel="noopener">Open original</a>
+                        <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`;
+                    renderFlow();
+                } else if (job.status === 'failed') {
+                    clearInterval(timer);
+                    agentBubble.innerHTML = `<div class="actual-video-status"><span class="error">SPEECH FAILED: ${escapeHtml(job.error || 'Speech generation failed.')}</span></div><button type="button" class="secondary" onclick="speakChat(${JSON.stringify(text)})">Retry speech</button>`;
+                    renderFlow();
+                } else if (Date.now() - started > 300000) {
+                    clearInterval(timer);
+                    agentBubble.innerHTML = `<div class="actual-video-status"><span class="error">Speech generation timed out after 5 minutes.</span></div><button type="button" class="secondary" onclick="speakChat(${JSON.stringify(text)})">Retry speech</button>`;
+                }
+            }, 2000);
+        }
+
         loadAgents();
         loadEngine();
         loadRefineStyles();
+        initFlowResize();
+        updateRouteLine();
         // Drag-and-drop files onto the chat composer.
         (function () {
             const wrap = document.getElementById('composerWrap');

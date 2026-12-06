@@ -6,6 +6,7 @@ import glob
 import time
 import uuid
 import shlex
+import shutil
 import atexit
 import base64
 import socket
@@ -13,7 +14,7 @@ import threading
 import subprocess
 import httpx
 from datetime import datetime
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel
 from google import genai
@@ -214,6 +215,14 @@ DEFAULT_AGENTS = {
     "coder": {
         "name": "Python Developer",
         "role": "Writes clean, well-structured Python code and inspects scripts in the workspace."
+    },
+    "tts": {
+        "name": "Text-to-Speech Agent",
+        "role": "Turns text into spoken audio with the selected voice profile, and saves the clip to data/audio/."
+    },
+    "voice_profile": {
+        "name": "Voice Profile Agent",
+        "role": "Creates and manages voice profiles from recorded voice samples."
     }
 }
 
@@ -264,6 +273,317 @@ def list_agents() -> dict:
 
 seed_default_agents()
 refresh_agents()
+
+
+# ---------------------------------------------------------------------------
+# AUTO-ROUTING + FLOW DASHBOARD (Director & Chat, ported from the preview)
+# ---------------------------------------------------------------------------
+ROUTE_NEWS_RE = re.compile(
+    r"\b(news|headlines?|breaking|current events|today'?s news|latest (news|updates))\b", re.I)
+ROUTE_CODE_RE = re.compile(
+    r"\b(python|code|function|debug|script|program|bug|refactor|implement|api|sql|"
+    r"javascript|typescript|html|css|write (a |an )?\w* (function|class|program))\b", re.I)
+ROUTE_FILE_RE = re.compile(
+    r"\b(file|files|folder|workspace|data|csv|spreadsheet|document|pdf|read|upload|"
+    r"analys[ei]|summarise|summarize)\b", re.I)
+
+
+def route_message(message: str, has_attachments: bool, media_mode: str):
+    """Pick the agent for a message. Returns (agent_id, reason)."""
+    text = message or ""
+    if media_mode == "audio":
+        return "tts", "Text to speech, so the Text-to-Speech Agent handles it."
+    if has_attachments:
+        return "analyst", "You attached a file, so the File Analyst handles it."
+    if ROUTE_NEWS_RE.search(text):
+        return "reporter", "Your message points to news and current events, so the News Reporter handles it."
+    if ROUTE_CODE_RE.search(text):
+        return "coder", "Your message is about code, so the Python Developer handles it."
+    if ROUTE_FILE_RE.search(text):
+        return "analyst", "Your message is about workspace files or data, so the File Analyst handles it."
+    return "default", "No specialist match, so the General Assistant handles it."
+
+
+FLOW_OUTCOME_LABELS = {
+    "text": "Text replies",
+    "image": "Image previews",
+    "video_preview": "Video previews",
+    "actual_video": "Actual videos",
+    "audio": "Audio clips",
+    "approved": "Creations live",
+    "rejected": "Rejected",
+}
+FLOW_COUNTS = {"agents": {}, "outcomes": {}}
+FLOW_LINKS = {}  # (source, target) -> count; sources/targets like "you", "router", "agent:default", "out:text"
+LAST_ROUTE = {"agent_id": None, "agent_name": None, "reason": None, "message": None, "at": None}
+DIRECTOR_RUNS = 0
+FLOW_LOCK = threading.Lock()
+
+
+def _flow_bump(link):
+    FLOW_LINKS[link] = FLOW_LINKS.get(link, 0) + 1
+
+
+def record_route(agent_id: str, reason: str, message: str, outcome: str = None):
+    """Record one routed message (and optionally its outcome) in flow counts."""
+    with FLOW_LOCK:
+        FLOW_COUNTS["agents"][agent_id] = FLOW_COUNTS["agents"].get(agent_id, 0) + 1
+        _flow_bump(("you", "router"))
+        _flow_bump(("router", f"agent:{agent_id}"))
+        LAST_ROUTE.update({
+            "agent_id": agent_id, "agent_name": get_agent(agent_id)["name"],
+            "reason": reason, "message": (message or "")[:200],
+            "at": datetime.now().strftime("%H:%M:%S")})
+        if outcome:
+            record_outcome_locked(agent_id, outcome)
+
+
+def record_outcome_locked(agent_id: str, outcome: str):
+    FLOW_COUNTS["outcomes"][outcome] = FLOW_COUNTS["outcomes"].get(outcome, 0) + 1
+    _flow_bump((f"agent:{agent_id}", f"out:{outcome}"))
+
+
+def record_outcome(agent_id: str, outcome: str):
+    with FLOW_LOCK:
+        record_outcome_locked(agent_id, outcome)
+
+
+def record_director_outcome(outcome: str):
+    """Director approval outcomes flow Director -> outcome."""
+    with FLOW_LOCK:
+        FLOW_COUNTS["outcomes"][outcome] = FLOW_COUNTS["outcomes"].get(outcome, 0) + 1
+        _flow_bump(("director", f"out:{outcome}"))
+
+
+def flow_snapshot() -> dict:
+    refresh_agents()
+    agents = list_agents()
+    with FLOW_LOCK:
+        links = [{"source": s, "target": t, "value": v}
+                 for (s, t), v in sorted(FLOW_LINKS.items())]
+        agent_counts = dict(FLOW_COUNTS["agents"])
+        outcome_counts = dict(FLOW_COUNTS["outcomes"])
+        last_route = dict(LAST_ROUTE)
+        director_runs = DIRECTOR_RUNS
+    # Node status: the most recently routed agent is Active, the rest Idle;
+    # an agent with a pending/failed job would be Working/Failed (not tracked
+    # here — jobs report their own status in the chat bubble).
+    nodes = []
+    nodes.append({"id": "you", "label": "You",
+                  "status": "Active" if sum(agent_counts.values()) else "Idle",
+                  "count": sum(agent_counts.values())})
+    nodes.append({"id": "director", "label": "Director",
+                  "status": "Active" if director_runs else "Idle", "count": director_runs})
+    nodes.append({"id": "router", "label": "Auto Router",
+                  "status": "Active" if sum(agent_counts.values()) else "Idle",
+                  "count": sum(agent_counts.values())})
+    for aid, ag in agents.items():
+        nodes.append({"id": f"agent:{aid}", "label": ag["name"],
+                      "status": "Active" if last_route.get("agent_id") == aid else "Idle",
+                      "count": agent_counts.get(aid, 0)})
+    for outcome, label in FLOW_OUTCOME_LABELS.items():
+        nodes.append({"id": f"out:{outcome}", "label": label,
+                      "status": "Active" if outcome_counts.get(outcome, 0) else "Idle",
+                      "count": outcome_counts.get(outcome, 0)})
+    return {"nodes": nodes, "links": links, "last_route": last_route,
+            "agents": agents}
+
+
+# ---------------------------------------------------------------------------
+# VOICE PROFILES + TEXT TO SPEECH (Audio mode, ported from the preview)
+# ---------------------------------------------------------------------------
+# Voices offered in Chat Audio mode. The second value is the Gemini TTS
+# voice name used when the Gemini provider is configured; "Your voice" uses
+# the profile's own recording as its identity and the default voice for
+# synthesis. No voice is ever cloned: a profile only stores the user's own
+# recording and the speech voice chosen for it.
+SPEECH_VOICES = {
+    "default": ("Your voice (default)", "Kore"),
+    "aria": ("Aria — warm, friendly (F)", "Aoede"),
+    "helio": ("Helio — gentle, friendly (M)", "Fenrir"),
+}
+VOICE_PROFILES_REL = "data/voice_profiles.json"
+SPEECH_JOBS = {}
+SPEECH_JOBS_LOCK = threading.Lock()
+AUDIO_EXTS = (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus", ".webm")
+
+
+def load_voice_profiles() -> list:
+    try:
+        full = safe_path(VOICE_PROFILES_REL)
+        if os.path.isfile(full):
+            with open(full, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                return data
+    except Exception as e:
+        log_console("AUDIO", f"Could not read voice profiles: {e}")
+    return []
+
+
+def save_voice_profiles(profiles: list):
+    full = safe_path(VOICE_PROFILES_REL)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8") as f:
+        json.dump(profiles, f, indent=2)
+
+
+def seed_voice_profiles():
+    """Example profiles (no recordings) so the Audio panel is never empty."""
+    try:
+        full = safe_path(VOICE_PROFILES_REL)
+        if not os.path.exists(full):
+            save_voice_profiles([
+                {"id": "narrator", "name": "Narrator", "voice_id": "default",
+                 "voice_label": "Your voice (default)", "language": "en-US",
+                 "recording_path": None, "duration_ms": 0, "size": 0,
+                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+                {"id": "sofia", "name": "Sofia", "voice_id": "aria",
+                 "voice_label": "Aria — warm, friendly (F)", "language": "es-ES",
+                 "recording_path": None, "duration_ms": 0, "size": 0,
+                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+            ])
+    except Exception as e:
+        log_console("AUDIO", f"Could not seed voice profiles: {e}")
+
+
+def speech_provider_status() -> dict:
+    """Describe the configured TTS provider without exposing any key."""
+    try:
+        import importlib.util as _ilu
+        has_edge = bool(_ilu.find_spec("edge_tts"))
+        has_gtts = bool(_ilu.find_spec("gtts"))
+    except Exception:
+        has_edge = has_gtts = False
+    has_espeak = bool(shutil.which("espeak-ng") or shutil.which("espeak"))
+    has_genai_key = bool(ENGINE_CONFIG["keys"].get("genai"))
+    providers = []
+    if has_edge:
+        providers.append("edge-tts")
+    if has_gtts:
+        providers.append("gTTS")
+    if has_genai_key:
+        providers.append("genai")
+    if has_espeak:
+        providers.append("espeak")
+    if not providers:
+        return {"providers": [], "has_provider": False,
+                "error": "No text-to-speech provider is configured. Install edge-tts "
+                         "(pip install edge-tts) or set GEMINI_API_KEY to speak text."}
+    return {"providers": providers, "has_provider": True, "error": None}
+
+
+def _run_speech_job(job_id: str):
+    """Background worker: synthesise one audio clip. Fail-closed: if no
+    provider is configured or synthesis fails, the job is marked failed
+    with an explanation and no fake audio is produced."""
+    with SPEECH_JOBS_LOCK:
+        job = SPEECH_JOBS.get(job_id)
+    if not job:
+        return
+    try:
+        status = speech_provider_status()
+        if not status["has_provider"]:
+            raise RuntimeError(status["error"])
+        text = job["text"]
+        voice_id = job.get("voice_id", "default")
+        gemini_voice = SPEECH_VOICES.get(voice_id, SPEECH_VOICES["default"])[1]
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        rel = f"data/audio/chat-audio/{job_id}-{stamp}.mp3"
+        full = safe_path(rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        audio_bytes = None
+        # 1. edge-tts (offline library, no key needed) if installed.
+        try:
+            import edge_tts  # type: ignore
+            import asyncio
+
+            async def _edge():
+                comm = edge_tts.Communicate(text, voice="en-US-AriaNeural")
+                chunks = []
+                async for c in comm.stream():
+                    if c["type"] == "audio":
+                        chunks.append(c["data"])
+                return b"".join(chunks)
+            audio_bytes = asyncio.run(_edge())
+        except ImportError:
+            pass
+        # 2. gTTS if installed.
+        if not audio_bytes:
+            try:
+                from gtts import gTTS  # type: ignore
+                import io
+                buf = io.BytesIO()
+                gTTS(text=text, lang="en").write_to_fp(buf)
+                audio_bytes = buf.getvalue()
+            except ImportError:
+                pass
+        # 3. Gemini TTS when a key is configured.
+        if not audio_bytes and ENGINE_CONFIG["keys"].get("genai"):
+            client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
+                                  http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+            model = clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts")
+            resp = client.models.generate_content(
+                model=model, contents=[text],
+                config=types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(
+                            preconfigured_voice_config=types.PreconfiguredVoiceConfig(
+                                voice_name=gemini_voice)))))
+            for cand in getattr(resp, "candidates", []) or []:
+                for part in getattr(getattr(cand, "content", None), "parts", []) or []:
+                    inline = getattr(part, "inline_data", None)
+                    if inline and getattr(inline, "data", None):
+                        audio_bytes = inline.data
+                        break
+            if not audio_bytes:
+                raise RuntimeError("Gemini TTS returned no audio.")
+            # Gemini TTS returns raw PCM; wrap it as WAV so browsers can play it.
+            import wave
+            wav_rel = rel.rsplit(".", 1)[0] + ".wav"
+            wav_full = safe_path(wav_rel)
+            with wave.open(wav_full, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(24000)
+                w.writeframes(audio_bytes)
+            rel = wav_rel
+            full = wav_full
+            audio_bytes = None  # already written as WAV
+        # 4. espeak-ng -> WAV -> MP3 via ffmpeg, if installed.
+        if not audio_bytes:
+            espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+            if not espeak:
+                raise RuntimeError(speech_provider_status()["error"])
+            wav_tmp = full + ".tmp.wav"
+            r = subprocess.run([espeak, "-w", wav_tmp, text],
+                               capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                raise RuntimeError(f"espeak failed: {r.stderr[-500:]}")
+            if shutil.which("ffmpeg"):
+                r = subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, full],
+                                   capture_output=True, text=True, timeout=120)
+                os.remove(wav_tmp)
+                if r.returncode != 0:
+                    raise RuntimeError(f"ffmpeg failed: {r.stderr[-500:]}")
+            else:
+                os.replace(wav_tmp, full.rsplit(".", 1)[0] + ".wav")
+                rel = rel.rsplit(".", 1)[0] + ".wav"
+        if audio_bytes:
+            with open(full, "wb") as f:
+                f.write(audio_bytes)
+        if not os.path.isfile(full) or os.path.getsize(full) == 0:
+            raise RuntimeError("Speech synthesis finished but produced no audio file.")
+        with SPEECH_JOBS_LOCK:
+            job.update({"status": "ready", "audio_path": rel, "error": None})
+        record_outcome(job.get("agent_id", "tts"), "audio")
+        log_console("AUDIO", f"Speech ready: {rel} ({job.get('voice_label', '')})")
+    except Exception as e:
+        with SPEECH_JOBS_LOCK:
+            job.update({"status": "failed", "error": str(e)})
+        log_console("AUDIO", f"Speech failed: {e}")
+
 
 
 # ---------------------------------------------------------------------------
@@ -328,6 +648,11 @@ def sandbox_env(**extra) -> dict:
             env[k] = os.environ[k]
     env.update({k: str(v) for k, v in extra.items()})
     return env
+
+
+# safe_path is defined above; seed the example voice profiles now that
+# the path helpers exist (the audio section above only defines the function).
+seed_voice_profiles()
 
 
 # ---------------------------------------------------------------------------
@@ -395,6 +720,101 @@ def validate_content(rel: str, content: str):
             if not isinstance(data.get("parameters", {}), dict):
                 return "Tool JSON 'parameters' must be a JSON-schema object."
     return None
+
+
+# ---------------------------------------------------------------------------
+# FILES EXPLORER (rename / folders / move / delete, ported from the preview)
+# ---------------------------------------------------------------------------
+PROTECTED_ROOTS = set(CATEGORIES.keys())
+
+
+def is_protected_root(rel: str) -> bool:
+    parts = clean_parts(rel)
+    return len(parts) == 1 and parts[0] in PROTECTED_ROOTS
+
+
+def _check_workspace_target(rel: str, what: str):
+    if is_protected_root(rel):
+        raise ValueError(
+            f"The built-in folder '{rel}' cannot be {what}. "
+            "Built-in roots (agents/, models/, tools/, apps/, data/) are protected.")
+
+
+def _validate_moved_file(new_rel: str, full: str):
+    """Validate a file landing at new_rel (text files only; binary is skipped)."""
+    if os.path.splitext(new_rel)[1].lower() not in (".py", ".json"):
+        return
+    try:
+        with open(full, "r", encoding="utf-8") as f:
+            content = f.read()
+    except Exception:
+        return
+    err = validate_content(new_rel, content)
+    if err:
+        raise ValueError(err)
+
+
+def rename_workspace_path(old_rel: str, new_rel: str) -> str:
+    old_rel = "/".join(clean_parts(old_rel))
+    new_rel = "/".join(clean_parts(new_rel))
+    if not old_rel or not new_rel:
+        raise ValueError("Both the current path and the new path are required.")
+    _check_workspace_target(old_rel, "renamed")
+    _check_workspace_target(new_rel, "renamed")
+    old_full = safe_path(old_rel)
+    if not os.path.exists(old_full):
+        raise ValueError(f"'{old_rel}' does not exist.")
+    new_full = safe_path(new_rel)
+    if os.path.exists(new_full):
+        raise ValueError(f"'{new_rel}' already exists.")
+    if os.path.isfile(old_full):
+        _validate_moved_file(new_rel, old_full)
+    else:
+        for root, _dirs, files in os.walk(old_full):
+            for fn in files:
+                src = os.path.join(root, fn)
+                _validate_moved_file(rel_of(src).replace(old_rel, new_rel, 1), src)
+    os.makedirs(os.path.dirname(new_full), exist_ok=True)
+    os.rename(old_full, new_full)
+    log_console("FILES", f"Renamed {old_rel} -> {new_rel}")
+    return new_rel
+
+
+def move_workspace_path(src_rel: str, target_folder: str) -> str:
+    src_rel = "/".join(clean_parts(src_rel))
+    target_folder = "/".join(clean_parts(target_folder)) if (target_folder or "").strip() else "data"
+    if not src_rel:
+        raise ValueError("A source path is required.")
+    _check_workspace_target(src_rel, "moved")
+    src_full = safe_path(src_rel)
+    if not os.path.exists(src_full):
+        raise ValueError(f"'{src_rel}' does not exist.")
+    target_full = safe_path(target_folder)
+    if not os.path.isdir(target_full):
+        raise ValueError(f"'{target_folder}' is not a folder.")
+    new_rel = f"{target_folder}/{os.path.basename(src_rel.rstrip('/'))}"
+    return rename_workspace_path(src_rel, new_rel)
+
+
+def delete_workspace_path(rel: str, recursive: bool = False) -> str:
+    rel = "/".join(clean_parts(rel))
+    if not rel:
+        raise ValueError("A path is required.")
+    _check_workspace_target(rel, "deleted")
+    full = safe_path(rel)
+    if not os.path.exists(full):
+        raise ValueError(f"'{rel}' does not exist.")
+    if os.path.isfile(full):
+        os.remove(full)
+    else:
+        contents = os.listdir(full)
+        if contents and not recursive:
+            raise ValueError(
+                f"'{rel}' is not empty ({len(contents)} item(s)). "
+                "Delete it recursively to remove everything inside it.")
+        shutil.rmtree(full)
+    log_console("FILES", f"Deleted {rel}")
+    return rel
 
 
 # ---------------------------------------------------------------------------
@@ -1536,7 +1956,7 @@ class ChatReq(BaseModel):
     agent_id: str
     message: str = ""
     attachments: list[ChatAttachment] = []
-    media_mode: str = "auto"  # auto | image | video
+    media_mode: str = "auto"  # auto | image | video | audio
     video_length: str = "short"
     video_quality: str = "standard"
     video_view: str = "landscape"
@@ -1553,6 +1973,31 @@ class VideoActualReq(BaseModel):
     length: str = "short"
     quality: str = "standard"
     view: str = "landscape"
+
+class FolderReq(BaseModel):
+    path: str
+
+
+class RenameReq(BaseModel):
+    old_path: str
+    new_path: str
+
+
+class MoveReq(BaseModel):
+    source_path: str
+    target_folder: str = "data"
+
+
+class DeleteReq(BaseModel):
+    path: str
+    recursive: bool = False
+
+
+class SpeechReq(BaseModel):
+    text: str
+    profile_id: str = ""
+    voice_id: str = "default"
+
 
 class DirectorReq(BaseModel):
     goal: str
@@ -1642,6 +2087,21 @@ def api_chat(req: ChatReq):
     message = (req.message or "").strip()
     if not message and not req.attachments:
         return JSONResponse({"error": "Message or attachment required."}, status_code=400)
+    # Auto-routing: Director & Chat has no manual agent picker. The agent is
+    # chosen server-side from the message (and attachments / mode), and the
+    # decision + reason are recorded for the flow dashboard and the bubble.
+    known_agents = list_agents()
+    requested = (req.agent_id or "auto").strip().lower()
+    if requested in ("auto", "") or requested not in known_agents:
+        routed_agent, route_reason = route_message(
+            message, bool(req.attachments), req.media_mode)
+    else:
+        routed_agent, route_reason = requested, "Agent selected for this turn."
+    req.agent_id = routed_agent
+    _chat_outcome = ("audio" if req.media_mode == "audio" else
+                     "video_preview" if req.media_mode == "video" else
+                     "image" if req.media_mode == "image" else "text")
+    record_route(routed_agent, route_reason, message, outcome=_chat_outcome)
     display_message = message or ("📎 " + ", ".join(a.name or a.path for a in req.attachments))
     if attachment_context:
         message = (message + "\n\n[Attached files]\n" + "\n".join(attachment_context)) if message \
@@ -1651,6 +2111,14 @@ def api_chat(req: ChatReq):
     video_opts, video_err = validate_video_options({
         "length": req.video_length, "quality": req.video_quality, "view": req.video_view})
     extra_system = ""
+    if media_attachments and req.media_mode in ("image", "video"):
+        # Reference-image creation: generate from the attached reference
+        # together with the description, so the preview matches both.
+        extra_system = ("The user attached a reference image for this creation. "
+                        "Generate the image / video preview from that exact reference "
+                        "image together with the user's description, keeping the "
+                        "reference's subject, look and composition. Do not substitute "
+                        "a different subject. ")
     if req.media_mode in ("image", "video"):
         extra_system = (f"The user is creating {'an image' if req.media_mode == 'image' else 'a video'} "
                         f"in this turn (media mode: {req.media_mode}). ")
@@ -1673,7 +2141,10 @@ def api_chat(req: ChatReq):
     return StreamingResponse(
         stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
                           extra_system=extra_system, media_attachments=media_attachments or None),
-        media_type="text/event-stream"
+        media_type="text/event-stream",
+        headers={"X-Routed-Agent": routed_agent,
+                 "X-Routed-Agent-Name": get_agent(routed_agent)["name"],
+                 "X-Route-Reason": route_reason}
     )
 
 
@@ -1800,6 +2271,207 @@ def api_videos():
     return {"videos": items}
 
 
+@app.get("/api/flow")
+def api_flow():
+    """Flow dashboard data: nodes (bar + name + status + count only, no
+    descriptions), links with real routed counts, and the latest routing
+    decision. The UI renders this as a vertical Sankey diagram."""
+    return flow_snapshot()
+
+
+@app.post("/api/files/folders")
+def api_create_folder(req: FolderReq):
+    """Create a folder (nested paths like data/projects/ideas are allowed)."""
+    try:
+        rel = "/".join(clean_parts(req.path))
+        if not rel:
+            return JSONResponse({"error": "A folder path is required."}, status_code=400)
+        full = safe_path(rel)
+        if os.path.exists(full) and not os.path.isdir(full):
+            return JSONResponse({"error": f"'{rel}' already exists as a file."}, status_code=400)
+        os.makedirs(full, exist_ok=True)
+        log_console("FILES", f"Created folder: {rel}")
+        return {"status": "created", "path": rel}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/files/rename")
+def api_rename_path(req: RenameReq):
+    """Rename a file or folder (changing the folder part also moves it)."""
+    try:
+        return {"status": "renamed",
+                "path": rename_workspace_path(req.old_path, req.new_path)}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/files/move")
+def api_move_path(req: MoveReq):
+    """Move a file or folder into another folder."""
+    try:
+        return {"status": "moved",
+                "path": move_workspace_path(req.source_path, req.target_folder)}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/files/delete")
+def api_delete_path(req: DeleteReq):
+    """Delete a file, or a folder (recursive only when requested)."""
+    try:
+        return {"status": "deleted",
+                "path": delete_workspace_path(req.path, recursive=req.recursive)}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.get("/api/voice-profiles")
+def api_voice_profiles():
+    profiles = load_voice_profiles()
+    out = []
+    for p in profiles:
+        d = dict(p)
+        if p.get("recording_path"):
+            d["recording_url"] = f"/api/preview/{p['recording_path']}"
+        out.append(d)
+    return {"profiles": out}
+
+
+@app.post("/api/voice-profiles")
+async def api_create_voice_profile(name: str = Form(""), voice_id: str = Form("default"),
+                                   duration_ms: int = Form(0),
+                                   recording: UploadFile = File(...)):
+    """Create a voice profile from a browser recording (MediaRecorder).
+
+    The recording is the user's own voice sample; it is stored under
+    data/audio/voice-profiles/ and only its path is kept in
+    data/voice_profiles.json. The profile does NOT clone a voice: synthesis
+    speaks with the chosen speech voice (default / Aria / Helio).
+    """
+    name = (name or "").strip()
+    if not name:
+        return JSONResponse({"error": "A profile name is required."}, status_code=400)
+    voice_id = (voice_id or "default").lower()
+    if voice_id not in SPEECH_VOICES:
+        return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+    data = await recording.read()
+    if not data:
+        return JSONResponse({"error": "The recording was empty."}, status_code=400)
+    if len(data) > 10 * 1024 * 1024:
+        return JSONResponse({"error": "The recording is larger than 10 MB."}, status_code=400)
+    ext = os.path.splitext(recording.filename or "")[1].lower() or ".webm"
+    if ext not in (".webm", ".wav", ".mp3", ".ogg", ".m4a"):
+        ext = ".webm"
+    profile_id = uuid.uuid4().hex[:10]
+    rel = f"data/audio/voice-profiles/{profile_id}{ext}"
+    dest = safe_path(rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f:
+        f.write(data)
+    label, _gemini_voice = SPEECH_VOICES[voice_id]
+    profile = {"id": profile_id, "name": name, "voice_id": voice_id,
+               "voice_label": label, "recording_path": rel,
+               "duration_ms": int(duration_ms or 0), "size": len(data),
+               "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    profiles = load_voice_profiles()
+    profiles.append(profile)
+    save_voice_profiles(profiles)
+    log_console("AUDIO", f"Voice profile created: {name} ({profile_id})")
+    return {"profile": {**profile, "recording_url": f"/api/preview/{rel}"}}
+
+
+@app.delete("/api/voice-profiles/{profile_id}")
+def api_delete_voice_profile(profile_id: str):
+    profiles = load_voice_profiles()
+    kept = [p for p in profiles if p.get("id") != profile_id]
+    if len(kept) == len(profiles):
+        return JSONResponse({"error": "Voice profile not found."}, status_code=404)
+    removed = [p for p in profiles if p.get("id") == profile_id][0]
+    if removed.get("recording_path"):
+        try:
+            full = safe_path(removed["recording_path"])
+            if os.path.isfile(full):
+                os.remove(full)
+        except Exception:
+            pass
+    save_voice_profiles(kept)
+    return {"status": "deleted"}
+
+
+@app.get("/api/speech/voices")
+def api_speech_voices():
+    return {"voices": [{"id": k, "label": v[0]} for k, v in SPEECH_VOICES.items()],
+            **speech_provider_status()}
+
+
+@app.post("/api/speech")
+def api_speech(req: SpeechReq):
+    """Start text-to-speech synthesis. Returns a job to poll; the clip is
+    saved under data/audio/chat-audio/ when ready. Fail-closed: with no
+    provider configured the job fails with an explanation, never a fake clip."""
+    text = (req.text or "").strip()
+    if not text:
+        return JSONResponse({"error": "Text to speak is required."}, status_code=400)
+    if len(text) > 4000:
+        return JSONResponse({"error": "Text is too long (max 4000 characters)."}, status_code=400)
+    voice_id = (req.voice_id or "default").lower()
+    profile = None
+    if req.profile_id:
+        profile = next((p for p in load_voice_profiles() if p.get("id") == req.profile_id), None)
+        if not profile:
+            return JSONResponse({"error": "Voice profile not found."}, status_code=404)
+        voice_id = profile.get("voice_id", "default")
+    if voice_id not in SPEECH_VOICES:
+        return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "pending", "text": text,
+           "profile_id": req.profile_id or None,
+           "profile_name": profile["name"] if profile else None,
+           "voice_id": voice_id, "voice_label": SPEECH_VOICES[voice_id][0],
+           "agent_id": "tts", "audio_path": None, "error": None,
+           "created_at": datetime.now().strftime("%H:%M:%S")}
+    with SPEECH_JOBS_LOCK:
+        SPEECH_JOBS[job_id] = job
+    log_console("AUDIO", f"Speech job {job_id} started ({voice_id})")
+    thread = threading.Thread(target=_run_speech_job, args=(job_id,), daemon=True)
+    thread.start()
+    return {"job_id": job_id, "status": "pending",
+            "voice_label": SPEECH_VOICES[voice_id][0]}
+
+
+@app.get("/api/speech/jobs/{job_id}")
+def api_speech_job(job_id: str):
+    with SPEECH_JOBS_LOCK:
+        job = SPEECH_JOBS.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Speech job not found."}, status_code=404)
+    out = dict(job)
+    if job.get("audio_path"):
+        out["audio_url"] = f"/api/preview/{job['audio_path']}"
+        out["download_url"] = f"/api/download/{job['audio_path']}"
+    return out
+
+
+@app.get("/api/audio")
+def api_audio():
+    """List workspace audio files (speech clips + voice-profile recordings)."""
+    items = []
+    for root, dirs, files in os.walk(WORKSPACE_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+        for fn in files:
+            if fn.lower().endswith(AUDIO_EXTS):
+                p = os.path.join(root, fn)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                items.append({"path": rel_of(p), "name": fn, "size": st.st_size,
+                              "mtime": st.st_mtime_ns // 1_000_000_000, "v": st.st_mtime_ns})
+    items.sort(key=lambda i: i["v"], reverse=True)
+    return {"audio": items}
+
+
 @app.post("/api/chat/clear")
 def api_chat_clear():
     CHAT_HISTORY.clear()
@@ -1809,6 +2481,8 @@ def api_chat_clear():
 
 @app.post("/api/director")
 def api_director(req: DirectorReq):
+    global DIRECTOR_RUNS
+    DIRECTOR_RUNS += 1
     log_console("DIRECTOR", f"New objective received (auto_approve={req.auto_approve}): {req.goal}")
     agents = list_agents()
     agent_summary = "\n".join(
@@ -1842,6 +2516,7 @@ def api_approve_file(approval_id: str):
     if not ok:
         return {"status": "error", "message": msg, "filename": ap["path"]}
     ap["status"] = "approved"
+    record_director_outcome("approved")
     log_console("DIRECTOR", f"User APPROVED {ap['kind']}: {ap['path']}")
     return {"status": "approved", "filename": ap["path"]}
 
@@ -1852,6 +2527,7 @@ def api_reject_file(approval_id: str):
     if not ap:
         return {"status": "error", "message": "Approval request not found."}
     ap["status"] = "rejected"
+    record_director_outcome("rejected")
     log_console("DIRECTOR", f"User REJECTED {ap['kind']}: {ap['path']}")
     return {"status": "rejected", "filename": ap["path"]}
 
@@ -1943,6 +2619,9 @@ def api_preview(path: str):
         ".mpg": "video/mpeg"
     }
     media_type = media_types.get(ext)
+    if ext == ".webm" and "/audio/" in ("/" + rel_of(full).replace("\\", "/") + "/"):
+        # .webm is ambiguous: recordings under data/audio/ are audio.
+        media_type = "audio/webm"
     if not media_type:
         return JSONResponse({"error": "unsupported media type"}, status_code=415)
     return FileResponse(full, media_type=media_type)
