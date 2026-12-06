@@ -142,7 +142,8 @@
         .preview-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #d29922; text-transform: uppercase; margin-bottom: 6px; }
         .actual-video-status { font-size: 13px; color: #8b949e; margin-top: 8px; }
         .actual-video-status .error { color: #f85149; }
-        /* Director & Chat combined workspace + flow dashboard */
+        /* Chat workspace + flow dashboard (Director is a separate tab) */
+        .nav-badge { background: #da3633; color: #fff; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 700; margin-left: 4px; }
         .dc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 8px var(--flow-width, 350px); align-items: start; gap: 0; }
         .dc-left { min-width: 0; }
         .dc-divider { cursor: col-resize; border: 0; padding: 0; background: transparent; position: relative; min-height: 200px; }
@@ -177,7 +178,8 @@
     <header>
         <h1>Agent Bench</h1>
         <nav>
-            <button type="button" class="active" onclick="showTab('directorChat', this)">Director &amp; Chat</button>
+            <button type="button" class="active" onclick="showTab('director', this)">Director <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
+            <button type="button" onclick="showTab('chat', this)">Chat</button>
             <button type="button" onclick="showTab('agents', this)">Agents</button>
             <button type="button" onclick="showTab('files', this)">Files</button>
             <button type="button" onclick="showTab('apps', this)">Apps</button>
@@ -187,13 +189,11 @@
     </header>
 
     <main>
-        <!-- DIRECTOR & CHAT TAB -->
-        <div id="directorChat" class="panel active">
-            <div class="dc-layout" id="dcLayout">
-                <div class="dc-left">
+        <!-- DIRECTOR TAB -->
+        <div id="director" class="panel active">
             <div class="card">
                 <h3>Director — Autonomous Task Orchestrator</h3>
-                <p style="color:#8b949e; font-size:14px;">Assign a goal. The Director can build sub agents, model profiles, tools and apps, filing each in the right workspace folder (agents/, models/, tools/, apps/, data/), then hand work to the sub agents. With auto-approve off, every file waits for your Approve / Reject below.</p>
+                <p style="color:#8b949e; font-size:14px;">Assign a goal. The Director can build sub agents, model profiles, tools and apps, filing each in the right workspace folder (agents/, models/, tools/, apps/, data/), then hand work to the sub agents. With auto-approve off, every file waits for your Approve / Reject below. To talk to the agents directly, use the Chat tab — the router there picks the active agent for each message automatically, and its flow dashboard shows the routing.</p>
                 <div style="display:flex; gap:8px; align-items:flex-start;">
                     <textarea id="directorGoal" rows="3" style="margin:0;" placeholder="e.g., Build a news_digest sub agent with a custom headline-fetching tool, then a small dashboard app that shows its output"></textarea>
                     <button type="button" class="mic-btn" id="dirMicBtn" title="Voice input" onclick="toggleMic('directorGoal', 'dirMicBtn', false)">🎤</button>
@@ -212,7 +212,16 @@
                 <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117; margin-top:8px;">Ready.</div>
                 <div id="directorApprovals"></div>
             </div>
+            <div class="card">
+                <h4 style="margin:0 0 6px;">Recent decisions</h4>
+                <div id="directorDecisions" style="font-size:13px; color:#8b949e;">No decisions yet — run an objective, then approve or reject its files here.</div>
+            </div>
+        </div>
 
+        <!-- CHAT TAB -->
+        <div id="chat" class="panel">
+            <div class="dc-layout" id="dcLayout">
+                <div class="dc-left">
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
                     <div style="display:flex; gap:10px; align-items:center;">
@@ -516,7 +525,7 @@
             document.getElementById(id).classList.add('active');
             btn.classList.add('active');
             if (id === 'agents') loadAgents();
-            if (id === 'directorChat') { loadAgents(); loadVoiceProfiles(); renderFlow(); }
+            if (id === 'chat') { loadAgents(); loadVoiceProfiles(); renderFlow(); }
             if (id === 'files') showFilesView(currentFilesView || 'all');
             if (id === 'apps') loadApps();
             if (id === 'console') loadConsole();
@@ -793,6 +802,24 @@
             return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
         }
 
+        // --- Pending-approvals count badge on the Director tab ---
+        function updateDirectorPendingBadge() {
+            const badge = document.getElementById('directorPendingBadge');
+            if (!badge) return;
+            const pending = [...document.querySelectorAll('[id^="ap-status-"]')].filter(el => el.innerText === 'Pending Approval').length;
+            badge.style.display = pending ? '' : 'none';
+            badge.innerText = pending;
+        }
+        function recordDirectorDecision(filename, outcome) {
+            const dec = document.getElementById('directorDecisions');
+            if (!dec) return;
+            if (dec.innerText.indexOf('No decisions yet') === 0) dec.innerHTML = '';
+            const line = document.createElement('div');
+            line.style.padding = '4px 0';
+            line.innerHTML = `<span style="color:#8b949e;">${new Date().toLocaleTimeString()}</span> — <code>${escapeHtml(filename)}</code> — <b>${outcome}</b>`;
+            dec.prepend(line);
+        }
+
         function renderDirectorApprovals(rawStream) {
             const container = document.getElementById('directorApprovals');
             const matches = [...rawStream.matchAll(/\[\[APPROVAL:([A-Za-z0-9_=\-]+)\]\]/g)];
@@ -833,9 +860,12 @@
                 };
                 container.appendChild(bar);
             }
+            updateDirectorPendingBadge();
         }
 
         async function handleApproval(id, action) {
+            const card = document.getElementById('ap-card-' + id);
+            const fname = card ? (card.querySelector('code') || {}).innerText || '' : '';
             const res = await fetch(`/api/director/approvals/${id}/${action}`, { method: 'POST' });
             const data = await res.json();
             const badge = document.getElementById('ap-status-' + id);
@@ -843,6 +873,7 @@
             if (data.status === 'approved') {
                 badge.className = 'badge-ok';
                 badge.innerText = '✓ Approved & Saved';
+                recordDirectorDecision(data.filename || fname, 'Approved');
                 actions.innerHTML = `<span style="color:#3fb950; font-size:13px;">Saved <code>${escapeHtml(data.filename)}</code> to workspace. It is live now.</span>`;
                 if (/\.(png|jpe?g|gif|webp|svg)$/i.test(data.filename)) {
                     actions.innerHTML += `<div class="img-gallery">${imageCardHtml(data.filename, Date.now())}</div>`;
@@ -852,8 +883,10 @@
             } else {
                 badge.className = 'badge-warn';
                 badge.innerText = '✕ Rejected';
+                recordDirectorDecision(fname, 'Rejected');
                 actions.innerHTML = `<span style="color:#f85149; font-size:13px;">Change discarded.</span>`;
             }
+            updateDirectorPendingBadge();
         }
 
         // --- Director Output: hide / collapse (approvals stay visible) ---
@@ -873,6 +906,7 @@
             if (!goal) return;
             const auto_approve = document.getElementById('dirAutoApprove').checked;
             document.getElementById('directorApprovals').innerHTML = '';
+            updateDirectorPendingBadge();
             const out = document.getElementById('directorOut');
             await streamIntoElement('/api/director', { goal, auto_approve }, out, (fullRaw) => {
                 renderDirectorApprovals(fullRaw);
