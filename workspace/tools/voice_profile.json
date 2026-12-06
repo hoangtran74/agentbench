@@ -1,0 +1,57 @@
+{
+  "description": "Creates/lists/gets/deletes voice profiles in data/voice_profiles.json, analysing WAV duration, sample rate and RMS when an audio file is supplied.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "create",
+          "list",
+          "get",
+          "delete"
+        ],
+        "default": "create"
+      },
+      "name": {
+        "type": "string",
+        "description": "Profile name"
+      },
+      "id": {
+        "type": "string",
+        "description": "Profile id for get/delete"
+      },
+      "audio_path": {
+        "type": "string",
+        "description": "Path to a recorded/uploaded audio file, e.g. outputs/recording.wav"
+      },
+      "language": {
+        "type": "string",
+        "default": "en",
+        "description": "Default language code, e.g. en, es, fr"
+      },
+      "gender": {
+        "type": "string",
+        "enum": [
+          "female",
+          "male",
+          "neutral"
+        ]
+      },
+      "pitch": {
+        "type": "number",
+        "default": 1
+      },
+      "speed": {
+        "type": "number",
+        "default": 1
+      },
+      "description": {
+        "type": "string"
+      },
+      "sample_text": {
+        "type": "string"
+      }
+    }
+  }
+}

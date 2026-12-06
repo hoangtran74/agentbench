@@ -415,10 +415,31 @@ def load_voice_profiles() -> list:
             with open(full, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, list):
-                return data
+                return [_normalize_voice_profile(p) for p in data if isinstance(p, dict)]
     except Exception as e:
         log_console("AUDIO", f"Could not read voice profiles: {e}")
     return []
+
+
+def _normalize_voice_profile(p: dict) -> dict:
+    """Fill in the fields the Audio panel and /api/speech need.
+
+    Profiles shipped in workspace/data/voice_profiles.json (from the hosted
+    preview) use edge-tts voice names (e.g. "en-US-AriaNeural") and have no
+    recording; map those to the speech voices this app supports, by language,
+    so the seeded profiles are usable instead of failing with "Unknown voice".
+    The file itself is left untouched — this only normalizes in memory.
+    """
+    p = dict(p)
+    voice_id = str(p.get("voice_id") or "").lower()
+    if voice_id not in SPEECH_VOICES:
+        lang = str(p.get("language") or "").lower()
+        voice_id = "aria" if lang.startswith("es") else "default"
+    p["voice_id"] = voice_id
+    p["voice_label"] = SPEECH_VOICES[voice_id][0]
+    p.setdefault("recording_path", None)
+    p.setdefault("language", "en-US")
+    return p
 
 
 def save_voice_profiles(profiles: list):
@@ -1999,6 +2020,12 @@ class SpeechReq(BaseModel):
     voice_id: str = "default"
 
 
+class CloneVoiceReq(BaseModel):
+    source_id: str
+    name: str
+    voice_id: str = ""  # optional override; otherwise inherits the source's voice
+
+
 class DirectorReq(BaseModel):
     goal: str
     auto_approve: bool = False
@@ -2381,6 +2408,37 @@ async def api_create_voice_profile(name: str = Form(""), voice_id: str = Form("d
     return {"profile": {**profile, "recording_url": f"/api/preview/{rel}"}}
 
 
+@app.post("/api/voice-profiles/clone")
+def api_clone_voice_profile(req: CloneVoiceReq):
+    """Clone an existing voice profile under a new name.
+
+    The clone reuses the source profile's recording (the same file — no
+    re-recording needed) and, unless overridden, the speech voice it speaks
+    with. This duplicates the profile; it does NOT clone a voice: synthesis
+    still speaks with the profile's selected speech voice.
+    """
+    name = (req.name or "").strip()
+    if not name:
+        return JSONResponse({"error": "A profile name is required."}, status_code=400)
+    profiles = load_voice_profiles()
+    source = next((p for p in profiles if p.get("id") == req.source_id), None)
+    if not source:
+        return JSONResponse({"error": "That voice profile no longer exists — pick another one to clone."}, status_code=404)
+    voice_id = (req.voice_id or "").lower() or source.get("voice_id", "default")
+    if voice_id not in SPEECH_VOICES:
+        return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+    profile = {**source, "id": uuid.uuid4().hex[:10], "name": name,
+               "voice_id": voice_id, "voice_label": SPEECH_VOICES[voice_id][0],
+               "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    profiles.append(profile)
+    save_voice_profiles(profiles)
+    log_console("AUDIO", f"Voice profile cloned: {name} (from {source.get('name')})")
+    out = dict(profile)
+    if profile.get("recording_path"):
+        out["recording_url"] = f"/api/preview/{profile['recording_path']}"
+    return {"profile": out}
+
+
 @app.delete("/api/voice-profiles/{profile_id}")
 def api_delete_voice_profile(profile_id: str):
     profiles = load_voice_profiles()
@@ -2389,12 +2447,16 @@ def api_delete_voice_profile(profile_id: str):
         return JSONResponse({"error": "Voice profile not found."}, status_code=404)
     removed = [p for p in profiles if p.get("id") == profile_id][0]
     if removed.get("recording_path"):
-        try:
-            full = safe_path(removed["recording_path"])
-            if os.path.isfile(full):
-                os.remove(full)
-        except Exception:
-            pass
+        # Only delete the recording file if no remaining profile uses it —
+        # clones share the source profile's recording.
+        still_used = any(p.get("recording_path") == removed["recording_path"] for p in kept)
+        if not still_used:
+            try:
+                full = safe_path(removed["recording_path"])
+                if os.path.isfile(full):
+                    os.remove(full)
+            except Exception:
+                pass
     save_voice_profiles(kept)
     return {"status": "deleted"}
 

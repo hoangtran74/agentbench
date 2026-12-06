@@ -1,0 +1,18 @@
+{
+  "registry": "media_agents",
+  "version": 1,
+  "agents": [
+    {"id": "text_to_image_agent", "name": "Text-to-Image Agent", "tool": "text_to_image", "model_profile": "global", "output_dir": "outputs/"},
+    {"id": "text_to_video_agent", "name": "Text-to-Video Agent", "tool": "text_to_video", "model_profile": "global", "output_dir": "outputs/"}
+  ],
+  "tools": [
+    {"id": "text_to_image", "file": "tools/text_to_image.py", "call": "text_to_image(prompt, style='photorealistic', size='1024x1024', seed=None)", "returns": {"ok": true, "path": "outputs/text_to_image_<seed>.png", "width": 1024, "height": 1024, "seed": 12345, "provider": "pollinations-flux | local_pillow_fallback"}},
+    {"id": "text_to_video", "file": "tools/text_to_video.py", "call": "text_to_video(prompt, duration_seconds=4, fps=8, size='640x360', style='cinematic')", "returns": {"ok": true, "path": "outputs/text_to_video_<seed>.mp4", "format": "mp4 | gif", "fps": 8, "duration_seconds": 4, "frames": 32}}
+  ],
+  "real_time_rule": "Any agent (default, analyst, reporter, coder) that receives an image/video request must delegate to the matching specialist agent / tool in the same turn, call the tool, and share only the path the tool actually returned. Never invent a path, URL, duration or format.",
+  "examples": [
+    {"user": "Make an image of a cat in space", "delegate_to": "text_to_image_agent", "tool_call": {"prompt": "a cat in space", "style": "photorealistic", "size": "1024x1024"}},
+    {"user": "Make a 4 second video of waves at sunset", "delegate_to": "text_to_video_agent", "tool_call": {"prompt": "waves at sunset", "duration_seconds": 4, "fps": 8, "size": "640x360", "style": "cinematic"}}
+  ],
+  "app": {"id": "media_studio", "kind": "static", "entry": "apps/media_studio/index.html"}
+}

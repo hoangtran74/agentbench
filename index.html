@@ -205,8 +205,11 @@
                 </div>
             </div>
             <div class="card">
-                <h4>Director Output</h4>
-                <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117;">Ready.</div>
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h4 style="margin:0;">Director Output</h4>
+                    <button type="button" class="secondary" id="directorOutToggle" onclick="toggleDirectorOutput()">▾ Hide output</button>
+                </div>
+                <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117; margin-top:8px;">Ready.</div>
                 <div id="directorApprovals"></div>
             </div>
 
@@ -268,6 +271,9 @@
                     <select id="speakProfileSelect"><option value="">Default voice (no profile)</option></select>
                     <div id="voiceProfileList"></div>
                     <h4 style="margin-top:12px;">Create a voice profile — record your voice</h4>
+                    <label>Start from</label>
+                    <select id="vpStartFrom" onchange="onVpStartFromChange()"><option value="">Record a new voice</option></select>
+                    <div id="vpCloneNote" style="font-size:12px; color:#8b949e; margin-top:4px; display:none;"></div>
                     <label>Profile name</label>
                     <input id="vpName" placeholder="e.g. My voice">
                     <label>Speaks with</label>
@@ -276,14 +282,14 @@
                         <option value="aria">Aria — warm, friendly (F)</option>
                         <option value="helio">Helio — gentle, friendly (M)</option>
                     </select>
-                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+                    <div id="vpRecordRow" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
                         <button type="button" class="mic-btn" id="vpRecordBtn" onclick="toggleVoiceRecording()">● Record</button>
                         <span id="vpRecordingLabel" class="recording-label" style="display:none;"></span>
                         <audio id="vpPreview" controls style="display:none; max-width:220px; height:32px;"></audio>
                         <button type="button" class="primary" id="vpSaveBtn" onclick="saveVoiceProfile()" disabled>Save profile</button>
                         <button type="button" class="secondary" onclick="discardVoiceRecording()">Discard</button>
                     </div>
-                    <div style="font-size:12px; color:#8b949e; margin-top:6px;">10–30 seconds is plenty. Your recording is stored as your voice sample; speech is spoken with the voice above — it is not a voice clone.</div>
+                    <div style="font-size:12px; color:#8b949e; margin-top:6px;">10–30 seconds is plenty. Your recording is stored as your voice sample; speech is spoken with the voice above — it is not a voice clone. Cloning a profile copies it and reuses its recording; speech still uses the selected voice.</div>
                 </div>
                 <div id="chatBox"></div>
                 <div class="refine-bar">
@@ -848,6 +854,18 @@
                 badge.innerText = '✕ Rejected';
                 actions.innerHTML = `<span style="color:#f85149; font-size:13px;">Change discarded.</span>`;
             }
+        }
+
+        // --- Director Output: hide / collapse (approvals stay visible) ---
+        function applyDirectorOutputState() {
+            const collapsed = localStorage.getItem('agent-bench-director-output-collapsed') === '1';
+            document.getElementById('directorOut').style.display = collapsed ? 'none' : 'block';
+            document.getElementById('directorOutToggle').innerText = collapsed ? '▸ Show output' : '▾ Hide output';
+        }
+        function toggleDirectorOutput() {
+            const collapsed = document.getElementById('directorOut').style.display === 'none';
+            localStorage.setItem('agent-bench-director-output-collapsed', collapsed ? '0' : '1');
+            applyDirectorOutputState();
         }
 
         async function runDirector() {
@@ -1673,8 +1691,16 @@
                     const using = selectedProfileId === p.id;
                     return `<div class="vp-row"><b>${escapeHtml(p.name)}</b><span style="color:#8b949e;">${escapeHtml(p.voice_label || '')}</span>${rec}
                         <button type="button" class="secondary" onclick="useVoiceProfile('${p.id}')">${using ? 'Speaking with this ✓' : 'Use for speech'}</button>
+                        <button type="button" class="secondary" onclick="cloneVoiceProfileUI('${p.id}')">⧉ Clone</button>
                         <button type="button" class="danger" onclick="deleteVoiceProfile('${p.id}')">Delete</button></div>`;
                 }).join('') : '<div style="color:#8b949e; font-size:13px;">No voice profiles yet — record one below.</div>';
+            }
+            const startFrom = document.getElementById('vpStartFrom');
+            if (startFrom) {
+                const prev = startFrom.value;
+                startFrom.innerHTML = '<option value="">Record a new voice</option>' +
+                    voiceProfiles.map(p => `<option value="${p.id}" ${prev === p.id ? 'selected' : ''}>Clone: ${escapeHtml(p.name)} — ${escapeHtml(p.voice_label || '')}</option>`).join('');
+                if (prev && !voiceProfiles.some(p => p.id === prev)) startFrom.value = '';
             }
             const sel = document.getElementById('speakProfileSelect');
             if (sel) {
@@ -1686,6 +1712,34 @@
         function useVoiceProfile(id) {
             selectedProfileId = id;
             loadVoiceProfiles();
+        }
+        function cloneVoiceProfileUI(id) {
+            const src = voiceProfiles.find(p => p.id === id);
+            if (!src) return;
+            const sel = document.getElementById('vpStartFrom');
+            if (sel) sel.value = id;
+            document.getElementById('vpName').value = (src.name || 'Voice') + ' (copy)';
+            document.getElementById('vpVoiceSelect').value = src.voice_id || 'default';
+            onVpStartFromChange();
+            document.getElementById('vpName').focus();
+            document.getElementById('vpName').scrollIntoView({ block: 'nearest' });
+        }
+        function onVpStartFromChange() {
+            const sel = document.getElementById('vpStartFrom');
+            const note = document.getElementById('vpCloneNote');
+            const row = document.getElementById('vpRecordRow');
+            const saveBtn = document.getElementById('vpSaveBtn');
+            const src = sel && sel.value ? voiceProfiles.find(p => p.id === sel.value) : null;
+            if (src) {
+                note.style.display = 'block';
+                note.innerText = `Cloning "${src.name}" — reuses its recording, so no need to record again. The clone speaks with the voice below (changeable).`;
+                row.style.display = 'none';
+                saveBtn.disabled = false;
+            } else {
+                note.style.display = 'none';
+                row.style.display = 'flex';
+                saveBtn.disabled = !recordedBlob;
+            }
         }
         async function deleteVoiceProfile(id) {
             if (!confirm('Delete this voice profile?')) return;
@@ -1743,6 +1797,21 @@
         async function saveVoiceProfile() {
             const name = document.getElementById('vpName').value.trim();
             if (!name) { alert('Give the profile a name first.'); return; }
+            const cloneSourceId = document.getElementById('vpStartFrom').value;
+            if (cloneSourceId) {
+                const res = await fetch('/api/voice-profiles/clone', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ source_id: cloneSourceId, name, voice_id: document.getElementById('vpVoiceSelect').value })
+                });
+                const data = await res.json();
+                if (!res.ok || data.error) { alert(data.error || 'Could not clone the profile.'); return; }
+                document.getElementById('vpName').value = '';
+                document.getElementById('vpStartFrom').value = '';
+                onVpStartFromChange();
+                selectedProfileId = data.profile.id;
+                loadVoiceProfiles();
+                return;
+            }
             if (!recordedBlob) { alert('Record your voice first.'); return; }
             const fd = new FormData();
             fd.append('name', name);
@@ -1818,6 +1887,7 @@
         loadAgents();
         loadEngine();
         loadRefineStyles();
+        applyDirectorOutputState();
         initFlowResize();
         updateRouteLine();
         // Drag-and-drop files onto the chat composer.

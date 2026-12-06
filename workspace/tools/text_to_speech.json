@@ -1,0 +1,31 @@
+{
+  "description": "Synthesizes text to speech with a selected voice profile and language (en-US, es-ES, fr-FR, de-DE, hi-IN, ja-JP, zh-CN and more). Tries edge-tts, gTTS, pyttsx3, then espeak; returns the exact audio path and engine, with an honestly-labelled tone fallback if no engine is installed.",
+  "parameters": {
+    "properties": {
+      "language": {
+        "description": "BCP-47 code, e.g. en-US, es-ES, fr-FR",
+        "type": "string"
+      },
+      "output_dir": {
+        "type": "string"
+      },
+      "pitch": {
+        "type": "number"
+      },
+      "profile_id": {
+        "description": "Voice profile id or name from voice_profile_manager",
+        "type": "string"
+      },
+      "rate": {
+        "type": "number"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "type": "object"
+  }
+}
