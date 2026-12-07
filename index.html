@@ -144,7 +144,37 @@
         .actual-video-status .error { color: #f85149; }
         /* Chat workspace + flow dashboard (Director is a separate tab) */
         .nav-badge { background: #da3633; color: #fff; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 700; margin-left: 4px; }
-        .dc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 8px var(--flow-width, 350px); align-items: start; gap: 0; }
+        .dc-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr) 8px var(--flow-width, 350px); align-items: start; gap: 0; }
+        .session-sidebar { position: sticky; top: 8px; height: calc(100vh - 16px); max-height: calc(100vh - 16px); display: flex; flex-direction: column; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; margin-right: 12px; }
+        .session-sidebar .session-head { padding: 10px 12px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: baseline; }
+        .session-sidebar .session-head h3 { margin: 0; font-size: 14px; }
+        .session-sidebar .session-head span { font-size: 12px; color: #8b949e; }
+        .session-sidebar .session-tools { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid #30363d; }
+        .session-sidebar input { background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 6px 8px; }
+        .session-rows { flex: 1; overflow-y: auto; min-height: 0; padding: 4px; }
+        .session-row { display: flex; align-items: center; gap: 4px; padding: 7px 8px; border-radius: 6px; cursor: pointer; position: relative; }
+        .session-row:hover { background: #161b22; }
+        .session-row.active { background: #1f6feb33; outline: 1px solid #1f6feb; }
+        .session-row .session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+        .session-row .session-menu-btn { flex: none; background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px; }
+        .session-row .session-menu-btn:hover { color: #e6edf3; }
+        .session-menu { position: fixed; z-index: 300; background: #161b22; border: 1px solid #30363d; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); padding: 4px; display: flex; flex-direction: column; min-width: 130px; }
+        .session-menu button { background: transparent; border: none; color: #e6edf3; text-align: left; padding: 7px 10px; cursor: pointer; border-radius: 4px; font-size: 13px; }
+        .session-menu button:hover { background: #30363d; }
+        .session-menu button.danger { color: #f85149; }
+        .composer-mode { display: none; }
+        .composer-mode.active { display: block; }
+        .profile-sheet-panel { border: 1px solid #30363d; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #0d1117; }
+        .profile-sheet-panel label { display: block; font-size: 12px; color: #8b949e; margin: 6px 0 2px; }
+        .profile-sheet-panel input { width: 100%; box-sizing: border-box; background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 6px 8px; }
+        .host-mic-card { border: 1px solid #30363d; border-radius: 8px; padding: 10px 12px; margin-top: 10px; background: #0d1117; }
+        .host-mic-card .mic-diag { display: none; margin-top: 8px; padding: 8px; border: 1px solid #d29922; border-radius: 6px; background: #d2992214; font-size: 13px; }
+        .host-mic-meter { height: 8px; background: #161b22; border-radius: 4px; margin-top: 8px; overflow: hidden; }
+        .host-mic-meter > div { height: 100%; width: 0%; background: #3fb950; }
+        .console-card { height: 300px; display: flex; flex-direction: column; }
+        .console-card .console-head { flex: none; display: flex; justify-content: space-between; align-items: center; }
+        .console-card #consoleBox { flex: 1; min-height: 0; overflow-y: auto; }
+        .app-viewer-full { position: fixed !important; inset: 16px; z-index: 200; overflow: auto; }
         .dc-left { min-width: 0; }
         .dc-divider { cursor: col-resize; border: 0; padding: 0; background: transparent; position: relative; min-height: 200px; }
         .dc-divider::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: #30363d; border-radius: 2px; }
@@ -169,6 +199,7 @@
         .drag-over-folder { outline: 2px dashed #58a6ff; outline-offset: 2px; }
         @media (max-width: 900px) {
             .dc-layout { grid-template-columns: 1fr; }
+            .session-sidebar { position: static; height: auto; max-height: 320px; }
             .dc-divider { display: none; }
             .flow-dash { position: static; }
         }
@@ -183,7 +214,6 @@
             <button type="button" onclick="showTab('agents', this)">Agents</button>
             <button type="button" onclick="showTab('files', this)">Files</button>
             <button type="button" onclick="showTab('apps', this)">Apps</button>
-            <button type="button" onclick="showTab('console', this)">Console</button>
             <button type="button" onclick="showTab('engine', this)">Engine</button>
         </nav>
     </header>
@@ -207,9 +237,15 @@
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
                     <h4 style="margin:0;">Director Output</h4>
-                    <button type="button" class="secondary" id="directorOutToggle" onclick="toggleDirectorOutput()">▾ Hide output</button>
+                    <span><button type="button" class="secondary" onclick="clearDirectorOutput()">Clear output</button>
+                    <button type="button" class="secondary" id="directorOutToggle" onclick="toggleDirectorOutput()">▾ Hide output</button></span>
                 </div>
                 <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117; margin-top:8px;">Ready.</div>
+                <div id="directorClearConfirm" style="display:none; margin: 8px 0; padding: 8px; border: 1px solid #d29922; border-radius: 6px; background: #d2992214; font-size:13px;">
+                    <span id="directorClearText"></span>
+                    <button type="button" class="primary" onclick="doClearDirectorOutput()">Yes, clear it</button>
+                    <button type="button" class="secondary" onclick="document.getElementById('directorClearConfirm').style.display='none'">Keep output</button>
+                </div>
                 <div id="directorApprovals"></div>
             </div>
             <div class="card">
@@ -221,6 +257,14 @@
         <!-- CHAT TAB -->
         <div id="chat" class="panel">
             <div class="dc-layout" id="dcLayout">
+                <aside class="session-sidebar" aria-label="Chat sessions">
+                    <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
+                    <div class="session-tools">
+                        <button type="button" class="primary" style="width:100%;" onclick="startNewChat()">➕ New chat</button>
+                        <input id="sessionSearch" placeholder="Search sessions…" oninput="renderSessionList()">
+                    </div>
+                    <div id="sessionRows" class="session-rows"></div>
+                </aside>
                 <div class="dc-left">
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
@@ -299,8 +343,24 @@
                         <button type="button" class="secondary" onclick="discardVoiceRecording()">Discard</button>
                     </div>
                     <div style="font-size:12px; color:#8b949e; margin-top:6px;">10–30 seconds is plenty. Your recording is stored as your voice sample; speech is spoken with the voice above — it is not a voice clone. Cloning a profile copies it and reuses its recording; speech still uses the selected voice.</div>
+                    <div class="host-mic-card" id="hostMicCard">
+                        <h4 style="margin:0 0 6px;">🎤 Host microphone</h4>
+                        <div id="hostMicStatus" style="font-size:13px; color:#8b949e;">Host microphone not enabled yet.</div>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+                            <button type="button" class="primary" id="hostMicEnableBtn" onclick="enableHostMicrophone()">Enable host microphone</button>
+                            <button type="button" class="secondary" id="hostMicDisableBtn" onclick="disableHostMicrophone()" style="display:none;">Turn off</button>
+                            <select id="hostMicDevice" style="max-width:260px;"></select>
+                            <button type="button" class="secondary" onclick="refreshHostMicDevices()">Refresh devices</button>
+                        </div>
+                        <div class="host-mic-meter"><div id="hostMicLevel"></div></div>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+                            <button type="button" class="secondary" id="hostMicClipBtn" onclick="recordHostMicClip()" disabled>🎤 Record a clip from the host mic</button>
+                            <span style="font-size:12px; color:#8b949e;">A recorded clip is attached to the Audio input as a reference file.</span>
+                        </div>
+                        <div id="hostMicDiag" class="mic-diag"></div>
+                    </div>
                 </div>
-                <div id="chatBox"></div>
+                <div id="chatOutputWrap"><div id="chatBox"></div></div>
                 <div class="refine-bar">
                     <span style="font-size:13px; color:#8b949e;">✦ Refine prompt:</span>
                     <select id="refineStyleSelect" aria-label="Refine style"><option value="">-- Choose a professional style --</option></select>
@@ -317,15 +377,66 @@
                         <button type="button" class="secondary" onclick="discardRefinedPrompt()">Discard</button>
                     </div>
                 </div>
-                <div id="chatAttachChips" class="attach-chips"></div>
-                <div style="display:flex; gap:8px;">
-                    <div class="composer-wrap" id="composerWrap">
-                        <button type="button" class="attach-btn" title="Attach files (up to 5, 6 MB each)" onclick="document.getElementById('chatFileInput').click()">📎</button>
-                        <input type="file" id="chatFileInput" multiple hidden onchange="onChatFilesChosen(this)">
-                        <input id="chatInput" style="margin:0;" placeholder="Message your agent..." onkeydown="if(event.key==='Enter') sendChat()">
+                <!-- Per-mode composers: Image, Video and Audio each have their own
+                     input, draft, reference-file upload and send button; Auto-detect
+                     is the general-request input. Switching options never mixes
+                     drafts or files. -->
+                <div class="composer-mode active" data-composer="auto">
+                    <div id="chatAttachChips-auto" class="attach-chips"></div>
+                    <div style="display:flex; gap:8px;">
+                        <div class="composer-wrap">
+                            <button type="button" class="attach-btn" title="Attach files (up to 5, 6 MB each)" onclick="document.getElementById('chatFileInput-auto').click()">📎</button>
+                            <input type="file" id="chatFileInput-auto" multiple hidden onchange="onChatFilesChosen(this, 'auto')">
+                            <input id="chatInput-auto" style="margin:0;" placeholder="Message your agent..." onkeydown="if(event.key==='Enter') sendChat('auto')">
+                        </div>
+                        <button type="button" class="mic-btn" id="chatMicBtn-auto" title="Speak message" onclick="toggleMic('chatInput-auto', 'chatMicBtn-auto', true)">🎤</button>
+                        <button type="button" class="primary" onclick="sendChat('auto')">Send</button>
                     </div>
-                    <button type="button" class="mic-btn" id="chatMicBtn" title="Speak message" onclick="toggleMic('chatInput', 'chatMicBtn', true)">🎤</button>
-                    <button type="button" class="primary" id="chatSendBtn" onclick="sendChat()">Send</button>
+                </div>
+                <div class="composer-mode" data-composer="image">
+                    <div class="profile-sheet-panel">
+                        <label style="display:flex; align-items:center; gap:6px; margin:0; color:#e6edf3;"><input type="checkbox" id="profileSheetToggle" style="width:auto; margin:0;"> 📋 Profile sheet — one image, four views (front, left, right, rear)</label>
+                        <div id="profileSheetFields" style="display:none;">
+                            <label>Outer wrap / clothing style</label><input id="psOuterWrap" placeholder="e.g. dark-green hooded cloak over grey tunic">
+                            <label>Tattoos</label><input id="psTattoos" placeholder="e.g. tribal sleeve tattoo on the left arm">
+                            <label>Scars / marks</label><input id="psScars" placeholder="e.g. scar on the left cheek">
+                            <label>Other attributes</label><input id="psOther" placeholder="e.g. silver braid, green eyes">
+                        </div>
+                    </div>
+                    <div id="chatAttachChips-image" class="attach-chips"></div>
+                    <div style="display:flex; gap:8px;">
+                        <div class="composer-wrap">
+                            <button type="button" class="attach-btn" title="Attach a reference image (up to 5 files, 6 MB each)" onclick="document.getElementById('chatFileInput-image').click()">📎</button>
+                            <input type="file" id="chatFileInput-image" multiple hidden onchange="onChatFilesChosen(this, 'image')">
+                            <input id="chatInput-image" style="margin:0;" placeholder="Describe the image to create (attach a reference image to build from it)..." onkeydown="if(event.key==='Enter') sendChat('image')">
+                        </div>
+                        <button type="button" class="mic-btn" id="chatMicBtn-image" title="Speak message" onclick="toggleMic('chatInput-image', 'chatMicBtn-image', true)">🎤</button>
+                        <button type="button" class="primary" onclick="sendChat('image')">Create Image</button>
+                    </div>
+                </div>
+                <div class="composer-mode" data-composer="video">
+                    <div id="chatAttachChips-video" class="attach-chips"></div>
+                    <div style="display:flex; gap:8px;">
+                        <div class="composer-wrap">
+                            <button type="button" class="attach-btn" title="Attach a reference image (up to 5 files, 6 MB each)" onclick="document.getElementById('chatFileInput-video').click()">📎</button>
+                            <input type="file" id="chatFileInput-video" multiple hidden onchange="onChatFilesChosen(this, 'video')">
+                            <input id="chatInput-video" style="margin:0;" placeholder="Describe the video to create (attach a reference image to build from it)..." onkeydown="if(event.key==='Enter') sendChat('video')">
+                        </div>
+                        <button type="button" class="mic-btn" id="chatMicBtn-video" title="Speak message" onclick="toggleMic('chatInput-video', 'chatMicBtn-video', true)">🎤</button>
+                        <button type="button" class="primary" onclick="sendChat('video')">Create Video</button>
+                    </div>
+                </div>
+                <div class="composer-mode" data-composer="audio">
+                    <div id="chatAttachChips-audio" class="attach-chips"></div>
+                    <div style="display:flex; gap:8px;">
+                        <div class="composer-wrap">
+                            <button type="button" class="attach-btn" title="Attach a reference file (up to 5 files, 6 MB each)" onclick="document.getElementById('chatFileInput-audio').click()">📎</button>
+                            <input type="file" id="chatFileInput-audio" multiple hidden onchange="onChatFilesChosen(this, 'audio')">
+                            <input id="chatInput-audio" style="margin:0;" placeholder="Type the text to read aloud..." onkeydown="if(event.key==='Enter') sendChat('audio')">
+                        </div>
+                        <button type="button" class="mic-btn" id="chatMicBtn-audio" title="Speak message" onclick="toggleMic('chatInput-audio', 'chatMicBtn-audio', true)">🎤</button>
+                        <button type="button" class="primary" onclick="sendChat('audio')">🔊 Speak</button>
+                    </div>
                 </div>
             </div>
                 </div>
@@ -335,12 +446,16 @@
                 <aside class="flow-dash" aria-label="Agent flow dashboard">
                     <div class="card">
                         <h3 style="margin:0 0 4px;">Agent flow — Sankey diagram</h3>
-                        <p style="color:#8b949e; font-size:12px; margin:0 0 10px;">Flow runs top to bottom. Nodes working at the same time sit side by side. Drag the divider on the left edge to resize this panel.</p>
+                        <p style="color:#8b949e; font-size:12px; margin:0 0 10px;">Flow runs left to right: You → Auto Router → agents → outcomes. Drag the divider on the left edge to resize this panel.</p>
                         <div class="sankey-wrap" id="sankeyWrap"><div style="color:#8b949e; font-size:13px;">No flow yet — send a message and the flow will appear here.</div></div>
                     </div>
-                    <div class="card">
-                        <h4 style="margin:0 0 6px;">Latest routing decision</h4>
-                        <div id="latestRoute" style="font-size:13px; color:#c9d1d9;">No message routed yet.</div>
+                    <div class="card console-card">
+                        <div class="console-head">
+                            <h4 style="margin:0;">Console — System &amp; Tool Execution Log</h4>
+                            <span><button type="button" class="secondary" onclick="loadConsole()">Refresh</button>
+                            <button type="button" class="secondary" onclick="clearConsoleLogs()">Clear</button></span>
+                        </div>
+                        <div id="consoleBox" class="console-logs"></div>
                     </div>
                 </aside>
             </div>
@@ -419,18 +534,23 @@
                     <button type="button" class="secondary" onclick="loadApps()">Refresh</button>
                 </div>
                 <p style="color:#8b949e; font-size:13px;">Apps built into <code>apps/</code>. Static pages open at <code>/apps/&lt;name&gt;/</code>; server apps (main.py) run in the container on a port from the published range.</p>
-                <div id="appList"></div>
-            </div>
-        </div>
-
-        <!-- CONSOLE TAB -->
-        <div id="console" class="panel">
-            <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 style="margin:0;">System & Tool Execution Console</h3>
-                    <button type="button" class="primary" onclick="loadConsole()">Refresh</button>
+                <div class="card" id="appViewerCard" style="display:none; margin-bottom: 12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <h3 id="appViewerTitle" style="margin:0;">App viewer</h3>
+                        <span id="appViewerBanner" style="font-size:13px;"></span>
+                        <span style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <button type="button" class="secondary" onclick="reloadAppViewer()">Reload</button>
+                            <button type="button" class="secondary" onclick="openAppViewerTab()">Open in new tab</button>
+                            <button type="button" class="secondary" onclick="toggleAppViewerFull()">Open in full</button>
+                            <button type="button" class="secondary" id="appViewerMainPyBtn" onclick="toggleAppViewerMainPy()">View main.py</button>
+                            <button type="button" class="secondary" onclick="stopAppViewer()">Stop</button>
+                            <button type="button" class="secondary" onclick="closeAppViewer()">Close viewer</button>
+                        </span>
+                    </div>
+                    <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin" style="width:100%; height:480px; border:1px solid #30363d; border-radius:6px; margin-top:8px; background:#fff;"></iframe>
+                    <pre id="appViewerMainPy" style="display:none; margin-top:8px; max-height:480px; overflow:auto; background:#161b22; padding:12px; border-radius:6px; white-space:pre-wrap;"></pre>
                 </div>
-                <div id="consoleBox" style="margin-top:12px; max-height:480px; overflow-y:auto;"></div>
+                <div id="appList"></div>
             </div>
         </div>
 
@@ -500,7 +620,12 @@
         let videoOptions = { length: 'short', quality: 'standard', view: 'landscape' };
         let lastVideoOptionsLabel = 'Short 5s · Standard 720p · Landscape 16:9';
         let lastChatMessage = '';
-        let chatPendingFiles = [];  // File objects not yet uploaded
+        let chatPendingFilesByMode = { auto: [], image: [], video: [], audio: [] };  // per-mode files, never mixed
+        let chatSessions = [];  // sessions of the current mode
+        let activeSessionByMode = {};  // mode -> session id, remembered across visits
+        try { activeSessionByMode = JSON.parse(localStorage.getItem('agent-bench-active-sessions') || '{}'); } catch (e) {}
+        let hostMicStream = null, hostMicCtx = null, hostMicAnalyser = null, hostMicLevelTimer = null, hostMicClipRecorder = null, hostMicClipChunks = [];
+        let flowPollTimer = null;
         let pendingRefined = null;  // {refined, style, label, mode, note}
         const APPROVAL_RE = /\[\[(?:APPROVAL|IMAGE|VIDEO):[A-Za-z0-9_=\-]*(\]\]|$)/g;
         const TOOL_OK_RE = /\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\* ✓/g;
@@ -525,10 +650,10 @@
             document.getElementById(id).classList.add('active');
             btn.classList.add('active');
             if (id === 'agents') loadAgents();
-            if (id === 'chat') { loadAgents(); loadVoiceProfiles(); renderFlow(); }
+            if (id === 'chat') { loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility(); }
+            if (id === 'director') { renderFlow(); }
             if (id === 'files') showFilesView(currentFilesView || 'all');
             if (id === 'apps') loadApps();
-            if (id === 'console') loadConsole();
             if (id === 'engine') loadEngine();
         }
 
@@ -679,14 +804,18 @@
                     <div class="img-actions"><span>${escapeHtml(path)}</span>
                         <span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>
                     <div class="img-actions"><a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download frame</a>
-                        <button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button></div>
+                        <button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button>
+                        <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
+                        <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
                     <div class="actual-video-status"></div>
                 </div>`;
             }
             return `<div class="img-card">
                 <a href="/api/image/${e}?v=${v || ''}" target="_blank" rel="noopener"><img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}"></a>
                 <div class="img-actions"><span>${escapeHtml(path)}</span>
-                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a></div>
+                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a>
+                    <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
+                    <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
             </div>`;
         }
 
@@ -779,7 +908,9 @@
             return `<div class="img-card video-chat-card">
                 <video controls playsinline preload="metadata" src="/api/preview/${e}?v=${v || ''}" aria-label="Preview ${escapeHtml(name)}"></video>
                 <div class="img-actions"><span>${escapeHtml(path)}</span>
-                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a></div>
+                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a>
+                    <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
+                    <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
             </div>`;
         }
 
@@ -809,6 +940,12 @@
             const pending = [...document.querySelectorAll('[id^="ap-status-"]')].filter(el => el.innerText === 'Pending Approval').length;
             badge.style.display = pending ? '' : 'none';
             badge.innerText = pending;
+            // While an approval is pending, keep the flow fresh; otherwise stop polling.
+            if (pending && !flowPollTimer) {
+                flowPollTimer = setInterval(() => { renderFlow(); updateRouteLine(); }, 8000);
+            } else if (!pending && flowPollTimer) {
+                clearInterval(flowPollTimer); flowPollTimer = null;
+            }
         }
         function recordDirectorDecision(filename, outcome) {
             const dec = document.getElementById('directorDecisions');
@@ -889,6 +1026,25 @@
             updateDirectorPendingBadge();
         }
 
+        // --- Director Output: clear (long outputs ask first) ---
+        function clearDirectorOutput() {
+            const out = document.getElementById('directorOut');
+            const text = (out.innerText || '').trim();
+            if (!text || text === 'Ready.') return;
+            const confirmBox = document.getElementById('directorClearConfirm');
+            if (text.length > 600) {
+                document.getElementById('directorClearText').innerText = `Clear the Director output (${text.length} characters)?`;
+                confirmBox.style.display = 'block';
+                return;
+            }
+            doClearDirectorOutput();
+        }
+        async function doClearDirectorOutput() {
+            document.getElementById('directorClearConfirm').style.display = 'none';
+            try { await fetch('/api/director/output/clear', { method: 'POST' }); } catch (e) {}
+            document.getElementById('directorOut').innerText = 'Ready.';
+        }
+
         // --- Director Output: hide / collapse (approvals stay visible) ---
         function applyDirectorOutputState() {
             const collapsed = localStorage.getItem('agent-bench-director-output-collapsed') === '1';
@@ -914,14 +1070,27 @@
         }
 
         // --- Chat media mode & video options ---
+        function sessionModeFor(chatMode) { return chatMode === 'auto' ? 'general' : chatMode; }
+        function modeInputEl(mode) { return document.getElementById('chatInput-' + mode); }
+        function modeFiles(mode) { return chatPendingFilesByMode[mode] || (chatPendingFilesByMode[mode] = []); }
         function setMediaMode(mode, btn) {
             chatMediaMode = mode;
             document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+            document.querySelectorAll('.composer-mode').forEach(c => c.classList.toggle('active', c.dataset.composer === mode));
             document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
             document.getElementById('audioPanel').style.display = mode === 'audio' ? 'block' : 'none';
-            document.getElementById('chatSendBtn').innerText = mode === 'audio' ? '🔊 Speak' : mode === 'video' ? 'Create Video' : mode === 'image' ? 'Create Image' : 'Send';
-            document.getElementById('chatInput').placeholder = mode === 'audio' ? 'Type the text to read aloud...' : "Message your agent...";
-            if (mode === 'audio') loadVoiceProfiles();
+            if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
+            const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions' };
+            document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
+            loadSessions();
+        }
+
+        function updateChatVisibility() {
+            const wrap = document.getElementById('chatOutputWrap');
+            if (!wrap) return;
+            const box = document.getElementById('chatBox');
+            // The chat output is empty and collapsed when there is no data.
+            wrap.style.display = (box && box.children.length) ? '' : 'none';
         }
 
         function onVideoOptionsChange() {
@@ -952,7 +1121,7 @@
         }
 
         async function refinePrompt() {
-            const input = document.getElementById('chatInput');
+            const input = modeInputEl(chatMediaMode);
             const draft = input.value.trim();
             const sel = document.getElementById('refineStyleSelect');
             const style = sel.value;
@@ -975,13 +1144,14 @@
 
         function useRefinedPrompt() {
             if (!pendingRefined) return;
-            document.getElementById('chatInput').value = pendingRefined.refined;
-            if (pendingRefined.mode === 'image' || pendingRefined.mode === 'video') {
-                const btn = document.querySelector(`.mode-btn[data-mode="${pendingRefined.mode}"]`);
-                setMediaMode(pendingRefined.mode, btn);
+            const target = (pendingRefined.mode === 'image' || pendingRefined.mode === 'video') ? pendingRefined.mode : chatMediaMode;
+            if (target !== chatMediaMode) {
+                const btn = document.querySelector(`.mode-btn[data-mode="${target}"]`);
+                setMediaMode(target, btn);
             }
+            modeInputEl(target).value = pendingRefined.refined;
             discardRefinedPrompt();
-            document.getElementById('chatInput').focus();
+            modeInputEl(target).focus();
         }
 
         function discardRefinedPrompt() {
@@ -996,37 +1166,43 @@
             return (n / (1024 * 1024)).toFixed(1) + ' MB';
         }
 
-        function onChatFilesChosen(input) {
-            addChatFiles([...input.files]);
+        function onChatFilesChosen(input, mode) {
+            addChatFiles([...input.files], mode || chatMediaMode);
             input.value = '';
         }
 
-        function addChatFiles(files) {
+        function addChatFiles(files, mode) {
+            mode = mode || chatMediaMode;
+            const list = modeFiles(mode);
             for (const file of files) {
-                if (chatPendingFiles.length >= 5) { alert('At most 5 files per message.'); break; }
+                if (list.length >= 5) { alert('At most 5 files per message.'); break; }
                 if (file.size > 6 * 1024 * 1024) { alert(`'${file.name}' is larger than 6 MB.`); continue; }
-                chatPendingFiles.push(file);
+                list.push(file);
             }
-            renderAttachChips();
+            renderAttachChips(mode);
         }
 
-        function removeChatFile(i) {
-            chatPendingFiles.splice(i, 1);
-            renderAttachChips();
+        function removeChatFile(i, mode) {
+            mode = mode || chatMediaMode;
+            modeFiles(mode).splice(i, 1);
+            renderAttachChips(mode);
         }
 
-        function renderAttachChips() {
-            const wrap = document.getElementById('chatAttachChips');
-            wrap.innerHTML = chatPendingFiles.map((f, i) => {
+        function renderAttachChips(mode) {
+            mode = mode || chatMediaMode;
+            const wrap = document.getElementById('chatAttachChips-' + mode);
+            if (!wrap) return;
+            wrap.innerHTML = modeFiles(mode).map((f, i) => {
                 const thumb = f.type.startsWith('image/') ? `<img src="${URL.createObjectURL(f)}" alt="">` : '📄';
-                return `<span class="attach-chip">${thumb}<span title="${escapeHtml(f.name)}">${escapeHtml(f.name)} · ${fmtChatSize(f.size)}</span><button type="button" onclick="removeChatFile(${i})" title="Remove">✕</button></span>`;
+                return `<span class="attach-chip">${thumb}<span title="${escapeHtml(f.name)}">${escapeHtml(f.name)} · ${fmtChatSize(f.size)}</span><button type="button" onclick="removeChatFile(${i}, '${mode}')" title="Remove">✕</button></span>`;
             }).join('');
         }
 
-        async function uploadChatFiles() {
-            if (!chatPendingFiles.length) return [];
+        async function uploadChatFiles(mode) {
+            const list = modeFiles(mode || chatMediaMode);
+            if (!list.length) return [];
             const fd = new FormData();
-            for (const f of chatPendingFiles) fd.append('files', f);
+            for (const f of list) fd.append('files', f);
             const res = await fetch('/api/chat/attachments', { method: 'POST', body: fd });
             const data = await res.json();
             if (!res.ok || data.error) throw new Error(data.error || 'Attachment upload failed.');
@@ -1040,12 +1216,13 @@
             return `<span>📎 ${escapeHtml(att.name)}</span>`;
         }
 
-        async function sendChat() {
-            const input = document.getElementById('chatInput');
+        async function sendChat(modeArg) {
+            const mode = modeArg || chatMediaMode;
+            const input = modeInputEl(mode);
             const message = input.value.trim();
-            if (chatMediaMode === 'audio') { await speakChat(message); input.value = ''; return; }
+            if (mode === 'audio') { await speakChat(message, mode); input.value = ''; return; }
             const agent_id = 'auto';  // Director & Chat auto-routes server-side
-            if (!message && !chatPendingFiles.length) return;
+            if (!message && !modeFiles(mode).length) return;
             if (window.speechSynthesis) window.speechSynthesis.cancel();
             lastChatMessage = message;
             lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
@@ -1054,25 +1231,28 @@
             // Upload attachments first; they travel with the message.
             let attachments = [];
             try {
-                attachments = await uploadChatFiles();
+                attachments = await uploadChatFiles(mode);
             } catch (err) {
                 alert(err.message);
                 input.value = message;  // keep the draft so it can be retried
                 return;
             }
-            const sentFiles = chatPendingFiles.slice();
-            chatPendingFiles = [];
-            renderAttachChips();
+            const sentFiles = modeFiles(mode).slice();
+            chatPendingFilesByMode[mode] = [];
+            renderAttachChips(mode);
 
             const box = document.getElementById('chatBox');
             const userRow = document.createElement('div');
             userRow.className = 'msg-row user';
             const attachHtml = attachments.length
                 ? `<div class="msg-attachments">${attachments.map(attachmentPreviewHtml).join('')}</div>` : '';
-            const badgeHtml = chatMediaMode === 'video'
+            const badgeHtml = mode === 'video'
                 ? `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>` : '';
-            userRow.innerHTML = `<div class="bubble">${attachHtml}${message ? escapeHtml(message) : escapeHtml('📎 ' + attachments.map(a => a.name).join(', '))}${badgeHtml}</div>`;
+            const sheetHtml = (mode === 'image' && document.getElementById('profileSheetToggle').checked)
+                ? `<div style="margin-top:6px;"><span class="opts-badge">📋 PROFILE SHEET</span></div>` : '';
+            userRow.innerHTML = `<div class="bubble">${attachHtml}${message ? escapeHtml(message) : escapeHtml('📎 ' + attachments.map(a => a.name).join(', '))}${badgeHtml}${sheetHtml}</div>`;
             box.appendChild(userRow);
+            updateChatVisibility();
 
             const agentRow = document.createElement('div');
             agentRow.className = 'msg-row agent';
@@ -1082,15 +1262,25 @@
             box.appendChild(agentRow);
             box.scrollTop = box.scrollHeight;
 
+            const profileSheet = mode === 'image' && document.getElementById('profileSheetToggle').checked;
+            const profileAttrs = profileSheet ? {
+                outer_wrap: document.getElementById('psOuterWrap').value.trim(),
+                tattoos: document.getElementById('psTattoos').value.trim(),
+                scars: document.getElementById('psScars').value.trim(),
+                other: document.getElementById('psOther').value.trim()
+            } : {};
             await streamIntoElement('/api/chat', {
                 agent_id, message,
                 attachments: attachments.map(a => ({ path: a.path, name: a.name, size: a.size, content_type: a.content_type })),
-                media_mode: chatMediaMode,
+                media_mode: mode,
                 video_length: videoOptions.length,
                 video_quality: videoOptions.quality,
-                video_view: videoOptions.view
+                video_view: videoOptions.view,
+                session_id: activeSessionByMode[sessionModeFor(mode)] || null,
+                profile_sheet: profileSheet,
+                profile_attrs: profileAttrs
             }, agentBubble, () => {
-                if (chatMediaMode === 'video') {
+                if (mode === 'video') {
                     const badge = document.createElement('div');
                     badge.style.marginTop = '8px';
                     badge.innerHTML = `<span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span>`;
@@ -1098,13 +1288,19 @@
                 }
                 updateRouteLine();
                 renderFlow();
+                loadSessions();
             });
+            updateChatVisibility();
         }
 
         async function clearChat() {
             if (window.speechSynthesis) window.speechSynthesis.cancel();
+            const sid = activeSessionByMode[sessionModeFor(chatMediaMode)];
+            if (sid) { try { await fetch(`/api/chat/sessions/${encodeURIComponent(sid)}/clear`, { method: 'POST' }); } catch (e) {} }
             await fetch('/api/chat/clear', { method: 'POST' });
             document.getElementById('chatBox').innerHTML = '';
+            updateChatVisibility();
+            loadSessions();
         }
 
         async function loadAgents() {
@@ -1347,12 +1543,366 @@
         }
 
         async function loadConsole() {
-            const res = await fetch('/api/console');
-            const data = await res.json();
-            document.getElementById('consoleBox').innerHTML = data.logs.slice().reverse().map(l =>
-                `<div class="log-line"><span style="color:#8b949e;">[${l.time}]</span> <span class="badge">${escapeHtml(l.source)}</span> ${escapeHtml(l.message)}</div>`
-            ).join('');
+            const box = document.getElementById('consoleBox');
+            if (!box) return;
+            try {
+                const res = await fetch('/api/console');
+                const data = await res.json();
+                box.innerHTML = (data.logs || []).slice().reverse().map(l =>
+                    `<div class="log-line"><span style="color:#8b949e;">[${l.time}]</span> <span class="badge">${escapeHtml(l.source)}</span> ${escapeHtml(l.message)}</div>`
+                ).join('');
+            } catch (e) {}
         }
+
+        async function clearConsoleLogs() {
+            try { await fetch('/api/console/clear', { method: 'POST' }); } catch (e) {}
+            loadConsole();
+        }
+
+        // --- Chat sessions: per-mode lists in the left sidebar ---
+        function sessionDisplayTitle(sess) {
+            return sess.title || 'New chat';
+        }
+        async function loadSessions() {
+            const mode = sessionModeFor(chatMediaMode);
+            let data;
+            try {
+                const res = await fetch(`/api/chat/sessions?mode=${encodeURIComponent(mode)}`);
+                data = await res.json();
+            } catch (e) { return; }
+            chatSessions = data.sessions || [];
+            const remembered = activeSessionByMode[mode];
+            if (remembered && chatSessions.some(s => s.id === remembered)) {
+                renderSessionList();
+                openSession(remembered, true);
+                return;
+            }
+            if (chatSessions.length) {
+                activeSessionByMode[mode] = chatSessions[0].id;
+                localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
+                renderSessionList();
+                openSession(chatSessions[0].id, true);
+            } else {
+                renderSessionList();
+                document.getElementById('chatBox').innerHTML = '';
+                updateChatVisibility();
+            }
+        }
+        function renderSessionList() {
+            const q = (document.getElementById('sessionSearch').value || '').toLowerCase();
+            const rows = document.getElementById('sessionRows');
+            const mode = sessionModeFor(chatMediaMode);
+            const active = activeSessionByMode[mode];
+            const list = chatSessions.filter(s => !q || sessionDisplayTitle(s).toLowerCase().includes(q));
+            document.getElementById('sessionCount').innerText = chatSessions.length ? `${chatSessions.length} session${chatSessions.length > 1 ? 's' : ''}` : '';
+            if (!list.length) {
+                rows.innerHTML = '<div style="color:#8b949e; font-size:13px; padding:8px;">No sessions yet — start a new chat.</div>';
+                return;
+            }
+            rows.innerHTML = list.map(s => `<div class="session-row ${s.id === active ? 'active' : ''}" data-session-id="${s.id}" onclick="openSession('${s.id}')">
+                <span class="session-title" title="${escapeHtml(sessionDisplayTitle(s))}">${s.id === active ? '● ' : ''}${escapeHtml(sessionDisplayTitle(s))}</span>
+                <button type="button" class="session-menu-btn" aria-label="Options for the chat session ${escapeHtml(sessionDisplayTitle(s))}" aria-haspopup="true" onclick="event.stopPropagation(); openSessionMenu(event, '${s.id}')">⋯</button>
+            </div>`).join('');
+        }
+        function openSessionMenu(ev, id) {
+            closeSessionMenu();
+            const menu = document.createElement('div');
+            menu.className = 'session-menu';
+            menu.id = 'sessionMenu';
+            menu.innerHTML = `<button type="button" onclick="renameSessionUI('${id}')">Rename</button>
+                <button type="button" class="danger" onclick="deleteSessionUI('${id}')">Delete</button>`;
+            document.body.appendChild(menu);
+            const r = ev.currentTarget.getBoundingClientRect();
+            menu.style.left = Math.min(r.left, window.innerWidth - 150) + 'px';
+            menu.style.top = Math.min(r.bottom + 4, window.innerHeight - 90) + 'px';
+            ev.stopPropagation();
+            setTimeout(() => document.addEventListener('click', closeSessionMenu, { once: true }), 0);
+        }
+        function closeSessionMenu() { const m = document.getElementById('sessionMenu'); if (m) m.remove(); }
+        async function renameSessionUI(id) {
+            closeSessionMenu();
+            const sess = chatSessions.find(s => s.id === id);
+            const name = prompt('Rename session:', sess ? sessionDisplayTitle(sess) : '');
+            if (name === null || !name.trim()) return;
+            await fetch(`/api/chat/sessions/${encodeURIComponent(id)}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: name.trim() }) });
+            loadSessions();
+        }
+        async function deleteSessionUI(id) {
+            closeSessionMenu();
+            const sess = chatSessions.find(s => s.id === id);
+            if (!confirm(`Delete the session "${sess ? sessionDisplayTitle(sess) : id}"? Its created artifacts are kept in Files so you can still open or download them.`)) return;
+            const mode = sessionModeFor(chatMediaMode);
+            await fetch(`/api/chat/sessions/${encodeURIComponent(id)}?save_artifacts=true`, { method: 'DELETE' });
+            if (activeSessionByMode[mode] === id) delete activeSessionByMode[mode];
+            localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
+            loadSessions();
+        }
+        async function startNewChat() {
+            // The server reuses an existing empty session in this mode instead
+            // of duplicating it, so there is never more than one empty session.
+            const mode = sessionModeFor(chatMediaMode);
+            const res = await fetch('/api/chat/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
+            const data = await res.json();
+            if (data.error) { alert(data.error); return; }
+            activeSessionByMode[mode] = data.session.id;
+            localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
+            loadSessions();
+        }
+        function sessionMessageHtml(m) {
+            if (m.media_deleted) return `<div style="color:#8b949e; font-size:13px;">🗑️ This file was deleted.</div>`;
+            if (m.media_path) {
+                const e = encPath(m.media_path);
+                if (/\.(png|jpe?g|gif|webp|svg)$/i.test(m.media_path)) return `<div class="img-gallery">${imageCardHtml(m.media_path, '')}</div>`;
+                if (/\.(mp3|wav|ogg|m4a|aac|flac|opus|webm)$/i.test(m.media_path)) return `<audio controls preload="metadata" src="/api/preview/${e}" style="width:100%;"></audio>`;
+                if (/\.(mp4|webm|mov|m4v)$/i.test(m.media_path)) return `<video controls preload="metadata" src="/api/preview/${e}" style="max-width:100%;"></video>`;
+            }
+            return '';
+        }
+        async function openSession(id, silent) {
+            const mode = sessionModeFor(chatMediaMode);
+            let data;
+            try {
+                const res = await fetch(`/api/chat/sessions/${encodeURIComponent(id)}`);
+                data = await res.json();
+            } catch (e) { return; }
+            if (data.error) return;
+            activeSessionByMode[mode] = id;
+            localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
+            const sess = data.session || {};
+            const box = document.getElementById('chatBox');
+            box.innerHTML = '';
+            for (const m of (sess.messages || [])) {
+                const row = document.createElement('div');
+                row.className = 'msg-row ' + (m.role === 'user' ? 'user' : 'agent');
+                const bubble = document.createElement('div');
+                bubble.className = 'bubble';
+                bubble.innerHTML = m.content ? renderMarkdown(m.content) : '';
+                if (m.role === 'assistant') {
+                    const media = sessionMessageHtml(m);
+                    if (media) bubble.innerHTML += media;
+                    if (m.route_reason) bubble.innerHTML += `<div style="font-size:12px; color:#8b949e; margin-top:6px;">→ routed to ${escapeHtml(m.agent_id || '')}: ${escapeHtml(m.route_reason)}</div>`;
+                } else if (m.media_path && !m.media_deleted) {
+                    bubble.innerHTML += sessionMessageHtml(m);
+                } else if (m.media_deleted) {
+                    bubble.innerHTML += sessionMessageHtml(m);
+                }
+                row.appendChild(bubble);
+                box.appendChild(row);
+            }
+            box.scrollTop = box.scrollHeight;
+            renderSessionList();
+            const rowEl = document.querySelector(`.session-row[data-session-id="${id}"]`);
+            if (rowEl && !silent) rowEl.scrollIntoView({ block: 'nearest' });
+            else if (rowEl) rowEl.scrollIntoView({ block: 'nearest' });
+            // Per-session composer state: restore the session's own creations so
+            // it opens ready for continued refinement.
+            const lastImage = [...(sess.messages || [])].reverse().find(m => m.media_path && /\.(png|jpe?g|gif|webp)$/i.test(m.media_path) && !m.media_deleted);
+            if (lastImage && lastImage.profile_sheet) {
+                document.getElementById('profileSheetToggle').checked = true;
+                document.getElementById('profileSheetFields').style.display = 'block';
+                const attrs = lastImage.profile_attrs || {};
+                document.getElementById('psOuterWrap').value = attrs.outer_wrap || '';
+                document.getElementById('psTattoos').value = attrs.tattoos || '';
+                document.getElementById('psScars').value = attrs.scars || '';
+                document.getElementById('psOther').value = attrs.other || '';
+            }
+            updateChatVisibility();
+        }
+
+        // --- Host microphone ---
+        async function refreshHostMicDevices() {
+            const sel = document.getElementById('hostMicDevice');
+            if (!sel) return;
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const mics = devices.filter(d => d.kind === 'audioinput');
+                sel.innerHTML = mics.length ? mics.map((d, i) => `<option value="${d.deviceId}">${escapeHtml(d.label || 'Microphone ' + (i + 1))}</option>`).join('')
+                    : '<option value="">No microphone found</option>';
+                const saved = localStorage.getItem('agent-bench-host-mic');
+                if (saved && [...sel.options].some(o => o.value === saved)) sel.value = saved;
+            } catch (e) { sel.innerHTML = '<option value="">Microphones unavailable</option>'; }
+        }
+        function hostMicDiagHtml() {
+            return `⚠️ <b>BLOCKED BY THIS WINDOW</b> — this page runs inside an embedded preview window, and that outer window has not passed microphone access through to embedded pages, so Chrome refuses the microphone instantly with no prompt and no entry in Chrome's site lists. A page cannot set the <code>allow</code> attribute on its own parent frame. The embedding page needs: <code>&lt;iframe … allow="microphone"&gt;</code> (and a reload after adding it). Workarounds that work now: open this page in a full window and try Enable again, or record a clip on your device and upload it as a reference file in the Audio input. <button type="button" class="secondary" onclick="askParentForMicrophone()">Ask parent window to allow microphone</button> <button type="button" class="secondary" onclick="window.open(location.href, '_blank', 'noopener')">Open outside this iframe</button>`;
+        }
+        function askParentForMicrophone() {
+            try { window.parent.postMessage({ type: 'muse:request-permissions', request: 'microphone' }, '*'); } catch (e) {}
+            try { window.parent.postMessage({ type: 'request-microphone-access' }, '*'); } catch (e) {}
+            document.getElementById('hostMicStatus').innerText = 'Asked the parent window to allow the microphone — if it grants it, enable again.';
+        }
+        async function enableHostMicrophone() {
+            const status = document.getElementById('hostMicStatus');
+            const diag = document.getElementById('hostMicDiag');
+            diag.style.display = 'none';
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                status.innerText = 'Microphone is unavailable on this page (insecure context or no media support).';
+                return;
+            }
+            askParentForMicrophone();
+            const deviceId = document.getElementById('hostMicDevice').value;
+            let stream;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { deviceId: { exact: deviceId } } : true });
+            } catch (err) {
+                if (err && err.name === 'NotFoundError') {
+                    // A remembered microphone that no longer resolves used to fail
+                    // as "blocked" — fall back to the system default mic.
+                    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { err = e2; }
+                }
+                if (!stream) {
+                    if (err && err.name === 'NotAllowedError') {
+                        status.innerText = 'BLOCKED BY THIS WINDOW — microphone access was refused without a prompt.';
+                        diag.innerHTML = hostMicDiagHtml();
+                        diag.style.display = 'block';
+                    } else if (err && err.name === 'NotFoundError') {
+                        status.innerText = 'NO MICROPHONE FOUND — no microphone is available on this device.';
+                    } else {
+                        status.innerText = `Microphone unavailable: ${err ? err.name : 'unknown error'} — the mic may be busy or blocked by the OS.`;
+                    }
+                    return;
+                }
+            }
+            hostMicStream = stream;
+            localStorage.setItem('agent-bench-host-mic', deviceId || '');
+            status.innerText = '● Host microphone live — input level below.';
+            document.getElementById('hostMicEnableBtn').style.display = 'none';
+            document.getElementById('hostMicDisableBtn').style.display = '';
+            document.getElementById('hostMicClipBtn').disabled = false;
+            try {
+                hostMicCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const src = hostMicCtx.createMediaStreamSource(stream);
+                hostMicAnalyser = hostMicCtx.createAnalyser();
+                hostMicAnalyser.fftSize = 256;
+                src.connect(hostMicAnalyser);
+                const buf = new Uint8Array(hostMicAnalyser.frequencyBinCount);
+                hostMicLevelTimer = setInterval(() => {
+                    hostMicAnalyser.getByteTimeDomainData(buf);
+                    let peak = 0;
+                    for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+                    document.getElementById('hostMicLevel').style.width = Math.min(100, peak * 1.6) + '%';
+                }, 100);
+            } catch (e) {}
+        }
+        function disableHostMicrophone() {
+            if (hostMicLevelTimer) { clearInterval(hostMicLevelTimer); hostMicLevelTimer = null; }
+            if (hostMicStream) { hostMicStream.getTracks().forEach(t => t.stop()); hostMicStream = null; }
+            if (hostMicCtx) { try { hostMicCtx.close(); } catch (e) {} hostMicCtx = null; }
+            document.getElementById('hostMicLevel').style.width = '0%';
+            document.getElementById('hostMicStatus').innerText = 'Host microphone off.';
+            document.getElementById('hostMicEnableBtn').style.display = '';
+            document.getElementById('hostMicDisableBtn').style.display = 'none';
+            document.getElementById('hostMicClipBtn').disabled = true;
+        }
+        function recordHostMicClip() {
+            if (!hostMicStream) { alert('Enable the host microphone first.'); return; }
+            const btn = document.getElementById('hostMicClipBtn');
+            if (hostMicClipRecorder && hostMicClipRecorder.state === 'recording') {
+                hostMicClipRecorder.stop();
+                return;
+            }
+            hostMicClipChunks = [];
+            hostMicClipRecorder = new MediaRecorder(hostMicStream);
+            hostMicClipRecorder.ondataavailable = e => { if (e.data.size) hostMicClipChunks.push(e.data); };
+            hostMicClipRecorder.onstop = () => {
+                const blob = new Blob(hostMicClipChunks, { type: hostMicClipRecorder.mimeType || 'audio/webm' });
+                const file = new File([blob], 'host-mic-clip.webm', { type: blob.type });
+                addChatFiles([file], 'audio');
+                setMediaMode('audio');
+                btn.innerText = '🎤 Record a clip from the host mic';
+            };
+            hostMicClipRecorder.start();
+            btn.innerText = '⏹ Stop recording clip';
+        }
+
+        // --- Media rename / delete (chat + Files) ---
+        async function renameMedia(path) {
+            const base = path.split('/').pop();
+            const dot = base.lastIndexOf('.');
+            const stem = dot > 0 ? base.slice(0, dot) : base;
+            const name = prompt('Rename (the extension is kept):', stem);
+            if (name === null || !name.trim() || name.trim() === stem) return;
+            const res = await fetch('/api/media/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, new_name: name.trim() }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Rename failed.'); return; }
+            if (typeof loadImages === 'function') loadImages();
+            if (typeof loadFiles === 'function') loadFiles();
+            loadSessions();
+        }
+        async function deleteMedia(path) {
+            if (!confirm(`Delete ${path}? The chat message stays and shows a "file deleted" placeholder.`)) return;
+            const res = await fetch('/api/media/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Delete failed.'); return; }
+            if (typeof loadImages === 'function') loadImages();
+            if (typeof loadFiles === 'function') loadFiles();
+            loadSessions();
+        }
+
+        // --- App viewer: run the app's real front-end live ---
+        let viewerApp = null, viewerFrontend = null;
+        async function openAppViewer(name) {
+            viewerApp = name;
+            let info;
+            try {
+                const res = await fetch(`/api/apps/${encodeURIComponent(name)}/frontend`);
+                info = await res.json();
+            } catch (e) { alert('Could not load the app.'); return; }
+            viewerFrontend = info;
+            const card = document.getElementById('appViewerCard');
+            card.style.display = 'block';
+            document.getElementById('appViewerTitle').innerText = '▶ ' + name;
+            const frame = document.getElementById('appViewerFrame');
+            const pre = document.getElementById('appViewerMainPy');
+            pre.style.display = 'none';
+            document.getElementById('appViewerMainPyBtn').style.display = info.main_py ? '' : 'none';
+            pre.textContent = info.main_py || '';
+            const banner = document.getElementById('appViewerBanner');
+            if (info.has_frontend) {
+                frame.src = info.frontend_url;
+                banner.innerText = info.kind === 'server'
+                    ? (info.running ? '▶ Live front-end · server running on :' + info.port : '▶ Live front-end / ⏸ Not live: Python backend')
+                    : '▶ Live';
+            } else if (info.kind === 'server' && info.running) {
+                frame.src = `${location.protocol}//${location.hostname}:${info.port}`;
+                banner.innerText = '▶ Live (server on :' + info.port + ')';
+            } else if (info.kind === 'server') {
+                frame.removeAttribute('src');
+                banner.innerText = '⏸ Not live: Python backend — run it to serve it, or view main.py below.';
+                pre.style.display = 'block';
+            } else {
+                frame.removeAttribute('src');
+                banner.innerText = 'No front-end stored for this app.';
+            }
+            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        function reloadAppViewer() {
+            if (!viewerApp) return;
+            const frame = document.getElementById('appViewerFrame');
+            if (frame.src) frame.src = frame.src; else openAppViewer(viewerApp);
+        }
+        function openAppViewerTab() {
+            if (!viewerFrontend) return;
+            const url = viewerFrontend.has_frontend ? viewerFrontend.frontend_url
+                : (viewerFrontend.kind === 'server' && viewerFrontend.running ? `${location.protocol}//${location.hostname}:${viewerFrontend.port}` : null);
+            if (url) { const w = window.open(url, '_blank', 'noopener'); if (!w) document.getElementById('appViewerCard').classList.add('app-viewer-full'); }
+            else alert('This app has no live front-end to open in a new tab.');
+        }
+        function toggleAppViewerFull() { document.getElementById('appViewerCard').classList.toggle('app-viewer-full'); }
+        function toggleAppViewerMainPy() {
+            const pre = document.getElementById('appViewerMainPy');
+            pre.style.display = pre.style.display === 'none' ? 'block' : 'none';
+        }
+        async function stopAppViewer() {
+            if (!viewerApp) return;
+            await appAction(viewerApp, 'stop');
+            openAppViewer(viewerApp);
+        }
+        function closeAppViewer() {
+            viewerApp = null; viewerFrontend = null;
+            document.getElementById('appViewerCard').style.display = 'none';
+            document.getElementById('appViewerFrame').removeAttribute('src');
+        }
+
 
         function updateKeyBadge(provider) {
             const badge = document.getElementById('keyStatusBadge');
@@ -1464,6 +2014,7 @@
                     <div class="meta"><b>${escapeHtml(im.name)}</b>${escapeHtml(im.path)}<br>${fmtSize(im.size)} · ${new Date(im.mtime * 1000).toLocaleString()}</div>
                     <div class="row">
                         <a class="secondary" href="/api/download/${e}" download="${escapeHtml(im.name)}">⬇ Download</a>
+                        <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(im.path)}')">Rename</button>
                         <button type="button" class="danger" onclick="deleteImage(${i})">Delete</button>
                     </div>
                 </div>`;
@@ -1516,11 +2067,11 @@
                 const status = a.type === 'static' ? '<span class="badge-ok">static</span>'
                     : a.running ? `<span class="badge-ok">running :${a.port}</span>`
                     : '<span class="badge">stopped</span>';
-                let actions = '';
+                let actions = `<button type="button" class="secondary" onclick="openAppViewer('${a.name}')">View</button>`;
                 if (a.type === 'static') {
-                    actions = `<a class="secondary" href="/apps/${encodeURIComponent(a.name)}/" target="_blank" rel="noopener">Open</a>`;
+                    actions += `<a class="secondary" href="/apps/${encodeURIComponent(a.name)}/" target="_blank" rel="noopener">Open</a>`;
                 } else if (a.type === 'server') {
-                    actions = a.running
+                    actions += a.running
                         ? `<a class="secondary" href="${location.protocol}//${location.hostname}:${a.port}" target="_blank" rel="noopener">Open</a>
                            <button type="button" class="danger" onclick="appAction('${a.name}','stop')">Stop</button>`
                         : `<button type="button" class="primary" onclick="appAction('${a.name}','run')">Run</button>`;
@@ -1533,6 +2084,7 @@
             const res = await fetch(`/api/apps/${encodeURIComponent(name)}/${action}`, { method: 'POST' });
             const data = await res.json();
             if (action === 'run' && /^Error/.test(data.message)) alert(data.message);
+            if (action === 'run' && !/^Error/.test(data.message || '')) openAppViewer(name);
             loadApps();
         }
 
@@ -1557,10 +2109,6 @@
                     : 'Auto agent selection — send a message to see the route.';
                 const el = document.getElementById('lastRouteLine');
                 if (el) el.innerText = line;
-                const latest = document.getElementById('latestRoute');
-                if (latest) latest.innerText = lr.agent_name
-                    ? `${lr.at || ''} — “${lr.message || ''}” → ${lr.agent_name}. ${lr.reason || ''}`
-                    : 'No message routed yet.';
             }).catch(() => {});
         }
         async function renderFlow() {
@@ -1579,64 +2127,51 @@
             }
             const byId = {};
             nodes.forEach(n => byId[n.id] = n);
+            // Horizontal Sankey: You → Auto Router → agents → outcomes, left to right.
+            // Agents that can work simultaneously are stacked vertically in one column.
+            // The Director is not in the diagram (its tab still shows runs/approvals).
             const layers = [
-                nodes.filter(n => n.id === 'you' || n.id === 'director'),
+                nodes.filter(n => n.id === 'you'),
                 nodes.filter(n => n.id === 'router'),
                 nodes.filter(n => n.id.startsWith('agent:')),
                 nodes.filter(n => n.id.startsWith('out:'))
             ].filter(l => l.length);
-            const W = Math.max(220, (document.querySelector('.flow-dash') || wrap).clientWidth - 32);
-            const nodeH = 46, layerGap = 48, pad = 4;
-            const H = layers.length * nodeH + (layers.length - 1) * layerGap;
-            const geom = {}; // id -> {x, y, w}
+            const W = Math.max(240, (document.querySelector('.flow-dash') || wrap).clientWidth - 32);
+            const colW = 96, colGap = 56, labelW = 150;
+            const totalW = layers.length * colW + (layers.length - 1) * colGap + labelW;
+            const rowH = 34, pad = 6;
+            const maxRows = Math.max(...layers.map(l => l.length));
+            const H = Math.max(120, maxRows * rowH + pad * 2);
             const ns = 'http://www.w3.org/2000/svg';
             const svg = document.createElementNS(ns, 'svg');
-            svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+            svg.setAttribute('viewBox', `0 0 ${totalW} ${H}`);
             svg.setAttribute('role', 'img');
             svg.setAttribute('aria-label', 'Agent flow Sankey diagram');
-            // Compute widths per layer: flow share, raised to a label-fit minimum,
-            // then remaining width shared across every node in the layer.
+            const geom = {}; // id -> {x, y, h}
             layers.forEach((layer, li) => {
-                const total = layer.reduce((s, n) => s + (n.count || 0), 0);
-                const gapTotal = (layer.length - 1) * 6;
-                const avail = W - gapTotal;
-                let widths = layer.map(n => total ? Math.max(30, (n.count / total) * avail) : avail / layer.length);
-                const labelMin = layer.map(n => {
-                    const need = Math.max(String(n.label).length, (String(n.status).length + String(n.count).length + 3)) * 6.2 + 18;
-                    return layer.length >= 4 ? need / 2 : need; // dense rows stagger name/status over two lines
-                });
-                let headroom = avail - widths.reduce((a, b) => a + b, 0);
-                widths = widths.map((w, i) => {
-                    if (headroom > 0 && w < labelMin[i]) {
-                        const add = Math.min(headroom, labelMin[i] - w);
-                        headroom -= add;
-                        return w + add;
-                    }
-                    return w;
-                });
-                if (headroom > 0) widths = widths.map(w => w + headroom / layer.length);
-                const sum = widths.reduce((a, b) => a + b, 0);
-                if (sum > avail) widths = widths.map(w => w * avail / sum);
-                let x = 0;
-                const y = li * (nodeH + layerGap);
-                layer.forEach((n, i) => {
-                    geom[n.id] = { x, y, w: widths[i] };
-                    x += widths[i] + 6;
+                const total = layer.reduce((s, n) => s + (n.count || 0), 0) || 1;
+                const x = li * (colW + colGap);
+                let y = pad;
+                layer.forEach(n => {
+                    const h = Math.max(14, ((n.count || 0) / total) * (H - pad * 2) * (layer.length === 1 ? 0.8 : 1));
+                    geom[n.id] = { x, y, h: Math.min(h, H - pad * 2 - (y - pad)) };
+                    y += geom[n.id].h + 6;
                 });
             });
-            // Ribbons (links) first, so nodes draw on top.
+            // Ribbons (links) first, so nodes draw on top. Ribbon height is
+            // proportional to the real routed count at each end.
             links.forEach(l => {
-                const s = geom[l.source], t = geom[l.target];
-                if (!s || !t) return;
+                const src = geom[l.source], tgt = geom[l.target];
+                if (!src || !tgt) return;
                 const sOut = links.filter(x => x.source === l.source).reduce((a, x) => a + x.value, 0) || 1;
                 const tIn = links.filter(x => x.target === l.target).reduce((a, x) => a + x.value, 0) || 1;
                 const sBefore = links.filter(x => x.source === l.source && x.target < l.target).reduce((a, x) => a + x.value, 0);
                 const tBefore = links.filter(x => x.target === l.target && x.source < l.source).reduce((a, x) => a + x.value, 0);
-                const sx0 = s.x + (sBefore / sOut) * s.w, sx1 = s.x + ((sBefore + l.value) / sOut) * s.w;
-                const tx0 = t.x + (tBefore / tIn) * t.w, tx1 = t.x + ((tBefore + l.value) / tIn) * t.w;
-                const y0 = s.y + nodeH, y1 = t.y, ym = (y0 + y1) / 2;
+                const y0a = src.y + (sBefore / sOut) * src.h, y0b = src.y + ((sBefore + l.value) / sOut) * src.h;
+                const y1a = tgt.y + (tBefore / tIn) * tgt.h, y1b = tgt.y + ((tBefore + l.value) / tIn) * tgt.h;
+                const x0 = src.x + colW, x1 = tgt.x, xm = (x0 + x1) / 2;
                 const path = document.createElementNS(ns, 'path');
-                path.setAttribute('d', `M ${sx0} ${y0} C ${sx0} ${ym}, ${tx0} ${ym}, ${tx0} ${y1} L ${tx1} ${y1} C ${tx1} ${ym}, ${sx1} ${ym}, ${sx1} ${y0} Z`);
+                path.setAttribute('d', `M ${x0} ${y0a} C ${xm} ${y0a}, ${xm} ${y1a}, ${x1} ${y1a} L ${x1} ${y1b} C ${xm} ${y1b}, ${xm} ${y0b}, ${x0} ${y0b} Z`);
                 path.setAttribute('fill', flowColor(l.source));
                 path.setAttribute('opacity', '0.35');
                 const title = document.createElementNS(ns, 'title');
@@ -1647,25 +2182,22 @@
             // Nodes: coloured bar + name + status dot/word + count (no descriptions).
             Object.entries(geom).forEach(([id, g]) => {
                 const n = byId[id];
-                const y = g.y;
                 const bar = document.createElementNS(ns, 'rect');
-                bar.setAttribute('x', g.x); bar.setAttribute('y', y);
-                bar.setAttribute('width', Math.max(2, g.w)); bar.setAttribute('height', 10);
+                bar.setAttribute('x', g.x); bar.setAttribute('y', g.y);
+                bar.setAttribute('width', 10); bar.setAttribute('height', Math.max(2, g.h));
                 bar.setAttribute('rx', 3); bar.setAttribute('fill', flowColor(id));
                 svg.appendChild(bar);
-                const chars = Math.max(3, Math.floor((g.w - 6) / 6.2));
-                const name = String(n.label).length > chars ? String(n.label).slice(0, Math.max(0, chars - 1)) + '…' : String(n.label);
                 const nameEl = document.createElementNS(ns, 'text');
-                nameEl.setAttribute('x', g.x + 2); nameEl.setAttribute('y', y + 26);
+                nameEl.setAttribute('x', g.x + 14); nameEl.setAttribute('y', g.y + Math.max(11, g.h / 2 - 2));
                 nameEl.setAttribute('fill', '#e6edf3'); nameEl.setAttribute('font-size', '11');
-                nameEl.textContent = name;
+                nameEl.textContent = String(n.label);
                 svg.appendChild(nameEl);
                 const dot = document.createElementNS(ns, 'circle');
-                dot.setAttribute('cx', g.x + 6); dot.setAttribute('cy', y + 38); dot.setAttribute('r', 3.5);
+                dot.setAttribute('cx', g.x + 17); dot.setAttribute('cy', g.y + Math.max(20, g.h / 2 + 7)); dot.setAttribute('r', 3.5);
                 dot.setAttribute('fill', n.status === 'Working' ? '#f85149' : n.status === 'Active' ? '#3fb950' : n.status === 'Failed' ? '#f85149' : '#8b949e');
                 svg.appendChild(dot);
                 const st = document.createElementNS(ns, 'text');
-                st.setAttribute('x', g.x + 13); st.setAttribute('y', y + 42);
+                st.setAttribute('x', g.x + 24); st.setAttribute('y', g.y + Math.max(24, g.h / 2 + 11));
                 st.setAttribute('fill', '#8b949e'); st.setAttribute('font-size', '11');
                 st.textContent = `${n.status} · ${n.count}`;
                 svg.appendChild(st);
@@ -1860,12 +2392,13 @@
             selectedProfileId = data.profile.id;
             loadVoiceProfiles();
         }
-        async function speakChat(text) {
+        async function speakChat(text, mode) {
             const box = document.getElementById('chatBox');
             const userRow = document.createElement('div');
             userRow.className = 'msg-row user';
             userRow.innerHTML = `<div class="bubble">${escapeHtml(text)}<div style="margin-top:6px;"><span class="opts-badge">TEXT TO SPEECH</span></div></div>`;
             box.appendChild(userRow);
+            updateChatVisibility();
             const agentRow = document.createElement('div');
             agentRow.className = 'msg-row agent';
             const agentBubble = document.createElement('div');
@@ -1924,14 +2457,25 @@
         applyDirectorOutputState();
         initFlowResize();
         updateRouteLine();
-        // Drag-and-drop files onto the chat composer.
+        // Drag-and-drop files onto any per-mode chat composer.
         (function () {
-            const wrap = document.getElementById('composerWrap');
-            if (!wrap) return;
-            ['dragenter', 'dragover'].forEach(ev => wrap.addEventListener(ev, e => { e.preventDefault(); wrap.classList.add('drag-over'); }));
-            ['dragleave', 'drop'].forEach(ev => wrap.addEventListener(ev, e => { e.preventDefault(); wrap.classList.remove('drag-over'); }));
-            wrap.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.files.length) addChatFiles([...e.dataTransfer.files]); });
+            document.querySelectorAll('.composer-mode .composer-wrap').forEach(wrap => {
+                const mode = wrap.closest('.composer-mode').dataset.composer;
+                ['dragenter', 'dragover'].forEach(ev => wrap.addEventListener(ev, e => { e.preventDefault(); wrap.classList.add('drag-over'); }));
+                ['dragleave', 'drop'].forEach(ev => wrap.addEventListener(ev, e => { e.preventDefault(); wrap.classList.remove('drag-over'); }));
+                wrap.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.files.length) addChatFiles([...e.dataTransfer.files], mode); });
+            });
         })();
+        // Profile sheet panel toggle (Image mode).
+        (function () {
+            const t = document.getElementById('profileSheetToggle');
+            if (t) t.addEventListener('change', () => {
+                document.getElementById('profileSheetFields').style.display = t.checked ? 'block' : 'none';
+            });
+        })();
+        loadSessions();
+        updateChatVisibility();
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderFlow(); updateRouteLine(); } });
     </script>
 </body>
 </html>

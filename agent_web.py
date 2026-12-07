@@ -13,6 +13,7 @@ import socket
 import threading
 import subprocess
 import httpx
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse, JSONResponse
@@ -187,6 +188,259 @@ CONSOLE_LOGS = []
 CHAT_HISTORY = []
 PENDING_APPROVALS = {}
 RUNNING_APPS = {}
+
+# ---------------------------------------------------------------------------
+# CHAT SESSIONS (fifth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Sessions are saved separately per mode (general / image / video / audio):
+# each session has a mode, the list shows only the current mode's sessions,
+# and a send is always resolved server-side to a session of the message's
+# own mode -- a session_id from another mode is never written into. Sessions
+# persist in data/chat_sessions.json so they survive a server restart.
+# "push all update to repo include workspace" -- Hoang, 2026-12-06 22:13 EST.
+CHAT_SESSION_MODES = ("general", "image", "video", "audio")
+CHAT_SESSIONS_FILE = "data/chat_sessions.json"
+CHAT_SESSIONS = {}  # id -> session dict
+CHAT_SESSIONS_LOCK = threading.Lock()
+
+
+def _mode_for_media_mode(media_mode: str) -> str:
+    m = (media_mode or "auto").lower()
+    return {"image": "image", "video": "video", "audio": "audio"}.get(m, "general")
+
+
+def _sessions_path() -> str:
+    return safe_path(CHAT_SESSIONS_FILE)
+
+
+def _save_chat_sessions_locked():
+    try:
+        full = _sessions_path()
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        tmp = full + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(list(CHAT_SESSIONS.values()), f, indent=2)
+        os.replace(tmp, full)
+    except Exception as e:
+        log_console("CHAT", f"Could not save chat sessions: {e}")
+
+
+def _split_mixed_session(sess: dict) -> list:
+    """Split one session whose messages span several modes into pure
+    per-mode sessions (by each message's media_mode). Used on load for
+    mixed history created before per-mode sessions existed."""
+    groups = {}
+    order = []
+    for m in sess.get("messages", []):
+        mode = _mode_for_media_mode(m.get("media_mode") or "auto")
+        if mode not in groups:
+            groups[mode] = []
+            order.append(mode)
+        groups[mode].append(m)
+    if len(order) <= 1:
+        return [sess]
+    out = []
+    for mode in order:
+        msgs = groups[mode]
+        first = next((m for m in msgs if m.get("role") == "user"), None)
+        out.append({
+            "id": f"{sess['id']}-{mode}",
+            "title": (first or {}).get("content", sess.get("title", "New chat"))[:120] or sess.get("title", "New chat"),
+            "mode": mode,
+            "created_at": sess.get("created_at", ""),
+            "updated_at": sess.get("updated_at", ""),
+            "messages": msgs,
+        })
+    return out
+
+
+def _load_chat_sessions():
+    try:
+        full = _sessions_path()
+        if not os.path.isfile(full):
+            return
+        with open(full, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, list):
+            return
+        with CHAT_SESSIONS_LOCK:
+            CHAT_SESSIONS.clear()
+            for sess in data:
+                if not isinstance(sess, dict) or not sess.get("id"):
+                    continue
+                sess.setdefault("mode", "general")
+                sess.setdefault("messages", [])
+                for part in _split_mixed_session(sess):
+                    CHAT_SESSIONS[part["id"]] = part
+    except Exception as e:
+        log_console("CHAT", f"Could not load chat sessions: {e}")
+
+
+def _new_chat_session(mode: str) -> dict:
+    now = datetime.now().isoformat(timespec="seconds")
+    sess = {"id": f"session-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}",
+            "title": "New chat", "mode": mode,
+            "created_at": now, "updated_at": now, "messages": []}
+    return sess
+
+
+def create_chat_session(mode: str) -> dict:
+    """Create (or reuse) a session in one mode. If that mode already has
+    an empty session (no messages, still titled 'New chat'), return that
+    one instead of duplicating it."""
+    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    with CHAT_SESSIONS_LOCK:
+        for sess in sorted(CHAT_SESSIONS.values(), key=lambda x: x.get("updated_at", ""), reverse=True):
+            if sess.get("mode") == mode and not sess.get("messages") and sess.get("title") == "New chat":
+                return dict(sess)
+        sess = _new_chat_session(mode)
+        CHAT_SESSIONS[sess["id"]] = sess
+        _save_chat_sessions_locked()
+        return dict(sess)
+
+
+def get_chat_session(session_id: str):
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id or "")
+        return dict(sess) if sess else None
+
+
+def resolve_chat_session(mode: str, session_id: str = ""):
+    """Resolve the session a send belongs to: the given session only if
+    it is in this mode; otherwise the mode's most recent session, or a
+    fresh one (reusing an empty one). Never writes into another mode."""
+    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    if session_id:
+        sess = get_chat_session(session_id)
+        if sess and sess.get("mode") == mode:
+            return sess
+    with CHAT_SESSIONS_LOCK:
+        mine = [x for x in CHAT_SESSIONS.values() if x.get("mode") == mode]
+    if mine:
+        return max(mine, key=lambda x: x.get("updated_at", ""))
+    return create_chat_session(mode)
+
+
+def append_session_message(session_id: str, msg: dict):
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess:
+            return
+        sess.setdefault("messages", []).append(msg)
+        sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        if sess.get("title") == "New chat" and msg.get("role") == "user" and msg.get("content"):
+            sess["title"] = msg["content"][:120]
+        _save_chat_sessions_locked()
+
+
+def session_public(sess: dict) -> dict:
+    return {"id": sess["id"], "title": sess.get("title", "New chat"),
+            "mode": sess.get("mode", "general"),
+            "message_count": len(sess.get("messages", [])),
+            "created_at": sess.get("created_at", ""),
+            "updated_at": sess.get("updated_at", "")}
+
+
+# ---------------------------------------------------------------------------
+# LIVE NEWS / WEB ACCESS (fifth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Headlines come from live RSS feeds at request time; topic/web searches are
+# grounded in live results; a pasted URL is fetched and read. Nothing is
+# invented: a failed fetch returns an honest error with no headlines.
+NEWS_FEEDS = [
+    ("Google News", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en"),
+    ("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
+    ("NPR", "https://feeds.npr.org/1001/rss.xml"),
+]
+
+
+def _live_http_get(url: str, timeout: float = 8.0):
+    """GET a public URL for live news / URL fetches.
+
+    The proxy is passed explicitly (with the runtime CA bundle when one is
+    configured) instead of relying on httpx's environment parsing: some
+    runtimes set NO_PROXY entries (e.g. "[::1]") that httpx mis-parses as a
+    URL ("Invalid port: ':1]'"), which broke every live fetch. With no
+    proxy configured this is a plain verified request, exactly as before.
+    """
+    proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or \
+        os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY")
+    verify = os.environ.get("SSL_CERT_FILE") or True
+    return httpx.get(url, timeout=timeout, headers={"User-Agent": "AgentBench/1.0"},
+                     follow_redirects=True, trust_env=False,
+                     proxy=proxy or None, verify=verify)
+
+
+def _parse_rss(xml_text: str, source: str, limit: int = 10) -> list:
+    items = []
+    try:
+        root = ET.fromstring(xml_text)
+    except Exception:
+        return items
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        pub = (item.findtext("pubDate") or "").strip()
+        if title and link:
+            # Google News titles carry a " - Publisher" suffix; keep it --
+            # it names the source, and the link is the exact article URL.
+            items.append({"title": title, "link": link, "source": source, "published": pub})
+        if len(items) >= limit:
+            break
+    return items
+
+
+def fetch_live_news(topic: str = "", limit: int = 10) -> dict:
+    """Fetch live headlines. topic='' -> top stories from all feeds;
+    topic set -> Google News search RSS for that topic."""
+    items, errors = [], []
+    urls = []
+    if (topic or "").strip():
+        q = httpx.QueryParams({"q": topic.strip(), "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        urls = [("Google News", f"https://news.google.com/rss/search?{q}")]
+    else:
+        urls = list(NEWS_FEEDS)
+    for source, url in urls:
+        try:
+            r = _live_http_get(url, timeout=8.0)
+            r.raise_for_status()
+            items.extend(_parse_rss(r.text, source, limit=limit))
+        except Exception as e:
+            errors.append(f"{source}: {e}")
+        if len(items) >= limit:
+            break
+    return {"items": items[:limit], "errors": errors}
+
+
+def fetch_url_text(url: str) -> dict:
+    """Fetch a pasted public URL and return its title + readable text.
+    Private addresses are refused."""
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return {"error": f"Could not parse URL: {url}"}
+    if host in ("localhost",) or host.startswith(("127.", "10.", "192.168.")) or host.startswith("172."):
+        return {"error": "That URL points to a private address and cannot be fetched."}
+    try:
+        r = _live_http_get(url, timeout=10.0)
+        r.raise_for_status()
+        html = r.text
+        title = ""
+        m = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+        if m:
+            title = re.sub(r"<[^>]+>", "", m.group(1)).strip()
+        text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html, flags=re.I | re.S)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = re.sub(r"\s+", " ", text).strip()
+        return {"title": title, "url": url, "text": text[:8000]}
+    except Exception as e:
+        return {"error": f"Could not fetch that URL: {e}"}
+
+
+HEADLINE_RE = re.compile(r"\b(headlines?|top\s+\d+|breaking news|today'?s news|latest news)\b", re.I)
+URL_RE = re.compile(r"https?://\S+")
+
 
 
 def log_console(source: str, message: str):
@@ -368,12 +622,14 @@ def flow_snapshot() -> dict:
     # Node status: the most recently routed agent is Active, the rest Idle;
     # an agent with a pending/failed job would be Working/Failed (not tracked
     # here — jobs report their own status in the chat bubble).
+    # Director is removed from the Sankey diagram entirely (fifth batch):
+    # no Director node, no Director ribbons, no approval-outcome nodes.
+    # The Director tab itself is unchanged.
+    links = [l for l in links if l["source"] != "director"]
     nodes = []
     nodes.append({"id": "you", "label": "You",
                   "status": "Active" if sum(agent_counts.values()) else "Idle",
                   "count": sum(agent_counts.values())})
-    nodes.append({"id": "director", "label": "Director",
-                  "status": "Active" if director_runs else "Idle", "count": director_runs})
     nodes.append({"id": "router", "label": "Auto Router",
                   "status": "Active" if sum(agent_counts.values()) else "Idle",
                   "count": sum(agent_counts.values())})
@@ -382,6 +638,8 @@ def flow_snapshot() -> dict:
                       "status": "Active" if last_route.get("agent_id") == aid else "Idle",
                       "count": agent_counts.get(aid, 0)})
     for outcome, label in FLOW_OUTCOME_LABELS.items():
+        if outcome in ("approved", "rejected"):
+            continue  # Director approval outcomes are not in the diagram
         nodes.append({"id": f"out:{outcome}", "label": label,
                       "status": "Active" if outcome_counts.get(outcome, 0) else "Idle",
                       "count": outcome_counts.get(outcome, 0)})
@@ -1517,6 +1775,10 @@ def list_apps_info() -> list:
             "type": kind,
             "running": running,
             "port": RUNNING_APPS[name]["port"] if running else None,
+            # Front-end the viewer can run live in the browser: a static
+            # index.html, or (for server apps) a stored front-end page.
+            "has_frontend": os.path.exists(os.path.join(d, "index.html")),
+            "frontend_url": f"/apps/{name}/" if os.path.exists(os.path.join(d, "index.html")) else None,
         })
     return out
 
@@ -1981,6 +2243,22 @@ class ChatReq(BaseModel):
     video_length: str = "short"
     video_quality: str = "standard"
     video_view: str = "landscape"
+    session_id: str = ""  # resolved server-side to a session of this mode
+    profile_sheet: bool = False
+    profile_attrs: dict = {}  # outer_wrap, tattoos, scars, other
+
+
+class MediaRenameReq(BaseModel):
+    path: str
+    new_name: str
+
+
+class MediaDeleteReq(BaseModel):
+    path: str
+
+
+class SessionRenameReq(BaseModel):
+    title: str
 
 
 class RefineReq(BaseModel):
@@ -2065,6 +2343,8 @@ Existing sub agents:
 """
 
 
+_load_chat_sessions()
+
 # ---------------------------------------------------------------------------
 # ROUTES
 # ---------------------------------------------------------------------------
@@ -2114,6 +2394,48 @@ def api_chat(req: ChatReq):
     message = (req.message or "").strip()
     if not message and not req.attachments:
         return JSONResponse({"error": "Message or attachment required."}, status_code=400)
+    # Per-mode sessions (fifth batch): the send is resolved server-side to a
+    # session of the message's own mode; a session_id from another mode is
+    # never written into. Auto-detect is the general mode.
+    mode = _mode_for_media_mode(req.media_mode)
+    sess = resolve_chat_session(mode, req.session_id)
+    session_id = sess["id"]
+    # Live news (fifth batch): headline requests are answered from live RSS
+    # feeds at send time. With no engine key configured the answer is the
+    # fetched headlines themselves, with sources and links -- never invented.
+    live_news_text = ""
+    if HEADLINE_RE.search(message or ""):
+        news = fetch_live_news(limit=10)
+        if news["items"]:
+            lines = ["Here are today's confirmed top headlines, from live news feeds:\n"]
+            for i, it in enumerate(news["items"], 1):
+                lines.append(f"{i}. {it['title']} ({it['source']}) — {it['link']}")
+            live_news_text = "\n".join(lines)
+            _provider, _m, _t, _u, _key = resolve_engine(get_agent("reporter"))
+            if not _key and _provider != "ollama":
+                record_route("reporter", "Your message points to news and current events, so the News Reporter handles it.", message, outcome="text")
+                append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
+                append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": "reporter", "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
+                return StreamingResponse(iter([live_news_text]), media_type="text/event-stream",
+                                         headers={"X-Routed-Agent": "reporter",
+                                                  "X-Routed-Agent-Name": get_agent("reporter")["name"],
+                                                  "X-Route-Reason": "Live headlines from RSS feeds.",
+                                                  "X-Chat-Session": session_id})
+            live_news_text = ("Live headlines fetched just now (use ONLY these, with their sources/links; "
+                              "do not invent any headline):\n" + live_news_text)
+        elif news["errors"]:
+            live_news_text = ("The live news fetch failed just now (" + "; ".join(news["errors"]) +
+                              "). Say so honestly and do not invent headlines.")
+    # Pasted URL: fetch and read it, with an honest failure note if it fails.
+    url_text = ""
+    _urls = URL_RE.findall(message or "")
+    if _urls:
+        fetched = fetch_url_text(_urls[0])
+        if "error" in fetched:
+            url_text = f"Fetching the pasted URL failed: {fetched['error']}. Say so honestly; do not invent its contents."
+        else:
+            url_text = (f"The user pasted this URL: {fetched['url']}\nTitle: {fetched.get('title') or '(no title)'}\n"
+                        f"Page text (truncated):\n{fetched['text']}")
     # Auto-routing: Director & Chat has no manual agent picker. The agent is
     # chosen server-side from the message (and attachments / mode), and the
     # decision + reason are recorded for the flow dashboard and the bubble.
@@ -2146,32 +2468,89 @@ def api_chat(req: ChatReq):
                         "image together with the user's description, keeping the "
                         "reference's subject, look and composition. Do not substitute "
                         "a different subject. ")
+    # Profile sheet (fifth batch): one sheet image with the same subject from
+    # four views (front, left, right, rear) with the attributes applied
+    # consistently across the views.
+    profile_attrs = dict(req.profile_attrs or {})
+    prev_media = None
+    for _m in reversed(sess.get("messages", [])):
+        if _m.get("media_path"):
+            prev_media = _m
+            break
+    if prev_media and (req.profile_sheet or req.media_mode in ("image", "video")) and prev_media.get("profile_attrs"):
+        for _k, _v in (prev_media.get("profile_attrs") or {}).items():
+            profile_attrs.setdefault(_k, _v)
     if req.media_mode in ("image", "video"):
-        extra_system = (f"The user is creating {'an image' if req.media_mode == 'image' else 'a video'} "
-                        f"in this turn (media mode: {req.media_mode}). ")
-        if req.media_mode == "video" and video_opts:
-            extra_system += (
-                f"Video options: length {VIDEO_LENGTHS[video_opts['length']]}s, "
-                f"quality {VIDEO_QUALITIES[video_opts['quality']]}, "
-                f"view {VIDEO_VIEWS[video_opts['view']]} ({video_opts['view']}). "
-                f"When you create the video preview image, save it under "
-                f"data/videos/previews/ in that aspect ratio and quality, and "
-                f"say so in your reply. Do not claim the still preview is a playable video.")
+        extra_system += (f"The user is creating {'an image' if req.media_mode == 'image' else 'a video'} "
+                         f"in this turn (media mode: {req.media_mode}). ")
+        if req.profile_sheet:
+            _attr_bits = []
+            for _k, _label in (("outer_wrap", "Outer wrap / clothing style"), ("tattoos", "Tattoos"),
+                               ("scars", "Scars / marks"), ("other", "Other attributes")):
+                if profile_attrs.get(_k):
+                    _attr_bits.append(f"{_label}: {profile_attrs[_k]}")
+            extra_system += ("Create ONE profile sheet image: the same subject from four views "
+                             "in one image -- front, left side, right side, rear -- "
+                             + (("with these attributes applied consistently across all four views: " + "; ".join(_attr_bits) + ". ") if _attr_bits else "")
+                             + "Save it under data/images/ as a single sheet image. ")
+        if prev_media and not req.attachments:
+            # Refinement regeneration (fifth batch): a follow-up in the same
+            # session regenerates the image / profile sheet from the previous
+            # image, with the follow-up applied on top -- not a text-only reply.
+            extra_system += (f"Refinement: regenerate from the previous image at {prev_media['media_path']} "
+                             f"(keep the same subject and composition; apply this follow-up on top of it"
+                             + (f"; profile attributes carried forward: {profile_attrs}" if profile_attrs else "") + "). ")
+    if req.media_mode == "video" and video_opts:
+        extra_system += (
+            f"Video options: length {VIDEO_LENGTHS[video_opts['length']]}s, "
+            f"quality {VIDEO_QUALITIES[video_opts['quality']]}, "
+            f"view {VIDEO_VIEWS[video_opts['view']]} ({video_opts['view']}). "
+            f"When you create the video preview image, save it under "
+            f"data/videos/previews/ in that aspect ratio and quality, and "
+            f"say so in your reply. Do not claim the still preview is a playable video.")
+    if req.media_mode in ("image", "video"):
         extra_system += ("Save generated images under data/images/ (or data/videos/previews/ "
                          "for video previews); the UI shows a preview with a download button automatically.")
     elif video_err:
         log_console("CHAT", f"Ignoring invalid video options: {video_err}")
+    if live_news_text:
+        extra_system = (live_news_text + "\n\n") + extra_system
+    if url_text:
+        extra_system = (url_text + "\n\n") + extra_system
+    user_msg = {"role": "user", "content": display_message, "media_mode": mode,
+                "profile_sheet": bool(req.profile_sheet), "profile_attrs": profile_attrs,
+                "media_path": (media_attachments[0]["path"] if media_attachments else "")}
+    append_session_message(session_id, user_msg)
     CHAT_HISTORY.append({"role": "user", "content": display_message})
-    recent = CHAT_HISTORY[-12:]
+    sess_msgs = [m for m in sess.get("messages", []) if m.get("role") in ("user", "assistant")]
+    recent = [{"role": m["role"], "content": m["content"]} for m in sess_msgs[-11:]]
     # The enriched message (with attachment contents) is what the agent sees.
-    recent = recent[:-1] + [{"role": "user", "content": message}]
+    recent = recent[:-1] + [{"role": "user", "content": message}] if recent else [{"role": "user", "content": message}]
+    _chat_len_before = len(CHAT_HISTORY)
+
+    def _stream_with_session():
+        yield from stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
+                                     extra_system=extra_system, media_attachments=media_attachments or None)
+        # The assistant reply was appended to CHAT_HISTORY by the turn; copy
+        # it into this session (with its media mode) so the session stays whole.
+        try:
+            if len(CHAT_HISTORY) > _chat_len_before:
+                last = CHAT_HISTORY[-1]
+                if last.get("role") == "assistant":
+                    append_session_message(session_id, {"role": "assistant", "content": last["content"],
+                                                        "agent_id": routed_agent, "route_reason": route_reason,
+                                                        "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
+                                                        "profile_attrs": profile_attrs})
+        except Exception as e:
+            log_console("CHAT", f"Could not record reply in session: {e}")
+
     return StreamingResponse(
-        stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
-                          extra_system=extra_system, media_attachments=media_attachments or None),
+        _stream_with_session(),
         media_type="text/event-stream",
         headers={"X-Routed-Agent": routed_agent,
                  "X-Routed-Agent-Name": get_agent(routed_agent)["name"],
-                 "X-Route-Reason": route_reason}
+                 "X-Route-Reason": route_reason,
+                 "X-Chat-Session": session_id}
     )
 
 
@@ -2541,6 +2920,175 @@ def api_chat_clear():
     return {"status": "cleared"}
 
 
+# --- Chat sessions (fifth batch) -------------------------------------------
+@app.get("/api/chat/sessions")
+def api_list_chat_sessions(mode: str = ""):
+    mode = (mode or "").lower()
+    with CHAT_SESSIONS_LOCK:
+        sessions = [session_public(x) for x in CHAT_SESSIONS.values()
+                    if not mode or x.get("mode") == mode]
+    sessions.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
+    return {"sessions": sessions}
+
+
+@app.post("/api/chat/sessions")
+def api_create_chat_session(req: dict):
+    mode = (req or {}).get("mode", "general")
+    return {"session": session_public(create_chat_session(mode))}
+
+
+@app.get("/api/chat/sessions/{session_id}")
+def api_get_chat_session(session_id: str):
+    sess = get_chat_session(session_id)
+    if not sess:
+        return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+    return {"session": session_public(sess), "messages": sess.get("messages", [])}
+
+
+@app.post("/api/chat/sessions/{session_id}/rename")
+def api_rename_chat_session(session_id: str, req: SessionRenameReq):
+    title = (req.title or "").strip()
+    if not title:
+        return JSONResponse({"error": "Title required."}, status_code=400)
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess:
+            return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+        sess["title"] = title[:120]
+        sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_sessions_locked()
+    return {"session": session_public(sess)}
+
+
+@app.delete("/api/chat/sessions/{session_id}")
+def api_delete_chat_session(session_id: str, save_artifacts: bool = True):
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.pop(session_id, None)
+        if not sess:
+            return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+        _save_chat_sessions_locked()
+    removed, kept = 0, 0
+    for m in sess.get("messages", []):
+        path = m.get("media_path")
+        if not path:
+            continue
+        if save_artifacts:
+            kept += 1
+            continue
+        try:
+            full = safe_path(path)
+            if os.path.isfile(full):
+                os.remove(full)
+                removed += 1
+        except Exception:
+            pass
+    log_console("CHAT", f"Deleted chat session {session_id} (kept_artifacts={kept}, removed_artifacts={removed})")
+    return {"status": "deleted", "deleted_messages": len(sess.get("messages", [])),
+            "kept_artifacts": kept, "removed_artifacts": removed}
+
+
+@app.post("/api/chat/sessions/{session_id}/clear")
+def api_clear_chat_session(session_id: str):
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess:
+            return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+        sess["messages"] = []
+        sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_sessions_locked()
+    log_console("CHAT", f"Cleared chat session {session_id}")
+    return {"status": "cleared"}
+
+
+# --- Live news / web search (fifth batch) ------------------------------------
+@app.get("/api/live-news")
+def api_live_news(topic: str = "", limit: int = 10):
+    return fetch_live_news(topic=topic, limit=max(1, min(20, limit)))
+
+
+@app.get("/api/web-search")
+def api_web_search(q: str = ""):
+    q = (q or "").strip()
+    if not q:
+        return JSONResponse({"error": "Query required."}, status_code=400)
+    if q.startswith(("http://", "https://")):
+        return fetch_url_text(q)
+    news = fetch_live_news(topic=q, limit=5)
+    try:
+        results = DDGS().text(q, max_results=5) or []
+        web = [{"title": r.get("title", ""), "link": r.get("href", ""), "source": "web search",
+                "snippet": r.get("body", "")} for r in results]
+    except Exception as e:
+        news["errors"].append(f"web search: {e}")
+        web = []
+    return {"query": q, "news": news["items"], "web": web, "errors": news["errors"]}
+
+
+# --- Media rename / delete (fifth batch) -------------------------------------
+@app.post("/api/media/rename")
+def api_media_rename(req: MediaRenameReq):
+    path = (req.path or "").strip()
+    new_name = (req.new_name or "").strip()
+    if not path or not new_name:
+        return JSONResponse({"error": "Path and new name required."}, status_code=400)
+    if "/" in new_name or "\\" in new_name or new_name in (".", ".."):
+        return JSONResponse({"error": "New name must be a plain filename."}, status_code=400)
+    try:
+        full = safe_path(path)
+    except ValueError:
+        return JSONResponse({"error": "Invalid path."}, status_code=400)
+    if not os.path.isfile(full):
+        return JSONResponse({"error": "That media file no longer exists."}, status_code=404)
+    _base, ext = os.path.splitext(os.path.basename(full))
+    if not new_name.lower().endswith(ext.lower()):
+        new_name = new_name + ext  # extension stays locked; only the name part is edited
+    new_rel = os.path.join(os.path.dirname(path), new_name).replace(os.sep, "/")
+    try:
+        new_full = safe_path(new_rel)
+        if os.path.exists(new_full):
+            return JSONResponse({"error": "A file with that name already exists."}, status_code=400)
+        os.rename(full, new_full)
+    except ValueError:
+        return JSONResponse({"error": "Invalid path."}, status_code=400)
+    with CHAT_SESSIONS_LOCK:
+        for sess in CHAT_SESSIONS.values():
+            for m in sess.get("messages", []):
+                if m.get("media_path") == path:
+                    m["media_path"] = new_rel
+        _save_chat_sessions_locked()
+    log_console("FILES", f"Renamed media {path} -> {new_rel}")
+    return {"status": "renamed", "path": new_rel, "name": new_name}
+
+
+@app.post("/api/media/delete")
+def api_media_delete(req: MediaDeleteReq):
+    path = (req.path or "").strip()
+    if not path:
+        return JSONResponse({"error": "Path required."}, status_code=400)
+    try:
+        full = safe_path(path)
+    except ValueError:
+        return JSONResponse({"error": "Invalid path."}, status_code=400)
+    if os.path.isfile(full):
+        os.remove(full)
+    with CHAT_SESSIONS_LOCK:
+        for sess in CHAT_SESSIONS.values():
+            for m in sess.get("messages", []):
+                if m.get("media_path") == path:
+                    m["media_deleted"] = True
+                    m["media_path"] = ""
+        _save_chat_sessions_locked()
+    log_console("FILES", f"Deleted media {path}")
+    return {"status": "deleted", "path": path}
+
+
+# --- Director output clear (fifth batch) --------------------------------------
+@app.post("/api/director/output/clear")
+def api_clear_director_output():
+    log_console("DIRECTOR", "Director output cleared.")
+    return {"status": "cleared"}
+
+
 @app.post("/api/director")
 def api_director(req: DirectorReq):
     global DIRECTOR_RUNS
@@ -2727,6 +3275,41 @@ def api_app_logs(name: str):
     return {"logs": tool_manage_app("logs", name)}
 
 
+@app.get("/api/apps/{name}/frontend")
+def api_app_frontend(name: str):
+    """What the Apps viewer can run live for this app.
+
+    Static apps: their real index.html, served at /apps/<name>/.
+    Server apps: their stored front-end if one exists (index.html in the
+    app folder, or the page embedded in main.py); otherwise the main.py
+    source, with an honest note that the Python backend is not live in
+    the browser -- the process itself runs under uvicorn on its port
+    when the user runs it locally, as the original app already does.
+    """
+    try:
+        d = _app_dir(name)
+    except ValueError:
+        return JSONResponse({"error": "Invalid app name."}, status_code=400)
+    if not os.path.isdir(d):
+        return JSONResponse({"error": "App not found."}, status_code=404)
+    kind = "server" if os.path.exists(os.path.join(d, "main.py")) else (
+        "static" if os.path.exists(os.path.join(d, "index.html")) else "empty")
+    running = _is_running(name)
+    main_py = ""
+    if os.path.isfile(os.path.join(d, "main.py")):
+        try:
+            with open(os.path.join(d, "main.py"), "r", encoding="utf-8", errors="replace") as f:
+                main_py = f.read()
+        except Exception:
+            main_py = ""
+    return {"name": name, "kind": kind, "running": running,
+            "port": RUNNING_APPS[name]["port"] if running else None,
+            "has_frontend": os.path.exists(os.path.join(d, "index.html")),
+            "frontend_url": f"/apps/{name}/" if os.path.exists(os.path.join(d, "index.html")) else None,
+            "main_py": main_py[:6000],
+            "backend_live": kind == "server" and running}
+
+
 @app.get("/apps/{name}")
 def app_static_root(name: str):
     return RedirectResponse(f"/apps/{name}/")
@@ -2749,6 +3332,12 @@ def app_static(name: str, path: str = ""):
 @app.get("/api/console")
 def api_console():
     return {"logs": CONSOLE_LOGS}
+
+
+@app.post("/api/console/clear")
+def api_clear_console():
+    CONSOLE_LOGS.clear()
+    return {"status": "cleared"}
 
 
 @app.get("/api/engine")
