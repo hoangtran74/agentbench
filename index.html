@@ -263,6 +263,20 @@
         .files-editor { margin-top: 16px; }
         .files-editor label { display: block; font-size: 12px; color: #8b949e; margin: 8px 0 2px; }
         .files-editor input, .files-editor textarea { font-family: monospace; font-size: 13px; }
+        /* GitLab Files source (ported from the preview GitLabFiles component):
+           client-only — the token lives in localStorage and is sent only to the
+           user's GitLab instance via the PRIVATE-TOKEN header, never to this server. */
+        .source-selector { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .source-selector .src-label { color: #8b949e; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+        .source-btn { border: 1px solid #30363d; background: transparent; color: #c9d1d9; padding: 7px 12px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 13px; }
+        .source-btn:hover { background: #161b22; }
+        .source-btn.active { background: #1f6feb26; border-color: #58a6ff; color: #79c0ff; font-weight: 600; }
+        .gl-note { color: #8b949e; font-size: 12px; margin: 8px 0 0; }
+        .gl-connected-line { color: #c9d1d9; font-size: 13px; font-family: monospace; margin: 8px 0 0; word-break: break-all; }
+        .gl-tree { margin-top: 8px; max-height: 420px; overflow-y: auto; }
+        .gl-viewer pre { max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 13px; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 12px; }
+        .gl-viewer img { max-height: 420px; max-width: 100%; border: 1px solid #30363d; border-radius: 8px; }
+        .gl-viewer textarea { font-family: monospace; font-size: 13px; }
         @media (max-width:680px) { .files-tree-wrap { display: none; } }
         @media (max-width: 900px) {
             .dc-layout { grid-template-columns: 1fr; }
@@ -553,6 +567,15 @@
 
         <!-- FILES TAB: Google Drive-style workspace and nested Media -->
         <div id="files" class="panel">
+            <div class="card" style="margin-bottom:12px;">
+                <div class="source-selector" role="group" aria-label="Files source">
+                    <span class="src-label">Source</span>
+                    <button type="button" class="source-btn active" id="filesSourceLocalBtn" aria-pressed="true" onclick="setFilesSource('local')">🗂️ Local workspace</button>
+                    <button type="button" class="source-btn" id="filesSourceGitLabBtn" aria-pressed="false" onclick="setFilesSource('gitlab')">🦊 GitLab</button>
+                </div>
+                <p class="gl-note" id="filesSourceNote" style="display:none;">Browsing GitLab — your local workspace is unchanged and waits under “Local workspace”.</p>
+            </div>
+            <div id="filesLocalWrap">
             <div class="files-layout">
                 <aside class="files-sidebar">
                     <div class="files-nav-label">Workspace</div>
@@ -652,6 +675,94 @@
                         </div>
                     </div>
                 </section>
+            </div>
+            </div><!-- /filesLocalWrap -->
+            <div id="filesGitLabWrap" style="display:none;">
+                <div class="files-layout">
+                    <aside class="files-sidebar">
+                        <div class="files-nav-label">Repository</div>
+                        <div class="files-tree gl-tree" id="glTree"></div>
+                        <div class="files-tree-hint">Folders appear here as you browse them. Rename, move and delete aren't available for GitLab files in this build — do those in GitLab itself.</div>
+                    </aside>
+                    <section class="files-content">
+                        <div class="card" id="glConnectPanel">
+                            <h3 style="margin:0;">Connect to GitLab</h3>
+                            <p style="color:#8b949e;font-size:13px;">Browse a GitLab repository from Files. Your token is stored only in this browser and is sent only to your GitLab instance — never to this server.</p>
+                            <label for="glInstance">GitLab instance URL</label>
+                            <input id="glInstance" value="https://gitlab.com" placeholder="https://gitlab.com" style="font-family:monospace;">
+                            <label for="glProjectPath">Project path</label>
+                            <input id="glProjectPath" placeholder="group/project" style="font-family:monospace;">
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                <button type="button" class="secondary" id="glBrowseProjectsBtn" onclick="glBrowseProjects()">Browse my projects</button>
+                            </div>
+                            <div id="glProjectList" style="margin-top:8px;"></div>
+                            <label for="glBranchInput" style="margin-top:8px;">Branch</label>
+                            <input id="glBranchInput" value="main" placeholder="main" style="font-family:monospace;">
+                            <label for="glToken" style="margin-top:8px;">Personal Access Token</label>
+                            <input id="glToken" type="password" autocomplete="off" placeholder="glpat-…" style="font-family:monospace;">
+                            <p class="hint" style="color:#8b949e;font-size:12px;">Needs at least the <code>read_repository</code> scope; add <code>write_repository</code> to edit files and commit them back. Create one under GitLab → Settings → Access Tokens. The token is never shown again after saving — leave the field empty to reuse the saved token.</p>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                <button type="button" class="primary" onclick="glConnect()">Connect</button>
+                                <button type="button" class="secondary" onclick="glDisconnect()">Disconnect / Clear saved connection</button>
+                            </div>
+                            <p class="error" id="glConnectError" role="alert" style="display:none;color:#f85149;font-size:14px;"></p>
+                            <p class="gl-note">A self-hosted GitLab may need CORS enabled for this page, or a proxy in front of it — if the connection fails with a network error, that is usually why.</p>
+                        </div>
+                        <div class="card" id="glConnectedPanel" style="display:none;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <div>
+                                    <h3 style="margin:0;" id="glProjectTitle">GitLab repository</h3>
+                                    <p class="gl-connected-line" id="glConnectedLine"></p>
+                                    <p class="gl-note" id="glScopesLine" style="display:none;"></p>
+                                </div>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                                    <label for="glBranchSelect" style="color:#8b949e;font-size:12px;">Branch</label>
+                                    <select id="glBranchSelect" onchange="glChangeBranch(this.value)" style="margin:0;width:auto;"></select>
+                                    <a class="secondary" id="glOpenInGitLab" href="#" target="_blank" rel="noopener">Open in GitLab ↗</a>
+                                    <button type="button" class="secondary" onclick="glDisconnect()">Disconnect</button>
+                                </div>
+                            </div>
+                            <div class="files-crumb-row">
+                                <nav class="files-crumbs" aria-label="Current folder" id="glCrumbs"></nav>
+                                <button type="button" class="secondary" id="glUpBtn" style="display:none;" onclick="glGoUp()">↑ Up</button>
+                            </div>
+                            <div class="explorer-box" id="glExplorerBox" aria-label="Contents of GitLab repository">
+                                <ul class="explorer-list" id="glFileList"></ul>
+                            </div>
+                            <p class="gl-note" id="glTruncatedNote" style="display:none;">Paging stopped at 2,500 entries so the view stays fast. Open a subfolder to narrow it down.</p>
+                            <div class="card gl-viewer" id="glViewerCard" style="display:none;margin-top:16px;">
+                                <h4 id="glViewerTitle" style="margin:0;">File</h4>
+                                <p class="gl-note" id="glViewerMeta"></p>
+                                <div id="glViewerBody"></div>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+                                    <button type="button" class="secondary" id="glDownloadBtn" onclick="glDownloadCurrent()">⬇ Download</button>
+                                    <button type="button" class="secondary" id="glEditBtn" onclick="glStartEdit()">✏️ Edit</button>
+                                    <span id="glEditDisabledNote" style="color:#8b949e;font-size:12px;"></span>
+                                </div>
+                                <div id="glCopyBox" style="margin-top:12px;">
+                                    <label for="glCopyDest">Copy into the local workspace</label>
+                                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                                        <select id="glCopyDest" style="margin:0;"></select>
+                                        <button type="button" class="secondary" onclick="glCopyToLocal()">Copy to local workspace</button>
+                                    </div>
+                                    <p class="gl-note" id="glCopyStatus"></p>
+                                </div>
+                                <div id="glEditBox" style="display:none;margin-top:12px;">
+                                    <label for="glEditText">Edit file</label>
+                                    <textarea id="glEditText" rows="14"></textarea>
+                                    <label for="glCommitMsg" style="margin-top:8px;">Commit message</label>
+                                    <input id="glCommitMsg" style="font-family:monospace;">
+                                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                        <button type="button" class="primary" onclick="glCommitEdit()">Commit to GitLab</button>
+                                        <button type="button" class="secondary" onclick="glCancelEdit()">Cancel</button>
+                                    </div>
+                                    <p class="error" id="glEditError" role="alert" style="display:none;color:#f85149;font-size:14px;"></p>
+                                    <p class="gl-note" id="glEditStatus"></p>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                </div>
             </div>
         </div>
 
@@ -1481,6 +1592,7 @@
 
         const CATEGORY_ORDER = ['agents', 'models', 'tools', 'apps', 'data'];
         let currentFilesView = 'all';
+        let filesSource = 'local'; // 'local' (default) or 'gitlab' — Files source selector
         let currentFolder = '';
         let filesState = { files: [], folders: [], meta: {}, categories: {} };
         let renamingPath = null;
@@ -1532,6 +1644,18 @@
         }
 
         function showFilesView(view, btn) {
+            // GitLab source swaps the whole Files view; local views only render
+            // when the Local workspace source is selected.
+            if (filesSource === 'gitlab') {
+                document.getElementById('filesLocalWrap').style.display = 'none';
+                document.getElementById('filesGitLabWrap').style.display = 'block';
+                document.getElementById('filesSourceNote').style.display = 'block';
+                glInitView();
+                return;
+            }
+            document.getElementById('filesLocalWrap').style.display = 'block';
+            document.getElementById('filesGitLabWrap').style.display = 'none';
+            document.getElementById('filesSourceNote').style.display = 'none';
             currentFilesView = view;
             document.querySelectorAll('.files-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.filesView === view));
             const titles = {
@@ -1551,6 +1675,7 @@
         }
 
         function refreshFilesView() {
+            if (filesSource === 'gitlab') { glRefreshCurrentFolder(); return; }
             if (currentFilesView === 'images') return loadImages();
             if (currentFilesView === 'audio' || currentFilesView === 'videos') return loadFiles();
             return loadFiles();
@@ -2081,6 +2206,416 @@
             });
         });
 
+
+        // --- GitLab Files source (ported from the preview GitLabFiles component) ---
+        // Client-only: every GitLab call is a direct browser fetch() to the user's
+        // instance with a PRIVATE-TOKEN header. The token lives ONLY in this
+        // browser's localStorage (key below), is sent ONLY to that GitLab instance
+        // (never to this server), and is never rendered back into the page.
+        const GL_STORAGE_KEY = 'agent-bench-gitlab-connection';
+        const GL_MAX_CHARS = 60000;
+        const GL_BINARY_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif', '.tif', '.tiff', '.mp4', '.webm', '.mov', '.m4v', '.avi', '.mkv', '.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.wma', '.pdf', '.zip', '.gz', '.tar', '.bz2', '.xz', '.7z', '.rar', '.exe', '.dll', '.so', '.dylib', '.bin', '.dat', '.class', '.jar', '.wasm', '.woff', '.woff2', '.ttf', '.otf', '.eot', '.ico', '.db', '.sqlite'];
+        let gl = { instance: 'https://gitlab.com', projectPath: '', projectId: null, projectName: '', webUrl: '', branch: 'main', branches: [], scopes: null, token: '', connected: false, folder: '', knownFolders: [], file: null, fileText: '', fileIsBinary: false, fileBlobUrl: null, autoTried: false };
+        function setFilesSource(src) {
+            filesSource = src;
+            document.getElementById('filesSourceLocalBtn').classList.toggle('active', src === 'local');
+            document.getElementById('filesSourceGitLabBtn').classList.toggle('active', src === 'gitlab');
+            document.getElementById('filesSourceLocalBtn').setAttribute('aria-pressed', String(src === 'local'));
+            document.getElementById('filesSourceGitLabBtn').setAttribute('aria-pressed', String(src === 'gitlab'));
+            showFilesView(currentFilesView || 'all');
+        }
+        function glLoadSaved() {
+            try { const raw = localStorage.getItem(GL_STORAGE_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+        }
+        function glStoreSaved() {
+            try { localStorage.setItem(GL_STORAGE_KEY, JSON.stringify({ instance: gl.instance, projectPath: gl.projectPath, branch: gl.branch, token: gl.token })); } catch (e) {}
+        }
+        function glApiBase() { return gl.instance.replace(/\/+$/, ''); }
+        function glHeaders() { return { 'PRIVATE-TOKEN': gl.token }; }
+        async function glFetch(path, opts) {
+            // Throws a GlError-shaped Error with a plain-language message.
+            let res;
+            try {
+                res = await fetch(glApiBase() + path, Object.assign({ headers: glHeaders() }, opts || {}));
+            } catch (e) {
+                const err = new Error(`Couldn't reach ${glApiBase()} — the request failed before GitLab answered (a network error, or the instance blocked this page's cross-origin request). A self-hosted GitLab may need CORS enabled for this page, or a proxy in front of it.`);
+                err.code = 'network';
+                throw err;
+            }
+            if (res.status === 401) {
+                const err = new Error('GitLab rejected the token (401 Unauthorized). Check the token is still valid and has at least the read_repository scope (plus write_repository to edit and commit).');
+                err.code = 'unauthorized';
+                throw err;
+            }
+            if (!res.ok) {
+                let msg = '';
+                try { const body = await res.clone().json(); msg = body.message || body.error || ''; } catch (e) {}
+                const err = new Error(msg ? `GitLab returned HTTP ${res.status}: ${msg}` : `GitLab returned HTTP ${res.status}.`);
+                err.code = 'http';
+                err.status = res.status;
+                throw err;
+            }
+            return res;
+        }
+        async function glJson(path, opts) { return (await glFetch(path, opts)).json(); }
+        function glShowConnectError(msg) {
+            const el = document.getElementById('glConnectError');
+            el.style.display = msg ? 'block' : 'none';
+            el.innerText = msg || '';
+        }
+        function glInitView() {
+            if (gl.connected) { renderGlConnected(); return; }
+            document.getElementById('glConnectPanel').style.display = 'block';
+            document.getElementById('glConnectedPanel').style.display = 'none';
+            if (!gl.autoTried) {
+                gl.autoTried = true;
+                const saved = glLoadSaved();
+                if (saved && saved.instance && saved.projectPath && saved.token) {
+                    gl.instance = saved.instance; gl.projectPath = saved.projectPath; gl.branch = saved.branch || 'main'; gl.token = saved.token;
+                    document.getElementById('glInstance').value = gl.instance;
+                    document.getElementById('glProjectPath').value = gl.projectPath;
+                    document.getElementById('glBranchInput').value = gl.branch;
+                    document.getElementById('glToken').placeholder = 'Saved in this browser — leave empty to reuse it';
+                    glAttemptConnect(true);
+                }
+            }
+        }
+        async function glAttemptConnect(silent) {
+            const instance = (document.getElementById('glInstance').value || '').trim();
+            const projectPath = (document.getElementById('glProjectPath').value || '').trim();
+            const branch = (document.getElementById('glBranchInput').value || '').trim() || 'main';
+            let token = document.getElementById('glToken').value;
+            if (!token) { const saved = glLoadSaved(); token = saved && saved.token ? saved.token : ''; }
+            if (!/^https?:\/\//i.test(instance)) { glShowConnectError('Enter a GitLab instance URL starting with http:// or https://.'); return; }
+            try { new URL(instance); } catch (e) { glShowConnectError('That GitLab instance URL does not parse as a URL.'); return; }
+            if (!projectPath) { glShowConnectError('Enter a project path, e.g. group/project.'); return; }
+            if (!token) { glShowConnectError('Enter a Personal Access Token (read_repository at minimum).'); return; }
+            gl.instance = instance.replace(/\/+$/, ''); gl.projectPath = projectPath; gl.branch = branch; gl.token = token;
+            glShowConnectError('');
+            let project;
+            try {
+                project = await glJson('/api/v4/projects/' + encodeURIComponent(projectPath));
+            } catch (e) {
+                if (e.status === 404) glShowConnectError(`Project not found (404): GitLab has no project at “${projectPath}” that this token can see. Check the path and the token's access.`);
+                else glShowConnectError(e.message);
+                return;
+            }
+            gl.projectId = project.id; gl.projectName = project.path_with_namespace || project.name || projectPath; gl.webUrl = project.web_url || '';
+            gl.connected = true;
+            glStoreSaved();
+            document.getElementById('glToken').value = '';
+            document.getElementById('glToken').placeholder = 'Saved in this browser — leave empty to reuse it';
+            // Branch list and token scopes are best-effort: failures never undo a working connection.
+            try { const branches = await glJson('/api/v4/projects/' + gl.projectId + '/repository/branches?per_page=100'); gl.branches = (branches || []).map(b => b.name); } catch (e) { gl.branches = []; }
+            try { const self = await glJson('/api/v4/personal_access_tokens/self'); gl.scopes = self.scopes || null; } catch (e) { gl.scopes = null; }
+            gl.folder = ''; gl.knownFolders = []; gl.file = null;
+            renderGlConnected();
+            await glLoadFolder('');
+        }
+        function glConnect() { glAttemptConnect(false); }
+        function glDisconnect() {
+            try { localStorage.removeItem(GL_STORAGE_KEY); } catch (e) {}
+            gl = { instance: 'https://gitlab.com', projectPath: '', projectId: null, projectName: '', webUrl: '', branch: 'main', branches: [], scopes: null, token: '', connected: false, folder: '', knownFolders: [], file: null, fileText: '', fileIsBinary: false, fileBlobUrl: null, autoTried: true };
+            document.getElementById('glInstance').value = 'https://gitlab.com';
+            document.getElementById('glProjectPath').value = '';
+            document.getElementById('glBranchInput').value = 'main';
+            document.getElementById('glToken').value = '';
+            document.getElementById('glToken').placeholder = 'glpat-…';
+            glShowConnectError('');
+            document.getElementById('glProjectList').innerHTML = '';
+            glInitView();
+        }
+        async function glBrowseProjects() {
+            const listEl = document.getElementById('glProjectList');
+            const instance = (document.getElementById('glInstance').value || '').trim();
+            let token = document.getElementById('glToken').value;
+            if (!token) { const saved = glLoadSaved(); token = saved && saved.token ? saved.token : ''; }
+            if (!/^https?:\/\//i.test(instance)) { listEl.innerHTML = '<p class="error">Enter a GitLab instance URL first.</p>'; return; }
+            if (!token) { listEl.innerHTML = '<p class="error">Enter a Personal Access Token first — the project list needs it.</p>'; return; }
+            gl.instance = instance.replace(/\/+$/, ''); gl.token = token;
+            listEl.innerHTML = '<p style="color:#8b949e;font-size:13px;">Loading your projects…</p>';
+            let projects;
+            try {
+                projects = await glJson('/api/v4/projects?membership=true&per_page=100&order_by=last_activity_at&sort=desc');
+            } catch (e) {
+                listEl.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+                return;
+            }
+            if (!projects || !projects.length) {
+                listEl.innerHTML = '<p style="color:#8b949e;font-size:13px;">No projects found — this account may not be a member of any project on this instance.</p>';
+                return;
+            }
+            listEl.innerHTML = projects.map(p => `<button type="button" class="secondary" style="display:block;margin:4px 0;" onclick="glPickProject('${escapeHtml(p.path_with_namespace)}', '${escapeHtml(p.default_branch || 'main')}')">${escapeHtml(p.name)} — ${escapeHtml(p.path_with_namespace)}</button>`).join('');
+        }
+        function glPickProject(path, defaultBranch) {
+            document.getElementById('glProjectPath').value = path;
+            document.getElementById('glBranchInput').value = defaultBranch || 'main';
+            document.getElementById('glProjectList').innerHTML = '';
+        }
+        function glCanWrite() {
+            if (!gl.scopes) return null; // unknown — GitLab will refuse the commit if the scope is missing
+            return gl.scopes.includes('write_repository') || gl.scopes.includes('api');
+        }
+        function renderGlConnected() {
+            document.getElementById('glConnectPanel').style.display = 'none';
+            document.getElementById('glConnectedPanel').style.display = 'block';
+            document.getElementById('glProjectTitle').innerText = gl.projectName || gl.projectPath;
+            document.getElementById('glConnectedLine').innerText = `${gl.instance} · ${gl.projectName} · branch ${gl.branch}`;
+            const scopesEl = document.getElementById('glScopesLine');
+            if (gl.scopes) { scopesEl.style.display = 'block'; scopesEl.innerText = `Token scopes: ${gl.scopes.join(', ')}${glCanWrite() === false ? ' — editing is off: this token has no write_repository scope.' : ''}`; }
+            else { scopesEl.style.display = 'block'; scopesEl.innerText = 'Token scopes were not reported by this instance — editing stays on; GitLab will refuse the commit if the token lacks write_repository.'; }
+            const sel = document.getElementById('glBranchSelect');
+            const names = gl.branches.length ? gl.branches.slice() : [gl.branch];
+            if (!names.includes(gl.branch)) names.unshift(gl.branch);
+            sel.innerHTML = names.map(b => `<option value="${escapeHtml(b)}"${b === gl.branch ? ' selected' : ''}>${escapeHtml(b)}</option>`).join('');
+            document.getElementById('glOpenInGitLab').href = gl.webUrl || '#';
+            renderGlTree();
+            renderGlCrumbs();
+        }
+        async function glChangeBranch(branch) {
+            gl.branch = branch;
+            gl.folder = ''; gl.knownFolders = []; gl.file = null;
+            document.getElementById('glViewerCard').style.display = 'none';
+            renderGlConnected();
+            await glLoadFolder('');
+        }
+        async function glLoadFolder(folder) {
+            const list = document.getElementById('glFileList');
+            list.innerHTML = '<li class="explorer-empty">Loading…</li>';
+            let items = [];
+            let page = 1;
+            let truncated = false;
+            try {
+                for (; page <= 25; page++) {
+                    const q = `/api/v4/projects/${gl.projectId}/repository/tree?ref=${encodeURIComponent(gl.branch)}&per_page=100&page=${page}` + (folder ? `&path=${encodeURIComponent(folder)}` : '');
+                    const res = await glFetch(q);
+                    const chunk = await res.json();
+                    items = items.concat(chunk || []);
+                    const next = res.headers.get('X-Next-Page');
+                    if (!next) break;
+                    if (page === 25) truncated = true;
+                }
+            } catch (e) {
+                if (e.status === 404) list.innerHTML = '<li class="explorer-empty">That folder was not found on this branch — it may not exist yet, or it was moved.</li>';
+                else list.innerHTML = `<li class="explorer-empty">${escapeHtml(e.message)}</li>`;
+                return;
+            }
+            document.getElementById('glTruncatedNote').style.display = truncated ? 'block' : 'none';
+            items.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'tree' ? -1 : 1));
+            const folders = items.filter(i => i.type === 'tree');
+            const files = items.filter(i => i.type !== 'tree');
+            if (!folders.length && !files.length) {
+                list.innerHTML = `<li class="explorer-empty">${folder ? 'This folder is empty.' : 'This repository is empty on this branch.'}</li>`;
+            } else {
+                let html = '';
+                for (const f of folders) {
+                    const path = f.path;
+                    html += `<li><span style="flex:none;">📁</span>
+                        <button type="button" class="explorer-name" onclick="glOpenFolder('${escapeHtml(path)}')" title="${escapeHtml(path)}"><b>${escapeHtml(f.name)}</b></button>
+                        <span class="explorer-actions"><button type="button" class="secondary" onclick="glOpenFolder('${escapeHtml(path)}')">Open</button></span></li>`;
+                }
+                for (const f of files) {
+                    const path = f.path;
+                    html += `<li><span style="flex:none;">${fileIconFor(path)}</span>
+                        <button type="button" class="explorer-name" onclick="glOpenFile('${escapeHtml(path)}')" title="${escapeHtml(path)}">${escapeHtml(f.name)}</button>
+                        <span class="explorer-actions">
+                            <button type="button" class="secondary" onclick="glOpenFile('${escapeHtml(path)}')">View</button>
+                            <button type="button" class="secondary" onclick="glDownloadFile('${escapeHtml(path)}')">⬇ Download</button>
+                        </span></li>`;
+                }
+                list.innerHTML = html;
+            }
+            for (const f of folders) if (!gl.knownFolders.includes(f.path)) gl.knownFolders.push(f.path);
+            renderGlTree();
+        }
+        function glRefreshCurrentFolder() { if (gl.connected) glLoadFolder(gl.folder); else glInitView(); }
+        function renderGlTree() {
+            const wrap = document.getElementById('glTree');
+            if (!wrap) return;
+            let html = `<button type="button" class="files-tree-btn${gl.folder === '' ? ' active' : ''}" style="padding-left:8px;" onclick="glOpenFolder('')">🏠 Repository root</button>`;
+            for (const folder of gl.knownFolders.slice().sort((a, b) => a.localeCompare(b))) {
+                const depth = folder.split('/').length - 1;
+                const name = folder.split('/').pop();
+                html += `<button type="button" class="files-tree-btn${gl.folder === folder ? ' active' : ''}" style="padding-left:${8 + depth * 14}px;" onclick="glOpenFolder('${escapeHtml(folder)}')" title="${escapeHtml(folder)}">📁 ${escapeHtml(name)}</button>`;
+            }
+            wrap.innerHTML = html;
+        }
+        function renderGlCrumbs() {
+            const nav = document.getElementById('glCrumbs');
+            const box = document.getElementById('glExplorerBox');
+            box.setAttribute('aria-label', gl.folder ? `Contents of GitLab folder ${gl.folder}` : 'Contents of GitLab repository');
+            let html = `<button type="button" class="files-crumb" onclick="glOpenFolder('')">${escapeHtml(gl.projectName || 'Repository')}</button>`;
+            if (gl.folder) {
+                const parts = gl.folder.split('/');
+                let acc = '';
+                for (const part of parts) {
+                    acc = acc ? acc + '/' + part : part;
+                    html += `<span class="files-crumb-sep">/</span><button type="button" class="files-crumb" onclick="glOpenFolder('${escapeHtml(acc)}')">${escapeHtml(part)}</button>`;
+                }
+                html += `<span class="files-crumb-sep">/</span>`;
+            }
+            nav.innerHTML = html;
+            document.getElementById('glUpBtn').style.display = gl.folder ? '' : 'none';
+        }
+        function glOpenFolder(folder) {
+            gl.folder = folder || '';
+            gl.file = null;
+            document.getElementById('glViewerCard').style.display = 'none';
+            renderGlCrumbs();
+            renderGlTree();
+            glLoadFolder(gl.folder);
+        }
+        function glGoUp() {
+            if (!gl.folder) return;
+            glOpenFolder(gl.folder.includes('/') ? gl.folder.slice(0, gl.folder.lastIndexOf('/')) : '');
+        }
+        function glLooksBinary(path, bytes) {
+            const lower = path.toLowerCase();
+            if (GL_BINARY_EXTS.some(ext => lower.endsWith(ext))) return true;
+            for (let i = 0; i < Math.min(bytes.length, 8192); i++) if (bytes[i] === 0) return true;
+            return false;
+        }
+        async function glOpenFile(path) {
+            const card = document.getElementById('glViewerCard');
+            const body = document.getElementById('glViewerBody');
+            document.getElementById('glViewerTitle').innerText = path;
+            document.getElementById('glViewerMeta').innerText = 'Loading…';
+            body.innerHTML = '';
+            card.style.display = 'block';
+            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            let buf;
+            try {
+                const res = await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(gl.branch)}`);
+                buf = await res.arrayBuffer();
+            } catch (e) {
+                document.getElementById('glViewerMeta').innerText = e.message;
+                return;
+            }
+            const bytes = new Uint8Array(buf);
+            const isBinary = glLooksBinary(path, bytes);
+            const text = isBinary ? '' : new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+            gl.file = { path, size: bytes.length };
+            gl.fileText = text;
+            gl.fileIsBinary = isBinary;
+            if (gl.fileBlobUrl) { try { URL.revokeObjectURL(gl.fileBlobUrl); } catch (e) {} gl.fileBlobUrl = null; }
+            let metaLine = `${fmtSize(bytes.length)} · branch ${gl.branch}`;
+            // Last commit (best-effort): metadata endpoint gives last_commit_id.
+            try {
+                const meta = await glJson(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(path)}?ref=${encodeURIComponent(gl.branch)}`);
+                if (meta && meta.last_commit_id) {
+                    const commit = await glJson(`/api/v4/projects/${gl.projectId}/repository/commits/${meta.last_commit_id}`);
+                    if (commit) metaLine += ` · ${commit.title || ''} (${commit.committed_date ? new Date(commit.committed_date).toLocaleDateString() : ''})`;
+                }
+            } catch (e) { /* metadata failures leave the line out */ }
+            document.getElementById('glViewerMeta').innerText = metaLine;
+            const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(path);
+            if (isImage) {
+                const blob = new Blob([buf], { type: 'image/*' });
+                gl.fileBlobUrl = URL.createObjectURL(blob);
+                body.innerHTML = `<img src="${gl.fileBlobUrl}" alt="${escapeHtml(path)}">`;
+            } else if (isBinary) {
+                body.innerHTML = `<p style="color:#8b949e;font-size:13px;">This is a binary or media file, so it isn't shown as text — open it or download it instead.</p>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="secondary" onclick="glOpenCurrentBlob()">Open</button>
+                    <button type="button" class="secondary" onclick="glDownloadCurrent()">⬇ Download</button></div>`;
+                const blob = new Blob([buf]);
+                gl.fileBlobUrl = URL.createObjectURL(blob);
+            } else {
+                body.innerHTML = `<pre>${escapeHtml(text)}</pre>`;
+            }
+            glRefreshViewerActions();
+            glFillCopyDest();
+        }
+        function glRefreshViewerActions() {
+            const editBtn = document.getElementById('glEditBtn');
+            const note = document.getElementById('glEditDisabledNote');
+            const copyStatus = document.getElementById('glCopyStatus');
+            if (!gl.file) return;
+            if (gl.fileIsBinary) {
+                editBtn.disabled = true;
+                note.innerText = 'This file is binary, so it can\u2019t be edited as text. Use Download instead.';
+                copyStatus.innerText = 'Copy is for text files only — this file is binary. Use Download instead.';
+                return;
+            }
+            if (gl.fileText.length > GL_MAX_CHARS) {
+                editBtn.disabled = true;
+                note.innerText = `This file is ${gl.fileText.length.toLocaleString()} characters — over the ${GL_MAX_CHARS.toLocaleString()}-character limit for in-browser editing. Use Download instead.`;
+                copyStatus.innerText = `This file is ${gl.fileText.length.toLocaleString()} characters — over the local workspace's ${GL_MAX_CHARS.toLocaleString()}-character file limit, so it can't be copied in. Use Download instead.`;
+                return;
+            }
+            const canWrite = glCanWrite();
+            if (canWrite === false) {
+                editBtn.disabled = true;
+                note.innerText = `Editing is off: this token's scopes (${(gl.scopes || []).join(', ')}) don't include write_repository. Reconnect with a token that has write_repository to edit and commit.`;
+            } else {
+                editBtn.disabled = false;
+                note.innerText = canWrite === null ? 'Token scopes were not reported — GitLab will refuse the commit if the token lacks write_repository.' : '';
+            }
+            copyStatus.innerText = '';
+        }
+        function glFillCopyDest() {
+            const sel = document.getElementById('glCopyDest');
+            const folders = (filesState && filesState.folders ? filesState.folders : []).filter(f => f.startsWith('data/') || f === 'data');
+            const options = ['data/uploads'].concat(folders.filter(f => f !== 'data/uploads'));
+            const def = currentFolder && (currentFolder.startsWith('data/') || currentFolder === 'data') ? currentFolder : 'data/uploads';
+            sel.innerHTML = options.map(f => `<option value="${escapeHtml(f)}"${f === def ? ' selected' : ''}>${escapeHtml(f)}/</option>`).join('');
+        }
+        async function glDownloadFile(path) {
+            try {
+                const res = await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(gl.branch)}`);
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = path.split('/').pop();
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+            } catch (e) { alert(e.message); }
+        }
+        function glDownloadCurrent() { if (gl.file) glDownloadFile(gl.file.path); }
+        function glOpenCurrentBlob() { if (gl.fileBlobUrl) window.open(gl.fileBlobUrl, '_blank', 'noopener'); }
+        async function glCopyToLocal() {
+            const status = document.getElementById('glCopyStatus');
+            if (!gl.file || gl.fileIsBinary) { status.innerText = 'Copy is for text files only — this file is binary. Use Download instead.'; return; }
+            if (gl.fileText.length > GL_MAX_CHARS) { status.innerText = `This file is ${gl.fileText.length.toLocaleString()} characters — over the local workspace's ${GL_MAX_CHARS.toLocaleString()}-character file limit, so it can't be copied in. Use Download instead.`; return; }
+            const dest = document.getElementById('glCopyDest').value || 'data/uploads';
+            const path = dest + '/' + gl.file.path.split('/').pop();
+            status.innerText = 'Copying…';
+            const res = await fetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content: gl.fileText }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { status.innerText = data.error || 'Could not copy the file.'; return; }
+            status.innerText = `Copied to the local workspace as ${path} — switch the Source back to “Local workspace” to see it.`;
+        }
+        function glStartEdit() {
+            if (!gl.file || gl.fileIsBinary) return;
+            document.getElementById('glEditBox').style.display = 'block';
+            document.getElementById('glEditText').value = gl.fileText;
+            document.getElementById('glCommitMsg').value = `Update ${gl.file.path} via Agent Bench`;
+            document.getElementById('glEditError').style.display = 'none';
+            document.getElementById('glEditStatus').innerText = '';
+        }
+        function glCancelEdit() { document.getElementById('glEditBox').style.display = 'none'; }
+        async function glCommitEdit() {
+            const errEl = document.getElementById('glEditError');
+            const statusEl = document.getElementById('glEditStatus');
+            errEl.style.display = 'none'; statusEl.innerText = '';
+            const message = document.getElementById('glCommitMsg').value.trim();
+            if (!message) { errEl.style.display = 'block'; errEl.innerText = 'Give the commit a message.'; return; }
+            const content = document.getElementById('glEditText').value;
+            if (content.length > GL_MAX_CHARS) { errEl.style.display = 'block'; errEl.innerText = `That edit is ${content.length.toLocaleString()} characters — over the ${GL_MAX_CHARS.toLocaleString()}-character limit for in-browser editing.`; return; }
+            try {
+                await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(gl.file.path)}`, {
+                    method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, glHeaders()),
+                    body: JSON.stringify({ branch: gl.branch, content, commit_message: message })
+                });
+            } catch (e) {
+                if (e.status === 403) { errEl.style.display = 'block'; errEl.innerText = 'GitLab refused the commit (403): this token likely lacks the write_repository scope.'; }
+                else { errEl.style.display = 'block'; errEl.innerText = e.message; }
+                return;
+            }
+            gl.fileText = content;
+            statusEl.innerText = `Committed to GitLab on branch “${gl.branch}”: ${message}`;
+            document.getElementById('glEditBox').style.display = 'none';
+            await glOpenFile(gl.file.path);
+        }
 
         async function loadConsole() {
             const box = document.getElementById('consoleBox');

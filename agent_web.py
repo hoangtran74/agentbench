@@ -3224,6 +3224,11 @@ def api_get_file_content(path: str):
 @app.post("/api/files/save")
 def api_save_file(req: SaveFileReq):
     """Save (create or overwrite) a text workspace file from the Files editor."""
+    # Same 60,000-character limit the preview enforces (its saveFile schema):
+    # it backs the GitLab "Copy into the local workspace" cap, so a copy can
+    # never silently truncate a file.
+    if len(req.content) > 60000:
+        return JSONResponse({"error": "That file is over the local workspace's 60,000-character file limit."}, status_code=400)
     try:
         rel = normalize_rel(req.path)
         write_workspace_file(rel, req.content)
