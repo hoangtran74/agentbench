@@ -197,6 +197,73 @@
         .tree-folder-head { display: flex; align-items: center; gap: 6px; }
         .tree-folder-head .tree-folder-toggle { flex: 1; min-width: 0; }
         .drag-over-folder { outline: 2px dashed #58a6ff; outline-offset: 2px; }
+        /* Files explorer (ported from the preview FilesTab): tree, breadcrumbs,
+           current-folder box, accent panels, in-page delete modal, media cards */
+        .files-tree { margin-top: 8px; max-height: 340px; overflow-y: auto; }
+        .files-tree-btn { width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; border: 0; background: transparent; color: #c9d1d9; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-family: monospace; font-size: 12.5px; }
+        .files-tree-btn:hover { background: #161b22; }
+        .files-tree-btn.active { background: #1f6feb26; color: #79c0ff; font-weight: 600; }
+        .files-tree-btn.drag-over-tree { outline: 2px solid #58a6ff; }
+        .files-tree-hint { color: #8b949e; font-size: 11px; padding: 6px 10px 2px; }
+        .files-crumb-row { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+        .files-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-family: monospace; font-size: 13px; }
+        .files-crumb { background: transparent; border: 0; color: #58a6ff; cursor: pointer; font: inherit; padding: 4px 6px; min-height: 28px; }
+        .files-crumb:hover { text-decoration: underline; }
+        .files-crumb-sep { color: #8b949e; }
+        .files-cat-desc { color: #8b949e; font-size: 12px; margin: 6px 0 0; }
+        .accent-panel { margin-top: 12px; border: 1px solid #58a6ff; border-radius: 8px; background: #0d1117; padding: 12px; }
+        .accent-panel label { display: block; font-size: 12px; color: #8b949e; margin: 0 0 4px; }
+        .accent-panel input, .accent-panel select { margin: 0 0 8px; font-family: monospace; font-size: 13px; }
+        .accent-panel .hint { color: #8b949e; font-size: 12px; margin: 8px 0 0; }
+        .accent-panel .error { color: #f85149; font-size: 14px; margin: 6px 0 0; }
+        .explorer-box { margin-top: 12px; border: 1px solid #30363d; border-radius: 8px; background: #0d1117; }
+        .explorer-box.drag-over-current { border-color: #58a6ff; background: #1f6feb14; }
+        .explorer-list { list-style: none; margin: 0; padding: 0; }
+        .explorer-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #21262d; }
+        .explorer-list > li:last-child { border-bottom: 0; }
+        .explorer-list > li.drag-over-row { background: #1f6feb26; outline: 1px solid #58a6ff; }
+        .explorer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: transparent; border: 0; color: #c9d1d9; cursor: pointer; font-family: monospace; font-size: 13.5px; padding: 0; }
+        .explorer-name:hover { color: #e6edf3; }
+        .explorer-name b { font-weight: 500; }
+        .explorer-name .dim { color: #8b949e; font-size: 12px; }
+        .explorer-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .explorer-actions button, .explorer-actions a { font-size: 12px; padding: 4px 8px; min-height: 28px; }
+        .explorer-footer { border-top: 1px solid #21262d; padding: 8px 12px; color: #8b949e; font-size: 11.5px; }
+        .explorer-empty { padding: 24px 12px; text-align: center; color: #8b949e; font-size: 14px; }
+        .drop-status { margin-top: 8px; border: 1px solid #30363d; border-radius: 6px; background: #0d1117; padding: 8px 12px; font-size: 13px; }
+        .inline-rename { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+        .inline-rename input { flex: 1; min-width: 180px; margin: 0; border-color: #58a6ff; background: #0d1117; font-family: monospace; font-size: 13px; padding: 4px 8px; }
+        .inline-rename .hint { width: 100%; color: #8b949e; font-size: 11px; }
+        .inline-rename .error { width: 100%; color: #f85149; font-size: 13px; }
+        .delete-modal { position: fixed; inset: 0; z-index: 400; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.6); padding: 16px; }
+        .delete-modal.open { display: flex; }
+        .delete-modal-inner { width: 100%; max-width: 440px; border: 1px solid #30363d; border-radius: 12px; background: #161b22; padding: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+        .delete-modal-inner h3 { margin: 0; }
+        .delete-modal-inner .del-path { margin-top: 8px; word-break: break-all; font-family: monospace; font-size: 13px; }
+        .delete-modal-inner .del-warn { margin-top: 8px; color: #f0a35e; font-size: 13px; }
+        .delete-modal-inner .del-note { margin-top: 8px; color: #8b949e; font-size: 13px; }
+        .delete-modal-inner .del-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+        .media-file-actions { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: monospace; font-size: 12px; color: #8b949e; }
+        .media-file-actions .mfa-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+        .media-file-actions button { min-height: 28px; font-size: 12px; }
+        .media-rename-panel { margin-top: 8px; border: 1px solid #58a6ff; border-radius: 8px; background: #0d1117; padding: 10px; }
+        .media-rename-panel label { display: block; font-size: 12px; color: #8b949e; margin: 0 0 4px; }
+        .media-rename-panel .rename-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .media-rename-panel input { flex: 1; min-width: 140px; margin: 0; font-family: monospace; font-size: 13px; }
+        .media-rename-panel .ext { color: #8b949e; font-family: monospace; font-size: 13px; }
+        .media-rename-panel .hint { color: #8b949e; font-size: 11px; margin: 6px 0 0; }
+        .media-delete-panel { margin-top: 8px; border: 1px solid #da363366; border-radius: 8px; background: #da363314; padding: 10px; }
+        .media-delete-panel p { margin: 0 0 8px; font-size: 13px; color: #e6edf3; }
+        .media-delete-panel .del-name { font-family: monospace; font-size: 12px; color: #8b949e; word-break: break-all; }
+        .media-section-title { font-size: 13px; font-weight: 600; color: #8b949e; margin: 16px 0 0; }
+        .media-badge { position: absolute; left: 8px; top: 8px; border-radius: 4px; background: rgba(0,0,0,.7); color: #fff; padding: 2px 6px; font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+        .thumb .pic { position: relative; aspect-ratio: 4 / 3; }
+        .thumb .pic img { width: 100%; height: 100%; object-fit: cover; }
+        .line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .files-editor { margin-top: 16px; }
+        .files-editor label { display: block; font-size: 12px; color: #8b949e; margin: 8px 0 2px; }
+        .files-editor input, .files-editor textarea { font-family: monospace; font-size: 13px; }
+        @media (max-width:680px) { .files-tree-wrap { display: none; } }
         @media (max-width: 900px) {
             .dc-layout { grid-template-columns: 1fr; }
             .session-sidebar { position: static; height: auto; max-height: 320px; }
@@ -498,6 +565,11 @@
                             <button type="button" class="files-nav-btn" data-files-view="videos" onclick="showFilesView('videos', this)"><span class="nav-icon">🎬</span> Videos</button>
                         </div>
                     </div>
+                    <div class="files-tree-wrap" id="filesTreeWrap" style="display:none;">
+                        <div class="files-nav-label">Folders</div>
+                        <div class="files-tree" id="filesTree"></div>
+                        <div class="files-tree-hint">Drag a file or folder onto a folder here to move it.</div>
+                    </div>
                 </aside>
                 <section class="files-content">
                     <div class="card">
@@ -508,21 +580,91 @@
                             </div>
                             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                                 <input type="file" id="fileUpload" onchange="uploadFile()" style="max-width:230px;margin:0;">
-                                <button type="button" class="secondary" onclick="newFolder()">＋ New Folder</button>
                                 <button type="button" class="secondary" onclick="refreshFilesView()">Refresh</button>
                             </div>
                         </div>
-                        <div id="fileList" style="margin-top:14px;"></div>
+                        <div id="filesAllView">
+                            <div class="files-crumb-row">
+                                <nav class="files-crumbs" aria-label="Current folder" id="filesCrumbs"></nav>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    <button type="button" class="secondary" id="filesUpBtn" style="display:none;" onclick="goUpFolder()">↑ Up</button>
+                                    <button type="button" class="primary" onclick="toggleNewFolderPanel(true)">＋ New Folder</button>
+                                    <button type="button" class="secondary" onclick="startNewFile()">＋ New File</button>
+                                </div>
+                            </div>
+                            <p class="files-cat-desc" id="filesCatDesc" style="display:none;"></p>
+                            <div class="accent-panel" id="newFolderPanel" style="display:none;">
+                                <label for="newFolderInput">New folder path</label>
+                                <input id="newFolderInput" placeholder="data/projects" onkeydown="if(event.key==='Enter')submitNewFolder(); if(event.key==='Escape')toggleNewFolderPanel(false);">
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    <button type="button" class="primary" id="newFolderSubmit" onclick="submitNewFolder()">Create Folder</button>
+                                    <button type="button" class="secondary" onclick="toggleNewFolderPanel(false)">Cancel</button>
+                                </div>
+                                <p class="hint">Folders live under agents/, models/, tools/, apps/ or data/ — e.g. data/projects/ideas creates both levels. The folder stays even while empty.</p>
+                                <p class="error" id="newFolderError" role="alert" style="display:none;"></p>
+                            </div>
+                            <div class="accent-panel" id="movePanel" style="display:none;" role="group">
+                                <label for="moveDestSelect" id="movePanelLabel">Move to…</label>
+                                <select id="moveDestSelect"></select>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    <button type="button" class="primary" onclick="submitMovePanel()">Move here</button>
+                                    <button type="button" class="secondary" onclick="hideMovePanel()">Cancel</button>
+                                </div>
+                                <p class="hint">Tip: you can also drag the item onto any folder in the list or the folder tree.</p>
+                            </div>
+                            <div class="explorer-box" id="explorerBox" aria-label="Contents of workspace root">
+                                <ul class="explorer-list" id="fileList"></ul>
+                            </div>
+                            <div class="drop-status" id="dropStatus" role="status" style="display:none;"></div>
+                            <div class="card files-editor" id="filesEditorCard">
+                                <h4 id="filesEditorTitle" style="margin:0;">New file</h4>
+                                <label for="editorPath">Path (must start with agents/, models/, tools/, apps/ or data/)</label>
+                                <input id="editorPath" placeholder="data/notes.md" value="data/notes.md">
+                                <label for="editorContent">Content</label>
+                                <textarea id="editorContent" rows="10" placeholder="Write the file contents here…"></textarea>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    <button type="button" class="primary" id="editorSaveBtn" onclick="saveEditorFile()">Create File</button>
+                                    <button type="button" class="secondary" id="editorNewBtn" style="display:none;" onclick="startNewFile()">＋ New file instead</button>
+                                </div>
+                                <p class="error" id="editorError" role="alert" style="display:none;color:#f85149;font-size:14px;"></p>
+                            </div>
+                        </div>
                         <div id="mediaImages" style="display:none;">
                             <div style="display:flex;justify-content:flex-end;margin-top:10px;">
                                 <input id="imgFilter" placeholder="Filter by name..." style="margin:0;width:220px;" oninput="renderImages()">
                             </div>
+                            <h4 class="media-section-title" id="imgGenTitle" style="display:none;">Generated in Chat</h4>
                             <div id="imgGrid" class="img-grid"></div>
+                            <h4 class="media-section-title" id="imgWsTitle" style="display:none;">Workspace files</h4>
+                            <div id="imgWsGrid" class="img-grid"></div>
                         </div>
-                        <div id="mediaAudio" class="img-grid" style="display:none;"></div>
-                        <div id="mediaVideos" class="img-grid" style="display:none;"></div>
+                        <div id="mediaAudio" style="display:none;">
+                            <h4 class="media-section-title" id="audioGenTitle" style="display:none;">Spoken in Chat</h4>
+                            <div id="audioGenGrid" class="img-grid"></div>
+                            <h4 class="media-section-title" id="audioWsTitle" style="display:none;">Workspace files</h4>
+                            <div id="audioWsGrid" class="img-grid"></div>
+                        </div>
+                        <div id="mediaVideos" style="display:none;">
+                            <h4 class="media-section-title" id="videoGenTitle" style="display:none;">Generated in Chat</h4>
+                            <div id="videoGenGrid" class="img-grid"></div>
+                            <h4 class="media-section-title" id="videoWsTitle" style="display:none;">Workspace files</h4>
+                            <div id="videoWsGrid" class="img-grid"></div>
+                        </div>
                     </div>
                 </section>
+            </div>
+        </div>
+
+        <div class="delete-modal" id="deleteModal" role="dialog" aria-modal="true">
+            <div class="delete-modal-inner">
+                <h3 id="deleteModalTitle">Delete file?</h3>
+                <div class="del-path" id="deleteModalPath"></div>
+                <div class="del-warn" id="deleteModalWarn" style="display:none;"></div>
+                <div class="del-note" id="deleteModalNote"></div>
+                <div class="del-actions">
+                    <button type="button" class="secondary" onclick="closeDeleteModal()">Cancel</button>
+                    <button type="button" class="danger" id="deleteModalConfirm" onclick="confirmDeleteModal()">Delete</button>
+                </div>
             </div>
         </div>
 
@@ -1339,122 +1481,529 @@
 
         const CATEGORY_ORDER = ['agents', 'models', 'tools', 'apps', 'data'];
         let currentFilesView = 'all';
+        let currentFolder = '';
+        let filesState = { files: [], folders: [], meta: {}, categories: {} };
+        let renamingPath = null;
+        let movingItem = null;
+        let draggedItem = null;
+        let dragOverTarget = null;
+        let deleteTarget = null;
+        let editingPath = null;
         const MEDIA_EXTENSIONS = {
             images: /\.(png|jpe?g|gif|webp|svg|bmp|avif|tif?f)$/i,
             audio: /\.(mp3|wav|ogg|m4a|aac|flac|opus|wma|webm)$/i,
             videos: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg)$/i
         };
+        const FILE_ICONS = [
+            [/\.png|\.jpe?g|\.gif|\.webp|\.svg|\.bmp|\.avif|\.tif?f$/i, '🖼️'],
+            [/\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg)$/i, '🎬'],
+            [/\.(mp3|wav|ogg|m4a|aac|flac|opus|wma|webm)$/i, '🎵'],
+            [/\.json$/i, '🧾'],
+            [/\.(py|js|ts|tsx)$/i, '💻'],
+            [/\.(html|css)$/i, '🌐']
+        ];
+        function fileIconFor(path) {
+            for (const [re, icon] of FILE_ICONS) if (re.test(path)) return icon;
+            return '📄';
+        }
+        function countUnder(path) {
+            const prefix = path + '/';
+            return filesState.files.filter(f => f.startsWith(prefix)).length;
+        }
+        function childFolders(folder) {
+            return filesState.folders.filter(f => {
+                const parent = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
+                return parent === folder;
+            }).sort((a, b) => a.localeCompare(b));
+        }
+        function childFiles(folder) {
+            return filesState.files.filter(f => {
+                const parent = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
+                return parent === folder;
+            }).sort((a, b) => a.localeCompare(b));
+        }
+        function isRootFolder(path) {
+            return !path.includes('/') && Object.keys(filesState.categories).includes(path);
+        }
+        function fmtFileMeta(path) {
+            const m = filesState.meta[path];
+            if (!m) return '';
+            return ` (${fmtSize(m.size)}) · ${new Date(m.mtime * 1000).toLocaleDateString()}`;
+        }
 
         function showFilesView(view, btn) {
             currentFilesView = view;
             document.querySelectorAll('.files-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.filesView === view));
             const titles = {
                 all: ['My files', 'Browse and manage everything in your workspace.'],
-                images: ['Images', 'All workspace images and generated artwork.'],
-                audio: ['Audio', 'Audio files stored in your workspace.'],
-                videos: ['Videos', 'Video files stored in your workspace.']
+                images: ['Images', 'Generated images from Chat appear here with a live preview — and workspace images too.'],
+                audio: ['Audio', 'Your voice profile recordings and the text-to-speech clips spoken in Chat appear here.'],
+                videos: ['Videos', 'Generated videos appear here — the poster preview and the actual playable video once you have generated it from that reply’s preview frame.']
             };
             document.getElementById('filesViewTitle').innerText = titles[view][0];
             document.getElementById('filesViewDescription').innerText = titles[view][1];
-            document.getElementById('fileList').style.display = view === 'all' ? 'block' : 'none';
+            document.getElementById('filesAllView').style.display = view === 'all' ? 'block' : 'none';
             document.getElementById('mediaImages').style.display = view === 'images' ? 'block' : 'none';
-            document.getElementById('mediaAudio').style.display = view === 'audio' ? 'grid' : 'none';
-            document.getElementById('mediaVideos').style.display = view === 'videos' ? 'grid' : 'none';
+            document.getElementById('mediaAudio').style.display = view === 'audio' ? 'block' : 'none';
+            document.getElementById('mediaVideos').style.display = view === 'videos' ? 'block' : 'none';
+            document.getElementById('filesTreeWrap').style.display = view === 'all' ? 'block' : 'none';
             refreshFilesView();
         }
 
         function refreshFilesView() {
             if (currentFilesView === 'images') return loadImages();
+            if (currentFilesView === 'audio' || currentFilesView === 'videos') return loadFiles();
             return loadFiles();
         }
 
-        function toggleFileFolder(button) {
-            const expanded = button.getAttribute('aria-expanded') === 'true';
-            button.setAttribute('aria-expanded', String(!expanded));
-            const children = document.getElementById(button.getAttribute('aria-controls'));
-            if (children) children.style.display = expanded ? 'none' : 'block';
+        function renderFilesTree() {
+            const wrap = document.getElementById('filesTree');
+            if (!wrap) return;
+            const allFolders = filesState.folders.slice().sort((a, b) => a.localeCompare(b));
+            if (!allFolders.length) { wrap.innerHTML = ''; return; }
+            let html = `<button type="button" class="files-tree-btn${currentFolder === '' ? ' active' : ''}" style="padding-left:8px;" onclick="openFolder('')" ondragover="onTreeDragOver(event, '__root__')" ondragleave="onTreeDragLeave(event)" ondrop="onTreeDrop(event, '')">🏠 Workspace</button>`;
+            for (const folder of allFolders) {
+                const depth = folder.split('/').length - 1;
+                const name = folder.split('/').pop();
+                html += `<button type="button" class="files-tree-btn${currentFolder === folder ? ' active' : ''}" style="padding-left:${8 + depth * 14}px;" draggable="true" ondragstart="dragWorkspaceItem(event, '${escapeHtml(folder)}', true)" onclick="openFolder('${escapeHtml(folder)}')" ondragover="onTreeDragOver(event, '${escapeHtml(folder)}')" ondragleave="onTreeDragLeave(event)" ondrop="onTreeDrop(event, '${escapeHtml(folder)}')" title="${escapeHtml(folder)}">📁 ${escapeHtml(name)}</button>`;
+            }
+            wrap.innerHTML = html;
+        }
+
+        function renderCrumbs() {
+            const nav = document.getElementById('filesCrumbs');
+            const box = document.getElementById('explorerBox');
+            box.setAttribute('aria-label', currentFolder ? `Contents of folder ${currentFolder}` : 'Contents of workspace root');
+            let html = `<button type="button" class="files-crumb" onclick="openFolder('')">Workspace</button>`;
+            if (currentFolder) {
+                const parts = currentFolder.split('/');
+                let acc = '';
+                for (const part of parts) {
+                    acc = acc ? acc + '/' + part : part;
+                    html += `<span class="files-crumb-sep">/</span><button type="button" class="files-crumb" onclick="openFolder('${escapeHtml(acc)}')">${escapeHtml(part)}</button>`;
+                }
+                html += `<span class="files-crumb-sep">/</span>`;
+            }
+            nav.innerHTML = html;
+            document.getElementById('filesUpBtn').style.display = currentFolder ? '' : 'none';
+            const desc = document.getElementById('filesCatDesc');
+            const cat = filesState.categories[currentFolder];
+            if (cat) { desc.style.display = 'block'; desc.innerText = cat; }
+            else { desc.style.display = 'none'; }
+        }
+
+        function openFolder(folder) {
+            currentFolder = folder || '';
+            renamingPath = null;
+            hideMovePanel();
+            renderFilesTree();
+            renderCrumbs();
+            renderExplorer();
+        }
+
+        function goUpFolder() {
+            if (!currentFolder) return;
+            openFolder(currentFolder.includes('/') ? currentFolder.slice(0, currentFolder.lastIndexOf('/')) : '');
+        }
+
+        function renderExplorer() {
+            const list = document.getElementById('fileList');
+            const folders = childFolders(currentFolder);
+            const files = childFiles(currentFolder);
+            if (!folders.length && !files.length) {
+                list.innerHTML = `<li class="explorer-empty">${currentFolder ? 'This folder is empty. Create a file or folder here, or drag something onto it.' : 'The workspace is empty. Create a folder or file to get started.'}</li>`;
+            } else {
+                let html = '';
+                for (const folder of folders) {
+                    const name = folder.split('/').pop();
+                    const count = countUnder(folder);
+                    const root = isRootFolder(folder);
+                    html += `<li draggable="${root ? 'false' : 'true'}" ondragstart="dragWorkspaceItem(event, '${escapeHtml(folder)}', true)" ondragover="onRowDragOver(event, '${escapeHtml(folder)}')" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event, '${escapeHtml(folder)}')">
+                        <span style="flex:none;">📁</span>
+                        <button type="button" class="explorer-name" onclick="openFolder('${escapeHtml(folder)}')" title="${escapeHtml(folder)}"><b>${escapeHtml(name)}</b> <span class="dim">· ${count} file(s)${root ? ' · built-in' : ''}</span></button>
+                        <span class="explorer-actions">
+                            <button type="button" class="secondary" onclick="openFolder('${escapeHtml(folder)}')">Open</button>
+                            ${root ? '' : `<button type="button" class="secondary" onclick="startRename('${escapeHtml(folder)}', true)">Rename</button>
+                            <button type="button" class="secondary" onclick="startMove('${escapeHtml(folder)}', true)">Move</button>
+                            <button type="button" class="danger" onclick="askDelete('${escapeHtml(folder)}', true)">Delete</button>`}
+                        </span></li>`;
+                }
+                for (const file of files) {
+                    const name = file.split('/').pop();
+                    const enc = encPath(file);
+                    const isImg = MEDIA_EXTENSIONS.images.test(file);
+                    if (renamingPath === file) {
+                        html += `<li><span style="flex:none;">${fileIconFor(file)}</span><span class="inline-rename">
+                            <input id="renameInput" value="${escapeHtml(file)}" onkeydown="if(event.key==='Enter')submitRename(); if(event.key==='Escape')cancelRename();" autofocus>
+                            <button type="button" class="primary" onclick="submitRename()">Save</button>
+                            <button type="button" class="secondary" onclick="cancelRename()">Cancel</button>
+                            <span class="hint">Edit the full path to rename it — or change the folder part to move it.</span>
+                            <span class="error" id="renameError" style="display:none;"></span>
+                        </span></li>`;
+                        continue;
+                    }
+                    html += `<li draggable="true" ondragstart="dragWorkspaceItem(event, '${escapeHtml(file)}', false)">
+                        <span style="flex:none;">${fileIconFor(file)}</span>
+                        <button type="button" class="explorer-name" onclick="openEditor('${escapeHtml(file)}')" title="${escapeHtml(file)}">${escapeHtml(name)}<span class="dim">${escapeHtml(fmtFileMeta(file))}</span></button>
+                        <span class="explorer-actions">
+                            ${isImg ? `<a class="secondary" href="/api/image/${enc}" target="_blank" rel="noopener">Preview</a>` : ''}
+                            <a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
+                            <button type="button" class="secondary" onclick="startRename('${escapeHtml(file)}', false)">Rename</button>
+                            <button type="button" class="secondary" onclick="startMove('${escapeHtml(file)}', false)">Move</button>
+                            <button type="button" class="danger" onclick="askDelete('${escapeHtml(file)}', false)">Delete</button>
+                        </span></li>`;
+                }
+                list.innerHTML = html;
+            }
+            const footer = document.createElement('div');
+            footer.className = 'explorer-footer';
+            footer.innerText = currentFolder
+                ? `↕ Drag files & folders onto a folder to move them — or drop files from your device anywhere in this box to add them to ${currentFolder}/`
+                : '↕ Drag files & folders onto a folder to move them — or drop files from your device anywhere in this box to add them to the workspace (data/)';
+            const oldFooter = document.querySelector('#explorerBox .explorer-footer');
+            if (oldFooter) oldFooter.remove();
+            document.getElementById('explorerBox').appendChild(footer);
+        }
+
+        function renderRenameRowForFolder() {
+            // Folder rename is rendered by re-rendering the explorer with an
+            // inline editor row in place of the folder row.
+            if (!renamingPath || !childFolders(currentFolder).includes(renamingPath)) return;
+            const list = document.getElementById('fileList');
+            const items = [...list.querySelectorAll(':scope > li')];
+            for (const li of items) {
+                const btn = li.querySelector('.explorer-name');
+                if (btn && btn.getAttribute('onclick') === `openFolder('${renamingPath}')`) {
+                    li.innerHTML = `<span style="flex:none;">📁</span><span class="inline-rename">
+                        <input id="renameInput" value="${escapeHtml(renamingPath)}" onkeydown="if(event.key==='Enter')submitRename(); if(event.key==='Escape')cancelRename();" autofocus>
+                        <button type="button" class="primary" onclick="submitRename()">Save</button>
+                        <button type="button" class="secondary" onclick="cancelRename()">Cancel</button>
+                        <span class="hint">Edit the full path to rename it — or change the folder part to move it.</span>
+                        <span class="error" id="renameError" style="display:none;"></span>
+                    </span>`;
+                    const input = li.querySelector('#renameInput');
+                    if (input) input.focus();
+                    break;
+                }
+            }
         }
 
         async function loadFiles() {
             const res = await fetch('/api/files');
             const data = await res.json();
-            const files = data.files || [];
+            filesState = {
+                files: data.files || [],
+                folders: data.folders || [],
+                meta: data.meta || {},
+                categories: data.categories || {}
+            };
+            // Derive folders from file paths too, so folders that only exist
+            // via files (and empty folders the server reports) both show.
+            const derived = new Set(filesState.folders);
+            for (const f of filesState.files) {
+                const parts = f.split('/').filter(Boolean);
+                let acc = '';
+                for (const part of parts.slice(0, -1)) { acc = acc ? acc + '/' + part : part; derived.add(acc); }
+            }
+            filesState.folders = [...derived].sort((a, b) => a.localeCompare(b));
             if (currentFilesView === 'audio' || currentFilesView === 'videos') {
-                const kind = currentFilesView;
-                const matches = files.filter(f => MEDIA_EXTENSIONS[kind].test(f));
-                const target = document.getElementById(kind === 'audio' ? 'mediaAudio' : 'mediaVideos');
-                target.innerHTML = matches.length ? matches.map(f => {
-                    const enc = encPath(f);
-                    const name = f.split('/').pop();
-                    const player = kind === 'audio'
-                        ? `<audio class="media-player" controls preload="metadata" src="/api/preview/${enc}"></audio>`
-                        : `<video class="media-player" controls preload="metadata" src="/api/preview/${enc}"></video>`;
-                    return `<div class="thumb"><div style="padding:12px;">${player}</div><div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}</div><div class="row"><a class="secondary" href="/api/download/${enc}" download>⬇ Download</a><button type="button" class="danger" onclick="delFile('${enc}')">Delete</button></div></div>`;
-                }).join('') : '<div style="color:#8b949e;">No ' + kind + ' files found in the workspace.</div>';
+                renderMediaWorkspace(currentFilesView);
                 return;
             }
-            const tree = { folders: new Map(), files: [], path: '' };
-            for (const filePath of files) {
-                const parts = filePath.split('/').filter(Boolean);
-                let node = tree;
-                for (const part of parts.slice(0, -1)) {
-                    if (!node.folders.has(part)) {
-                        node.folders.set(part, {
-                            folders: new Map(), files: [],
-                            path: (node.path ? node.path + '/' : '') + part
-                        });
-                    }
-                    node = node.folders.get(part);
-                }
-                if (parts.length) node.files.push(filePath);
-            }
+            renderFilesTree();
+            renderCrumbs();
+            renderExplorer();
+            if (renamingPath) renderRenameRowForFolder();
+        }
 
-            function countTreeFiles(node) {
-                return node.files.length + [...node.folders.values()]
-                    .reduce((sum, child) => sum + countTreeFiles(child), 0);
+        function renderMediaWorkspace(kind) {
+            const matches = filesState.files.filter(f => MEDIA_EXTENSIONS[kind].test(f));
+            const genGrid = document.getElementById(kind === 'audio' ? 'audioGenGrid' : 'videoGenGrid');
+            const wsGrid = document.getElementById(kind === 'audio' ? 'audioWsGrid' : 'videoWsGrid');
+            const wsTitle = document.getElementById(kind === 'audio' ? 'audioWsTitle' : 'videoWsTitle');
+            if (genGrid) genGrid.innerHTML = '';
+            if (!matches.length) {
+                wsGrid.innerHTML = `<div style="color:#8b949e;">No ${kind} files found in the workspace.</div>`;
+                wsTitle.style.display = 'none';
+                return;
             }
+            wsTitle.style.display = 'block';
+            wsGrid.innerHTML = matches.map(f => {
+                const enc = encPath(f);
+                const name = f.split('/').pop();
+                const player = kind === 'audio'
+                    ? `<audio class="media-player" controls preload="metadata" src="/api/preview/${enc}"></audio>`
+                    : `<video class="media-player" controls preload="metadata" src="/api/preview/${enc}"></video>`;
+                return `<div class="thumb"><div style="padding:12px;">${player}</div>
+                    <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}${escapeHtml(fmtFileMeta(f))}</div>
+                    <div class="row"><a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
+                    <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
+                    <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
+                    <div class="media-file-actions" id="mfa-${escapeHtml(enc)}"></div></div>`;
+            }).join('');
+        }
 
-            function renderTreeNode(node, depth = 0) {
-                let out = '';
-                const folders = [...node.folders.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-                for (const [folderName, folderNode] of folders) {
-                    const folderId = 'tree-' + encodeURIComponent(folderNode.path);
-                    const expanded = depth === 0;
-                    const isRoot = depth === 0;
-                    const folderActions = isRoot ? '' : `<span class="tree-actions">
-                        <button type="button" class="secondary" onclick="renameWorkspacePath('${escapeHtml(folderNode.path)}', true)">Rename</button>
-                        <button type="button" class="secondary" onclick="moveWorkspacePath('${escapeHtml(folderNode.path)}')">Move</button>
-                        <button type="button" class="danger" onclick="deleteWorkspacePath('${escapeHtml(folderNode.path)}', true, ${countTreeFiles(folderNode)})">Delete</button></span>`;
-                    out += `<div class="tree-folder" draggable="${isRoot ? 'false' : 'true'}" ondragstart="dragWorkspaceItem(event, '${escapeHtml(folderNode.path)}', true)">
-                        <div class="tree-folder-head" ondragover="event.preventDefault(); this.classList.add('drag-over-folder');" ondragleave="this.classList.remove('drag-over-folder');" ondrop="dropWorkspaceItem(event, '${escapeHtml(folderNode.path)}')">
-                        <button type="button" class="tree-folder-toggle" aria-expanded="${expanded}" aria-controls="${folderId}" onclick="toggleFileFolder(this)">
-                            <span class="tree-chevron">▾</span><span class="tree-folder-icon">📁</span><strong>${escapeHtml(folderName)}</strong><span style="color:#6e7681;font-size:11px;">${countTreeFiles(folderNode)} items</span>
-                        </button>${folderActions}</div>
-                        <div class="tree-folder-children" id="${folderId}" style="display:${expanded ? 'block' : 'none'};">
-                            ${renderTreeNode(folderNode, depth + 1)}
-                        </div>
-                    </div>`;
-                }
-                for (const filePath of node.files.sort((a, b) => a.localeCompare(b))) {
-                    const enc = encPath(filePath);
-                    const isImg = MEDIA_EXTENSIONS.images.test(filePath);
-                    const name = filePath.split('/').pop();
-                    out += `<div class="tree-file" draggable="true" ondragstart="dragWorkspaceItem(event, '${escapeHtml(filePath)}', false)">
-                        <span class="tree-file-name">📄 ${escapeHtml(name)}</span>
-                        <span class="tree-file-actions">
-                            ${isImg ? `<a class="secondary" href="/api/image/${enc}" target="_blank" rel="noopener">Preview</a>` : ''}
-                            <a class="secondary" href="/api/download/${enc}" download>Download</a>
-                            <button type="button" class="secondary" onclick="renameWorkspacePath('${escapeHtml(filePath)}', false)">Rename</button>
-                            <button type="button" class="secondary" onclick="moveWorkspacePath('${escapeHtml(filePath)}')">Move</button>
-                            <button type="button" class="danger" onclick="deleteWorkspacePath('${escapeHtml(filePath)}', false, 0)">Delete</button>
-                        </span>
-                    </div>`;
-                }
-                return out;
+        // --- Inline rename / delete for workspace media cards (preview MediaFileActions) ---
+        function renameMediaFile(path) {
+            const base = path.split('/').pop();
+            const dot = base.lastIndexOf('.');
+            const stem = dot > 0 ? base.slice(0, dot) : base;
+            const ext = dot > 0 ? base.slice(dot) : '';
+            const slot = document.getElementById('mfa-' + encPath(path));
+            if (!slot) { renameMedia(path); return; }
+            slot.innerHTML = `<div class="media-rename-panel"><label>Rename ${kindLabel(path)} file</label>
+                <div class="rename-row"><input id="mfaRenameInput" value="${escapeHtml(stem)}"><span class="ext">${escapeHtml(ext)}</span>
+                <button type="button" class="primary" onclick="submitMediaRename('${escapeHtml(path)}')">Save name</button>
+                <button type="button" class="secondary" onclick="loadFiles()">Cancel</button></div>
+                <p class="hint">The extension (${escapeHtml(ext || 'none')}) stays the same — the new name shows in chat, the preview, and Files.</p></div>`;
+            const input = slot.querySelector('#mfaRenameInput');
+            if (input) input.focus();
+        }
+        function kindLabel(path) {
+            if (MEDIA_EXTENSIONS.images.test(path)) return 'image';
+            if (MEDIA_EXTENSIONS.videos.test(path)) return 'video';
+            return 'audio';
+        }
+        async function submitMediaRename(path) {
+            const input = document.getElementById('mfaRenameInput');
+            const name = input ? input.value.trim() : '';
+            if (!name) return;
+            const res = await fetch('/api/media/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, new_name: name }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Rename failed.'); return; }
+            loadFiles();
+        }
+        function askDeleteMedia(path) {
+            const slot = document.getElementById('mfa-' + encPath(path));
+            if (!slot) { deleteMedia(path); return; }
+            slot.innerHTML = `<div class="media-delete-panel" role="alertdialog"><p>Delete this ${kindLabel(path)} file?</p>
+                <div class="del-name">${escapeHtml(path)}</div>
+                <p style="color:#8b949e;font-size:12px;">It will be removed from this chat, the preview viewer, and Files. The chat message stays and shows it as deleted — this can't be undone.</p>
+                <div style="display:flex;gap:6px;"><button type="button" class="danger" onclick="confirmMediaDelete('${escapeHtml(path)}')">Delete file</button>
+                <button type="button" class="secondary" onclick="loadFiles()">Cancel</button></div></div>`;
+        }
+        async function confirmMediaDelete(path) {
+            const res = await fetch('/api/media/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Delete failed.'); return; }
+            loadFiles();
+        }
+
+        // --- New Folder panel ---
+        function toggleNewFolderPanel(show) {
+            const panel = document.getElementById('newFolderPanel');
+            panel.style.display = show ? 'block' : 'none';
+            if (show) {
+                const input = document.getElementById('newFolderInput');
+                input.value = currentFolder ? currentFolder + '/' : 'data/';
+                document.getElementById('newFolderError').style.display = 'none';
+                input.focus();
             }
+        }
+        async function submitNewFolder() {
+            const input = document.getElementById('newFolderInput');
+            const path = (input.value || '').trim();
+            const errEl = document.getElementById('newFolderError');
+            if (!path || path.endsWith('/')) {
+                errEl.style.display = 'block';
+                errEl.innerText = path ? 'A folder path should not end with “/”.' : 'Enter a folder path first.';
+                return;
+            }
+            const res = await fetch('/api/files/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+            const data = await res.json();
+            if (!res.ok || data.error) {
+                errEl.style.display = 'block';
+                errEl.innerText = data.error || 'Could not create the folder.';
+                return;
+            }
+            toggleNewFolderPanel(false);
+            loadFiles();
+        }
+        function newFolder() { toggleNewFolderPanel(true); }
 
-            const html = `<div class="file-tree">${renderTreeNode(tree)}</div>`;
-            document.getElementById('fileList').innerHTML = files.length ? html : 'No files in workspace.';
+        // --- Inline rename (full path, '..' rejected) ---
+        function startRename(path, isFolder) {
+            renamingPath = path;
+            hideMovePanel();
+            renderExplorer();
+            renderRenameRowForFolder();
+            const input = document.getElementById('renameInput');
+            if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+        }
+        function cancelRename() { renamingPath = null; renderExplorer(); }
+        async function submitRename() {
+            const input = document.getElementById('renameInput');
+            const next = input ? input.value.trim() : '';
+            const errEl = document.getElementById('renameError');
+            if (!next || next === renamingPath) { cancelRename(); return; }
+            if (next.split('/').includes('..')) {
+                if (errEl) { errEl.style.display = 'block'; errEl.innerText = "'..' is not allowed in paths."; }
+                return;
+            }
+            const res = await fetch('/api/files/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_path: renamingPath, new_path: next }) });
+            const data = await res.json();
+            if (!res.ok || data.error) {
+                if (errEl) { errEl.style.display = 'block'; errEl.innerText = data.error || 'Could not rename.'; }
+                else alert(data.error || 'Could not rename.');
+                return;
+            }
+            const old = renamingPath;
+            renamingPath = null;
+            if (currentFolder === old || currentFolder.startsWith(old + '/')) {
+                currentFolder = currentFolder === old ? '' : next + currentFolder.slice(old.length);
+            }
+            loadFiles();
+        }
+        function renameWorkspacePath(path, isFolder) { startRename(path, isFolder); }
+
+        // --- Move picker panel ---
+        function startMove(path, isFolder) {
+            movingItem = { path, isFolder };
+            const panel = document.getElementById('movePanel');
+            const label = document.getElementById('movePanelLabel');
+            label.innerText = `Move ${isFolder ? 'folder' : 'file'} ${path} to…`;
+            const select = document.getElementById('moveDestSelect');
+            const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+            const options = [''].concat(filesState.folders.filter(f => f !== path && !f.startsWith(path + '/') && f !== parent));
+            select.innerHTML = options.map(f => `<option value="${escapeHtml(f)}">${f ? escapeHtml(f) + '/' : 'Workspace root (data/)'}</option>`).join('');
+            panel.style.display = 'block';
+        }
+        function hideMovePanel() {
+            movingItem = null;
+            const panel = document.getElementById('movePanel');
+            if (panel) panel.style.display = 'none';
+        }
+        async function submitMovePanel() {
+            if (!movingItem) return;
+            const target = document.getElementById('moveDestSelect').value || 'data';
+            const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: movingItem.path, target_folder: target }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
+            hideMovePanel();
+            loadFiles();
+        }
+        function moveWorkspacePath(path) {
+            const isFolder = filesState.folders.includes(path);
+            startMove(path, isFolder);
+        }
+
+        // --- In-page delete confirmation modal ---
+        function askDelete(path, isFolder) {
+            deleteTarget = { path, isFolder };
+            const count = isFolder ? countUnder(path) : 0;
+            document.getElementById('deleteModalTitle').innerText = isFolder ? 'Delete folder?' : 'Delete file?';
+            document.getElementById('deleteModalPath').innerText = isFolder ? path + '/' : path;
+            document.getElementById('deleteModalConfirm').innerText = isFolder ? 'Delete folder' : 'Delete file';
+            const warn = document.getElementById('deleteModalWarn');
+            const note = document.getElementById('deleteModalNote');
+            if (isFolder && count > 0) {
+                warn.style.display = 'block';
+                warn.innerText = `⚠️ This folder contains ${count} file(s) (including in subfolders). Deleting the folder deletes all of them too. This can't be undone.`;
+                note.innerText = '';
+            } else if (isFolder) {
+                warn.style.display = 'none';
+                note.innerText = 'The folder is empty. This can\'t be undone.';
+            } else {
+                warn.style.display = 'none';
+                note.innerText = 'This file will be permanently deleted. This can\'t be undone.';
+            }
+            document.getElementById('deleteModal').classList.add('open');
+        }
+        function closeDeleteModal() {
+            deleteTarget = null;
+            document.getElementById('deleteModal').classList.remove('open');
+        }
+        async function confirmDeleteModal() {
+            if (!deleteTarget) return;
+            const { path, isFolder } = deleteTarget;
+            closeDeleteModal();
+            const res = await fetch('/api/files/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, recursive: isFolder }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not delete.'); return; }
+            if (currentFolder === path || currentFolder.startsWith(path + '/')) currentFolder = '';
+            loadFiles();
+        }
+        function deleteWorkspacePath(path, isFolder, count) { askDelete(path, isFolder); }
+
+        // --- Drag and drop (internal move + device files) ---
+        function dragWorkspaceItem(ev, path, isFolder) {
+            draggedItem = { path, isFolder };
+            ev.dataTransfer.setData('text/plain', JSON.stringify({ path, isFolder }));
+            ev.dataTransfer.effectAllowed = 'move';
+        }
+        function onTreeDragOver(ev, folder) {
+            ev.preventDefault();
+            if (!draggedItem) return;
+            ev.currentTarget.classList.add('drag-over-tree');
+            dragOverTarget = folder;
+        }
+        function onTreeDragLeave(ev) { ev.currentTarget.classList.remove('drag-over-tree'); }
+        async function onTreeDrop(ev, folder) {
+            ev.preventDefault();
+            ev.currentTarget.classList.remove('drag-over-tree');
+            if (!draggedItem) return;
+            const item = draggedItem;
+            draggedItem = null;
+            if (folder === '__root__' || folder === '') return; // root is not a drop target — folders are
+            await moveDraggedItem(item, folder);
+        }
+        function onRowDragOver(ev, folder) {
+            ev.preventDefault();
+            if (!draggedItem) return;
+            ev.currentTarget.classList.add('drag-over-row');
+        }
+        function onRowDragLeave(ev) { ev.currentTarget.classList.remove('drag-over-row'); }
+        async function onRowDrop(ev, folder) {
+            ev.preventDefault();
+            ev.currentTarget.classList.remove('drag-over-row');
+            if (draggedItem) {
+                const item = draggedItem;
+                draggedItem = null;
+                await moveDraggedItem(item, folder);
+                return;
+            }
+            await handleExternalDrop(ev, folder);
+        }
+        async function moveDraggedItem(item, targetFolder) {
+            const parent = item.path.includes('/') ? item.path.slice(0, item.path.lastIndexOf('/')) : '';
+            if (targetFolder === item.path || targetFolder === parent) return;
+            const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: item.path, target_folder: targetFolder }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
+            loadFiles();
+        }
+        async function handleExternalDrop(ev, targetFolder) {
+            const files = ev.dataTransfer ? [...ev.dataTransfer.files] : [];
+            if (!files.length) return;
+            const status = document.getElementById('dropStatus');
+            let added = 0;
+            for (const file of files.slice(0, 10)) {
+                try {
+                    const text = await file.text();
+                    const dest = (targetFolder || 'data') + '/' + file.name;
+                    const res = await fetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: dest, content: text }) });
+                    if (res.ok) added++;
+                } catch (e) { /* unreadable files are skipped silently */ }
+            }
+            status.style.display = 'block';
+            status.innerText = added > 0
+                ? `Added ${added} file(s) to ${(targetFolder || 'data')}/ from your drop.`
+                : 'None of the dropped files could be read as text, so nothing was added.';
+            loadFiles();
+        }
+        async function dropWorkspaceItem(ev, targetFolder) {
+            ev.preventDefault();
+            if (ev.currentTarget && ev.currentTarget.classList) ev.currentTarget.classList.remove('drag-over-folder');
+            if (draggedItem) {
+                const item = draggedItem;
+                draggedItem = null;
+                await moveDraggedItem(item, targetFolder);
+                return;
+            }
+            await handleExternalDrop(ev, targetFolder);
+        }
+        function delFile(name) {
+            askDelete(decodeURIComponent(name), false);
         }
 
         async function uploadFile() {
@@ -1468,79 +2017,70 @@
             loadFiles();
         }
 
-        async function delFile(name) {
-            if (!confirm('Delete ' + decodeURIComponent(name) + '?')) return;
-            await fetch('/api/files/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: decodeURIComponent(name), recursive: false }) });
-            loadFiles();
+        // --- Files editor (Editing {path} / New file) ---
+        function startNewFile() {
+            editingPath = null;
+            document.getElementById('filesEditorTitle').innerText = 'New file';
+            document.getElementById('editorPath').value = currentFolder ? currentFolder + '/' : 'data/';
+            document.getElementById('editorContent').value = '';
+            document.getElementById('editorSaveBtn').innerText = 'Create File';
+            document.getElementById('editorNewBtn').style.display = 'none';
+            document.getElementById('editorError').style.display = 'none';
         }
-
-        async function newFolder() {
-            const path = prompt('New folder path (e.g. data/projects/ideas):', 'data/');
-            if (!path) return;
-            const res = await fetch('/api/files/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+        async function openEditor(path) {
+            editingPath = path;
+            document.getElementById('filesEditorTitle').innerText = 'Editing ' + path;
+            document.getElementById('editorPath').value = path;
+            document.getElementById('editorSaveBtn').innerText = 'Save File';
+            document.getElementById('editorNewBtn').style.display = '';
+            const errEl = document.getElementById('editorError');
+            errEl.style.display = 'none';
+            try {
+                const res = await fetch('/api/files/content/' + encPath(path));
+                const data = await res.json();
+                document.getElementById('editorContent').value = res.ok ? (data.content || '') : '';
+                if (!res.ok) { errEl.style.display = 'block'; errEl.innerText = data.error || 'Could not read that file.'; }
+            } catch (e) {
+                document.getElementById('editorContent').value = '';
+            }
+            document.getElementById('filesEditorCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        async function saveEditorFile() {
+            const path = document.getElementById('editorPath').value.trim();
+            const content = document.getElementById('editorContent').value;
+            const errEl = document.getElementById('editorError');
+            errEl.style.display = 'none';
+            if (!path) { errEl.style.display = 'block'; errEl.innerText = 'Enter a file path first.'; return; }
+            const res = await fetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content }) });
             const data = await res.json();
-            if (!res.ok || data.error) { alert(data.error || 'Could not create the folder.'); return; }
+            if (!res.ok || data.error) { errEl.style.display = 'block'; errEl.innerText = data.error || 'Could not save the file.'; return; }
+            if (data.path) openFolder(data.path.includes('/') ? data.path.slice(0, data.path.lastIndexOf('/')) : '');
             loadFiles();
         }
 
-        async function renameWorkspacePath(path, isFolder) {
-            const next = prompt('Rename to (full path):', path);
-            if (!next || next === path) return;
-            const res = await fetch('/api/files/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_path: path, new_path: next }) });
-            const data = await res.json();
-            if (!res.ok || data.error) { alert(data.error || 'Could not rename.'); return; }
-            loadFiles();
-        }
-
-        async function moveWorkspacePath(path) {
-            const target = prompt('Move into folder (e.g. data/projects):', 'data');
-            if (target === null) return;
-            const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: path, target_folder: target }) });
-            const data = await res.json();
-            if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
-            loadFiles();
-        }
-
-        async function deleteWorkspacePath(path, isFolder, count) {
-            const msg = isFolder
-                ? `Delete folder ${path} and the ${count} item(s) inside it? This cannot be undone.`
-                : `Delete ${path}? This cannot be undone.`;
-            if (!confirm(msg)) return;
-            const res = await fetch('/api/files/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, recursive: isFolder }) });
-            const data = await res.json();
-            if (!res.ok || data.error) { alert(data.error || 'Could not delete.'); return; }
-            loadFiles();
-        }
-
-        function dragWorkspaceItem(ev, path, isFolder) {
-            ev.dataTransfer.setData('text/plain', JSON.stringify({ path, isFolder }));
-            ev.dataTransfer.effectAllowed = 'move';
-        }
-
-        async function dropWorkspaceItem(ev, targetFolder) {
-            ev.preventDefault();
-            ev.currentTarget.classList.remove('drag-over-folder');
-            let raw = '';
-            try { raw = ev.dataTransfer.getData('text/plain'); } catch (e) {}
-            if (raw) {
-                try {
-                    const item = JSON.parse(raw);
-                    const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: item.path, target_folder: targetFolder }) });
-                    const data = await res.json();
-                    if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
-                    loadFiles();
+        // Explorer-box device drop: highlight on dragover (internal or device),
+        // drop adds text files to the current folder.
+        document.addEventListener('DOMContentLoaded', () => {
+            const box = document.getElementById('explorerBox');
+            if (!box) return;
+            box.addEventListener('dragover', (ev) => {
+                ev.preventDefault();
+                box.classList.add('drag-over-current');
+            });
+            box.addEventListener('dragleave', () => box.classList.remove('drag-over-current'));
+            box.addEventListener('drop', async (ev) => {
+                ev.preventDefault();
+                box.classList.remove('drag-over-current');
+                if (draggedItem) {
+                    const item = draggedItem;
+                    draggedItem = null;
+                    await moveDraggedItem(item, currentFolder || 'data');
                     return;
-                } catch (e) {}
-            }
-            if (ev.dataTransfer && ev.dataTransfer.files.length) {
-                for (const file of ev.dataTransfer.files) {
-                    const fd = new FormData();
-                    fd.append('file', file);
-                    await fetch('/api/upload', { method: 'POST', body: fd });
                 }
-                loadFiles();
-            }
-        }
+                await handleExternalDrop(ev, currentFolder);
+            });
+        });
+
 
         async function loadConsole() {
             const box = document.getElementById('consoleBox');
@@ -1983,6 +2523,7 @@
         }
 
         let imageItems = [];
+        let workspaceImages = [];
         let visibleImages = [];
         let lbIndex = -1;
 
@@ -1996,6 +2537,12 @@
             const res = await fetch('/api/images');
             const data = await res.json();
             imageItems = data.images || [];
+            try {
+                const fres = await fetch('/api/files');
+                const fdata = await fres.json();
+                const genPaths = new Set(imageItems.map(i => i.path));
+                workspaceImages = (fdata.files || []).filter(f => MEDIA_EXTENSIONS.images.test(f) && !genPaths.has(f));
+            } catch (e) { workspaceImages = []; }
             renderImages();
         }
 
@@ -2003,22 +2550,48 @@
             const q = (document.getElementById('imgFilter').value || '').toLowerCase();
             visibleImages = imageItems.filter(i => i.path.toLowerCase().includes(q));
             const grid = document.getElementById('imgGrid');
+            const genTitle = document.getElementById('imgGenTitle');
+            const wsTitle = document.getElementById('imgWsTitle');
+            const wsGrid = document.getElementById('imgWsGrid');
             if (!visibleImages.length) {
-                grid.innerHTML = '<div style="color:#8b949e;">' + (imageItems.length ? 'No images match the filter.' : 'No images yet. Ask an agent to draw or generate one.') + '</div>';
-                return;
+                genTitle.style.display = 'none';
+                grid.innerHTML = '<div style="color:#8b949e;">' + (imageItems.length ? 'No images match the filter.' : 'No images yet. Create one in Chat — say “create an image of…” — and its preview will appear here and in the chat reply.') + '</div>';
+            } else {
+                genTitle.style.display = 'block';
+                genTitle.innerText = `Generated in Chat (${visibleImages.length}) — preview`;
+                grid.innerHTML = visibleImages.map((im, i) => {
+                    const e = encPath(im.path);
+                    return `<div class="thumb">
+                        <div class="pic" onclick="openLightbox(${i})"><img loading="lazy" src="/api/image/${e}?v=${im.v}" alt="${escapeHtml(im.name)}"></div>
+                        <div class="meta"><b class="line-clamp-2">${escapeHtml(im.name)}</b>${escapeHtml(im.path)}<br>${fmtSize(im.size)} · ${new Date(im.mtime * 1000).toLocaleString()}</div>
+                        <div class="row">
+                            <a class="secondary" href="/api/download/${e}" download="${escapeHtml(im.name)}">⬇ Download</a>
+                            <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(im.path)}')">Rename</button>
+                            <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(im.path)}')">Delete</button>
+                        </div>
+                        <div class="media-file-actions" id="mfa-${escapeHtml(e)}"></div>
+                    </div>`;
+                }).join('');
             }
-            grid.innerHTML = visibleImages.map((im, i) => {
-                const e = encPath(im.path);
-                return `<div class="thumb">
-                    <div class="pic" onclick="openLightbox(${i})"><img loading="lazy" src="/api/image/${e}?v=${im.v}" alt="${escapeHtml(im.name)}"></div>
-                    <div class="meta"><b>${escapeHtml(im.name)}</b>${escapeHtml(im.path)}<br>${fmtSize(im.size)} · ${new Date(im.mtime * 1000).toLocaleString()}</div>
-                    <div class="row">
-                        <a class="secondary" href="/api/download/${e}" download="${escapeHtml(im.name)}">⬇ Download</a>
-                        <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(im.path)}')">Rename</button>
-                        <button type="button" class="danger" onclick="deleteImage(${i})">Delete</button>
-                    </div>
-                </div>`;
-            }).join('');
+            const wsMatches = (workspaceImages || []).filter(f => f.toLowerCase().includes(q));
+            if (wsMatches.length) {
+                wsTitle.style.display = 'block';
+                wsGrid.innerHTML = wsMatches.map(f => {
+                    const e = encPath(f);
+                    const name = f.split('/').pop();
+                    return `<div class="thumb">
+                        <div class="pic" style="display:flex;align-items:center;justify-content:center;font-size:36px;background:#090c10;">🖼️</div>
+                        <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}</div>
+                        <div class="row"><a class="secondary" href="/api/download/${e}" download>⬇ Download</a>
+                        <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
+                        <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
+                        <div class="media-file-actions" id="mfa-${escapeHtml(e)}"></div>
+                    </div>`;
+                }).join('');
+            } else {
+                wsTitle.style.display = 'none';
+                wsGrid.innerHTML = '';
+            }
         }
 
         function openLightbox(i) {
@@ -2046,9 +2619,8 @@
 
         async function deleteImage(i) {
             const im = visibleImages[i];
-            if (!im || !confirm('Delete ' + im.path + '?')) return;
-            await fetch('/api/files/' + encPath(im.path), { method: 'DELETE' });
-            loadImages();
+            if (!im) return;
+            askDeleteMedia(im.path);
         }
 
         document.addEventListener('keydown', (ev) => {

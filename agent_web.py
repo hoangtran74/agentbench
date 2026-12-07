@@ -2292,6 +2292,11 @@ class DeleteReq(BaseModel):
     recursive: bool = False
 
 
+class SaveFileReq(BaseModel):
+    path: str
+    content: str = ""
+
+
 class SpeechReq(BaseModel):
     text: str
     profile_id: str = ""
@@ -3178,7 +3183,53 @@ def api_custom_tools():
 
 @app.get("/api/files")
 def api_get_files():
-    return {"files": json.loads(tool_list_files()), "categories": CATEGORIES}
+    files = json.loads(tool_list_files())
+    folders = []
+    meta = {}
+    for root, dirs, names in os.walk(WORKSPACE_DIR):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".venv"))
+        rel_root = os.path.relpath(root, WORKSPACE_DIR).replace(os.sep, "/")
+        if rel_root != ".":
+            folders.append(rel_root)
+        for name in names:
+            full = os.path.join(root, name)
+            rel = rel_of(full)
+            try:
+                st = os.stat(full)
+                meta[rel] = {"size": st.st_size, "mtime": int(st.st_mtime)}
+            except OSError:
+                pass
+    return {"files": files, "categories": CATEGORIES,
+            "folders": sorted(folders), "meta": meta}
+
+
+@app.get("/api/files/content/{path:path}")
+def api_get_file_content(path: str):
+    """Read a text workspace file for the Files editor (binary files: 415)."""
+    try:
+        rel = "/".join(clean_parts(path))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    full = resolve_existing(rel)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    try:
+        with open(full, "r", encoding="utf-8") as f:
+            content = f.read()
+    except (UnicodeDecodeError, OSError):
+        return JSONResponse({"error": "That file is not a text file."}, status_code=415)
+    return {"path": rel_of(full), "content": content}
+
+
+@app.post("/api/files/save")
+def api_save_file(req: SaveFileReq):
+    """Save (create or overwrite) a text workspace file from the Files editor."""
+    try:
+        rel = normalize_rel(req.path)
+        write_workspace_file(rel, req.content)
+        return {"status": "saved", "path": rel}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
 
 
 @app.post("/api/upload")
