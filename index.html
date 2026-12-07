@@ -687,7 +687,7 @@
                     <section class="files-content">
                         <div class="card" id="glConnectPanel">
                             <h3 style="margin:0;">Connect to GitLab</h3>
-                            <p style="color:#8b949e;font-size:13px;">Browse a GitLab repository from Files. Your token is stored only in this browser and is sent only to your GitLab instance — never to this server.</p>
+                            <p style="color:#8b949e;font-size:13px;">Browse a GitLab repository from Files. Your token is stored only in this browser. It is sent to this server only so the server can forward it to your GitLab instance for each request, and is never stored or logged there.</p>
                             <label for="glInstance">GitLab instance URL</label>
                             <input id="glInstance" value="https://gitlab.com" placeholder="https://gitlab.com" style="font-family:monospace;">
                             <label for="glProjectPath">Project path</label>
@@ -703,10 +703,13 @@
                             <p class="hint" style="color:#8b949e;font-size:12px;">Needs at least the <code>read_repository</code> scope; add <code>write_repository</code> to edit files and commit them back. Create one under GitLab → Settings → Access Tokens. The token is never shown again after saving — leave the field empty to reuse the saved token.</p>
                             <div style="display:flex;gap:6px;flex-wrap:wrap;">
                                 <button type="button" class="primary" onclick="glConnect()">Connect</button>
+                                <button type="button" class="secondary" onclick="glTestConnection()">Test connection</button>
                                 <button type="button" class="secondary" onclick="glDisconnect()">Disconnect / Clear saved connection</button>
                             </div>
+                            <p class="gl-note" id="glTestNote" style="display:none;"></p>
+                            <p class="error" id="glTestError" role="alert" style="display:none;color:#f85149;font-size:14px;"></p>
                             <p class="error" id="glConnectError" role="alert" style="display:none;color:#f85149;font-size:14px;"></p>
-                            <p class="gl-note">A self-hosted GitLab may need CORS enabled for this page, or a proxy in front of it — if the connection fails with a network error, that is usually why.</p>
+                            <p class="gl-note">GitLab calls go through this server (the Agent Bench server relay), so cross-origin blocks don't apply — a direct browser call to GitLab is only a fallback. A self-hosted instance still needs to be publicly reachable by this server.</p>
                         </div>
                         <div class="card" id="glConnectedPanel" style="display:none;">
                             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -2208,10 +2211,16 @@
 
 
         // --- GitLab Files source (ported from the preview GitLabFiles component) ---
-        // Client-only: every GitLab call is a direct browser fetch() to the user's
-        // instance with a PRIVATE-TOKEN header. The token lives ONLY in this
-        // browser's localStorage (key below), is sent ONLY to that GitLab instance
-        // (never to this server), and is never rendered back into the page.
+        // Relay-first transport (ninth batch): every GitLab call goes through
+        // the same-origin POST /api/gitlab relay, which forwards it to the
+        // user's instance with the PRIVATE-TOKEN header. The eighth batch's
+        // direct browser fetch is CORS-blocked in the embedded preview, so it
+        // is kept only as a fallback when the relay itself throws — never on
+        // a GitLab HTTP error (401/404/403), so GitLab's real answer surfaces.
+        // The token lives ONLY in this browser's localStorage (key below);
+        // it is sent to this server only so the server can forward it to
+        // that GitLab instance for each request, and is never stored or
+        // logged there, and is never rendered back into the page.
         const GL_STORAGE_KEY = 'agent-bench-gitlab-connection';
         const GL_MAX_CHARS = 60000;
         const GL_BINARY_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif', '.tif', '.tiff', '.mp4', '.webm', '.mov', '.m4v', '.avi', '.mkv', '.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.wma', '.pdf', '.zip', '.gz', '.tar', '.bz2', '.xz', '.7z', '.rar', '.exe', '.dll', '.so', '.dylib', '.bin', '.dat', '.class', '.jar', '.wasm', '.woff', '.woff2', '.ttf', '.otf', '.eot', '.ico', '.db', '.sqlite'];
@@ -2231,31 +2240,116 @@
             try { localStorage.setItem(GL_STORAGE_KEY, JSON.stringify({ instance: gl.instance, projectPath: gl.projectPath, branch: gl.branch, token: gl.token })); } catch (e) {}
         }
         function glApiBase() { return gl.instance.replace(/\/+$/, ''); }
-        function glHeaders() { return { 'PRIVATE-TOKEN': gl.token }; }
-        async function glFetch(path, opts) {
+        function glErrorFromBody(status, text, via) {
             // Throws a GlError-shaped Error with a plain-language message.
+            // via is 'proxy' (Agent Bench server relay) or 'direct' (browser).
+            let err;
+            if (status === 401) {
+                err = new Error('GitLab rejected the token (401 Unauthorized). The Personal Access Token is wrong, expired, or revoked — it needs at least the read_repository scope (plus write_repository to edit and commit).');
+            } else {
+                let msg = '';
+                try { const body = JSON.parse(text || ''); msg = body.message || body.error || ''; if (typeof msg !== 'string') msg = JSON.stringify(msg); } catch (e) {}
+                err = new Error(msg ? `GitLab returned HTTP ${status}: ${msg}` : `GitLab returned HTTP ${status}.`);
+            }
+            err.code = 'http';
+            err.status = status;
+            err.via = via;
+            err.isGlError = true;
+            return err;
+        }
+        function glRelayResult(result) {
+            // Normalises one relay/direct result into a Response-like object
+            // ({status, ok, headers.get, json, text, arrayBuffer, blob}) so
+            // the existing GitLab call sites need no other changes.
+            const bytes = result.base64 ? Uint8Array.from(atob(result.base64), c => c.charCodeAt(0)) : null;
+            const text = result.text != null ? result.text : (bytes ? new TextDecoder('utf-8', { fatal: false }).decode(bytes) : '');
+            const headers = new Map();
+            if (result.nextPage) headers.set('x-next-page', result.nextPage);
+            if (result.contentType) headers.set('content-type', result.contentType);
+            return {
+                status: result.status,
+                ok: result.status < 400,
+                headers: { get: (name) => headers.get((name || '').toLowerCase()) || null },
+                json: async () => JSON.parse(text || 'null'),
+                text: async () => text,
+                arrayBuffer: async () => bytes ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : new TextEncoder().encode(text).buffer,
+                blob: async () => new Blob([bytes || text])
+            };
+        }
+        async function glProxyRequest(path, opts) {
+            // Same-origin relay: POST /api/gitlab. Throws a GlError (final,
+            // no fallback) on a GitLab HTTP error, or a plain Error when the
+            // relay itself fails (validation, unreachable, oversize).
+            opts = opts || {};
+            const raw = !!opts.raw;
+            // The relay forces the /api/v4 prefix server-side, so strip it
+            // here: the repo's call sites pass full '/api/v4/...' paths
+            // (from the eighth batch's direct-fetch transport).
+            const relayPath = path.startsWith('/api/v4') ? path.slice('/api/v4'.length) : path;
+            const res = await fetch('/api/gitlab', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ instance: glApiBase(), token: gl.token, method: opts.method || 'GET', path: relayPath, body: opts.body === undefined ? null : opts.body, response_kind: raw ? 'raw' : 'json' })
+            });
+            let data;
+            try { data = await res.json(); } catch (e) { throw new Error(`The GitLab relay answered in a way this page couldn't read (HTTP ${res.status}).`); }
+            if (!res.ok || !data || data.ok !== true) {
+                throw new Error(data && data.error ? data.error : `The GitLab relay failed (HTTP ${res.status}).`);
+            }
+            if (data.status >= 400) throw glErrorFromBody(data.status, data.body_text || '', 'proxy');
+            return { status: data.status, nextPage: data.next_page || null, text: data.body_text, base64: data.body_base64, contentType: data.content_type || '', via: 'proxy' };
+        }
+        async function glDirectRequest(path, opts) {
+            // Direct browser fetch to the instance — fallback only. It
+            // normally fails in the embedded preview (cross-origin blocked),
+            // but keeps GitLab working on a surface where it can go through.
+            opts = opts || {};
+            const raw = !!opts.raw;
+            const headers = { 'PRIVATE-TOKEN': gl.token };
+            if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
             let res;
             try {
-                res = await fetch(glApiBase() + path, Object.assign({ headers: glHeaders() }, opts || {}));
+                res = await fetch(glApiBase() + path, Object.assign({ headers }, opts));
             } catch (e) {
-                const err = new Error(`Couldn't reach ${glApiBase()} — the request failed before GitLab answered (a network error, or the instance blocked this page's cross-origin request). A self-hosted GitLab may need CORS enabled for this page, or a proxy in front of it.`);
-                err.code = 'network';
-                throw err;
+                throw new Error(`Couldn't reach ${glApiBase()} directly from this browser — the request failed before GitLab answered (this page's cross-origin calls to GitLab are blocked).`);
             }
-            if (res.status === 401) {
-                const err = new Error('GitLab rejected the token (401 Unauthorized). Check the token is still valid and has at least the read_repository scope (plus write_repository to edit and commit).');
-                err.code = 'unauthorized';
-                throw err;
+            if (res.status >= 400) {
+                const text = await res.clone().text().catch(() => '');
+                throw glErrorFromBody(res.status, text, 'direct');
             }
-            if (!res.ok) {
-                let msg = '';
-                try { const body = await res.clone().json(); msg = body.message || body.error || ''; } catch (e) {}
-                const err = new Error(msg ? `GitLab returned HTTP ${res.status}: ${msg}` : `GitLab returned HTTP ${res.status}.`);
-                err.code = 'http';
-                err.status = res.status;
-                throw err;
+            if (raw) {
+                const buf = await res.arrayBuffer();
+                const bytes = new Uint8Array(buf);
+                let bin = '';
+                for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+                return { status: res.status, nextPage: res.headers.get('X-Next-Page'), text: null, base64: btoa(bin), contentType: res.headers.get('content-type') || '', via: 'direct' };
             }
-            return res;
+            return { status: res.status, nextPage: res.headers.get('X-Next-Page'), text: await res.text(), base64: null, contentType: res.headers.get('content-type') || '', via: 'direct' };
+        }
+        async function glRequest(path, opts) {
+            // Relay first; direct fetch only when the relay itself throws.
+            // A GitLab HTTP error from either path is final and never falls
+            // back, so GitLab's real answer always surfaces.
+            let proxyErr = null;
+            try {
+                const r = await glProxyRequest(path, opts);
+                return glRelayResult(r);
+            } catch (e) {
+                if (e.isGlError) throw e;
+                proxyErr = e;
+            }
+            try {
+                const r = await glDirectRequest(path, opts);
+                return glRelayResult(r);
+            } catch (e) {
+                if (e.isGlError) throw e;
+                throw Object.assign(new Error(`Couldn't reach ${glApiBase()} either way — nothing was connected. Through the Agent Bench server relay: ${proxyErr ? proxyErr.message : 'no error reported'}. Directly from this browser: ${e.message}`), { code: 'network', via: 'proxy' });
+            }
+        }
+        async function glFetch(path, opts) {
+            // Shared GitLab dispatcher used by every call site below.
+            // opts: {method, body, raw} — raw returns the file bytes.
+            return glRequest(path, opts);
         }
         async function glJson(path, opts) { return (await glFetch(path, opts)).json(); }
         function glShowConnectError(msg) {
@@ -2313,6 +2407,49 @@
             await glLoadFolder('');
         }
         function glConnect() { glAttemptConnect(false); }
+        function glShowTest(note, err) {
+            const noteEl = document.getElementById('glTestNote');
+            const errEl = document.getElementById('glTestError');
+            noteEl.style.display = note ? 'block' : 'none';
+            noteEl.innerText = note || '';
+            errEl.style.display = err ? 'block' : 'none';
+            errEl.innerText = err || '';
+        }
+        async function glTestConnection() {
+            // Instance + token only — no project needed. Reports the signed-in
+            // user and the token scopes, like the preview's Test connection.
+            const instance = (document.getElementById('glInstance').value || '').trim();
+            let token = document.getElementById('glToken').value;
+            if (!token) { const saved = glLoadSaved(); token = saved && saved.token ? saved.token : ''; }
+            glShowTest('', '');
+            if (!/^https?:\/\//i.test(instance)) { glShowTest('', 'Enter a GitLab instance URL starting with http:// or https://.'); return; }
+            try { new URL(instance); } catch (e) { glShowTest('', 'That GitLab instance URL does not parse as a URL.'); return; }
+            if (!token) { glShowTest('', 'Enter a Personal Access Token first — Test connection checks just the instance and token.'); return; }
+            const prevInstance = gl.instance, prevToken = gl.token;
+            gl.instance = instance.replace(/\/+$/, ''); gl.token = token;
+            glShowTest('Testing connection…', '');
+            let user;
+            try {
+                user = await glJson('/api/v4/user');
+            } catch (e) {
+                gl.instance = prevInstance; gl.token = prevToken;
+                glShowTest('', e.message);
+                return;
+            }
+            let scopes = null;
+            try { const self = await glJson('/api/v4/personal_access_tokens/self'); scopes = self.scopes || null; } catch (e) { scopes = null; }
+            const base = glApiBase();
+            gl.instance = prevInstance; gl.token = prevToken;
+            const who = user && (user.name || user.username) ? `${user.name || ''}${user.username ? ` (@${user.username})` : ''}` : 'this token';
+            let note = `Connection works — ${base} answered and signed ${who} in.`;
+            if (scopes) {
+                note += ` Token scopes: ${scopes.join(', ')}.`;
+                if (!scopes.includes('read_repository') && !scopes.includes('api')) note += ' Warning: this token has no read_repository (or api) scope, so browsing repositories may fail.';
+            } else {
+                note += ' Token scopes were not reported by this instance.';
+            }
+            glShowTest(note, '');
+        }
         function glDisconnect() {
             try { localStorage.removeItem(GL_STORAGE_KEY); } catch (e) {}
             gl = { instance: 'https://gitlab.com', projectPath: '', projectId: null, projectName: '', webUrl: '', branch: 'main', branches: [], scopes: null, token: '', connected: false, folder: '', knownFolders: [], file: null, fileText: '', fileIsBinary: false, fileBlobUrl: null, autoTried: true };
@@ -2485,7 +2622,7 @@
             card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             let buf;
             try {
-                const res = await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(gl.branch)}`);
+                const res = await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(gl.branch)}`, { raw: true });
                 buf = await res.arrayBuffer();
             } catch (e) {
                 document.getElementById('glViewerMeta').innerText = e.message;
@@ -2561,7 +2698,7 @@
         }
         async function glDownloadFile(path) {
             try {
-                const res = await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(gl.branch)}`);
+                const res = await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(gl.branch)}`, { raw: true });
                 const blob = await res.blob();
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
@@ -2603,7 +2740,7 @@
             if (content.length > GL_MAX_CHARS) { errEl.style.display = 'block'; errEl.innerText = `That edit is ${content.length.toLocaleString()} characters — over the ${GL_MAX_CHARS.toLocaleString()}-character limit for in-browser editing.`; return; }
             try {
                 await glFetch(`/api/v4/projects/${gl.projectId}/repository/files/${encodeURIComponent(gl.file.path)}`, {
-                    method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, glHeaders()),
+                    method: 'PUT',
                     body: JSON.stringify({ branch: gl.branch, content, commit_message: message })
                 });
             } catch (e) {

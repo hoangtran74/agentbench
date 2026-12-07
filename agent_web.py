@@ -2297,6 +2297,39 @@ class SaveFileReq(BaseModel):
     content: str = ""
 
 
+class GitLabRelayReq(BaseModel):
+    """One GitLab API call to relay (mirrors the preview's gitlabApi action)."""
+    instance: str
+    token: str
+    method: str = "GET"
+    path: str
+    body: str | None = None
+    response_kind: str = "json"
+
+
+GITLAB_RELAY_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+def _gitlab_host_is_private(host: str) -> bool:
+    """True when a GitLab instance host is a private/local address (SSRF guard).
+
+    Mirrors the preview's isPrivateHost exactly: literal localhost/.local/::1
+    and the private IPv4 ranges. It deliberately does NOT resolve hostnames:
+    in proxied/sandboxed runtimes a public hostname can resolve to a
+    private egress address, which would wrongly refuse gitlab.com itself.
+    """
+    import ipaddress
+    h = (host or "").strip().lower().rstrip(".")
+    if h in ("localhost",) or h.endswith(".local") or h in ("::1",):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        return bool(ip.is_private or ip.is_loopback or ip.is_link_local
+                    or ip.is_reserved or ip.is_multicast or ip.is_unspecified)
+    except ValueError:
+        return False
+
+
 class SpeechReq(BaseModel):
     text: str
     profile_id: str = ""
@@ -3235,6 +3268,76 @@ def api_save_file(req: SaveFileReq):
         return {"status": "saved", "path": rel}
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/gitlab")
+def api_gitlab_relay(req: GitLabRelayReq):
+    """Same-origin relay for the GitLab Files source (ninth batch).
+
+    The eighth batch's direct browser fetch to a GitLab instance is
+    CORS-blocked in the embedded preview, so the browser calls this endpoint
+    instead and the server forwards one request to {instance}/api/v4{path}
+    with the PRIVATE-TOKEN header. GitLab's status/body are returned
+    unchanged (including 401/404); the token is never stored or logged here
+    — it arrives per-request and is forwarded only to that instance.
+    """
+    from urllib.parse import urlparse
+    instance = (req.instance or "").strip()
+    token = (req.token or "").strip()
+    method = (req.method or "GET").strip().upper()
+    path = req.path or ""
+    response_kind = (req.response_kind or "json").strip().lower()
+    if not instance or len(instance) > 300:
+        return JSONResponse({"error": "Enter a GitLab instance URL, for example https://gitlab.com."}, status_code=400)
+    if not token or len(token) > 512:
+        return JSONResponse({"error": "Enter a Personal Access Token."}, status_code=400)
+    if method not in ("GET", "PUT"):
+        return JSONResponse({"error": "Only GET and PUT are relayed to GitLab."}, status_code=400)
+    if response_kind not in ("json", "raw"):
+        return JSONResponse({"error": "response_kind must be json or raw."}, status_code=400)
+    if not path or len(path) > 4000:
+        return JSONResponse({"error": "Enter a GitLab API path."}, status_code=400)
+    if req.body is not None and len(req.body) > 262144:
+        return JSONResponse({"error": "That request body is too large to relay to GitLab."}, status_code=400)
+    try:
+        parsed = urlparse(instance)
+    except Exception:
+        return JSONResponse({"error": f"{instance} isn't a valid URL. Enter the GitLab instance URL, for example https://gitlab.com."}, status_code=400)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return JSONResponse({"error": f"{instance} isn't a valid URL. Enter the GitLab instance URL, for example https://gitlab.com."}, status_code=400)
+    if parsed.username or parsed.password:
+        return JSONResponse({"error": "The instance URL must not contain a username or password."}, status_code=400)
+    if _gitlab_host_is_private(parsed.hostname):
+        return JSONResponse({"error": f"{parsed.hostname} is a private or local address — the instance must be publicly reachable (for example https://gitlab.com); nothing was connected."}, status_code=400)
+    if (not path.startswith("/") or "//" in path or "://" in path or "\\" in path
+            or ".." in path.split("/")):
+        return JSONResponse({"error": "That GitLab API path is not allowed through the relay."}, status_code=400)
+    base = parsed.scheme + "://" + parsed.netloc + parsed.path.rstrip("/")
+    url = base + "/api/v4" + path
+    proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or \
+        os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY")
+    verify = os.environ.get("SSL_CERT_FILE") or True
+    headers = {"PRIVATE-TOKEN": token, "Accept": "application/json"}
+    if req.body is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        r = httpx.request(method, url, headers=headers, content=req.body,
+                          timeout=25.0, follow_redirects=True, trust_env=False,
+                          proxy=proxy or None, verify=verify)
+    except Exception as e:
+        return JSONResponse({"error": f"Couldn't reach {base} — the Agent Bench server's relay request failed before GitLab answered ({e}). Check the instance URL is correct and the instance is publicly reachable; nothing was connected."}, status_code=502)
+    if len(r.content) > GITLAB_RELAY_MAX_RESPONSE_BYTES:
+        return JSONResponse({"error": "GitLab's response was larger than 16 MB — too large to relay."}, status_code=502)
+    next_page = (r.headers.get("x-next-page") or "").strip() or None
+    content_type = r.headers.get("content-type") or ""
+    if response_kind == "raw":
+        return {"ok": True, "status": r.status_code, "next_page": next_page,
+                "content_type": content_type, "body_text": None,
+                "body_base64": base64.b64encode(r.content).decode("ascii")}
+    return {"ok": True, "status": r.status_code, "next_page": next_page,
+            "content_type": content_type,
+            "body_text": r.content.decode("utf-8", errors="replace"),
+            "body_base64": None}
 
 
 @app.post("/api/upload")
