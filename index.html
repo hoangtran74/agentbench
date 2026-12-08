@@ -162,6 +162,56 @@
         .session-menu button { background: transparent; border: none; color: #e6edf3; text-align: left; padding: 7px 10px; cursor: pointer; border-radius: 4px; font-size: 13px; }
         .session-menu button:hover { background: #30363d; }
         .session-menu button.danger { color: #f85149; }
+        /* Session list: resizable divider, project-folder sections (tenth batch) */
+        .dc-layout { grid-template-columns: var(--session-width, 252px) 6px minmax(0, 1fr) 8px var(--flow-width, 350px); }
+        .session-resizer { width: 8px; cursor: col-resize; background: transparent; border: none; padding: 0; }
+        .session-resizer:hover, .session-resizer:focus { background: #1f6feb55; outline: none; }
+        .session-resizer.dragging { background: #1f6feb; }
+        .session-folder-head { padding: 8px 8px 2px; }
+        .session-folder-name { font-size: 13px; font-weight: 700; color: #e6edf3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .session-folder-sub { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 2px 8px 6px; }
+        .session-folder-sub .count { font-size: 12px; color: #8b949e; }
+        .session-folder-sub button { background: transparent; border: none; color: #58a6ff; cursor: pointer; font-size: 12px; padding: 2px 4px; white-space: nowrap; }
+        .session-folder-sub button:hover { text-decoration: underline; }
+        .session-folder-head .folder-toggle { background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 12px; padding: 0 4px 0 0; }
+        .session-folder-head.drop-target, .session-row.drop-target, .no-folder-drop.drop-target { outline: 2px dashed #1f6feb; outline-offset: -2px; background: #1f6feb22; }
+        .session-row.dragging { opacity: .5; }
+        .session-folder-new { display: flex; gap: 6px; padding: 6px 8px; }
+        .session-folder-new input { flex: 1; min-width: 0; }
+        #sessionListTitle { white-space: nowrap; }
+        /* In-page media viewer (tenth batch): Open / tapping a preview opens
+           this viewer instead of a new-tab link to the raw file. */
+        .media-viewer { position: fixed; inset: 0; z-index: 400; background: rgba(1,4,9,.85); display: none; align-items: center; justify-content: center; }
+        .media-viewer.open { display: flex; }
+        .media-viewer-inner { max-width: min(92vw, 1100px); max-height: 92vh; display: flex; flex-direction: column; gap: 8px; }
+        .media-viewer-inner img, .media-viewer-inner video, .media-viewer-inner audio { max-width: 100%; max-height: 78vh; object-fit: contain; background: #000; border-radius: 8px; }
+        .media-viewer-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: #e6edf3; font-size: 13px; }
+        .media-viewer-bar .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* Files media project folders + movie builder (tenth batch) */
+        .media-folders-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+        .media-folder-chip { display: inline-flex; align-items: center; gap: 6px; background: #0d1117; border: 1px solid #30363d; border-radius: 16px; padding: 4px 6px 4px 10px; font-size: 12px; }
+        .media-folder-chip.active { border-color: #1f6feb; background: #1f6feb22; }
+        .media-folder-chip button { background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 12px; padding: 2px 4px; }
+        .media-folder-chip button:hover { color: #e6edf3; }
+        .media-folder-chip.drop-target { outline: 2px dashed #1f6feb; background: #1f6feb22; }
+        .thumb.dragging { opacity: .5; }
+        .thumb.drop-target { outline: 2px dashed #1f6feb; }
+        .media-folder-group-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 14px 0 4px; }
+        .media-folder-group-head h4 { margin: 0; font-size: 13px; font-weight: 600; color: #8b949e; }
+        .media-folder-group-head .actions { display: flex; gap: 6px; }
+        .media-folder-group-head .actions button { background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 12px; }
+        .media-folder-group-head .actions button:hover { color: #e6edf3; }
+        .file-ts { color: #8b949e; font-size: 12px; white-space: nowrap; }
+        .sort-control { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #8b949e; }
+        .sort-control select { background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 4px 6px; }
+        .last-frame-block { margin-top: 8px; border: 1px solid #23863666; background: #23863614; border-radius: 8px; padding: 8px 10px; }
+        .last-frame-block .lf-name { font-family: monospace; font-size: 11px; color: #8b949e; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .last-frame-block img { display: block; width: 100%; height: auto; border-radius: 6px; cursor: pointer; }
+        .movie-badge { background: #8957e5; color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+        .movie-builder { border: 1px solid #30363d; border-radius: 8px; padding: 12px; margin: 10px 0; background: #0d1117; }
+        .movie-clip-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #21262d; }
+        .movie-clip-row.dragging { opacity: .5; }
+        .movie-clip-row input[type="number"] { width: 64px; background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 4px 6px; }
         .composer-mode { display: none; }
         .composer-mode.active { display: block; }
         .profile-sheet-panel { border: 1px solid #30363d; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #0d1117; }
@@ -281,7 +331,7 @@
         @media (max-width: 900px) {
             .dc-layout { grid-template-columns: 1fr; }
             .session-sidebar { position: static; height: auto; max-height: 320px; }
-            .dc-divider { display: none; }
+            .dc-divider, .session-resizer { display: none; }
             .flow-dash { position: static; }
         }
     </style>
@@ -346,6 +396,9 @@
                     </div>
                     <div id="sessionRows" class="session-rows"></div>
                 </aside>
+                <div class="session-resizer" id="sessionResizer" role="separator" aria-orientation="vertical"
+                     aria-label="Resize session list" tabindex="0"
+                     title="Drag to resize the session list (200–560px). Arrow keys resize, Home or double-click resets to 252px."></div>
                 <div class="dc-left">
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
@@ -609,7 +662,14 @@
                         <div id="filesAllView">
                             <div class="files-crumb-row">
                                 <nav class="files-crumbs" aria-label="Current folder" id="filesCrumbs"></nav>
-                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                                    <label class="sort-control" for="filesSortSelect">Sort files by
+                                        <select id="filesSortSelect" onchange="setFilesSort(this.value)" aria-label="Sort files by name or timestamp">
+                                            <option value="name">Name</option>
+                                            <option value="newest">Timestamp — newest first</option>
+                                            <option value="oldest">Timestamp — oldest first</option>
+                                        </select>
+                                    </label>
                                     <button type="button" class="secondary" id="filesUpBtn" style="display:none;" onclick="goUpFolder()">↑ Up</button>
                                     <button type="button" class="primary" onclick="toggleNewFolderPanel(true)">＋ New Folder</button>
                                     <button type="button" class="secondary" onclick="startNewFile()">＋ New File</button>
@@ -641,6 +701,7 @@
                             <div class="drop-status" id="dropStatus" role="status" style="display:none;"></div>
                             <div class="card files-editor" id="filesEditorCard">
                                 <h4 id="filesEditorTitle" style="margin:0;">New file</h4>
+                                <div id="filesEditorMeta" style="color:#8b949e; font-size:12px; margin-top:2px;"></div>
                                 <label for="editorPath">Path (must start with agents/, models/, tools/, apps/ or data/)</label>
                                 <input id="editorPath" placeholder="data/notes.md" value="data/notes.md">
                                 <label for="editorContent">Content</label>
@@ -653,8 +714,18 @@
                             </div>
                         </div>
                         <div id="mediaImages" style="display:none;">
-                            <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-                                <input id="imgFilter" placeholder="Filter by name..." style="margin:0;width:220px;" oninput="renderImages()">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;">
+                                <div class="media-folders-bar" id="imgFoldersBar" style="margin:0;"></div>
+                                <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                                    <label class="sort-control" for="imgSortSelect">Sort files by
+                                        <select id="imgSortSelect" onchange="setMediaSort('image', this.value)" aria-label="Sort images by name or timestamp">
+                                            <option value="name">Name</option>
+                                            <option value="newest">Timestamp — newest first</option>
+                                            <option value="oldest">Timestamp — oldest first</option>
+                                        </select>
+                                    </label>
+                                    <input id="imgFilter" placeholder="Filter by name..." style="margin:0;width:220px;" oninput="renderImages()">
+                                </span>
                             </div>
                             <h4 class="media-section-title" id="imgGenTitle" style="display:none;">Generated in Chat</h4>
                             <div id="imgGrid" class="img-grid"></div>
@@ -662,12 +733,33 @@
                             <div id="imgWsGrid" class="img-grid"></div>
                         </div>
                         <div id="mediaAudio" style="display:none;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;">
+                                <div class="media-folders-bar" id="audioFoldersBar" style="margin:0;"></div>
+                                <label class="sort-control" for="audioSortSelect">Sort files by
+                                    <select id="audioSortSelect" onchange="setMediaSort('audio', this.value)" aria-label="Sort audio by name or timestamp">
+                                        <option value="name">Name</option>
+                                        <option value="newest">Timestamp — newest first</option>
+                                        <option value="oldest">Timestamp — oldest first</option>
+                                    </select>
+                                </label>
+                            </div>
                             <h4 class="media-section-title" id="audioGenTitle" style="display:none;">Spoken in Chat</h4>
                             <div id="audioGenGrid" class="img-grid"></div>
                             <h4 class="media-section-title" id="audioWsTitle" style="display:none;">Workspace files</h4>
                             <div id="audioWsGrid" class="img-grid"></div>
                         </div>
                         <div id="mediaVideos" style="display:none;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;">
+                                <div class="media-folders-bar" id="videoFoldersBar" style="margin:0;"></div>
+                                <label class="sort-control" for="videoSortSelect">Sort files by
+                                    <select id="videoSortSelect" onchange="setMediaSort('video', this.value)" aria-label="Sort videos by name or timestamp">
+                                        <option value="name">Name</option>
+                                        <option value="newest">Timestamp — newest first</option>
+                                        <option value="oldest">Timestamp — oldest first</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div id="movieBuilderWrap"></div>
                             <h4 class="media-section-title" id="videoGenTitle" style="display:none;">Generated in Chat</h4>
                             <div id="videoGenGrid" class="img-grid"></div>
                             <h4 class="media-section-title" id="videoWsTitle" style="display:none;">Workspace files</h4>
@@ -728,6 +820,13 @@
                             <div class="files-crumb-row">
                                 <nav class="files-crumbs" aria-label="Current folder" id="glCrumbs"></nav>
                                 <button type="button" class="secondary" id="glUpBtn" style="display:none;" onclick="glGoUp()">↑ Up</button>
+                                <label class="sort-control" for="glSortSelect" style="margin-left:auto;">Sort files by
+                                    <select id="glSortSelect" onchange="setGlSort(this.value)" aria-label="Sort GitLab files by name or timestamp">
+                                        <option value="name">Name</option>
+                                        <option value="newest">Timestamp — newest first</option>
+                                        <option value="oldest">Timestamp — oldest first</option>
+                                    </select>
+                                </label>
                             </div>
                             <div class="explorer-box" id="glExplorerBox" aria-label="Contents of GitLab repository">
                                 <ul class="explorer-list" id="glFileList"></ul>
@@ -779,6 +878,35 @@
                     <button type="button" class="secondary" onclick="closeDeleteModal()">Cancel</button>
                     <button type="button" class="danger" id="deleteModalConfirm" onclick="confirmDeleteModal()">Delete</button>
                 </div>
+            </div>
+        </div>
+
+        <div class="delete-modal" id="sessionDeleteModal" role="dialog" aria-modal="true">
+            <div class="delete-modal-inner">
+                <h3>Delete chat session?</h3>
+                <div class="del-path" id="sessionDeleteName"></div>
+                <label style="display:flex; gap:8px; align-items:flex-start; margin-top:12px; font-size:13px; color:#e6edf3;">
+                    <input type="checkbox" id="sessionDeleteSaveArtifacts" style="width:auto; margin-top:2px;">
+                    <span>Save created artifacts — keep the images, videos and clips this session created in Files (otherwise they are deleted with the session).</span>
+                </label>
+                <p style="color:#8b949e; font-size:12px; margin:10px 0 0;">Unless “Save created artifacts” is ticked, the session's artifacts are deleted with it — from Files and storage. Files another surviving message still uses are kept.</p>
+                <div class="del-actions">
+                    <button type="button" class="secondary" onclick="closeSessionDeleteModal()">Cancel</button>
+                    <button type="button" class="danger" onclick="confirmSessionDelete()">Yes, delete session</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="media-viewer" id="mediaViewer" role="dialog" aria-modal="true" aria-label="Media viewer">
+            <div class="media-viewer-inner">
+                <div class="media-viewer-bar">
+                    <span class="name" id="mediaViewerName"></span>
+                    <span style="display:flex; gap:6px; flex:none;">
+                        <a class="secondary" id="mediaViewerDownload" href="#" download>⬇ Download</a>
+                        <button type="button" class="secondary" onclick="closeMediaViewer()">Close ✕</button>
+                    </span>
+                </div>
+                <div id="mediaViewerBody" style="display:flex; justify-content:center;"></div>
             </div>
         </div>
 
@@ -1047,27 +1175,76 @@
             return `${label} ${secs}s · ${qual} · ${view}`;
         }
 
+        // Last frame + actual video state, keyed by preview path. Built by
+        // openSession from the session's messages and /api/videos, so a
+        // reopened session shows the player and the saved frame without
+        // regenerating anything (tenth batch).
+        let actualVideoByPreview = {};  // preview_path -> video_path
+        let lastFrameByPreview = {};    // preview_path -> {path, name, message_id}
+        let lastFrameByMessage = {};    // message id -> {path, name, preview_path}
+
+        function lastFrameBlockHtml(previewPath) {
+            const lf = lastFrameByPreview[previewPath];
+            if (!lf) return '';
+            const e = encPath(lf.path);
+            return `<div class="last-frame-block" role="group" aria-label="Last frame saved as reference image ${escapeHtml(lf.name || '')}">
+                <div class="lf-name" title="${escapeHtml(lf.name || 'last frame')}">${escapeHtml(lf.name || 'last frame')}</div>
+                <img src="/api/image/${e}" alt="${escapeHtml(lf.name || 'Last frame of the video, saved as a reference image')}" loading="lazy"
+                     onclick="openMediaViewer('image', '/api/image/${e}', '${escapeHtml(lf.name || '')}')"
+                     aria-label="View the saved last frame reference image larger">
+                <div class="img-actions" style="margin-top:6px;">
+                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(lf.name || '')}">⬇ Download frame</a>
+                    <button type="button" class="secondary" onclick="useLastFrameAsReference('${escapeHtml(lf.path)}', 'video')">Use as reference for next video</button>
+                    <button type="button" class="secondary" onclick="useLastFrameAsReference('${escapeHtml(lf.path)}', 'image')">Use as reference for next image</button>
+                </div>
+            </div>`;
+        }
+
+        function saveLastFrameHtml(previewPath, videoPath) {
+            return `<div class="img-actions" style="margin-top:6px;">
+                <button type="button" class="secondary" onclick="saveLastFrame(this, '${escapeHtml(previewPath)}', '${escapeHtml(videoPath)}')">🖼️ Save last frame as reference image</button>
+            </div>`;
+        }
+
+        function actualVideoPlayerHtml(previewPath, videoPath) {
+            const e = encPath(videoPath);
+            const name = videoPath.split('/').pop();
+            return `<div class="actual-video-player">
+                <video controls playsinline preload="metadata" src="/api/preview/${e}" poster="/api/image/${encPath(previewPath)}"></video>
+                <div class="img-actions"><span>${escapeHtml(videoPath)}</span>
+                    <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download video</a></div>
+                ${lastFrameBlockHtml(previewPath) || saveLastFrameHtml(previewPath, videoPath)}
+            </div>`;
+        }
+
         function imageCardHtml(path, v) {
             const e = encPath(path);
             const name = path.split('/').pop();
             if (isVideoPreviewPath(path)) {
                 // Video preview: a still frame, honestly labelled — never a fake
                 // playable video. "View actual video" animates from this exact
-                // frame only (see startActualVideo).
-                return `<div class="img-card video-chat-card">
+                // frame only (see startActualVideo). Tapping the frame opens
+                // the in-page viewer, not a new tab.
+                const actual = actualVideoByPreview[path];
+                const playerHtml = actual ? actualVideoPlayerHtml(path, actual) : '';
+                const lfHtml = actual ? '' : lastFrameBlockHtml(path);
+                return `<div class="img-card video-chat-card" data-preview-path="${escapeHtml(path)}">
                     <div class="preview-label">Video preview — still frame</div>
-                    <a href="/api/image/${e}?v=${v || ''}" target="_blank" rel="noopener"><img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}"></a>
+                    <img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}" style="cursor:pointer; max-width:100%;"
+                         onclick="openMediaViewer('image', '/api/image/${e}?v=${v || ''}', '${escapeHtml(name)}')">
                     <div class="img-actions"><span>${escapeHtml(path)}</span>
                         <span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>
                     <div class="img-actions"><a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download frame</a>
-                        <button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button>
+                        ${actual ? '' : `<button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button>`}
                         <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
                         <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
+                    ${playerHtml}${lfHtml}
                     <div class="actual-video-status"></div>
                 </div>`;
             }
             return `<div class="img-card">
-                <a href="/api/image/${e}?v=${v || ''}" target="_blank" rel="noopener"><img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}"></a>
+                <img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}" style="cursor:pointer; max-width:100%;"
+                     onclick="openMediaViewer('image', '/api/image/${e}?v=${v || ''}', '${escapeHtml(name)}')">
                 <div class="img-actions"><span>${escapeHtml(path)}</span>
                     <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a>
                     <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
@@ -1075,7 +1252,31 @@
             </div>`;
         }
 
+        async function refreshActualVideoMap() {
+            try {
+                const res = await fetch('/api/videos');
+                const data = await res.json();
+                for (const v of (data.videos || [])) {
+                    if (v.preview_path) actualVideoByPreview[v.preview_path] = v.path;
+                }
+            } catch (e) { /* player stays unavailable until a job runs */ }
+        }
+
         async function startActualVideo(btn, previewPath) {
+            // If this preview already has an actual video, show it directly
+            // instead of generating a new one.
+            await refreshActualVideoMap();
+            const existing = actualVideoByPreview[previewPath];
+            if (existing) {
+                const card = btn.closest('.img-card');
+                const statusEl = card ? card.querySelector('.actual-video-status') : null;
+                const player = document.createElement('div');
+                player.innerHTML = actualVideoPlayerHtml(previewPath, existing);
+                if (card) card.appendChild(player);
+                btn.style.display = 'none';
+                if (statusEl) statusEl.innerText = 'Actual video ready — generated from the preview frame above.';
+                return;
+            }
             const card = btn.closest('.img-card');
             const statusEl = card ? card.querySelector('.actual-video-status') : null;
             btn.disabled = true;
@@ -1120,11 +1321,9 @@
                 }
                 if (data.status === 'ready' && data.video_path) {
                     clearInterval(timer);
-                    const e = encPath(data.video_path);
+                    actualVideoByPreview[previewPath] = data.video_path;
                     const player = document.createElement('div');
-                    player.innerHTML = `<video controls playsinline preload="metadata" src="/api/preview/${e}" poster="/api/image/${encPath(previewPath)}"></video>
-                        <div class="img-actions"><span>${escapeHtml(data.video_path)}</span>
-                        <a class="secondary" href="/api/download/${e}" download>⬇ Download video</a></div>`;
+                    player.innerHTML = actualVideoPlayerHtml(previewPath, data.video_path);
                     if (card) card.appendChild(player);
                     btn.style.display = 'none';
                     if (statusEl) statusEl.innerText = 'Actual video ready — generated from the preview frame above.';
@@ -1142,6 +1341,79 @@
                     statusEl.innerText = 'Generating the actual video from this preview frame only…';
                 }
             }, 3000);
+        }
+
+        // --- Save last frame as reference image (tenth batch) ---
+        // Captures the real video's final frame in the browser (seek to the
+        // end, draw to canvas) and saves it server-side as its own image
+        // message in the same session, linked back onto the video.
+        async function saveLastFrame(btn, previewPath, videoPath) {
+            const card = btn.closest('.img-card');
+            const video = card ? card.querySelector('.actual-video-player video, video') : null;
+            if (!video) { alert('The actual video player could not be found — tap “View actual video” first.'); return; }
+            btn.disabled = true;
+            btn.innerText = '⏳ Capturing last frame…';
+            try {
+                const capture = () => new Promise((resolve, reject) => {
+                    const onSeeked = () => {
+                        video.removeEventListener('seeked', onSeeked);
+                        try {
+                            const canvas = document.createElement('canvas');
+                            canvas.width = video.videoWidth || 1280;
+                            canvas.height = video.videoHeight || 720;
+                            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                            resolve(canvas.toDataURL('image/png'));
+                        } catch (err) { reject(err); }
+                    };
+                    video.addEventListener('seeked', onSeeked);
+                    video.currentTime = Math.max(0, (video.duration || 1) - 0.1);
+                    setTimeout(() => reject(new Error('Capturing the last frame timed out.')), 10000);
+                });
+                const dataUrl = await capture();
+                const mode = sessionModeFor(chatMediaMode);
+                const sessionId = activeSessionByMode[mode] || '';
+                const res = await fetch('/api/videos/last-frame', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        session_id: sessionId, preview_path: previewPath, video_path: videoPath,
+                        image_base64: dataUrl.split(',')[1] || '', content_type: 'image/png'
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || data.error) throw new Error(data.error || 'Could not save the last frame.');
+                lastFrameByPreview[previewPath] = { path: data.image_path, name: data.image_name, message_id: data.image_message_id };
+                const host = btn.closest('.actual-video-player') || card;
+                const note = document.createElement('div');
+                note.innerHTML = `<div style="margin-top:6px; color:#3fb950; font-size:13px;">✓ Last frame saved.</div>` + lastFrameBlockHtml(previewPath);
+                btn.replaceWith(note);
+                if (typeof loadSessions === 'function') loadSessions();
+                if (typeof loadFiles === 'function') loadFiles();
+            } catch (err) {
+                btn.disabled = false;
+                btn.innerText = '🖼️ Save last frame as reference image';
+                alert(err.message || 'Could not save the last frame.');
+            }
+        }
+
+        async function useLastFrameAsReference(framePath, target) {
+            // Attach the saved last frame as the reference image for the
+            // next video / image creation (the user's explicit choice).
+            try {
+                const res = await fetch(`/api/image/${encPath(framePath)}`);
+                if (!res.ok) throw new Error('Could not load the saved frame.');
+                const blob = await res.blob();
+                const file = new File([blob], framePath.split('/').pop(), { type: blob.type || 'image/png' });
+                const mode = target === 'image' ? 'image' : 'video';
+                if (mode !== chatMediaMode) {
+                    const btn = document.querySelector(`.mode-btn[data-mode="${mode}"]`);
+                    setMediaMode(mode, btn);
+                }
+                addChatFiles([file], mode);
+                modeInputEl(mode).focus();
+            } catch (err) {
+                alert(err.message || 'Could not attach the saved frame.');
+            }
         }
 
         function imageCardsHtml(raw) {
@@ -1188,6 +1460,41 @@
             const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
             return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
         }
+
+        // --- In-page media viewer (tenth batch) ---
+        // "Open" / tapping a preview opens this viewer (name, Download,
+        // Close/Escape) instead of a new-tab link to the raw file, which
+        // rendered blank for blob-backed media.
+        function openMediaViewer(kind, src, name) {
+            const viewer = document.getElementById('mediaViewer');
+            const body = document.getElementById('mediaViewerBody');
+            if (!viewer || !body) return;
+            document.getElementById('mediaViewerName').innerText = name || src;
+            const dl = document.getElementById('mediaViewerDownload');
+            dl.href = src;
+            if (name) dl.setAttribute('download', name);
+            if (kind === 'video') {
+                body.innerHTML = `<video controls autoplay playsinline preload="metadata" src="${src}" style="max-width:100%;"></video>`;
+            } else if (kind === 'audio') {
+                body.innerHTML = `<audio controls autoplay preload="metadata" src="${src}" style="width:min(520px, 90vw);"></audio>`;
+            } else {
+                body.innerHTML = `<img src="${src}" alt="${escapeHtml(name || 'Image')}">`;
+            }
+            viewer.classList.add('open');
+        }
+        function closeMediaViewer() {
+            const viewer = document.getElementById('mediaViewer');
+            if (!viewer) return;
+            viewer.classList.remove('open');
+            const body = document.getElementById('mediaViewerBody');
+            if (body) body.innerHTML = '';
+        }
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape') closeMediaViewer();
+        });
+        document.getElementById('mediaViewer').addEventListener('click', (ev) => {
+            if (ev.target.id === 'mediaViewer') closeMediaViewer();
+        });
 
         // --- Pending-approvals count badge on the Director tab ---
         function updateDirectorPendingBadge() {
@@ -1400,17 +1707,22 @@
 
         function useRefinedPrompt() {
             if (!pendingRefined) return;
-            const target = (pendingRefined.mode === 'image' || pendingRefined.mode === 'video') ? pendingRefined.mode : chatMediaMode;
-            if (target !== chatMediaMode) {
-                const btn = document.querySelector(`.mode-btn[data-mode="${target}"]`);
-                setMediaMode(target, btn);
-            }
-            modeInputEl(target).value = pendingRefined.refined;
+            // Refine rewrites ONLY the typed text, in place, in the composer
+            // the user is already typing in. It must never switch the creation
+            // mode or the session: switching swaps the active session and
+            // restores that session's composer snapshot and attachments, which
+            // reads as "the chat reset" and drops the reference image attached
+            // here. The active session, its history, and every attached
+            // reference file stay exactly as they are — only the draft text in
+            // THIS mode's input is replaced with the refined wording.
+            modeInputEl(chatMediaMode).value = pendingRefined.refined;
             discardRefinedPrompt();
-            modeInputEl(target).focus();
+            modeInputEl(chatMediaMode).focus();
         }
 
         function discardRefinedPrompt() {
+            // Discard leaves the session, the typed text and every attached
+            // reference image untouched — only the review panel closes.
             pendingRefined = null;
             document.getElementById('refineReview').style.display = 'none';
         }
@@ -1643,7 +1955,50 @@
         function fmtFileMeta(path) {
             const m = filesState.meta[path];
             if (!m) return '';
-            return ` (${fmtSize(m.size)}) · ${new Date(m.mtime * 1000).toLocaleDateString()}`;
+            // Timestamp attribute: real last-modified time, human-readable
+            // display, full ISO on hover; "— unknown" when none.
+            const ts = m.timestamp_display && m.timestamp_display !== '— unknown'
+                ? `<span class="file-ts" title="${escapeHtml(m.timestamp || '')}">${escapeHtml(m.timestamp_display)}</span>`
+                : `<span class="file-ts">— unknown</span>`;
+            return ` (${fmtSize(m.size)}) · ${ts}`;
+        }
+        // "Sort files by" (tenth batch): Name / Timestamp newest / oldest,
+        // for the local explorer, media files and generated media. GitLab
+        // files sort the same way (see glSort).
+        let filesSort = localStorage.getItem('agent-bench-files-sort') || 'name';
+        let mediaSort = { image: 'name', video: 'name', audio: 'name' };
+        try { Object.assign(mediaSort, JSON.parse(localStorage.getItem('agent-bench-media-sort') || '{}')); } catch (e) {}
+        function setFilesSort(v) {
+            filesSort = v;
+            localStorage.setItem('agent-bench-files-sort', v);
+            renderExplorer();
+        }
+        function setMediaSort(kind, v) {
+            mediaSort[kind] = v;
+            localStorage.setItem('agent-bench-media-sort', JSON.stringify(mediaSort));
+            if (kind === 'image') renderImages();
+            else renderMediaWorkspace(kind);
+        }
+        function fileTsMs(path) {
+            const m = filesState.meta[path];
+            if (m && m.timestamp) { const t = Date.parse(m.timestamp); if (!isNaN(t)) return t; }
+            if (m && m.mtime) return m.mtime * 1000;
+            return 0;
+        }
+        function sortPaths(list, mode) {
+            const arr = list.slice();
+            if (mode === 'newest') arr.sort((a, b) => fileTsMs(b) - fileTsMs(a) || a.localeCompare(b));
+            else if (mode === 'oldest') arr.sort((a, b) => fileTsMs(a) - fileTsMs(b) || a.localeCompare(b));
+            else arr.sort((a, b) => a.localeCompare(b));
+            return arr;
+        }
+        function sortItems(list, mode) {
+            const arr = list.slice();
+            const tsOf = (it) => it.timestamp ? Date.parse(it.timestamp) : (it.mtime ? it.mtime * 1000 : 0);
+            if (mode === 'newest') arr.sort((a, b) => tsOf(b) - tsOf(a) || (a.name || a.path).localeCompare(b.name || b.path));
+            else if (mode === 'oldest') arr.sort((a, b) => tsOf(a) - tsOf(b) || (a.name || a.path).localeCompare(b.name || b.path));
+            else arr.sort((a, b) => (a.name || a.path).localeCompare(b.name || b.path));
+            return arr;
         }
 
         function showFilesView(view, btn) {
@@ -1693,7 +2048,11 @@
             for (const folder of allFolders) {
                 const depth = folder.split('/').length - 1;
                 const name = folder.split('/').pop();
-                html += `<button type="button" class="files-tree-btn${currentFolder === folder ? ' active' : ''}" style="padding-left:${8 + depth * 14}px;" draggable="true" ondragstart="dragWorkspaceItem(event, '${escapeHtml(folder)}', true)" onclick="openFolder('${escapeHtml(folder)}')" ondragover="onTreeDragOver(event, '${escapeHtml(folder)}')" ondragleave="onTreeDragLeave(event)" ondrop="onTreeDrop(event, '${escapeHtml(folder)}')" title="${escapeHtml(folder)}">📁 ${escapeHtml(name)}</button>`;
+                // Folder timestamp in the tree: full ISO on hover.
+                const fm = (filesState.folderMeta || {})[folder];
+                const tsAttr = fm && fm.timestamp ? ` · ${escapeHtml(fm.timestamp_display)} (last modified)` : '';
+                const tsTitle = fm && fm.timestamp ? `${escapeHtml(folder)} — last modified ${escapeHtml(fm.timestamp)}` : escapeHtml(folder);
+                html += `<button type="button" class="files-tree-btn${currentFolder === folder ? ' active' : ''}" style="padding-left:${8 + depth * 14}px;" draggable="true" ondragstart="dragWorkspaceItem(event, '${escapeHtml(folder)}', true)" onclick="openFolder('${escapeHtml(folder)}')" ondragover="onTreeDragOver(event, '${escapeHtml(folder)}')" ondragleave="onTreeDragLeave(event)" ondrop="onTreeDrop(event, '${escapeHtml(folder)}')" title="${tsTitle}">📁 ${escapeHtml(name)}${tsAttr}</button>`;
             }
             wrap.innerHTML = html;
         }
@@ -1736,8 +2095,10 @@
 
         function renderExplorer() {
             const list = document.getElementById('fileList');
-            const folders = childFolders(currentFolder);
-            const files = childFiles(currentFolder);
+            const folders = sortPaths(childFolders(currentFolder), filesSort);
+            const files = sortPaths(childFiles(currentFolder), filesSort);
+            const sortSel = document.getElementById('filesSortSelect');
+            if (sortSel) sortSel.value = filesSort;
             if (!folders.length && !files.length) {
                 list.innerHTML = `<li class="explorer-empty">${currentFolder ? 'This folder is empty. Create a file or folder here, or drag something onto it.' : 'The workspace is empty. Create a folder or file to get started.'}</li>`;
             } else {
@@ -1774,7 +2135,7 @@
                         <span style="flex:none;">${fileIconFor(file)}</span>
                         <button type="button" class="explorer-name" onclick="openEditor('${escapeHtml(file)}')" title="${escapeHtml(file)}">${escapeHtml(name)}<span class="dim">${escapeHtml(fmtFileMeta(file))}</span></button>
                         <span class="explorer-actions">
-                            ${isImg ? `<a class="secondary" href="/api/image/${enc}" target="_blank" rel="noopener">Preview</a>` : ''}
+                            ${isImg ? `<button type="button" class="secondary" onclick="openMediaViewer('image', '/api/image/${enc}', '${escapeHtml(name)}')">Preview</button>` : ''}
                             <a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
                             <button type="button" class="secondary" onclick="startRename('${escapeHtml(file)}', false)">Rename</button>
                             <button type="button" class="secondary" onclick="startMove('${escapeHtml(file)}', false)">Move</button>
@@ -1823,8 +2184,15 @@
                 files: data.files || [],
                 folders: data.folders || [],
                 meta: data.meta || {},
-                categories: data.categories || {}
+                folderMeta: data.folder_meta || {},
+                categories: data.categories || {},
+                mediaFolders: data.media_folders || [],
+                mediaAssignments: data.media_assignments || {}
             };
+            // Media project folders per kind, for the media views.
+            for (const kind of ['image', 'video', 'audio']) {
+                mediaFoldersByKind[kind] = (filesState.mediaFolders || []).filter(f => f.kind === kind);
+            }
             // Derive folders from file paths too, so folders that only exist
             // via files (and empty folders the server reports) both show.
             const derived = new Set(filesState.folders);
@@ -1844,31 +2212,250 @@
             if (renamingPath) renderRenameRowForFolder();
         }
 
-        function renderMediaWorkspace(kind) {
-            const matches = filesState.files.filter(f => MEDIA_EXTENSIONS[kind].test(f));
+        async function renderMediaWorkspace(kind) {
+            const sortSel = document.getElementById(kind === 'audio' ? 'audioSortSelect' : 'videoSortSelect');
+            if (sortSel) sortSel.value = mediaSort[kind];
+            renderMediaFoldersBar(kind);
+            const matches = sortPaths(filesState.files.filter(f => MEDIA_EXTENSIONS[kind].test(f)), mediaSort[kind]);
             const genGrid = document.getElementById(kind === 'audio' ? 'audioGenGrid' : 'videoGenGrid');
             const wsGrid = document.getElementById(kind === 'audio' ? 'audioWsGrid' : 'videoWsGrid');
             const wsTitle = document.getElementById(kind === 'audio' ? 'audioWsTitle' : 'videoWsTitle');
+            const genTitle = document.getElementById(kind === 'audio' ? 'audioGenTitle' : 'videoGenTitle');
             if (genGrid) genGrid.innerHTML = '';
-            if (!matches.length) {
-                wsGrid.innerHTML = `<div style="color:#8b949e;">No ${kind} files found in the workspace.</div>`;
-                wsTitle.style.display = 'none';
-                return;
+            // Movies (Videos only): fetch this kind's folders' movies so
+            // finished movies render in their folder with a MOVIE badge.
+            if (kind === 'video') {
+                try {
+                    const mres = await fetch('/api/media/movies');
+                    const mdata = await mres.json();
+                    moviesByFolder = {};
+                    for (const mv of (mdata.movies || [])) {
+                        (moviesByFolder[mv.folder_id] = moviesByFolder[mv.folder_id] || []).push(mv);
+                    }
+                } catch (e) {}
             }
-            wsTitle.style.display = 'block';
-            wsGrid.innerHTML = matches.map(f => {
+            const fileCard = (f) => {
                 const enc = encPath(f);
                 const name = f.split('/').pop();
+                const ts = (filesState.meta || {})[f] || {};
+                const fid = ts.folder_id || null;
                 const player = kind === 'audio'
                     ? `<audio class="media-player" controls preload="metadata" src="/api/preview/${enc}"></audio>`
                     : `<video class="media-player" controls preload="metadata" src="/api/preview/${enc}"></video>`;
-                return `<div class="thumb"><div style="padding:12px;">${player}</div>
-                    <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}${escapeHtml(fmtFileMeta(f))}</div>
-                    <div class="row"><a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
+                const openBtn = kind === 'audio'
+                    ? `<button type="button" class="secondary" onclick="openMediaViewer('audio', '/api/preview/${enc}', '${escapeHtml(name)}')">Open</button>`
+                    : `<button type="button" class="secondary" onclick="openMediaViewer('video', '/api/preview/${enc}', '${escapeHtml(name)}')">Open</button>`;
+                return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, '${kind}', 'workspace', '${escapeHtml(f)}')" ondragend="mediaDragEnd(event)"><div style="padding:12px;">${player}</div>
+                    <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}<br>${fmtFileMeta(f)}</div>
+                    <div class="row">${openBtn}<a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
                     <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
                     <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
+                    <div class="row">${mediaFolderMenuHtml(kind, 'workspace', f, fid)}</div>
                     <div class="media-file-actions" id="mfa-${escapeHtml(enc)}"></div></div>`;
+            };
+            const movieCard = (mv) => {
+                const enc = mv.video_path ? encPath(mv.video_path) : '';
+                const player = mv.status === 'ready' && mv.video_path
+                    ? `<video class="media-player" controls preload="metadata" src="/api/preview/${enc}"></video>`
+                    : `<div style="padding:12px; color:#8b949e; font-size:13px;">${mv.status === 'pending' ? '⏳ Generating movie…' : `⚠️ Movie failed: ${escapeHtml(mv.error || 'the join failed.')}`}</div>`;
+                const retry = mv.status === 'failed'
+                    ? `<button type="button" class="secondary" onclick="retryMovie('${mv.id}')">↻ Retry movie</button>` : '';
+                const dl = mv.status === 'ready' && mv.video_path
+                    ? `<a class="secondary" href="/api/download/${enc}" download="${escapeHtml(mv.title)}.mp4">⬇ Download</a>` : '';
+                return `<div class="thumb"><div style="padding:12px;">${player}</div>
+                    <div class="meta"><b>${escapeHtml(mv.title)}<span class="movie-badge">MOVIE</span></b>${mv.clips.map(c => escapeHtml(c.name)).join(' · ')}<br>${mv.total_sec}s total · ${escapeHtml(mv.status)}</div>
+                    <div class="row">${dl}${retry}</div></div>`;
+            };
+            // Group workspace files per project folder + "No folder".
+            const groups = new Map();
+            for (const f of matches) {
+                const fid = (((filesState.meta || {})[f] || {}).folder_id) || null;
+                if (!groups.has(fid)) groups.set(fid, []);
+                groups.get(fid).push(f);
+            }
+            const folderOrder = [...mediaFoldersFor(kind).map(f => f.id), null].filter(fid => groups.has(fid) || (kind === 'video' && (moviesByFolder[fid] || []).length));
+            if (!matches.length && !(kind === 'video' && Object.keys(moviesByFolder).length)) {
+                wsGrid.innerHTML = `<div style="color:#8b949e;">No ${kind} files found in the workspace.</div>`;
+                wsTitle.style.display = 'none';
+                if (kind === 'video') renderMovieBuilder(null);
+                return;
+            }
+            wsTitle.style.display = 'block';
+            wsGrid.innerHTML = folderOrder.map(fid => {
+                const items = groups.get(fid) || [];
+                const movies = kind === 'video' ? (moviesByFolder[fid] || []) : [];
+                const key = kind + ':' + (fid || 'none');
+                const collapsed = !!collapsedMediaFolders[key];
+                const movieBtn = (kind === 'video' && fid)
+                    ? `<button type="button" onclick="openMovieBuilder('${fid}')">🎬 Generate movie</button>` : '';
+                return mediaGroupHeadHtml(kind, fid, items.length + movies.length, movieBtn) +
+                    (collapsed ? '' : `<div class="img-grid">${movies.map(movieCard).join('')}${items.map(fileCard).join('')}</div>`);
             }).join('');
+            if (kind === 'audio') {
+                // Voice-profile recordings also live in Files → Audio, in
+                // their own project folders (tenth batch).
+                try {
+                    const pres = await fetch('/api/voice-profiles');
+                    const pdata = await pres.json();
+                    const profiles = pdata.profiles || [];
+                    if (profiles.length) {
+                        genTitle.style.display = 'block';
+                        genTitle.innerText = `Voice recordings (${profiles.length})`;
+                        const pgroups = new Map();
+                        for (const p of profiles) {
+                            const fid = p.folder_id || null;
+                            if (!pgroups.has(fid)) pgroups.set(fid, []);
+                            pgroups.get(fid).push(p);
+                        }
+                        const porder = [...mediaFoldersFor('audio').map(f => f.id), null].filter(fid => pgroups.has(fid));
+                        genGrid.innerHTML = porder.map(fid => {
+                            const items = pgroups.get(fid);
+                            const key = 'audio:' + (fid || 'none');
+                            const collapsed = !!collapsedMediaFolders[key];
+                            return mediaGroupHeadHtml('audio', fid, items.length, '') +
+                                (collapsed ? '' : `<div class="img-grid">${items.map(p => {
+                                    const enc = p.recording_path ? encPath(p.recording_path) : '';
+                                    return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, 'audio', 'voice_profile', '${p.id}')" ondragend="mediaDragEnd(event)">
+                                        <div style="padding:12px;"><audio class="media-player" controls preload="metadata" src="${p.recording_url || ''}"></audio></div>
+                                        <div class="meta"><b>${escapeHtml(p.name)}</b>${p.recording_path ? escapeHtml(p.recording_path) : ''}<br>${p.duration_ms ? (p.duration_ms / 1000).toFixed(1) + 's · ' : ''}${fmtSize(p.size || 0)}</div>
+                                        <div class="row">${mediaFolderMenuHtml('audio', 'voice_profile', p.id, fid)}</div>
+                                    </div>`;
+                                }).join('')}</div>`);
+                        }).join('');
+                    } else {
+                        genTitle.style.display = 'none';
+                    }
+                } catch (e) { /* recordings stay in the Audio tab */ }
+            }
+            if (kind === 'video') renderMovieBuilder(movieBuilderFolderId);
+        }
+
+        // --- "Generate movie" per Files → Videos project folder (tenth batch) ---
+        let movieBuilderFolderId = null;
+        let movieBuilderClips = [];  // [{path, name, duration_sec, selected}]
+        async function openMovieBuilder(folderId) {
+            movieBuilderFolderId = folderId;
+            // Playable videos in this folder (selectable) + previews with no
+            // actual video yet (listed under "Can't be joined yet").
+            const inFolder = (filesState.files || []).filter(f =>
+                MEDIA_EXTENSIONS.videos.test(f) && (((filesState.meta || {})[f] || {}).folder_id || null) === folderId);
+            let allVideos = [];
+            try {
+                const vres = await fetch('/api/videos');
+                const vdata = await vres.json();
+                allVideos = vdata.videos || [];
+            } catch (e) {}
+            const joinedPreviews = new Set(allVideos.map(v => v.preview_path).filter(Boolean));
+            let previews = [];
+            try {
+                const ires = await fetch('/api/images');
+                const idata = await ires.json();
+                previews = (idata.images || []).filter(im => im.path.startsWith('data/videos/previews/') && !joinedPreviews.has(im.path));
+            } catch (e) {}
+            movieBuilderClips = sortPaths(inFolder, 'name').map(p => ({ path: p, name: p.split('/').pop(), duration_sec: 5, selected: false }));
+            renderMovieBuilder(folderId, previews);
+        }
+        function renderMovieBuilder(folderId, previews) {
+            const wrap = document.getElementById('movieBuilderWrap');
+            if (!wrap) return;
+            if (!folderId) { wrap.innerHTML = ''; return; }
+            const folder = mediaFoldersFor('video').find(f => f.id === folderId);
+            const total = movieBuilderClips.filter(c => c.selected).reduce((a, c) => a + (parseInt(c.duration_sec, 10) || 0), 0);
+            const selCount = movieBuilderClips.filter(c => c.selected).length;
+            wrap.innerHTML = `<div class="movie-builder" role="group" aria-label="Generate movie">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <h3 style="margin:0;" class="truncate">🎬 Generate movie — 📁 ${escapeHtml(folder ? folder.name : '')}</h3>
+                    <button type="button" class="secondary" onclick="closeMovieBuilder()">Close</button>
+                </div>
+                <p style="color:#8b949e; font-size:13px;">Tick the videos to join, drag rows (or use ↑/↓) to order them, and set each clip's play length in seconds. 2–12 clips, up to 120s in total.</p>
+                <div>${movieBuilderClips.map((c, i) => `<div class="movie-clip-row" draggable="true" data-clip-idx="${i}"
+                        ondragstart="movieClipDragStart(event, ${i})" ondragover="movieClipDragOver(event)" ondrop="movieClipDrop(event, ${i})" ondragend="movieClipDragEnd(event)">
+                    <input type="checkbox" ${c.selected ? 'checked' : ''} onchange="movieClipToggle(${i}, this.checked)" aria-label="Include ${escapeHtml(c.name)}">
+                    <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(c.path)}">${i + 1}. ${escapeHtml(c.name)}</span>
+                    <label style="font-size:12px; color:#8b949e;">play <input type="number" min="1" max="30" value="${c.duration_sec}" onchange="movieClipDuration(${i}, this.value)"> s</label>
+                    <button type="button" class="secondary" onclick="movieClipMove(${i}, -1)" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
+                    <button type="button" class="secondary" onclick="movieClipMove(${i}, 1)" ${i === movieBuilderClips.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+                </div>`).join('') || '<div style="color:#8b949e;">No playable videos in this folder yet.</div>'}</div>
+                ${(previews && previews.length) ? `<h4 class="media-section-title">Can't be joined yet</h4>
+                <p style="color:#8b949e; font-size:13px;">These video previews don't have a playable video yet — open them in Chat and tap “View actual video” first:</p>
+                <ul style="color:#8b949e; font-size:13px;">${previews.map(p => `<li>${escapeHtml(p.name)}</li>`).join('')}</ul>` : ''}
+                <div style="display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap;">
+                    <span style="font-size:13px;">${selCount} clip${selCount === 1 ? '' : 's'} selected · ${total}s total${total > 120 ? ' — over the 120s limit' : ''}</span>
+                    <input id="movieTitleInput" placeholder="Movie title (optional)" style="flex:1; min-width:180px; margin:0;" value="${escapeHtml((folder ? folder.name : '') + ' movie')}">
+                    <button type="button" class="primary" id="movieGenerateBtn" onclick="generateMovie()" ${selCount < 2 || selCount > 12 || total > 120 || total < 1 ? 'disabled' : ''}>🎬 Generate movie</button>
+                </div>
+                <div id="movieBuilderStatus" style="font-size:13px; color:#8b949e; margin-top:6px;"></div>
+            </div>`;
+        }
+        function closeMovieBuilder() {
+            movieBuilderFolderId = null;
+            movieBuilderClips = [];
+            renderMovieBuilder(null);
+        }
+        function movieClipToggle(i, checked) {
+            movieBuilderClips[i].selected = checked;
+            renderMovieBuilder(movieBuilderFolderId);
+        }
+        function movieClipDuration(i, v) {
+            const n = Math.min(30, Math.max(1, parseInt(v, 10) || 5));
+            movieBuilderClips[i].duration_sec = n;
+            renderMovieBuilder(movieBuilderFolderId);
+        }
+        function movieClipMove(i, d) {
+            const j = i + d;
+            if (j < 0 || j >= movieBuilderClips.length) return;
+            const tmp = movieBuilderClips[i];
+            movieBuilderClips[i] = movieBuilderClips[j];
+            movieBuilderClips[j] = tmp;
+            renderMovieBuilder(movieBuilderFolderId);
+        }
+        let movieClipDragIdx = null;
+        function movieClipDragStart(ev, i) { movieClipDragIdx = i; ev.dataTransfer.effectAllowed = 'move'; }
+        function movieClipDragOver(ev) { ev.preventDefault(); }
+        function movieClipDrop(ev, i) {
+            ev.preventDefault();
+            if (movieClipDragIdx === null || movieClipDragIdx === i) return;
+            const [row] = movieBuilderClips.splice(movieClipDragIdx, 1);
+            movieBuilderClips.splice(i, 0, row);
+            movieClipDragIdx = null;
+            renderMovieBuilder(movieBuilderFolderId);
+        }
+        function movieClipDragEnd() { movieClipDragIdx = null; }
+        async function generateMovie() {
+            const clips = movieBuilderClips.filter(c => c.selected).map(c => ({ path: c.path, duration_sec: parseInt(c.duration_sec, 10) || 5 }));
+            const title = (document.getElementById('movieTitleInput').value || '').trim();
+            const statusEl = document.getElementById('movieBuilderStatus');
+            if (statusEl) statusEl.innerText = 'Starting the join…';
+            const res = await fetch('/api/media/movies', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder_id: movieBuilderFolderId, title, clips }) });
+            const data = await res.json();
+            if (!res.ok || data.error) {
+                if (statusEl) statusEl.innerHTML = `<span class="error" style="color:#f85149;">${escapeHtml(data.error || 'Could not start the movie.')}</span>`;
+                return;
+            }
+            if (statusEl) statusEl.innerText = `Joining ${clips.length} clips (${data.total_sec}s)… the finished movie will appear in this folder in a moment.`;
+            closeMovieBuilder();
+            pollMovie(data.movie.id, movieBuilderFolderId);
+        }
+        async function pollMovie(movieId, folderId) {
+            const timer = setInterval(async () => {
+                try {
+                    const res = await fetch(`/api/media/movies?folder_id=${encodeURIComponent(folderId)}`);
+                    const data = await res.json();
+                    const mv = (data.movies || []).find(m => m.id === movieId);
+                    if (!mv) { clearInterval(timer); return; }
+                    if (mv.status === 'ready' || mv.status === 'failed') {
+                        clearInterval(timer);
+                        loadFiles();
+                    }
+                } catch (e) { clearInterval(timer); }
+            }, 3000);
+            setTimeout(() => clearInterval(timer), 600000);
+        }
+        async function retryMovie(movieId) {
+            const res = await fetch(`/api/media/movies/${encodeURIComponent(movieId)}/retry`, { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not retry the movie.'); return; }
+            loadFiles();
         }
 
         // --- Inline rename / delete for workspace media cards (preview MediaFileActions) ---
@@ -2168,6 +2755,14 @@
                 const data = await res.json();
                 document.getElementById('editorContent').value = res.ok ? (data.content || '') : '';
                 if (!res.ok) { errEl.style.display = 'block'; errEl.innerText = data.error || 'Could not read that file.'; }
+                // File viewer/editor header: size · Created · Last modified,
+                // full ISO timestamps on hover.
+                const m = (filesState.meta || {})[path];
+                const size = m ? fmtSize(m.size) : '';
+                const created = data.created_at ? new Date(data.created_at).toLocaleString() : '— unknown';
+                const modified = data.timestamp ? new Date(data.timestamp).toLocaleString() : '— unknown';
+                document.getElementById('filesEditorMeta').innerHTML =
+                    `${escapeHtml(size)} · <span title="${escapeHtml(data.created_at || '')}">Created ${escapeHtml(created)}</span> · <span title="${escapeHtml(data.timestamp || '')}">Last modified ${escapeHtml(modified)}</span>`;
             } catch (e) {
                 document.getElementById('editorContent').value = '';
             }
@@ -2516,6 +3111,42 @@
             renderGlConnected();
             await glLoadFolder('');
         }
+        // GitLab file timestamps (tenth batch): a GitLab file's timestamp is
+        // the last commit that touched its path (commits API, per path);
+        // "— unknown" when no commit is found. Cached per project/branch.
+        let glSort = localStorage.getItem('agent-bench-gitlab-sort') || 'name';
+        let glFileTimestamps = {};  // path -> {timestamp, timestamp_display}
+        function setGlSort(v) {
+            glSort = v;
+            localStorage.setItem('agent-bench-gitlab-sort', v);
+            glRefreshCurrentFolder();
+        }
+        function glFmtTs(path) {
+            const ts = glFileTimestamps[path];
+            if (!ts) return '';
+            const disp = ts.timestamp_display || '— unknown';
+            return ` · <span class="file-ts" title="${escapeHtml(ts.timestamp || '')}">${escapeHtml(disp)}</span>`;
+        }
+        async function glFetchFileTimestamp(path) {
+            if (glFileTimestamps[path]) return;
+            try {
+                const q = `/api/v4/projects/${gl.projectId}/repository/commits?ref_name=${encodeURIComponent(gl.branch)}&path=${encodeURIComponent(path)}&per_page=1`;
+                const res = await glFetch(q);
+                const commits = await res.json();
+                const c = (commits || [])[0];
+                if (c && c.committed_date) {
+                    const d = new Date(c.committed_date);
+                    glFileTimestamps[path] = {
+                        timestamp: d.toISOString(),
+                        timestamp_display: d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+                    };
+                } else {
+                    glFileTimestamps[path] = { timestamp: '', timestamp_display: '— unknown' };
+                }
+            } catch (e) {
+                glFileTimestamps[path] = { timestamp: '', timestamp_display: '— unknown' };
+            }
+        }
         async function glLoadFolder(folder) {
             const list = document.getElementById('glFileList');
             list.innerHTML = '<li class="explorer-empty">Loading…</li>';
@@ -2538,7 +3169,15 @@
                 return;
             }
             document.getElementById('glTruncatedNote').style.display = truncated ? 'block' : 'none';
-            items.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'tree' ? -1 : 1));
+            const sortSel = document.getElementById('glSortSelect');
+            if (sortSel) sortSel.value = glSort;
+            const byTs = (a, b, dir) => {
+                const ta = glFileTimestamps[a.path] && glFileTimestamps[a.path].timestamp ? Date.parse(glFileTimestamps[a.path].timestamp) : 0;
+                const tb = glFileTimestamps[b.path] && glFileTimestamps[b.path].timestamp ? Date.parse(glFileTimestamps[b.path].timestamp) : 0;
+                return (dir === 'newest' ? tb - ta : ta - tb) || a.name.localeCompare(b.name);
+            };
+            if (glSort === 'newest' || glSort === 'oldest') items.sort((a, b) => (a.type === b.type ? byTs(a, b, glSort) : a.type === 'tree' ? -1 : 1));
+            else items.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'tree' ? -1 : 1));
             const folders = items.filter(i => i.type === 'tree');
             const files = items.filter(i => i.type !== 'tree');
             if (!folders.length && !files.length) {
@@ -2554,7 +3193,7 @@
                 for (const f of files) {
                     const path = f.path;
                     html += `<li><span style="flex:none;">${fileIconFor(path)}</span>
-                        <button type="button" class="explorer-name" onclick="glOpenFile('${escapeHtml(path)}')" title="${escapeHtml(path)}">${escapeHtml(f.name)}</button>
+                        <button type="button" class="explorer-name" onclick="glOpenFile('${escapeHtml(path)}')" title="${escapeHtml(path)}">${escapeHtml(f.name)}<span class="dim">${glFmtTs(path)}</span></button>
                         <span class="explorer-actions">
                             <button type="button" class="secondary" onclick="glOpenFile('${escapeHtml(path)}')">View</button>
                             <button type="button" class="secondary" onclick="glDownloadFile('${escapeHtml(path)}')">⬇ Download</button>
@@ -2564,6 +3203,15 @@
             }
             for (const f of folders) if (!gl.knownFolders.includes(f.path)) gl.knownFolders.push(f.path);
             renderGlTree();
+            // Fill in each file's last-commit timestamp (commits API), then
+            // re-render so timestamps and timestamp sorting show.
+            if (files.length) {
+                const missing = files.filter(f => !glFileTimestamps[f.path]);
+                if (missing.length) {
+                    for (const f of missing) await glFetchFileTimestamp(f.path);
+                    if (gl.folder === folder) glLoadFolder(folder);
+                }
+            }
         }
         function glRefreshCurrentFolder() { if (gl.connected) glLoadFolder(gl.folder); else glInitView(); }
         function renderGlTree() {
@@ -2773,7 +3421,49 @@
 
         // --- Chat sessions: per-mode lists in the left sidebar ---
         function sessionDisplayTitle(sess) {
+            // The server derives the display title from the session's
+            // current first request (unless the user renamed it, in which
+            // case the locked title is returned as-is).
             return sess.title || 'New chat';
+        }
+        let chatFolders = [];  // project folders of the current mode
+        let collapsedChatFolders = JSON.parse(localStorage.getItem('agent-bench-collapsed-chat-folders') || '{}');
+        let dragSessionId = null;
+        let sessionDeleteId = null;
+        // Session list width: drag the divider on its right edge (or arrow
+        // keys, Home resets), 200–560px, default 252px, remembered.
+        let sessionWidth = Math.min(560, Math.max(200, parseInt(localStorage.getItem('agent-bench-session-width') || '252', 10) || 252));
+        function applySessionWidth() {
+            const layout = document.getElementById('dcLayout');
+            if (layout) layout.style.setProperty('--session-width', sessionWidth + 'px');
+            localStorage.setItem('agent-bench-session-width', String(sessionWidth));
+        }
+        function initSessionResize() {
+            applySessionWidth();
+            const divider = document.getElementById('sessionResizer');
+            if (!divider) return;
+            let dragging = false, startX = 0, startW = 0;
+            divider.addEventListener('pointerdown', e => {
+                dragging = true; startX = e.clientX; startW = sessionWidth;
+                divider.classList.add('dragging');
+                divider.setPointerCapture(e.pointerId);
+            });
+            divider.addEventListener('pointermove', e => {
+                if (!dragging) return;
+                sessionWidth = Math.min(560, Math.max(200, startW + (e.clientX - startX)));
+                applySessionWidth();
+            });
+            divider.addEventListener('pointerup', () => { dragging = false; divider.classList.remove('dragging'); });
+            divider.addEventListener('dblclick', () => { sessionWidth = 252; applySessionWidth(); });
+            divider.addEventListener('keydown', e => {
+                const step = e.shiftKey ? 40 : 10;
+                if (e.key === 'ArrowLeft') { sessionWidth = Math.max(200, sessionWidth - step); }
+                else if (e.key === 'ArrowRight') { sessionWidth = Math.min(560, sessionWidth + step); }
+                else if (e.key === 'Home') { sessionWidth = 252; }
+                else return;
+                e.preventDefault();
+                applySessionWidth();
+            });
         }
         async function loadSessions() {
             const mode = sessionModeFor(chatMediaMode);
@@ -2783,6 +3473,7 @@
                 data = await res.json();
             } catch (e) { return; }
             chatSessions = data.sessions || [];
+            chatFolders = data.folders || [];
             const remembered = activeSessionByMode[mode];
             if (remembered && chatSessions.some(s => s.id === remembered)) {
                 renderSessionList();
@@ -2800,6 +3491,14 @@
                 updateChatVisibility();
             }
         }
+        function sessionRowHtml(s, active) {
+            return `<div class="session-row ${s.id === active ? 'active' : ''} ${dragSessionId === s.id ? 'dragging' : ''}" data-session-id="${s.id}"
+                draggable="true" ondragstart="dragSessionStart(event, '${s.id}')" ondragend="dragSessionEnd(event)"
+                onclick="openSession('${s.id}')">
+                <span class="session-title" title="${escapeHtml(sessionDisplayTitle(s))}">${s.id === active ? '● ' : ''}${escapeHtml(sessionDisplayTitle(s))}</span>
+                <button type="button" class="session-menu-btn" aria-label="Options for the chat session ${escapeHtml(sessionDisplayTitle(s))}" aria-haspopup="true" onclick="event.stopPropagation(); openSessionMenu(event, '${s.id}')">⋯</button>
+            </div>`;
+        }
         function renderSessionList() {
             const q = (document.getElementById('sessionSearch').value || '').toLowerCase();
             const rows = document.getElementById('sessionRows');
@@ -2807,26 +3506,133 @@
             const active = activeSessionByMode[mode];
             const list = chatSessions.filter(s => !q || sessionDisplayTitle(s).toLowerCase().includes(q));
             document.getElementById('sessionCount').innerText = chatSessions.length ? `${chatSessions.length} session${chatSessions.length > 1 ? 's' : ''}` : '';
-            if (!list.length) {
-                rows.innerHTML = '<div style="color:#8b949e; font-size:13px; padding:8px;">No sessions yet — start a new chat.</div>';
-                return;
+            const modeLabel = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio' }[mode] || 'General';
+            document.getElementById('sessionListTitle').innerText = `💬 ${modeLabel} sessions`;
+            const folders = chatFolders.filter(f => f.mode === mode);
+            const folderOf = (s) => (s.folder_id || null);
+            const inFolder = (fid) => list.filter(s => folderOf(s) === fid);
+            const unfiled = inFolder(null);
+            let html = '';
+            // Project folders: each folder header is two rows — the folder
+            // name gets its own full-width row, with the count + "＋ New
+            // chat" underneath — so the heading never wraps.
+            for (const f of folders) {
+                const inside = inFolder(f.id);
+                const collapsed = !!collapsedChatFolders[f.id];
+                html += `<div class="session-folder-head" data-folder-id="${f.id}"
+                        ondragover="dragSessionOver(event, '${f.id}')" ondragleave="dragSessionLeave(event)" ondrop="dropSessionOnFolder(event, '${f.id}')">
+                    <div class="session-folder-name"><button type="button" class="folder-toggle" onclick="toggleChatFolder('${f.id}')" aria-label="${collapsed ? 'Expand' : 'Collapse'} folder ${escapeHtml(f.name)}">${collapsed ? '▸' : '▾'}</button>📁 ${escapeHtml(f.name)}</div>
+                    <div class="session-folder-sub"><span class="count">${inside.length} chat${inside.length === 1 ? '' : 's'}</span>
+                        <span><button type="button" onclick="startNewChat('${f.id}')">＋ New chat</button>
+                        <button type="button" onclick="renameChatFolderUI('${f.id}')" title="Rename folder">✎</button>
+                        <button type="button" onclick="deleteChatFolderUI('${f.id}')" title="Delete folder">🗑️</button></span></div>
+                </div>`;
+                if (!collapsed) html += inside.map(s => sessionRowHtml(s, active)).join('');
             }
-            rows.innerHTML = list.map(s => `<div class="session-row ${s.id === active ? 'active' : ''}" data-session-id="${s.id}" onclick="openSession('${s.id}')">
-                <span class="session-title" title="${escapeHtml(sessionDisplayTitle(s))}">${s.id === active ? '● ' : ''}${escapeHtml(sessionDisplayTitle(s))}</span>
-                <button type="button" class="session-menu-btn" aria-label="Options for the chat session ${escapeHtml(sessionDisplayTitle(s))}" aria-haspopup="true" onclick="event.stopPropagation(); openSessionMenu(event, '${s.id}')">⋯</button>
-            </div>`).join('');
+            // No folder (unfiled) sessions, with a drop target of their own.
+            html += `<div class="session-folder-head no-folder-drop" data-folder-id=""
+                    ondragover="dragSessionOver(event, '')" ondragleave="dragSessionLeave(event)" ondrop="dropSessionOnFolder(event, '')">
+                <div class="session-folder-name">📂 No folder</div>
+                <div class="session-folder-sub"><span class="count">${unfiled.length} chat${unfiled.length === 1 ? '' : 's'}</span>
+                    <span><button type="button" onclick="startNewChat('')">＋ New chat</button></span></div>
+            </div>`;
+            html += unfiled.map(s => sessionRowHtml(s, active)).join('');
+            html += `<div class="session-folder-new">
+                <input id="newChatFolderInput" placeholder="New project folder…" aria-label="New project folder name">
+                <button type="button" class="secondary" onclick="createChatFolderUI()">＋ Folder</button>
+            </div>`;
+            if (!list.length && !folders.length) {
+                html = '<div style="color:#8b949e; font-size:13px; padding:8px;">No sessions yet — start a new chat.</div>' + html;
+            }
+            rows.innerHTML = html;
+        }
+        function toggleChatFolder(folderId) {
+            collapsedChatFolders[folderId] = !collapsedChatFolders[folderId];
+            localStorage.setItem('agent-bench-collapsed-chat-folders', JSON.stringify(collapsedChatFolders));
+            renderSessionList();
+        }
+        async function createChatFolderUI() {
+            const input = document.getElementById('newChatFolderInput');
+            const name = (input ? input.value : '').trim();
+            if (!name) { alert('Give the project folder a name.'); return; }
+            const mode = sessionModeFor(chatMediaMode);
+            const res = await fetch('/api/chat/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mode }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not create the folder.'); return; }
+            loadSessions();
+        }
+        async function renameChatFolderUI(folderId) {
+            const f = chatFolders.find(x => x.id === folderId);
+            const name = prompt('Rename project folder:', f ? f.name : '');
+            if (name === null || !name.trim()) return;
+            const res = await fetch(`/api/chat/folders/${encodeURIComponent(folderId)}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim(), mode: sessionModeFor(chatMediaMode) }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not rename the folder.'); return; }
+            loadSessions();
+        }
+        async function deleteChatFolderUI(folderId) {
+            const f = chatFolders.find(x => x.id === folderId);
+            if (!confirm(`Delete the project folder "${f ? f.name : folderId}"? Its chats are NOT deleted — they move to No folder.`)) return;
+            const res = await fetch(`/api/chat/folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not delete the folder.'); return; }
+            loadSessions();
+        }
+        async function moveSessionToFolder(sessionId, folderId) {
+            const res = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}/move`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder_id: folderId || null }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not move the chat.'); return; }
+            loadSessions();
+        }
+        // Drag-and-drop chat sessions: drag a session row onto a project
+        // folder of the same category (or onto "No folder") to move it.
+        // Cross-category moves are refused server-side.
+        function dragSessionStart(ev, sessionId) {
+            dragSessionId = sessionId;
+            ev.dataTransfer.setData('text/plain', sessionId);
+            ev.dataTransfer.effectAllowed = 'move';
+        }
+        function dragSessionEnd() {
+            dragSessionId = null;
+            document.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
+            renderSessionList();
+        }
+        function dragSessionOver(ev, folderId) {
+            ev.preventDefault();
+            const ses = chatSessions.find(s => s.id === dragSessionId);
+            if (!ses || (ses.folder_id || null) === (folderId || null)) return;
+            ev.dataTransfer.dropEffect = 'move';
+            ev.currentTarget.classList.add('drop-target');
+        }
+        function dragSessionLeave(ev) { ev.currentTarget.classList.remove('drop-target'); }
+        function dropSessionOnFolder(ev, folderId) {
+            ev.preventDefault();
+            ev.currentTarget.classList.remove('drop-target');
+            const sessionId = ev.dataTransfer.getData('text/plain') || dragSessionId;
+            dragSessionId = null;
+            if (!sessionId) return;
+            moveSessionToFolder(sessionId, folderId || null);
         }
         function openSessionMenu(ev, id) {
             closeSessionMenu();
             const menu = document.createElement('div');
             menu.className = 'session-menu';
             menu.id = 'sessionMenu';
+            const mode = sessionModeFor(chatMediaMode);
+            const folders = chatFolders.filter(f => f.mode === mode);
+            const sess = chatSessions.find(s => s.id === id);
+            const currentFolder = sess ? (sess.folder_id || null) : null;
+            const moveItems = folders.map(f =>
+                `<button type="button" onclick="moveSessionToFolder('${id}', '${f.id}')" ${currentFolder === f.id ? 'disabled style="opacity:.5;"' : ''}>📁 ${escapeHtml(f.name)}</button>`).join('')
+                + `<button type="button" onclick="moveSessionToFolder('${id}', null)" ${currentFolder === null ? 'disabled style="opacity:.5;"' : ''}>📂 No folder</button>`;
             menu.innerHTML = `<button type="button" onclick="renameSessionUI('${id}')">Rename</button>
+                <div style="border-top:1px solid #30363d; margin:4px 0; padding:4px 10px 0; font-size:11px; color:#8b949e;">Move to…</div>
+                ${moveItems}
                 <button type="button" class="danger" onclick="deleteSessionUI('${id}')">Delete</button>`;
             document.body.appendChild(menu);
             const r = ev.currentTarget.getBoundingClientRect();
-            menu.style.left = Math.min(r.left, window.innerWidth - 150) + 'px';
-            menu.style.top = Math.min(r.bottom + 4, window.innerHeight - 90) + 'px';
+            menu.style.left = Math.min(r.left, window.innerWidth - 180) + 'px';
+            menu.style.top = Math.min(r.bottom + 4, window.innerHeight - 220) + 'px';
             ev.stopPropagation();
             setTimeout(() => document.addEventListener('click', closeSessionMenu, { once: true }), 0);
         }
@@ -2839,29 +3645,59 @@
             await fetch(`/api/chat/sessions/${encodeURIComponent(id)}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: name.trim() }) });
             loadSessions();
         }
-        async function deleteSessionUI(id) {
+        function deleteSessionUI(id) {
             closeSessionMenu();
             const sess = chatSessions.find(s => s.id === id);
-            if (!confirm(`Delete the session "${sess ? sessionDisplayTitle(sess) : id}"? Its created artifacts are kept in Files so you can still open or download them.`)) return;
+            sessionDeleteId = id;
+            document.getElementById('sessionDeleteName').innerText = `"${sess ? sessionDisplayTitle(sess) : id}"`;
+            // "Save created artifacts" starts UNTICKED: deleting a session
+            // deletes its artifacts with it unless the box is ticked.
+            document.getElementById('sessionDeleteSaveArtifacts').checked = false;
+            document.getElementById('sessionDeleteModal').classList.add('open');
+        }
+        function closeSessionDeleteModal() {
+            sessionDeleteId = null;
+            document.getElementById('sessionDeleteModal').classList.remove('open');
+        }
+        async function confirmSessionDelete() {
+            const id = sessionDeleteId;
+            if (!id) return;
+            const saveArtifacts = document.getElementById('sessionDeleteSaveArtifacts').checked;
+            closeSessionDeleteModal();
             const mode = sessionModeFor(chatMediaMode);
-            await fetch(`/api/chat/sessions/${encodeURIComponent(id)}?save_artifacts=true`, { method: 'DELETE' });
+            await fetch(`/api/chat/sessions/${encodeURIComponent(id)}?save_artifacts=${saveArtifacts ? 'true' : 'false'}`, { method: 'DELETE' });
             if (activeSessionByMode[mode] === id) delete activeSessionByMode[mode];
             localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
             loadSessions();
+            if (typeof loadFiles === 'function') loadFiles();
         }
-        async function startNewChat() {
-            // The server reuses an existing empty session in this mode instead
-            // of duplicating it, so there is never more than one empty session.
+        async function startNewChat(folderId) {
+            // The server reuses an existing empty session in this mode +
+            // folder instead of duplicating it, so there is never more than
+            // one empty session per mode per folder. A new chat stays in its
+            // own section (Video stays Video, etc.).
             const mode = sessionModeFor(chatMediaMode);
-            const res = await fetch('/api/chat/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
+            const res = await fetch('/api/chat/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, folder_id: folderId === undefined ? null : (folderId || null) }) });
             const data = await res.json();
             if (data.error) { alert(data.error); return; }
+            if (data.session && data.session.folder_id) collapsedChatFolders[data.session.folder_id] = false;
             activeSessionByMode[mode] = data.session.id;
             localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
             loadSessions();
         }
         function sessionMessageHtml(m) {
             if (m.media_deleted) return `<div style="color:#8b949e; font-size:13px;">🗑️ This file was deleted.</div>`;
+            // A creation's reference images: show ALL of them, in attach
+            // order, as thumbnails (tenth batch) — never just the first.
+            const refImgs = (m.ref_images || []).filter(r => r && r.path);
+            if (refImgs.length) {
+                return `<div class="msg-attachments">${refImgs.map(r => {
+                    const e = encPath(r.path);
+                    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(r.path)) return `<img src="/api/image/${e}" alt="${escapeHtml(r.name || r.path)}" title="${escapeHtml(r.name || r.path)}" onclick="openMediaViewer('image', '/api/image/${e}', '${escapeHtml(r.name || r.path)}')" style="cursor:pointer;">`;
+                    if (/\.(mp4|webm|mov|m4v)$/i.test(r.path)) return `<video controls preload="metadata" src="/api/preview/${e}" style="max-width:220px;"></video>`;
+                    return `<span>📎 ${escapeHtml(r.name || r.path)}</span>`;
+                }).join('')}</div>`;
+            }
             if (m.media_path) {
                 const e = encPath(m.media_path);
                 if (/\.(png|jpe?g|gif|webp|svg)$/i.test(m.media_path)) return `<div class="img-gallery">${imageCardHtml(m.media_path, '')}</div>`;
@@ -2881,14 +3717,33 @@
             activeSessionByMode[mode] = id;
             localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
             const sess = data.session || {};
+            const messages = sess.messages || [];
+            // Rebuild the last-frame / actual-video maps from this session's
+            // messages, so reopened video previews show their player and
+            // saved last frame without regenerating anything.
+            lastFrameByPreview = {};
+            lastFrameByMessage = {};
+            for (const m of messages) {
+                if (m.last_frame_path) {
+                    const previews = _messagePreviewPathsClient(m);
+                    for (const p of previews) lastFrameByPreview[p] = { path: m.last_frame_path, name: m.last_frame_name, message_id: m.last_frame_message_id };
+                    if (m.id) lastFrameByMessage[m.id] = { path: m.last_frame_path, name: m.last_frame_name };
+                }
+            }
+            await refreshActualVideoMap();
             const box = document.getElementById('chatBox');
             box.innerHTML = '';
-            for (const m of (sess.messages || [])) {
+            for (const m of messages) {
                 const row = document.createElement('div');
                 row.className = 'msg-row ' + (m.role === 'user' ? 'user' : 'agent');
                 const bubble = document.createElement('div');
                 bubble.className = 'bubble';
-                bubble.innerHTML = m.content ? renderMarkdown(m.content) : '';
+                // Assistant replies carry [[IMAGE:]] / [[VIDEO:]] markers for
+                // created media: strip them from the text (cleanStream) and
+                // render them as cards below, exactly like the live stream.
+                bubble.innerHTML = m.content ? (m.role === 'assistant'
+                    ? renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content)
+                    : renderMarkdown(m.content)) : '';
                 if (m.role === 'assistant') {
                     const media = sessionMessageHtml(m);
                     if (media) bubble.innerHTML += media;
@@ -2904,11 +3759,10 @@
             box.scrollTop = box.scrollHeight;
             renderSessionList();
             const rowEl = document.querySelector(`.session-row[data-session-id="${id}"]`);
-            if (rowEl && !silent) rowEl.scrollIntoView({ block: 'nearest' });
-            else if (rowEl) rowEl.scrollIntoView({ block: 'nearest' });
+            if (rowEl) rowEl.scrollIntoView({ block: 'nearest' });
             // Per-session composer state: restore the session's own creations so
             // it opens ready for continued refinement.
-            const lastImage = [...(sess.messages || [])].reverse().find(m => m.media_path && /\.(png|jpe?g|gif|webp)$/i.test(m.media_path) && !m.media_deleted);
+            const lastImage = [...messages].reverse().find(m => m.media_path && /\.(png|jpe?g|gif|webp)$/i.test(m.media_path) && !m.media_deleted);
             if (lastImage && lastImage.profile_sheet) {
                 document.getElementById('profileSheetToggle').checked = true;
                 document.getElementById('profileSheetFields').style.display = 'block';
@@ -2919,6 +3773,17 @@
                 document.getElementById('psOther').value = attrs.other || '';
             }
             updateChatVisibility();
+        }
+        function _messagePreviewPathsClient(m) {
+            const paths = new Set();
+            if (m.media_path) paths.add(m.media_path);
+            for (const match of (m.content || '').matchAll(/\[\[IMAGE:([A-Za-z0-9_=\-]+)\]\]/g)) {
+                try {
+                    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(match[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
+                    if (payload.path) paths.add(payload.path);
+                } catch (e) {}
+            }
+            return paths;
         }
 
         // --- Host microphone ---
@@ -3205,58 +4070,223 @@
             return (n / 1048576).toFixed(1) + ' MB';
         }
 
+        // --- Files media project folders (tenth batch) ---
+        // Each media directory (Images / Videos / Audio) has its OWN
+        // folders. Files group per folder + "No folder"; every file is
+        // draggable onto a folder / "No folder" with highlight, plus a
+        // Folder menu per card. Organising never changes a workspace path.
+        let mediaFoldersByKind = { image: [], video: [], audio: [] };
+        let collapsedMediaFolders = {};
+        try { collapsedMediaFolders = JSON.parse(localStorage.getItem('agent-bench-collapsed-media-folders') || '{}'); } catch (e) {}
+        let dragMediaItem = null;  // {kind, itemType, itemId}
+        let moviesByFolder = {};   // folder_id -> [movie]
+        function mediaFoldersFor(kind) {
+            return mediaFoldersByKind[kind] || [];
+        }
+        function mediaFolderName(kind, folderId) {
+            if (!folderId) return 'No folder';
+            const f = mediaFoldersFor(kind).find(x => x.id === folderId);
+            return f ? f.name : 'No folder';
+        }
+        function mediaFolderOf(kind, itemType, itemId) {
+            const key = `${kind}:${itemType}:${itemId}`;
+            const fromFiles = (filesState.mediaAssignments || {})[key];
+            if (fromFiles) return fromFiles;
+            return null;
+        }
+        function renderMediaFoldersBar(kind) {
+            const bar = document.getElementById(kind === 'image' ? 'imgFoldersBar' : kind === 'audio' ? 'audioFoldersBar' : 'videoFoldersBar');
+            if (!bar) return;
+            const folders = mediaFoldersFor(kind);
+            bar.innerHTML = `<span style="font-size:13px; font-weight:600; color:#8b949e;">Project folders:</span>` +
+                folders.map(f => `<span class="media-folder-chip" data-folder-id="${f.id}"
+                    ondragover="mediaDragOver(event)" ondragleave="mediaDragLeave(event)" ondrop="mediaDropOnFolder(event, '${kind}', '${f.id}')">
+                    📁 ${escapeHtml(f.name)}
+                    <button type="button" onclick="renameMediaFolderUI('${kind}', '${f.id}')" title="Rename folder">✎</button>
+                    <button type="button" onclick="deleteMediaFolderUI('${kind}', '${f.id}')" title="Delete folder (files move to No folder)">🗑️</button>
+                </span>`).join('') +
+                `<button type="button" class="secondary" onclick="createMediaFolderUI('${kind}')">＋ New project folder</button>`;
+        }
+        async function createMediaFolderUI(kind) {
+            const name = prompt('New project folder name:');
+            if (!name || !name.trim()) return;
+            const res = await fetch('/api/media/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim(), kind }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not create the folder.'); return; }
+            await refreshMediaFolders(kind);
+            loadFiles();
+        }
+        async function renameMediaFolderUI(kind, folderId) {
+            const f = mediaFoldersFor(kind).find(x => x.id === folderId);
+            const name = prompt('Rename project folder:', f ? f.name : '');
+            if (!name || !name.trim()) return;
+            const res = await fetch(`/api/media/folders/${encodeURIComponent(folderId)}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim(), kind }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not rename the folder.'); return; }
+            await refreshMediaFolders(kind);
+            loadFiles();
+        }
+        async function deleteMediaFolderUI(kind, folderId) {
+            const f = mediaFoldersFor(kind).find(x => x.id === folderId);
+            if (!confirm(`Delete the project folder "${f ? f.name : folderId}"? Its files are NOT deleted — they move to No folder.`)) return;
+            const res = await fetch(`/api/media/folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not delete the folder.'); return; }
+            await refreshMediaFolders(kind);
+            loadFiles();
+        }
+        async function refreshMediaFolders(kind) {
+            try {
+                const res = await fetch(`/api/media/folders?kind=${encodeURIComponent(kind)}`);
+                const data = await res.json();
+                mediaFoldersByKind[kind] = data.folders || [];
+            } catch (e) {}
+        }
+        async function moveMediaToFolder(kind, itemType, itemId, folderId) {
+            const res = await fetch('/api/media/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_type: itemType, item_id: itemId, folder_id: folderId || '' }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not move the file.'); return; }
+            loadFiles();
+        }
+        function mediaDragStart(ev, kind, itemType, itemId) {
+            dragMediaItem = { kind, itemType, itemId };
+            ev.dataTransfer.setData('text/plain', JSON.stringify(dragMediaItem));
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.currentTarget.classList.add('dragging');
+        }
+        function mediaDragEnd(ev) {
+            dragMediaItem = null;
+            document.querySelectorAll('.dragging, .drop-target').forEach(el => el.classList.remove('dragging', 'drop-target'));
+        }
+        function mediaDragOver(ev) {
+            if (!dragMediaItem) return;
+            ev.preventDefault();
+            ev.dataTransfer.dropEffect = 'move';
+            ev.currentTarget.classList.add('drop-target');
+        }
+        function mediaDragLeave(ev) { ev.currentTarget.classList.remove('drop-target'); }
+        function mediaDropOnFolder(ev, kind, folderId) {
+            ev.preventDefault();
+            ev.currentTarget.classList.remove('drop-target');
+            let item = dragMediaItem;
+            try { item = JSON.parse(ev.dataTransfer.getData('text/plain') || 'null') || item; } catch (e) {}
+            dragMediaItem = null;
+            if (!item || item.kind !== kind) return;
+            moveMediaToFolder(kind, item.itemType, item.itemId, folderId || null);
+        }
+        function mediaFolderMenuHtml(kind, itemType, itemId, currentFolderId) {
+            const folders = mediaFoldersFor(kind);
+            const opts = `<option value="" ${!currentFolderId ? 'selected' : ''}>No folder</option>` +
+                folders.map(f => `<option value="${f.id}" ${currentFolderId === f.id ? 'selected' : ''}>📁 ${escapeHtml(f.name)}</option>`).join('');
+            return `<select class="folder-menu" aria-label="Move to project folder" onchange="moveMediaToFolder('${kind}', '${itemType}', '${escapeHtml(itemId)}', this.value || null)">${opts}</select>`;
+        }
+        function mediaTsHtml(it) {
+            const disp = it.timestamp_display || (it.mtime ? new Date(it.mtime * 1000).toLocaleString() : '— unknown');
+            const iso = it.timestamp || '';
+            return `<span class="file-ts" title="${escapeHtml(iso)}">${escapeHtml(disp)}</span>`;
+        }
+        function toggleMediaFolder(kind, folderId) {
+            const key = kind + ':' + (folderId || 'none');
+            collapsedMediaFolders[key] = !collapsedMediaFolders[key];
+            localStorage.setItem('agent-bench-collapsed-media-folders', JSON.stringify(collapsedMediaFolders));
+            if (kind === 'image') renderImages();
+            else renderMediaWorkspace(kind);
+        }
+        function mediaGroupHeadHtml(kind, folderId, count, extraActions) {
+            const key = kind + ':' + (folderId || 'none');
+            const collapsed = !!collapsedMediaFolders[key];
+            const name = folderId ? mediaFolderName(kind, folderId) : 'No folder';
+            return `<div class="media-folder-group-head" data-folder-id="${folderId || ''}"
+                    ondragover="mediaDragOver(event)" ondragleave="mediaDragLeave(event)" ondrop="mediaDropOnFolder(event, '${kind}', '${folderId || ''}')">
+                <h4><button type="button" class="folder-toggle" style="background:transparent;border:none;color:#8b949e;cursor:pointer;" onclick="toggleMediaFolder('${kind}', '${folderId || ''}')">${collapsed ? '▸' : '▾'}</button>📁 ${escapeHtml(name)} (${count})</h4>
+                <span class="actions">${extraActions || ''}
+                    ${folderId ? `<button type="button" onclick="renameMediaFolderUI('${kind}', '${folderId}')">Rename</button>
+                    <button type="button" onclick="deleteMediaFolderUI('${kind}', '${folderId}')">Delete folder</button>` : ''}
+                </span>
+            </div>`;
+        }
+
         async function loadImages() {
             const res = await fetch('/api/images');
             const data = await res.json();
             imageItems = data.images || [];
+            mediaFoldersByKind.image = data.folders || [];
             try {
                 const fres = await fetch('/api/files');
                 const fdata = await fres.json();
                 const genPaths = new Set(imageItems.map(i => i.path));
                 workspaceImages = (fdata.files || []).filter(f => MEDIA_EXTENSIONS.images.test(f) && !genPaths.has(f));
+                filesState.mediaFolders = fdata.media_folders || filesState.mediaFolders || [];
+                filesState.mediaAssignments = fdata.media_assignments || filesState.mediaAssignments || {};
+                if (fdata.meta) filesState.meta = fdata.meta;
             } catch (e) { workspaceImages = []; }
             renderImages();
         }
 
         function renderImages() {
             const q = (document.getElementById('imgFilter').value || '').toLowerCase();
-            visibleImages = imageItems.filter(i => i.path.toLowerCase().includes(q));
+            const sortSel = document.getElementById('imgSortSelect');
+            if (sortSel) sortSel.value = mediaSort.image;
+            renderMediaFoldersBar('image');
+            visibleImages = sortItems(imageItems.filter(i => i.path.toLowerCase().includes(q)), mediaSort.image);
             const grid = document.getElementById('imgGrid');
             const genTitle = document.getElementById('imgGenTitle');
             const wsTitle = document.getElementById('imgWsTitle');
             const wsGrid = document.getElementById('imgWsGrid');
+            const imageCard = (im, i) => {
+                const e = encPath(im.path);
+                const fid = im.folder_id || null;
+                return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, 'image', 'workspace', '${escapeHtml(im.path)}')" ondragend="mediaDragEnd(event)">
+                    <div class="pic" onclick="openMediaViewer('image', '/api/image/${e}?v=${im.v}', '${escapeHtml(im.name)}')"><img loading="lazy" src="/api/image/${e}?v=${im.v}" alt="${escapeHtml(im.name)}"></div>
+                    <div class="meta"><b class="line-clamp-2">${escapeHtml(im.name)}</b>${escapeHtml(im.path)}<br>${fmtSize(im.size)} · ${mediaTsHtml(im)}</div>
+                    <div class="row">
+                        <button type="button" class="secondary" onclick="openMediaViewer('image', '/api/image/${e}?v=${im.v}', '${escapeHtml(im.name)}')">Open</button>
+                        <a class="secondary" href="/api/download/${e}" download="${escapeHtml(im.name)}">⬇ Download</a>
+                        <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(im.path)}')">Rename</button>
+                        <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(im.path)}')">Delete</button>
+                    </div>
+                    <div class="row">${mediaFolderMenuHtml('image', 'workspace', im.path, fid)}</div>
+                    <div class="media-file-actions" id="mfa-${escapeHtml(e)}"></div>
+                </div>`;
+            };
+            // Group generated images per project folder + "No folder".
+            const groups = new Map();
+            for (const im of visibleImages) {
+                const fid = im.folder_id || null;
+                if (!groups.has(fid)) groups.set(fid, []);
+                groups.get(fid).push(im);
+            }
+            const folderOrder = [...mediaFoldersFor('image').map(f => f.id), null].filter(fid => groups.has(fid));
             if (!visibleImages.length) {
                 genTitle.style.display = 'none';
                 grid.innerHTML = '<div style="color:#8b949e;">' + (imageItems.length ? 'No images match the filter.' : 'No images yet. Create one in Chat — say “create an image of…” — and its preview will appear here and in the chat reply.') + '</div>';
             } else {
                 genTitle.style.display = 'block';
                 genTitle.innerText = `Generated in Chat (${visibleImages.length}) — preview`;
-                grid.innerHTML = visibleImages.map((im, i) => {
-                    const e = encPath(im.path);
-                    return `<div class="thumb">
-                        <div class="pic" onclick="openLightbox(${i})"><img loading="lazy" src="/api/image/${e}?v=${im.v}" alt="${escapeHtml(im.name)}"></div>
-                        <div class="meta"><b class="line-clamp-2">${escapeHtml(im.name)}</b>${escapeHtml(im.path)}<br>${fmtSize(im.size)} · ${new Date(im.mtime * 1000).toLocaleString()}</div>
-                        <div class="row">
-                            <a class="secondary" href="/api/download/${e}" download="${escapeHtml(im.name)}">⬇ Download</a>
-                            <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(im.path)}')">Rename</button>
-                            <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(im.path)}')">Delete</button>
-                        </div>
-                        <div class="media-file-actions" id="mfa-${escapeHtml(e)}"></div>
-                    </div>`;
+                grid.innerHTML = folderOrder.map(fid => {
+                    const items = groups.get(fid);
+                    const key = 'image:' + (fid || 'none');
+                    const collapsed = !!collapsedMediaFolders[key];
+                    return mediaGroupHeadHtml('image', fid, items.length, '') +
+                        (collapsed ? '' : `<div class="img-grid">${items.map((im, i) => imageCard(im, i)).join('')}</div>`);
                 }).join('');
             }
-            const wsMatches = (workspaceImages || []).filter(f => f.toLowerCase().includes(q));
+            const wsMatches = sortPaths((workspaceImages || []).filter(f => f.toLowerCase().includes(q)), mediaSort.image);
             if (wsMatches.length) {
                 wsTitle.style.display = 'block';
                 wsGrid.innerHTML = wsMatches.map(f => {
                     const e = encPath(f);
                     const name = f.split('/').pop();
-                    return `<div class="thumb">
-                        <div class="pic" style="display:flex;align-items:center;justify-content:center;font-size:36px;background:#090c10;">🖼️</div>
-                        <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}</div>
-                        <div class="row"><a class="secondary" href="/api/download/${e}" download>⬇ Download</a>
+                    const fid = ((filesState.meta || {})[f] || {}).folder_id || null;
+                    const ts = (filesState.meta || {})[f] || {};
+                    return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, 'image', 'workspace', '${escapeHtml(f)}')" ondragend="mediaDragEnd(event)">
+                        <div class="pic" style="display:flex;align-items:center;justify-content:center;font-size:36px;background:#090c10;" onclick="openMediaViewer('image', '/api/image/${e}', '${escapeHtml(name)}')">🖼️</div>
+                        <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}<br>${mediaTsHtml(ts)}</div>
+                        <div class="row"><button type="button" class="secondary" onclick="openMediaViewer('image', '/api/image/${e}', '${escapeHtml(name)}')">Open</button>
+                        <a class="secondary" href="/api/download/${e}" download>⬇ Download</a>
                         <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
                         <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
+                        <div class="row">${mediaFolderMenuHtml('image', 'workspace', f, fid)}</div>
                         <div class="media-file-actions" id="mfa-${escapeHtml(e)}"></div>
                     </div>`;
                 }).join('');
@@ -3700,6 +4730,7 @@
         loadRefineStyles();
         applyDirectorOutputState();
         initFlowResize();
+        initSessionResize();
         updateRouteLine();
         // Drag-and-drop files onto any per-mode chat composer.
         (function () {
