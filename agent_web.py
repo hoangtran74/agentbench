@@ -6,14 +6,16 @@ import glob
 import time
 import uuid
 import shlex
+import shutil
 import atexit
 import base64
 import socket
 import threading
 import subprocess
 import httpx
+import xml.etree.ElementTree as ET
 from datetime import datetime
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel
 from google import genai
@@ -54,9 +56,108 @@ MAX_TOOL_ROUNDS = 20
 TOOL_TIMEOUT = int(os.environ.get("TOOL_TIMEOUT", "120") or 120)  # seconds for custom tools
 MODEL_TIMEOUT = 120  # seconds per LLM API call
 
+# ---------------------------------------------------------------------------
+# CHAT MEDIA FEATURES (preview features, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Video creation options shown in Chat when Video mode is selected.
+VIDEO_LENGTHS = {"short": 5, "medium": 10, "long": 15}  # label -> seconds
+VIDEO_QUALITIES = {
+    "standard": "720p",
+    "hd": "1080p",
+    "ultra": "4K",
+}
+VIDEO_VIEWS = {
+    "landscape": "16:9",
+    "portrait": "9:16",
+    "square": "1:1",
+    "cinematic": "21:9",
+}
+DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape"}
+
+# Chat attachments: at most 5 files, 6 MB each.
+MAX_CHAT_ATTACHMENTS = 5
+MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024
+TEXT_ATTACHMENT_EXTS = (
+    ".txt", ".md", ".json", ".csv", ".py", ".js", ".ts", ".html", ".css",
+    ".xml", ".yaml", ".yml", ".log", ".rst", ".sh",
+)
+
+# Professional prompt-refinement styles (16), grouped by category.
+# Each style: (id, label, category, mode, template). The template is the
+# deterministic fallback used when no LLM key is configured; it adds only
+# generic style conventions around the user's own draft and invents no
+# new subject matter. When an LLM is available the draft is rewritten by
+# the configured engine instead (see refine_prompt_with_engine).
+REFINE_STYLES = {
+    "image-photorealistic": ("Photorealistic photo", "image", "image",
+        "Photorealistic photo: {draft}. Shot on a full-frame camera, natural lighting, "
+        "sharp focus, realistic textures and colours, candid composition."),
+    "image-product": ("Product shot", "image", "image",
+        "Professional product photograph: {draft}. Clean studio lighting, neutral background, "
+        "product centred and in sharp focus, true-to-life colours, e-commerce ready."),
+    "image-cinematic": ("Cinematic film still", "image", "image",
+        "Cinematic film still: {draft}. Dramatic lighting, shallow depth of field, "
+        "anamorphic framing, film grain, moody colour grade."),
+    "image-editorial": ("Editorial illustration", "image", "image",
+        "Editorial illustration: {draft}. Bold composition, clear visual hierarchy, "
+        "magazine-ready, consistent illustration style."),
+    "image-3d": ("3D render", "image", "image",
+        "High-quality 3D render: {draft}. Detailed modelling, physically based materials, "
+        "soft studio lighting, clean background, crisp edges."),
+    "image-poster": ("Poster/infographic", "image", "image",
+        "Poster / infographic: {draft}. Clear headline hierarchy, legible typography, "
+        "balanced layout, high contrast, print-ready."),
+    "video-cinematic": ("Cinematic shot", "video", "video",
+        "Cinematic video shot: {draft}. Smooth camera movement, dramatic lighting, "
+        "shallow depth of field, filmic colour grade, 24fps look."),
+    "video-product": ("Product demo/commercial", "video", "video",
+        "Product demo / commercial video: {draft}. Clean studio setting, smooth product "
+        "reveal, clear call to action, bright even lighting."),
+    "video-social": ("Social short", "video", "video",
+        "Vertical social-media short: {draft}. Fast hook in the first seconds, bold "
+        "on-screen text, punchy pacing, mobile-first framing."),
+    "video-documentary": ("Documentary/explainer", "video", "video",
+        "Documentary / explainer video: {draft}. Natural lighting, steady handheld or "
+        "tripod shots, clear narration pacing, informative framing."),
+    "video-animation": ("Animation", "video", "video",
+        "Animated video: {draft}. Smooth motion, expressive characters, consistent "
+        "art style, clear storytelling beats."),
+    "doc-spec": ("Technical specification", "documentation", "auto",
+        "Technical specification for: {draft}. Include an overview, requirements, "
+        "architecture, interfaces, edge cases, and acceptance criteria."),
+    "doc-guide": ("User guide", "documentation", "auto",
+        "User guide for: {draft}. Write in plain language with step-by-step instructions, "
+        "prerequisites, examples, and troubleshooting."),
+    "doc-report": ("Business report/memo", "documentation", "auto",
+        "Business report / memo about: {draft}. Include an executive summary, key findings, "
+        "recommendation, and next steps, in a professional tone."),
+    "doc-api": ("API documentation", "documentation", "auto",
+        "API documentation for: {draft}. Include endpoints, request/response fields in a "
+        "table, example calls, and error codes."),
+    "doc-meeting": ("Meeting notes", "documentation", "auto",
+        "Meeting notes for: {draft}. Include attendees, agenda, decisions made, "
+        "and action items with owners."),
+}
+
+# Actual-video jobs (in-memory; a job is created by POST /api/video/actual
+# and polled with GET /api/video/jobs/{job_id}).
+VIDEO_JOBS = {}
+VIDEO_JOBS_LOCK = threading.Lock()
+
+# Video generation provider. Only "genai" (Gemini Veo image-to-video) is
+# implemented; it is key-gated on GEMINI_API_KEY and model-gated on
+# VIDEO_MODEL (default veo-3.0-generate-001). No key is ever hard-coded:
+# without a configured provider/key the job fails closed with an
+# explanation instead of producing a fake video.
+# (Assigned below, after clean_env is defined.)
+
 
 def clean_env(key: str, default: str = "") -> str:
     return (os.environ.get(key) or default).strip().strip('"').strip("'")
+
+
+VIDEO_PROVIDER = clean_env("VIDEO_PROVIDER", "genai")
+VIDEO_MODEL = clean_env("VIDEO_MODEL", "veo-3.0-generate-001")
 
 
 try:
@@ -88,6 +189,616 @@ CHAT_HISTORY = []
 PENDING_APPROVALS = {}
 RUNNING_APPS = {}
 
+# ---------------------------------------------------------------------------
+# CHAT SESSIONS (fifth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Sessions are saved separately per mode (general / image / video / audio):
+# each session has a mode, the list shows only the current mode's sessions,
+# and a send is always resolved server-side to a session of the message's
+# own mode -- a session_id from another mode is never written into. Sessions
+# persist in data/chat_sessions.json so they survive a server restart.
+# "push all update to repo include workspace" -- Hoang, 2026-12-06 22:13 EST.
+CHAT_SESSION_MODES = ("general", "image", "video", "audio")
+CHAT_SESSIONS_FILE = "data/chat_sessions.json"
+CHAT_SESSIONS = {}  # id -> session dict
+CHAT_SESSIONS_LOCK = threading.Lock()
+
+
+def _mode_for_media_mode(media_mode: str) -> str:
+    m = (media_mode or "auto").lower()
+    return {"image": "image", "video": "video", "audio": "audio"}.get(m, "general")
+
+
+def _sessions_path() -> str:
+    return safe_path(CHAT_SESSIONS_FILE)
+
+
+def _save_chat_sessions_locked():
+    try:
+        full = _sessions_path()
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        tmp = full + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(list(CHAT_SESSIONS.values()), f, indent=2)
+        os.replace(tmp, full)
+    except Exception as e:
+        log_console("CHAT", f"Could not save chat sessions: {e}")
+
+
+def _split_mixed_session(sess: dict) -> list:
+    """Split one session whose messages span several modes into pure
+    per-mode sessions (by each message's media_mode). Used on load for
+    mixed history created before per-mode sessions existed."""
+    groups = {}
+    order = []
+    for m in sess.get("messages", []):
+        mode = _mode_for_media_mode(m.get("media_mode") or "auto")
+        if mode not in groups:
+            groups[mode] = []
+            order.append(mode)
+        groups[mode].append(m)
+    if len(order) <= 1:
+        return [sess]
+    out = []
+    for mode in order:
+        msgs = groups[mode]
+        first = next((m for m in msgs if m.get("role") == "user"), None)
+        out.append({
+            "id": f"{sess['id']}-{mode}",
+            "title": (first or {}).get("content", sess.get("title", "New chat"))[:120] or sess.get("title", "New chat"),
+            "title_locked": bool(sess.get("title_locked")),
+            "folder_id": sess.get("folder_id"),
+            "mode": mode,
+            "created_at": sess.get("created_at", ""),
+            "updated_at": sess.get("updated_at", ""),
+            "messages": msgs,
+        })
+    return out
+
+
+def _load_chat_sessions():
+    try:
+        full = _sessions_path()
+        if not os.path.isfile(full):
+            return
+        with open(full, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, list):
+            return
+        with CHAT_SESSIONS_LOCK:
+            CHAT_SESSIONS.clear()
+            for sess in data:
+                if not isinstance(sess, dict) or not sess.get("id"):
+                    continue
+                sess.setdefault("mode", "general")
+                sess.setdefault("title_locked", False)
+                sess.setdefault("folder_id", None)
+                sess.setdefault("messages", [])
+                for m in sess.get("messages", []):
+                    if isinstance(m, dict) and not m.get("id"):
+                        m["id"] = f"msg-{uuid.uuid4().hex[:12]}"
+                for part in _split_mixed_session(sess):
+                    CHAT_SESSIONS[part["id"]] = part
+    except Exception as e:
+        log_console("CHAT", f"Could not load chat sessions: {e}")
+
+
+def _new_chat_session(mode: str, folder_id=None) -> dict:
+    now = datetime.now().isoformat(timespec="seconds")
+    sess = {"id": f"session-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}",
+            "title": "New chat", "title_locked": False, "folder_id": folder_id,
+            "mode": mode,
+            "created_at": now, "updated_at": now, "messages": []}
+    return sess
+
+
+def create_chat_session(mode: str, folder_id=None) -> dict:
+    """Create (or reuse) a session in one mode, optionally inside a project
+    folder of that same mode. If that mode + folder already has an empty
+    session (no messages, not renamed), return that one instead of
+    duplicating it — there is never more than one empty new session per
+    mode per folder. The new session's section (mode) is recorded at
+    creation and never changes."""
+    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    if folder_id:
+        folder = _get_chat_folder(folder_id)
+        if not folder:
+            raise ValueError("That project folder no longer exists — pick another folder or create the chat without one.")
+        if folder.get("mode", "general") != mode:
+            raise ValueError(f"That folder belongs to the {folder.get('mode')} category — a {mode} chat can only go in a {mode} folder.")
+    with CHAT_SESSIONS_LOCK:
+        for sess in sorted(CHAT_SESSIONS.values(), key=lambda x: x.get("updated_at", ""), reverse=True):
+            if (sess.get("mode") == mode and (sess.get("folder_id") or None) == (folder_id or None)
+                    and not sess.get("messages") and not sess.get("title_locked")):
+                # An empty unlocked session is a blank "New chat", whatever
+                # stale auto title is still stored from before it was emptied.
+                if sess.get("title") != "New chat":
+                    sess["title"] = "New chat"
+                    _save_chat_sessions_locked()
+                return dict(sess)
+        sess = _new_chat_session(mode, folder_id)
+        CHAT_SESSIONS[sess["id"]] = sess
+        _save_chat_sessions_locked()
+        return dict(sess)
+
+
+def get_chat_session(session_id: str):
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id or "")
+        return dict(sess) if sess else None
+
+
+def resolve_chat_session(mode: str, session_id: str = ""):
+    """Resolve the session a send belongs to: the given session only if
+    it is in this mode; otherwise the mode's most recent session, or a
+    fresh one (reusing an empty one). Never writes into another mode."""
+    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    if session_id:
+        sess = get_chat_session(session_id)
+        if sess and sess.get("mode") == mode:
+            return sess
+    with CHAT_SESSIONS_LOCK:
+        mine = [x for x in CHAT_SESSIONS.values() if x.get("mode") == mode]
+    if mine:
+        return max(mine, key=lambda x: x.get("updated_at", ""))
+    return create_chat_session(mode)
+
+
+def append_session_message(session_id: str, msg: dict):
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess:
+            return
+        if not msg.get("id"):
+            msg["id"] = f"msg-{uuid.uuid4().hex[:12]}"
+        # Auto title: an unlocked session is (re)named from its CURRENT
+        # first request. This message is the first request when no earlier
+        # user message exists — e.g. a session emptied and reused for a
+        # new topic takes the NEW request's title, not the old topic's.
+        if msg.get("role") == "user" and msg.get("content") and not sess.get("title_locked"):
+            if not any(m.get("role") == "user" for m in sess.get("messages", [])):
+                sess["title"] = _session_title_from(msg["content"])
+        sess.setdefault("messages", []).append(msg)
+        sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_sessions_locked()
+
+
+def session_public(sess: dict) -> dict:
+    return {"id": sess["id"], "title": _session_display_title(sess),
+            "title_locked": bool(sess.get("title_locked")),
+            "folder_id": sess.get("folder_id"),
+            "mode": sess.get("mode", "general"),
+            "message_count": len(sess.get("messages", [])),
+            "created_at": sess.get("created_at", ""),
+            "updated_at": sess.get("updated_at", "")}
+
+
+def _session_title_from(text: str) -> str:
+    """Auto title for a session: the task the user asked for — its first
+    user message, whitespace collapsed, at most 60 chars (preview rule)."""
+    clean = re.sub(r"\s+", " ", (text or "")).strip()
+    if not clean:
+        return "New chat"
+    return clean if len(clean) <= 60 else clean[:57] + "…"
+
+
+def _session_display_title(sess: dict) -> str:
+    """The name a session shows in the list. A title the user explicitly
+    set with rename (title_locked) is kept exactly. Any other title is
+    always derived from the session's CURRENT first request, so a session
+    emptied and reused for a new topic shows the new topic, never the old
+    one; an empty unlocked session shows 'New chat'."""
+    if sess.get("title_locked") and (sess.get("title") or "").strip():
+        return sess["title"]
+    for m in sess.get("messages", []):
+        if m.get("role") == "user" and (m.get("content") or "").strip():
+            return _session_title_from(m["content"])
+    return "New chat"
+
+
+# ---------------------------------------------------------------------------
+# FILE TIMESTAMPS (tenth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Every file carries a timestamp attribute: its real last-modified time
+# as ISO, plus a human-readable display of the same instant, plus
+# created_at. Backfilled from the stored mtime — never "now" at display
+# time. Rename/move keep the exact original timestamp (os.rename keeps
+# mtime); new, edited, saved and uploaded files get the current time
+# naturally, because writing updates mtime. Files with no timestamp
+# show an honest "— unknown".
+def fmt_timestamp_display(dt) -> str:
+    """Human-readable timestamp, e.g. '12 Dec 2026, 14:32' (preview rule:
+    day without a leading zero)."""
+    try:
+        return f"{dt.day} {dt.strftime('%b %Y, %H:%M')}"
+    except Exception:
+        return "— unknown"
+
+
+def file_timestamp_info(full: str) -> dict:
+    """Timestamp attribute for one file on disk: ISO timestamp (real
+    last-modified time), its display form, and created_at. '— unknown'
+    when the file has no stat-able time."""
+    try:
+        st = os.stat(full)
+        mtime = datetime.fromtimestamp(st.st_mtime)
+        ctime = datetime.fromtimestamp(st.st_ctime)
+        return {"timestamp": mtime.isoformat(timespec="seconds"),
+                "timestamp_display": fmt_timestamp_display(mtime),
+                "created_at": ctime.isoformat(timespec="seconds"),
+                "mtime": int(st.st_mtime)}
+    except OSError:
+        return {"timestamp": None, "timestamp_display": "— unknown",
+                "created_at": None, "mtime": None}
+
+
+# ---------------------------------------------------------------------------
+# CHAT PROJECT FOLDERS (tenth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Each Chat category (general / image / video / audio) has its OWN folders.
+# A session optionally belongs to one folder of its own mode (folder_id);
+# sessions with no folder are unfiled ("No folder"). Folders persist in
+# data/chat_project_folders.json.
+CHAT_FOLDERS_FILE = "data/chat_project_folders.json"
+CHAT_FOLDERS = []  # [{id, name, mode, created_at, updated_at}]
+CHAT_FOLDERS_LOCK = threading.Lock()
+
+
+def _chat_folders_path() -> str:
+    return safe_path(CHAT_FOLDERS_FILE)
+
+
+def _save_chat_folders_locked():
+    try:
+        full = _chat_folders_path()
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        tmp = full + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(CHAT_FOLDERS, f, indent=2)
+        os.replace(tmp, full)
+    except Exception as e:
+        log_console("CHAT", f"Could not save chat project folders: {e}")
+
+
+def _load_chat_folders():
+    try:
+        full = _chat_folders_path()
+        if not os.path.isfile(full):
+            return
+        with open(full, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            with CHAT_FOLDERS_LOCK:
+                CHAT_FOLDERS.clear()
+                for row in data:
+                    if isinstance(row, dict) and row.get("id") and row.get("name"):
+                        CHAT_FOLDERS.append(row)
+    except Exception as e:
+        log_console("CHAT", f"Could not load chat project folders: {e}")
+
+
+def _get_chat_folder(folder_id: str):
+    if not folder_id:
+        return None
+    with CHAT_FOLDERS_LOCK:
+        for f in CHAT_FOLDERS:
+            if f.get("id") == folder_id:
+                return dict(f)
+    return None
+
+
+def _chat_folder_public(folder: dict, session_count: int = 0) -> dict:
+    return {"id": folder["id"], "name": folder.get("name", ""),
+            "mode": folder.get("mode", "general"),
+            "created_at": folder.get("created_at", ""),
+            "updated_at": folder.get("updated_at", ""),
+            "session_count": session_count}
+
+
+# ---------------------------------------------------------------------------
+# FILES MEDIA PROJECT FOLDERS (tenth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Each Files media directory (Images / Videos / Audio) has its OWN folders.
+# A file (generated media, workspace media, or a voice-profile recording)
+# optionally belongs to one folder of its own kind; files with no folder
+# are "No folder". Organising a workspace file never moves it on disk —
+# only the assignment changes. Persisted in
+# data/media_project_folders.json (folders + assignments).
+MEDIA_FOLDERS_FILE = "data/media_project_folders.json"
+MEDIA_FOLDERS = []       # [{id, name, kind, created_at, updated_at}]
+MEDIA_ASSIGNMENTS = {}   # "kind:item_type:item_id" -> folder_id
+MEDIA_FOLDERS_LOCK = threading.Lock()
+MEDIA_KINDS = ("image", "video", "audio")
+
+
+def _media_folders_path() -> str:
+    return safe_path(MEDIA_FOLDERS_FILE)
+
+
+def _save_media_folders_locked():
+    try:
+        full = _media_folders_path()
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        tmp = full + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"folders": MEDIA_FOLDERS, "assignments": MEDIA_ASSIGNMENTS}, f, indent=2)
+        os.replace(tmp, full)
+    except Exception as e:
+        log_console("FILES", f"Could not save media project folders: {e}")
+
+
+def _load_media_folders():
+    try:
+        full = _media_folders_path()
+        if not os.path.isfile(full):
+            return
+        with open(full, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return
+        with MEDIA_FOLDERS_LOCK:
+            MEDIA_FOLDERS.clear()
+            MEDIA_ASSIGNMENTS.clear()
+            for row in data.get("folders", []) or []:
+                if isinstance(row, dict) and row.get("id") and row.get("name"):
+                    MEDIA_FOLDERS.append(row)
+            for k, v in (data.get("assignments", {}) or {}).items():
+                if isinstance(k, str) and isinstance(v, str):
+                    MEDIA_ASSIGNMENTS[k] = v
+    except Exception as e:
+        log_console("FILES", f"Could not load media project folders: {e}")
+
+
+def _get_media_folder(folder_id: str):
+    if not folder_id:
+        return None
+    with MEDIA_FOLDERS_LOCK:
+        for f in MEDIA_FOLDERS:
+            if f.get("id") == folder_id:
+                return dict(f)
+    return None
+
+
+def _media_folder_key(kind: str, item_type: str, item_id: str) -> str:
+    return f"{kind}:{item_type}:{item_id}"
+
+
+def media_kind_for_path(path: str):
+    """Which media directory a workspace path belongs to, or None."""
+    p = (path or "").lower()
+    if p.endswith(IMAGE_EXTS):
+        return "image"
+    if p.endswith(VIDEO_EXTS):
+        return "video"
+    if p.endswith(AUDIO_EXTS):
+        return "audio"
+    return None
+
+
+def _media_folder_id_for(kind: str, item_type: str, item_id: str):
+    with MEDIA_FOLDERS_LOCK:
+        return MEDIA_ASSIGNMENTS.get(_media_folder_key(kind, item_type, item_id))
+
+
+# ---------------------------------------------------------------------------
+# FOLDER MOVIES (tenth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# A movie joins the playable videos of ONE Videos project folder, in the
+# user's order, each trimmed to the user's chosen play length, into one
+# playable movie (ffmpeg, 1280x720 H.264/AAC) that appears in the same
+# folder with a MOVIE badge. Persisted in data/movies.json; the movie_spec
+# (same selection/order/lengths) is kept so a failed join can be retried.
+MOVIES_FILE = "data/movies.json"
+MOVIES = []  # [{id, folder_id, folder_name, title, clips, status, video_path, error, total_sec, created_at, updated_at}]
+MOVIES_LOCK = threading.Lock()
+
+
+def _movies_path() -> str:
+    return safe_path(MOVIES_FILE)
+
+
+def _save_movies_locked():
+    try:
+        full = _movies_path()
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        tmp = full + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(MOVIES, f, indent=2)
+        os.replace(tmp, full)
+    except Exception as e:
+        log_console("MEDIA", f"Could not save movies: {e}")
+
+
+def _load_movies():
+    try:
+        full = _movies_path()
+        if not os.path.isfile(full):
+            return
+        with open(full, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            with MOVIES_LOCK:
+                MOVIES.clear()
+                for row in data:
+                    if isinstance(row, dict) and row.get("id"):
+                        MOVIES.append(row)
+    except Exception as e:
+        log_console("MEDIA", f"Could not load movies: {e}")
+
+
+# ---------------------------------------------------------------------------
+# SESSION ARTIFACT CLEANUP (tenth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# When messages are permanently removed (session delete / chat clear),
+# their stored files go with them — preview frames, actual videos, saved
+# last frames, clips, uploads and reference images — EXCEPT any file a
+# surviving message (or a voice profile) still references.
+def _message_file_refs(msg: dict) -> set:
+    refs = set()
+    for key in ("media_path", "video_path", "last_frame_path"):
+        p = (msg.get(key) or "").strip()
+        if p:
+            refs.add(p)
+    for r in msg.get("ref_images") or []:
+        p = (r.get("path") or "").strip() if isinstance(r, dict) else ""
+        if p:
+            refs.add(p)
+    for a in msg.get("attachments") or []:
+        p = (a.get("path") or "").strip() if isinstance(a, dict) else ""
+        if p:
+            refs.add(p)
+    return refs
+
+
+def _referenced_file_paths() -> set:
+    """Every file path any surviving chat message or voice profile points at."""
+    refs = set()
+    with CHAT_SESSIONS_LOCK:
+        for sess in CHAT_SESSIONS.values():
+            for m in sess.get("messages", []):
+                refs |= _message_file_refs(m)
+    try:
+        for p in load_voice_profiles():
+            if p.get("recording_path"):
+                refs.add(p["recording_path"])
+    except Exception:
+        pass
+    return refs
+
+
+def _delete_unreferenced_files(candidate_paths) -> int:
+    """Delete candidate files that no surviving message/profile references.
+    Only files inside the workspace are ever removed. Returns the count
+    actually deleted."""
+    candidates = {p for p in (candidate_paths or []) if p}
+    if not candidates:
+        return 0
+    still_used = _referenced_file_paths()
+    removed = 0
+    for rel in sorted(candidates):
+        if rel in still_used:
+            continue
+        try:
+            full = safe_path(rel)
+        except ValueError:
+            continue
+        try:
+            if os.path.isfile(full):
+                os.remove(full)
+                removed += 1
+                # A video's .meta.json sidecar goes with it.
+                try:
+                    sidecar = full + ".meta.json"
+                    if os.path.isfile(sidecar):
+                        os.remove(sidecar)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+    return removed
+
+
+# ---------------------------------------------------------------------------
+# LIVE NEWS / WEB ACCESS (fifth batch, ported from the hosted preview)
+# ---------------------------------------------------------------------------
+# Headlines come from live RSS feeds at request time; topic/web searches are
+# grounded in live results; a pasted URL is fetched and read. Nothing is
+# invented: a failed fetch returns an honest error with no headlines.
+NEWS_FEEDS = [
+    ("Google News", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en"),
+    ("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
+    ("NPR", "https://feeds.npr.org/1001/rss.xml"),
+]
+
+
+def _live_http_get(url: str, timeout: float = 8.0):
+    """GET a public URL for live news / URL fetches.
+
+    The proxy is passed explicitly (with the runtime CA bundle when one is
+    configured) instead of relying on httpx's environment parsing: some
+    runtimes set NO_PROXY entries (e.g. "[::1]") that httpx mis-parses as a
+    URL ("Invalid port: ':1]'"), which broke every live fetch. With no
+    proxy configured this is a plain verified request, exactly as before.
+    """
+    proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or \
+        os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY")
+    verify = os.environ.get("SSL_CERT_FILE") or True
+    return httpx.get(url, timeout=timeout, headers={"User-Agent": "AgentBench/1.0"},
+                     follow_redirects=True, trust_env=False,
+                     proxy=proxy or None, verify=verify)
+
+
+def _parse_rss(xml_text: str, source: str, limit: int = 10) -> list:
+    items = []
+    try:
+        root = ET.fromstring(xml_text)
+    except Exception:
+        return items
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        pub = (item.findtext("pubDate") or "").strip()
+        if title and link:
+            # Google News titles carry a " - Publisher" suffix; keep it --
+            # it names the source, and the link is the exact article URL.
+            items.append({"title": title, "link": link, "source": source, "published": pub})
+        if len(items) >= limit:
+            break
+    return items
+
+
+def fetch_live_news(topic: str = "", limit: int = 10) -> dict:
+    """Fetch live headlines. topic='' -> top stories from all feeds;
+    topic set -> Google News search RSS for that topic."""
+    items, errors = [], []
+    urls = []
+    if (topic or "").strip():
+        q = httpx.QueryParams({"q": topic.strip(), "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        urls = [("Google News", f"https://news.google.com/rss/search?{q}")]
+    else:
+        urls = list(NEWS_FEEDS)
+    for source, url in urls:
+        try:
+            r = _live_http_get(url, timeout=8.0)
+            r.raise_for_status()
+            items.extend(_parse_rss(r.text, source, limit=limit))
+        except Exception as e:
+            errors.append(f"{source}: {e}")
+        if len(items) >= limit:
+            break
+    return {"items": items[:limit], "errors": errors}
+
+
+def fetch_url_text(url: str) -> dict:
+    """Fetch a pasted public URL and return its title + readable text.
+    Private addresses are refused."""
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return {"error": f"Could not parse URL: {url}"}
+    if host in ("localhost",) or host.startswith(("127.", "10.", "192.168.")) or host.startswith("172."):
+        return {"error": "That URL points to a private address and cannot be fetched."}
+    try:
+        r = _live_http_get(url, timeout=10.0)
+        r.raise_for_status()
+        html = r.text
+        title = ""
+        m = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+        if m:
+            title = re.sub(r"<[^>]+>", "", m.group(1)).strip()
+        text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html, flags=re.I | re.S)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = re.sub(r"\s+", " ", text).strip()
+        return {"title": title, "url": url, "text": text[:8000]}
+    except Exception as e:
+        return {"error": f"Could not fetch that URL: {e}"}
+
+
+HEADLINE_RE = re.compile(r"\b(headlines?|top\s+\d+|breaking news|today'?s news|latest news)\b", re.I)
+URL_RE = re.compile(r"https?://\S+")
+
+
 
 def log_console(source: str, message: str):
     ts = datetime.now().strftime("%H:%M:%S")
@@ -115,6 +826,14 @@ DEFAULT_AGENTS = {
     "coder": {
         "name": "Python Developer",
         "role": "Writes clean, well-structured Python code and inspects scripts in the workspace."
+    },
+    "tts": {
+        "name": "Text-to-Speech Agent",
+        "role": "Turns text into spoken audio with the selected voice profile, and saves the clip to data/audio/."
+    },
+    "voice_profile": {
+        "name": "Voice Profile Agent",
+        "role": "Creates and manages voice profiles from recorded voice samples."
     }
 }
 
@@ -165,6 +884,342 @@ def list_agents() -> dict:
 
 seed_default_agents()
 refresh_agents()
+
+
+# ---------------------------------------------------------------------------
+# AUTO-ROUTING + FLOW DASHBOARD (Director & Chat, ported from the preview)
+# ---------------------------------------------------------------------------
+ROUTE_NEWS_RE = re.compile(
+    r"\b(news|headlines?|breaking|current events|today'?s news|latest (news|updates))\b", re.I)
+ROUTE_CODE_RE = re.compile(
+    r"\b(python|code|function|debug|script|program|bug|refactor|implement|api|sql|"
+    r"javascript|typescript|html|css|write (a |an )?\w* (function|class|program))\b", re.I)
+ROUTE_FILE_RE = re.compile(
+    r"\b(file|files|folder|workspace|data|csv|spreadsheet|document|pdf|read|upload|"
+    r"analys[ei]|summarise|summarize)\b", re.I)
+
+
+def route_message(message: str, has_attachments: bool, media_mode: str):
+    """Pick the agent for a message. Returns (agent_id, reason)."""
+    text = message or ""
+    if media_mode == "audio":
+        return "tts", "Text to speech, so the Text-to-Speech Agent handles it."
+    if has_attachments:
+        return "analyst", "You attached a file, so the File Analyst handles it."
+    if ROUTE_NEWS_RE.search(text):
+        return "reporter", "Your message points to news and current events, so the News Reporter handles it."
+    if ROUTE_CODE_RE.search(text):
+        return "coder", "Your message is about code, so the Python Developer handles it."
+    if ROUTE_FILE_RE.search(text):
+        return "analyst", "Your message is about workspace files or data, so the File Analyst handles it."
+    return "default", "No specialist match, so the General Assistant handles it."
+
+
+FLOW_OUTCOME_LABELS = {
+    "text": "Text replies",
+    "image": "Image previews",
+    "video_preview": "Video previews",
+    "actual_video": "Actual videos",
+    "audio": "Audio clips",
+    "approved": "Creations live",
+    "rejected": "Rejected",
+}
+FLOW_COUNTS = {"agents": {}, "outcomes": {}}
+FLOW_LINKS = {}  # (source, target) -> count; sources/targets like "you", "router", "agent:default", "out:text"
+LAST_ROUTE = {"agent_id": None, "agent_name": None, "reason": None, "message": None, "at": None}
+DIRECTOR_RUNS = 0
+FLOW_LOCK = threading.Lock()
+
+
+def _flow_bump(link):
+    FLOW_LINKS[link] = FLOW_LINKS.get(link, 0) + 1
+
+
+def record_route(agent_id: str, reason: str, message: str, outcome: str = None):
+    """Record one routed message (and optionally its outcome) in flow counts."""
+    with FLOW_LOCK:
+        FLOW_COUNTS["agents"][agent_id] = FLOW_COUNTS["agents"].get(agent_id, 0) + 1
+        _flow_bump(("you", "router"))
+        _flow_bump(("router", f"agent:{agent_id}"))
+        LAST_ROUTE.update({
+            "agent_id": agent_id, "agent_name": get_agent(agent_id)["name"],
+            "reason": reason, "message": (message or "")[:200],
+            "at": datetime.now().strftime("%H:%M:%S")})
+        if outcome:
+            record_outcome_locked(agent_id, outcome)
+
+
+def record_outcome_locked(agent_id: str, outcome: str):
+    FLOW_COUNTS["outcomes"][outcome] = FLOW_COUNTS["outcomes"].get(outcome, 0) + 1
+    _flow_bump((f"agent:{agent_id}", f"out:{outcome}"))
+
+
+def record_outcome(agent_id: str, outcome: str):
+    with FLOW_LOCK:
+        record_outcome_locked(agent_id, outcome)
+
+
+def record_director_outcome(outcome: str):
+    """Director approval outcomes flow Director -> outcome."""
+    with FLOW_LOCK:
+        FLOW_COUNTS["outcomes"][outcome] = FLOW_COUNTS["outcomes"].get(outcome, 0) + 1
+        _flow_bump(("director", f"out:{outcome}"))
+
+
+def flow_snapshot() -> dict:
+    refresh_agents()
+    agents = list_agents()
+    with FLOW_LOCK:
+        links = [{"source": s, "target": t, "value": v}
+                 for (s, t), v in sorted(FLOW_LINKS.items())]
+        agent_counts = dict(FLOW_COUNTS["agents"])
+        outcome_counts = dict(FLOW_COUNTS["outcomes"])
+        last_route = dict(LAST_ROUTE)
+        director_runs = DIRECTOR_RUNS
+    # Node status: the most recently routed agent is Active, the rest Idle;
+    # an agent with a pending/failed job would be Working/Failed (not tracked
+    # here — jobs report their own status in the chat bubble).
+    # Director is removed from the Sankey diagram entirely (fifth batch):
+    # no Director node, no Director ribbons, no approval-outcome nodes.
+    # The Director tab itself is unchanged.
+    links = [l for l in links if l["source"] != "director"]
+    nodes = []
+    nodes.append({"id": "you", "label": "You",
+                  "status": "Active" if sum(agent_counts.values()) else "Idle",
+                  "count": sum(agent_counts.values())})
+    nodes.append({"id": "router", "label": "Auto Router",
+                  "status": "Active" if sum(agent_counts.values()) else "Idle",
+                  "count": sum(agent_counts.values())})
+    for aid, ag in agents.items():
+        nodes.append({"id": f"agent:{aid}", "label": ag["name"],
+                      "status": "Active" if last_route.get("agent_id") == aid else "Idle",
+                      "count": agent_counts.get(aid, 0)})
+    for outcome, label in FLOW_OUTCOME_LABELS.items():
+        if outcome in ("approved", "rejected"):
+            continue  # Director approval outcomes are not in the diagram
+        nodes.append({"id": f"out:{outcome}", "label": label,
+                      "status": "Active" if outcome_counts.get(outcome, 0) else "Idle",
+                      "count": outcome_counts.get(outcome, 0)})
+    return {"nodes": nodes, "links": links, "last_route": last_route,
+            "agents": agents}
+
+
+# ---------------------------------------------------------------------------
+# VOICE PROFILES + TEXT TO SPEECH (Audio mode, ported from the preview)
+# ---------------------------------------------------------------------------
+# Voices offered in Chat Audio mode. The second value is the Gemini TTS
+# voice name used when the Gemini provider is configured; "Your voice" uses
+# the profile's own recording as its identity and the default voice for
+# synthesis. No voice is ever cloned: a profile only stores the user's own
+# recording and the speech voice chosen for it.
+SPEECH_VOICES = {
+    "default": ("Your voice (default)", "Kore"),
+    "aria": ("Aria — warm, friendly (F)", "Aoede"),
+    "helio": ("Helio — gentle, friendly (M)", "Fenrir"),
+}
+VOICE_PROFILES_REL = "data/voice_profiles.json"
+SPEECH_JOBS = {}
+SPEECH_JOBS_LOCK = threading.Lock()
+AUDIO_EXTS = (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus", ".webm")
+
+
+def load_voice_profiles() -> list:
+    try:
+        full = safe_path(VOICE_PROFILES_REL)
+        if os.path.isfile(full):
+            with open(full, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                return [_normalize_voice_profile(p) for p in data if isinstance(p, dict)]
+    except Exception as e:
+        log_console("AUDIO", f"Could not read voice profiles: {e}")
+    return []
+
+
+def _normalize_voice_profile(p: dict) -> dict:
+    """Fill in the fields the Audio panel and /api/speech need.
+
+    Profiles shipped in workspace/data/voice_profiles.json (from the hosted
+    preview) use edge-tts voice names (e.g. "en-US-AriaNeural") and have no
+    recording; map those to the speech voices this app supports, by language,
+    so the seeded profiles are usable instead of failing with "Unknown voice".
+    The file itself is left untouched — this only normalizes in memory.
+    """
+    p = dict(p)
+    voice_id = str(p.get("voice_id") or "").lower()
+    if voice_id not in SPEECH_VOICES:
+        lang = str(p.get("language") or "").lower()
+        voice_id = "aria" if lang.startswith("es") else "default"
+    p["voice_id"] = voice_id
+    p["voice_label"] = SPEECH_VOICES[voice_id][0]
+    p.setdefault("recording_path", None)
+    p.setdefault("language", "en-US")
+    return p
+
+
+def save_voice_profiles(profiles: list):
+    full = safe_path(VOICE_PROFILES_REL)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8") as f:
+        json.dump(profiles, f, indent=2)
+
+
+def seed_voice_profiles():
+    """Example profiles (no recordings) so the Audio panel is never empty."""
+    try:
+        full = safe_path(VOICE_PROFILES_REL)
+        if not os.path.exists(full):
+            save_voice_profiles([
+                {"id": "narrator", "name": "Narrator", "voice_id": "default",
+                 "voice_label": "Your voice (default)", "language": "en-US",
+                 "recording_path": None, "duration_ms": 0, "size": 0,
+                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+                {"id": "sofia", "name": "Sofia", "voice_id": "aria",
+                 "voice_label": "Aria — warm, friendly (F)", "language": "es-ES",
+                 "recording_path": None, "duration_ms": 0, "size": 0,
+                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+            ])
+    except Exception as e:
+        log_console("AUDIO", f"Could not seed voice profiles: {e}")
+
+
+def speech_provider_status() -> dict:
+    """Describe the configured TTS provider without exposing any key."""
+    try:
+        import importlib.util as _ilu
+        has_edge = bool(_ilu.find_spec("edge_tts"))
+        has_gtts = bool(_ilu.find_spec("gtts"))
+    except Exception:
+        has_edge = has_gtts = False
+    has_espeak = bool(shutil.which("espeak-ng") or shutil.which("espeak"))
+    has_genai_key = bool(ENGINE_CONFIG["keys"].get("genai"))
+    providers = []
+    if has_edge:
+        providers.append("edge-tts")
+    if has_gtts:
+        providers.append("gTTS")
+    if has_genai_key:
+        providers.append("genai")
+    if has_espeak:
+        providers.append("espeak")
+    if not providers:
+        return {"providers": [], "has_provider": False,
+                "error": "No text-to-speech provider is configured. Install edge-tts "
+                         "(pip install edge-tts) or set GEMINI_API_KEY to speak text."}
+    return {"providers": providers, "has_provider": True, "error": None}
+
+
+def _run_speech_job(job_id: str):
+    """Background worker: synthesise one audio clip. Fail-closed: if no
+    provider is configured or synthesis fails, the job is marked failed
+    with an explanation and no fake audio is produced."""
+    with SPEECH_JOBS_LOCK:
+        job = SPEECH_JOBS.get(job_id)
+    if not job:
+        return
+    try:
+        status = speech_provider_status()
+        if not status["has_provider"]:
+            raise RuntimeError(status["error"])
+        text = job["text"]
+        voice_id = job.get("voice_id", "default")
+        gemini_voice = SPEECH_VOICES.get(voice_id, SPEECH_VOICES["default"])[1]
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        rel = f"data/audio/chat-audio/{job_id}-{stamp}.mp3"
+        full = safe_path(rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        audio_bytes = None
+        # 1. edge-tts (offline library, no key needed) if installed.
+        try:
+            import edge_tts  # type: ignore
+            import asyncio
+
+            async def _edge():
+                comm = edge_tts.Communicate(text, voice="en-US-AriaNeural")
+                chunks = []
+                async for c in comm.stream():
+                    if c["type"] == "audio":
+                        chunks.append(c["data"])
+                return b"".join(chunks)
+            audio_bytes = asyncio.run(_edge())
+        except ImportError:
+            pass
+        # 2. gTTS if installed.
+        if not audio_bytes:
+            try:
+                from gtts import gTTS  # type: ignore
+                import io
+                buf = io.BytesIO()
+                gTTS(text=text, lang="en").write_to_fp(buf)
+                audio_bytes = buf.getvalue()
+            except ImportError:
+                pass
+        # 3. Gemini TTS when a key is configured.
+        if not audio_bytes and ENGINE_CONFIG["keys"].get("genai"):
+            client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
+                                  http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+            model = clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts")
+            resp = client.models.generate_content(
+                model=model, contents=[text],
+                config=types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(
+                            preconfigured_voice_config=types.PreconfiguredVoiceConfig(
+                                voice_name=gemini_voice)))))
+            for cand in getattr(resp, "candidates", []) or []:
+                for part in getattr(getattr(cand, "content", None), "parts", []) or []:
+                    inline = getattr(part, "inline_data", None)
+                    if inline and getattr(inline, "data", None):
+                        audio_bytes = inline.data
+                        break
+            if not audio_bytes:
+                raise RuntimeError("Gemini TTS returned no audio.")
+            # Gemini TTS returns raw PCM; wrap it as WAV so browsers can play it.
+            import wave
+            wav_rel = rel.rsplit(".", 1)[0] + ".wav"
+            wav_full = safe_path(wav_rel)
+            with wave.open(wav_full, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(24000)
+                w.writeframes(audio_bytes)
+            rel = wav_rel
+            full = wav_full
+            audio_bytes = None  # already written as WAV
+        # 4. espeak-ng -> WAV -> MP3 via ffmpeg, if installed.
+        if not audio_bytes:
+            espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+            if not espeak:
+                raise RuntimeError(speech_provider_status()["error"])
+            wav_tmp = full + ".tmp.wav"
+            r = subprocess.run([espeak, "-w", wav_tmp, text],
+                               capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                raise RuntimeError(f"espeak failed: {r.stderr[-500:]}")
+            if shutil.which("ffmpeg"):
+                r = subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, full],
+                                   capture_output=True, text=True, timeout=120)
+                os.remove(wav_tmp)
+                if r.returncode != 0:
+                    raise RuntimeError(f"ffmpeg failed: {r.stderr[-500:]}")
+            else:
+                os.replace(wav_tmp, full.rsplit(".", 1)[0] + ".wav")
+                rel = rel.rsplit(".", 1)[0] + ".wav"
+        if audio_bytes:
+            with open(full, "wb") as f:
+                f.write(audio_bytes)
+        if not os.path.isfile(full) or os.path.getsize(full) == 0:
+            raise RuntimeError("Speech synthesis finished but produced no audio file.")
+        with SPEECH_JOBS_LOCK:
+            job.update({"status": "ready", "audio_path": rel, "error": None})
+        record_outcome(job.get("agent_id", "tts"), "audio")
+        log_console("AUDIO", f"Speech ready: {rel} ({job.get('voice_label', '')})")
+    except Exception as e:
+        with SPEECH_JOBS_LOCK:
+            job.update({"status": "failed", "error": str(e)})
+        log_console("AUDIO", f"Speech failed: {e}")
+
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +1284,11 @@ def sandbox_env(**extra) -> dict:
             env[k] = os.environ[k]
     env.update({k: str(v) for k, v in extra.items()})
     return env
+
+
+# safe_path is defined above; seed the example voice profiles now that
+# the path helpers exist (the audio section above only defines the function).
+seed_voice_profiles()
 
 
 # ---------------------------------------------------------------------------
@@ -296,6 +1356,101 @@ def validate_content(rel: str, content: str):
             if not isinstance(data.get("parameters", {}), dict):
                 return "Tool JSON 'parameters' must be a JSON-schema object."
     return None
+
+
+# ---------------------------------------------------------------------------
+# FILES EXPLORER (rename / folders / move / delete, ported from the preview)
+# ---------------------------------------------------------------------------
+PROTECTED_ROOTS = set(CATEGORIES.keys())
+
+
+def is_protected_root(rel: str) -> bool:
+    parts = clean_parts(rel)
+    return len(parts) == 1 and parts[0] in PROTECTED_ROOTS
+
+
+def _check_workspace_target(rel: str, what: str):
+    if is_protected_root(rel):
+        raise ValueError(
+            f"The built-in folder '{rel}' cannot be {what}. "
+            "Built-in roots (agents/, models/, tools/, apps/, data/) are protected.")
+
+
+def _validate_moved_file(new_rel: str, full: str):
+    """Validate a file landing at new_rel (text files only; binary is skipped)."""
+    if os.path.splitext(new_rel)[1].lower() not in (".py", ".json"):
+        return
+    try:
+        with open(full, "r", encoding="utf-8") as f:
+            content = f.read()
+    except Exception:
+        return
+    err = validate_content(new_rel, content)
+    if err:
+        raise ValueError(err)
+
+
+def rename_workspace_path(old_rel: str, new_rel: str) -> str:
+    old_rel = "/".join(clean_parts(old_rel))
+    new_rel = "/".join(clean_parts(new_rel))
+    if not old_rel or not new_rel:
+        raise ValueError("Both the current path and the new path are required.")
+    _check_workspace_target(old_rel, "renamed")
+    _check_workspace_target(new_rel, "renamed")
+    old_full = safe_path(old_rel)
+    if not os.path.exists(old_full):
+        raise ValueError(f"'{old_rel}' does not exist.")
+    new_full = safe_path(new_rel)
+    if os.path.exists(new_full):
+        raise ValueError(f"'{new_rel}' already exists.")
+    if os.path.isfile(old_full):
+        _validate_moved_file(new_rel, old_full)
+    else:
+        for root, _dirs, files in os.walk(old_full):
+            for fn in files:
+                src = os.path.join(root, fn)
+                _validate_moved_file(rel_of(src).replace(old_rel, new_rel, 1), src)
+    os.makedirs(os.path.dirname(new_full), exist_ok=True)
+    os.rename(old_full, new_full)
+    log_console("FILES", f"Renamed {old_rel} -> {new_rel}")
+    return new_rel
+
+
+def move_workspace_path(src_rel: str, target_folder: str) -> str:
+    src_rel = "/".join(clean_parts(src_rel))
+    target_folder = "/".join(clean_parts(target_folder)) if (target_folder or "").strip() else "data"
+    if not src_rel:
+        raise ValueError("A source path is required.")
+    _check_workspace_target(src_rel, "moved")
+    src_full = safe_path(src_rel)
+    if not os.path.exists(src_full):
+        raise ValueError(f"'{src_rel}' does not exist.")
+    target_full = safe_path(target_folder)
+    if not os.path.isdir(target_full):
+        raise ValueError(f"'{target_folder}' is not a folder.")
+    new_rel = f"{target_folder}/{os.path.basename(src_rel.rstrip('/'))}"
+    return rename_workspace_path(src_rel, new_rel)
+
+
+def delete_workspace_path(rel: str, recursive: bool = False) -> str:
+    rel = "/".join(clean_parts(rel))
+    if not rel:
+        raise ValueError("A path is required.")
+    _check_workspace_target(rel, "deleted")
+    full = safe_path(rel)
+    if not os.path.exists(full):
+        raise ValueError(f"'{rel}' does not exist.")
+    if os.path.isfile(full):
+        os.remove(full)
+    else:
+        contents = os.listdir(full)
+        if contents and not recursive:
+            raise ValueError(
+                f"'{rel}' is not empty ({len(contents)} item(s)). "
+                "Delete it recursively to remove everything inside it.")
+        shutil.rmtree(full)
+    log_console("FILES", f"Deleted {rel}")
+    return rel
 
 
 # ---------------------------------------------------------------------------
@@ -433,6 +1588,228 @@ def video_markers(before: dict, after: dict) -> str:
             b64 = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
             out += f"\n[[VIDEO:{b64}]]"
     return out
+
+
+# ---------------------------------------------------------------------------
+# VIDEO OPTIONS / ACTUAL-VIDEO JOBS
+# ---------------------------------------------------------------------------
+def validate_video_options(opts: dict):
+    """Validate/normalise video options. Returns (options, error)."""
+    opts = opts or {}
+    length = str(opts.get("length", DEFAULT_VIDEO_OPTIONS["length"])).lower()
+    quality = str(opts.get("quality", DEFAULT_VIDEO_OPTIONS["quality"])).lower()
+    view = str(opts.get("view", DEFAULT_VIDEO_OPTIONS["view"])).lower()
+    if length not in VIDEO_LENGTHS:
+        return None, f"Invalid video length '{length}': choose short, medium or long."
+    if quality not in VIDEO_QUALITIES:
+        return None, f"Invalid video quality '{quality}': choose standard, hd or ultra."
+    if view not in VIDEO_VIEWS:
+        return None, f"Invalid video view '{view}': choose landscape, portrait, square or cinematic."
+    return {"length": length, "quality": quality, "view": view}, None
+
+
+def video_options_label(opts: dict) -> str:
+    """Human-readable badge, e.g. '10s · HD 1080p · Landscape 16:9'."""
+    if not opts:
+        return ""
+    secs = VIDEO_LENGTHS.get(opts.get("length", ""), "")
+    qual = VIDEO_QUALITIES.get(opts.get("quality", ""), "")
+    view = VIDEO_VIEWS.get(opts.get("view", ""), "")
+    label = {"short": "Short", "medium": "Medium", "long": "Long"}.get(opts.get("length", ""), "")
+    view_label = {"landscape": "Landscape", "portrait": "Portrait",
+                  "square": "Square", "cinematic": "Cinematic"}.get(opts.get("view", ""), "")
+    parts = []
+    if secs:
+        parts.append(f"{label} {secs}s" if label else f"{secs}s")
+    if qual:
+        parts.append({"standard": "Standard 720p", "hd": "HD 1080p", "ultra": "Ultra 4K"}.get(opts.get("quality", ""), qual))
+    if view:
+        parts.append(f"{view_label} {view}" if view_label else view)
+    return " · ".join(parts)
+
+
+def video_provider_status() -> dict:
+    """Describe the configured video provider without exposing any key."""
+    provider = VIDEO_PROVIDER.lower()
+    if provider == "genai":
+        return {"provider": "genai", "model": VIDEO_MODEL,
+                "has_key": bool(ENGINE_CONFIG["keys"].get("genai")),
+                "error": None if ENGINE_CONFIG["keys"].get("genai") else
+                "No Gemini API key is configured. Set GEMINI_API_KEY to generate actual videos."}
+    return {"provider": provider, "model": VIDEO_MODEL, "has_key": False,
+            "error": f"Video provider '{provider}' is not supported. Set VIDEO_PROVIDER=genai."}
+
+
+def _download_veo_video(client, generated_video) -> bytes:
+    """Download the bytes of a Veo generated video, tolerating SDK shape changes."""
+    video = getattr(generated_video, "video", generated_video)
+    # Newer SDK: client.files.download(file=video) returns bytes.
+    for attr in ("uri", "gcs_uri"):
+        uri = getattr(video, attr, None)
+        if uri:
+            try:
+                data = client.files.download(file=video)
+                if isinstance(data, (bytes, bytearray)):
+                    return bytes(data)
+            except Exception:
+                pass
+            # Fall back to a plain HTTP fetch of the URI if it is reachable.
+            try:
+                r = httpx.get(uri, timeout=120)
+                r.raise_for_status()
+                return r.content
+            except Exception:
+                pass
+    data = getattr(video, "video_bytes", None) or getattr(video, "bytes", None)
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data)
+    raise RuntimeError("Veo returned a video I could not download (unexpected response shape).")
+
+
+def _run_actual_video_job(job_id: str):
+    """Background worker: generate one real video ONLY from the preview frame.
+
+    Fail-closed: if the preview frame cannot be retrieved, or no video
+    provider/key is configured, or generation fails, the job is marked
+    failed with an explanation and no substitute source is used.
+    """
+    with VIDEO_JOBS_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+    if not job:
+        return
+    try:
+        preview_full = resolve_existing(job["preview_path"])
+        if not preview_full or not os.path.isfile(preview_full):
+            raise RuntimeError(
+                "The preview starting image could not be found, so no actual video "
+                "was generated. Ask the agent to create the video preview again.")
+        if not preview_full.lower().endswith(IMAGE_EXTS):
+            raise RuntimeError("The preview starting image is not an image file.")
+        status = video_provider_status()
+        if status["error"]:
+            raise RuntimeError(status["error"])
+        if status["provider"] != "genai":
+            raise RuntimeError(status["error"] or "Unsupported video provider.")
+
+        with open(preview_full, "rb") as f:
+            image_bytes = f.read()
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".webp": "image/webp", ".gif": "image/gif"}.get(
+            os.path.splitext(preview_full)[1].lower(), "image/png")
+        opts = job["options"]
+        # Motion-only prompt: the picture is the source; text only directs motion.
+        motion_prompt = (job.get("prompt") or "").strip()
+        if not motion_prompt:
+            motion_prompt = "Animate this exact image: gentle, natural motion that keeps the scene, subject and framing identical to the first frame."
+        else:
+            motion_prompt = (
+                "Animate this exact image as the first frame, keeping the scene, subject "
+                "and framing identical to it. Motion only: " + motion_prompt)
+        client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
+                              http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+        operation = client.models.generate_videos(
+            model=VIDEO_MODEL,
+            prompt=motion_prompt,
+            image=types.Image(image_bytes=image_bytes, mime_type=mime),
+            config=types.GenerateVideosConfig(
+                aspect_ratio=VIDEO_VIEWS[opts["view"]],
+                duration_seconds=VIDEO_LENGTHS[opts["length"]],
+                resolution=VIDEO_QUALITIES[opts["quality"]],
+            ),
+        )
+        # Poll the long-running operation (Veo typically takes a minute or two).
+        deadline = time.time() + 600
+        while not getattr(operation, "done", False):
+            if time.time() > deadline:
+                raise RuntimeError("Video generation timed out after 10 minutes.")
+            time.sleep(20)
+            operation = client.operations.get(operation)
+        if getattr(operation, "error", None):
+            raise RuntimeError(f"Video generation failed: {operation.error}")
+        result = getattr(operation, "response", None) or getattr(operation, "result", None)
+        generated = getattr(result, "generated_videos", None) or []
+        if not generated:
+            raise RuntimeError("Video generation finished without producing a video.")
+        video_bytes = _download_veo_video(client, generated[0])
+        if not video_bytes:
+            raise RuntimeError("Video generation finished but the video was empty.")
+
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        slug = re.sub(r"[^a-z0-9_-]", "-", os.path.splitext(os.path.basename(job["preview_path"]))[0].lower())[:40] or "video"
+        rel = f"data/videos/{slug}-{stamp}.mp4"
+        full = safe_path(rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(video_bytes)
+        meta = {"preview_path": job["preview_path"], "video_path": rel,
+                "options": opts, "prompt": job.get("prompt", ""),
+                "length_label": video_options_label(opts)}
+        with open(os.path.join(os.path.dirname(full), os.path.basename(full) + ".meta.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=2)
+        with VIDEO_JOBS_LOCK:
+            job.update({"status": "ready", "video_path": rel, "error": None})
+        log_console("VIDEO", f"Actual video ready: {rel} (from {job['preview_path']})")
+    except Exception as e:
+        with VIDEO_JOBS_LOCK:
+            job.update({"status": "failed", "error": str(e)})
+        log_console("VIDEO", f"Actual video failed for {job.get('preview_path')}: {e}")
+
+
+def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
+    """Rewrite a draft in a professional style.
+
+    Uses the configured LLM engine when a key is available; otherwise falls
+    back to a deterministic template that adds only generic style
+    conventions around the user's own draft and invents no new subject
+    matter. Returns {refined, style, category, mode, used_llm}.
+    """
+    style = REFINE_STYLES.get(style_id)
+    if not style:
+        return {"error": f"Unknown refine style '{style_id}'."}
+    label, category, mode, template = style
+    fallback = template.format(draft=draft.strip())
+    provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
+    if not api_key:
+        return {"refined": fallback, "style": style_id, "label": label,
+                "category": category, "mode": mode, "used_llm": False,
+                "note": "No LLM key is configured, so a style template was used."}
+    system = (
+        f"You are a professional prompt engineer. Rewrite the user's draft as a "
+        f"{label} prompt ({category}). Keep the user's subject exactly as given; "
+        f"do not invent new subjects, objects, people or settings. Add only "
+        f"professional conventions for this style (composition, lighting, camera, "
+        f"structure, tone). Return only the refined prompt, no explanation.")
+    try:
+        if provider == "genai":
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+            resp = client.models.generate_content(
+                model=model, contents=[types.Content(role="user", parts=[types.Part.from_text(text=draft)])],
+                config=types.GenerateContentConfig(system_instruction=system, temperature=temp))
+            refined = (resp.text or "").strip()
+        elif provider in ("openai", "ollama"):
+            url = f"{base_url.rstrip('/')}/v1" if provider == "ollama" and not base_url.rstrip("/").endswith("/v1") else base_url
+            client = OpenAI(api_key=api_key or "ollama", base_url=url, timeout=MODEL_TIMEOUT)
+            resp = client.chat.completions.create(
+                model=model, temperature=temp,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
+            refined = (resp.choices[0].message.content or "").strip()
+        elif provider == "claude":
+            client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
+            resp = client.messages.create(model=model, max_tokens=2048, system=system,
+                                          messages=[{"role": "user", "content": draft}], temperature=temp)
+            refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+        else:
+            refined = ""
+        if not refined:
+            raise RuntimeError("Empty response from engine.")
+        return {"refined": refined, "style": style_id, "label": label,
+                "category": category, "mode": mode, "used_llm": True}
+    except Exception as e:
+        log_console("REFINE", f"LLM refine failed ({e}); using template fallback.")
+        return {"refined": fallback, "style": style_id, "label": label,
+                "category": category, "mode": mode, "used_llm": False,
+                "note": f"LLM refine failed ({e}); a style template was used instead."}
 
 
 # ---------------------------------------------------------------------------
@@ -755,6 +2132,10 @@ def list_apps_info() -> list:
             "type": kind,
             "running": running,
             "port": RUNNING_APPS[name]["port"] if running else None,
+            # Front-end the viewer can run live in the browser: a static
+            # index.html, or (for server apps) a stored front-end page.
+            "has_frontend": os.path.exists(os.path.join(d, "index.html")),
+            "frontend_url": f"/apps/{name}/" if os.path.exists(os.path.join(d, "index.html")) else None,
         })
     return out
 
@@ -940,7 +2321,9 @@ def approval_marker(ap: dict) -> str:
 # ---------------------------------------------------------------------------
 def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                       require_write_approval: bool = False, extra_system: str = "",
-                      depth: int = 0, approvals_out=None):
+                      depth: int = 0, approvals_out=None, media_attachments: list = None):
+    # media_attachments: [{path, mime_type, data_b64}] — attached images shown
+    # to the model (vision) alongside the latest user message.
     refresh_agents()
     agent = get_agent(agent_id)
     provider, model, temp, base_url, api_key = resolve_engine(agent)
@@ -989,9 +2372,18 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         if provider == "genai":
             client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
             contents = []
-            for m in history:
+            for i, m in enumerate(history):
                 role = "user" if m["role"] == "user" else "model"
-                contents.append(types.Content(role=role, parts=[types.Part.from_text(text=m["content"])]))
+                parts = [types.Part.from_text(text=m["content"])]
+                # Attached images go with the latest user message (vision).
+                if role == "user" and i == len(history) - 1 and media_attachments:
+                    for att in media_attachments:
+                        try:
+                            parts.append(types.Part.from_bytes(
+                                data=base64.b64decode(att["data_b64"]), mime_type=att["mime_type"]))
+                        except Exception:
+                            pass
+                contents.append(types.Content(role=role, parts=parts))
 
             genai_tools = [
                 types.Tool(function_declarations=[
@@ -1059,6 +2451,14 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             url = f"{base_url.rstrip('/')}/v1" if provider == "ollama" and not base_url.rstrip("/").endswith("/v1") else base_url
             client = OpenAI(api_key=api_key or "ollama", base_url=url, timeout=MODEL_TIMEOUT)
             msgs = [{"role": "system", "content": sys_prompt}] + [{"role": m["role"], "content": m["content"]} for m in history]
+            if media_attachments and msgs:
+                last = msgs[-1]
+                if last["role"] == "user":
+                    content = [{"type": "text", "text": last["content"]}]
+                    for att in media_attachments:
+                        content.append({"type": "image_url", "image_url": {
+                            "url": f"data:{att['mime_type']};base64,{att['data_b64']}"}})
+                    last["content"] = content
 
             for _round in range(MAX_TOOL_ROUNDS):
                 kwargs = {"model": model, "messages": msgs, "tools": openai_tools, "stream": True}
@@ -1119,6 +2519,14 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         elif provider == "claude":
             client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
             msgs = [{"role": m["role"], "content": m["content"]} for m in history]
+            if media_attachments and msgs:
+                last = msgs[-1]
+                if last["role"] == "user":
+                    content = [{"type": "text", "text": last["content"]}]
+                    for att in media_attachments:
+                        content.append({"type": "image", "source": {
+                            "type": "base64", "media_type": att["mime_type"], "data": att["data_b64"]}})
+                    last["content"] = content
 
             for _round in range(MAX_TOOL_ROUNDS):
                 with client.messages.stream(
@@ -1176,9 +2584,120 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
 # ---------------------------------------------------------------------------
 # REQUEST SCHEMAS
 # ---------------------------------------------------------------------------
+class ChatAttachment(BaseModel):
+    # One file previously uploaded with POST /api/chat/attachments.
+    path: str  # workspace-relative path, e.g. data/uploads/note.txt
+    name: str = ""
+    size: int = 0
+    content_type: str = ""
+
+
 class ChatReq(BaseModel):
     agent_id: str
-    message: str
+    message: str = ""
+    attachments: list[ChatAttachment] = []
+    media_mode: str = "auto"  # auto | image | video | audio
+    video_length: str = "short"
+    video_quality: str = "standard"
+    video_view: str = "landscape"
+    session_id: str = ""  # resolved server-side to a session of this mode
+    profile_sheet: bool = False
+    profile_attrs: dict = {}  # outer_wrap, tattoos, scars, other
+
+
+class MediaRenameReq(BaseModel):
+    path: str
+    new_name: str
+
+
+class MediaDeleteReq(BaseModel):
+    path: str
+
+
+class SessionRenameReq(BaseModel):
+    title: str
+
+
+class RefineReq(BaseModel):
+    draft: str
+    style: str
+
+
+class VideoActualReq(BaseModel):
+    preview_path: str
+    prompt: str = ""
+    length: str = "short"
+    quality: str = "standard"
+    view: str = "landscape"
+
+class FolderReq(BaseModel):
+    path: str
+
+
+class RenameReq(BaseModel):
+    old_path: str
+    new_path: str
+
+
+class MoveReq(BaseModel):
+    source_path: str
+    target_folder: str = "data"
+
+
+class DeleteReq(BaseModel):
+    path: str
+    recursive: bool = False
+
+
+class SaveFileReq(BaseModel):
+    path: str
+    content: str = ""
+
+
+class GitLabRelayReq(BaseModel):
+    """One GitLab API call to relay (mirrors the preview's gitlabApi action)."""
+    instance: str
+    token: str
+    method: str = "GET"
+    path: str
+    body: str | None = None
+    response_kind: str = "json"
+
+
+GITLAB_RELAY_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+def _gitlab_host_is_private(host: str) -> bool:
+    """True when a GitLab instance host is a private/local address (SSRF guard).
+
+    Mirrors the preview's isPrivateHost exactly: literal localhost/.local/::1
+    and the private IPv4 ranges. It deliberately does NOT resolve hostnames:
+    in proxied/sandboxed runtimes a public hostname can resolve to a
+    private egress address, which would wrongly refuse gitlab.com itself.
+    """
+    import ipaddress
+    h = (host or "").strip().lower().rstrip(".")
+    if h in ("localhost",) or h.endswith(".local") or h in ("::1",):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        return bool(ip.is_private or ip.is_loopback or ip.is_link_local
+                    or ip.is_reserved or ip.is_multicast or ip.is_unspecified)
+    except ValueError:
+        return False
+
+
+class SpeechReq(BaseModel):
+    text: str
+    profile_id: str = ""
+    voice_id: str = "default"
+
+
+class CloneVoiceReq(BaseModel):
+    source_id: str
+    name: str
+    voice_id: str = ""  # optional override; otherwise inherits the source's voice
+
 
 class DirectorReq(BaseModel):
     goal: str
@@ -1219,6 +2738,11 @@ Existing sub agents:
 """
 
 
+_load_chat_sessions()
+_load_chat_folders()
+_load_media_folders()
+_load_movies()
+
 # ---------------------------------------------------------------------------
 # ROUTES
 # ---------------------------------------------------------------------------
@@ -1229,12 +2753,698 @@ def index():
 
 @app.post("/api/chat")
 def api_chat(req: ChatReq):
-    CHAT_HISTORY.append({"role": "user", "content": req.message})
-    recent = CHAT_HISTORY[-12:]
+    # Attachments travel with the message: text files are inlined for the
+    # agent, images are passed to the model as vision input (see
+    # stream_agent_turn), and a files-only message (empty text) is allowed.
+    # (Validated and read below, after the session is resolved, so a
+    # failed reference set refuses the whole send — see ref_images.)
+    media_attachments = []
+    attachment_context = []
+    if req.attachments and len(req.attachments) > MAX_CHAT_ATTACHMENTS:
+        return JSONResponse({"error": f"At most {MAX_CHAT_ATTACHMENTS} files per message."}, status_code=400)
+    message = (req.message or "").strip()
+    if not message and not req.attachments:
+        return JSONResponse({"error": "Message or attachment required."}, status_code=400)
+    # Per-mode sessions (fifth batch): the send is resolved server-side to a
+    # session of the message's own mode; a session_id from another mode is
+    # never written into. Auto-detect is the general mode.
+    mode = _mode_for_media_mode(req.media_mode)
+    sess = resolve_chat_session(mode, req.session_id)
+    session_id = sess["id"]
+    # Multiple reference images (tenth batch): a creation stores ALL
+    # attached reference images in attach order (ref_images), and the
+    # generator is passed every one of them with its file name + the
+    # description. Fail closed on a partial set: if any attached image
+    # cannot be read, the whole send is refused instead of generating
+    # from only some of the references.
+    ref_images = [{"path": a.path, "name": a.name or a.path}
+                  for a in (req.attachments or [])]
+    for att in req.attachments or []:
+        full = resolve_existing(att.path)
+        if not full or not os.path.isfile(full):
+            return JSONResponse({"error": f"Attachment not found: {att.path}"}, status_code=400)
+        ext = os.path.splitext(full)[1].lower()
+        if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+            try:
+                with open(full, "rb") as f:
+                    data = f.read(MAX_ATTACHMENT_BYTES)
+                mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                        ".gif": "image/gif", ".webp": "image/webp"}[ext]
+                media_attachments.append({
+                    "path": att.path, "mime_type": mime,
+                    "data_b64": base64.b64encode(data).decode("ascii")})
+                attachment_context.append(f"- {att.name or att.path} (image, {os.path.getsize(full)} bytes, attached for vision)")
+            except Exception as e:
+                return JSONResponse(
+                    {"error": f"Could not read reference image '{att.name or att.path}' ({e}) — the creation was not started, so it is not generated from a partial set of references."},
+                    status_code=400)
+        elif ext in TEXT_ATTACHMENT_EXTS:
+            try:
+                with open(full, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read(12000)
+                attachment_context.append(
+                    f"- {att.name or att.path} (text file):\n```\n{text}\n```")
+            except Exception as e:
+                attachment_context.append(f"- {att.name or att.path} (text file, could not be read: {e})")
+        else:
+            attachment_context.append(
+                f"- {att.name or att.path} ({os.path.getsize(full)} bytes, stored in the workspace)")
+    # Live news (fifth batch): headline requests are answered from live RSS
+    # feeds at send time. With no engine key configured the answer is the
+    # fetched headlines themselves, with sources and links -- never invented.
+    live_news_text = ""
+    if HEADLINE_RE.search(message or ""):
+        news = fetch_live_news(limit=10)
+        if news["items"]:
+            lines = ["Here are today's confirmed top headlines, from live news feeds:\n"]
+            for i, it in enumerate(news["items"], 1):
+                lines.append(f"{i}. {it['title']} ({it['source']}) — {it['link']}")
+            live_news_text = "\n".join(lines)
+            _provider, _m, _t, _u, _key = resolve_engine(get_agent("reporter"))
+            if not _key and _provider != "ollama":
+                record_route("reporter", "Your message points to news and current events, so the News Reporter handles it.", message, outcome="text")
+                append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
+                append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": "reporter", "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
+                return StreamingResponse(iter([live_news_text]), media_type="text/event-stream",
+                                         headers={"X-Routed-Agent": "reporter",
+                                                  "X-Routed-Agent-Name": get_agent("reporter")["name"],
+                                                  "X-Route-Reason": "Live headlines from RSS feeds.",
+                                                  "X-Chat-Session": session_id})
+            live_news_text = ("Live headlines fetched just now (use ONLY these, with their sources/links; "
+                              "do not invent any headline):\n" + live_news_text)
+        elif news["errors"]:
+            live_news_text = ("The live news fetch failed just now (" + "; ".join(news["errors"]) +
+                              "). Say so honestly and do not invent headlines.")
+    # Pasted URL: fetch and read it, with an honest failure note if it fails.
+    url_text = ""
+    _urls = URL_RE.findall(message or "")
+    if _urls:
+        fetched = fetch_url_text(_urls[0])
+        if "error" in fetched:
+            url_text = f"Fetching the pasted URL failed: {fetched['error']}. Say so honestly; do not invent its contents."
+        else:
+            url_text = (f"The user pasted this URL: {fetched['url']}\nTitle: {fetched.get('title') or '(no title)'}\n"
+                        f"Page text (truncated):\n{fetched['text']}")
+    # Auto-routing: Director & Chat has no manual agent picker. The agent is
+    # chosen server-side from the message (and attachments / mode), and the
+    # decision + reason are recorded for the flow dashboard and the bubble.
+    known_agents = list_agents()
+    requested = (req.agent_id or "auto").strip().lower()
+    if requested in ("auto", "") or requested not in known_agents:
+        routed_agent, route_reason = route_message(
+            message, bool(req.attachments), req.media_mode)
+    else:
+        routed_agent, route_reason = requested, "Agent selected for this turn."
+    req.agent_id = routed_agent
+    _chat_outcome = ("audio" if req.media_mode == "audio" else
+                     "video_preview" if req.media_mode == "video" else
+                     "image" if req.media_mode == "image" else "text")
+    record_route(routed_agent, route_reason, message, outcome=_chat_outcome)
+    display_message = message or ("📎 " + ", ".join(a.name or a.path for a in req.attachments))
+    if attachment_context:
+        message = (message + "\n\n[Attached files]\n" + "\n".join(attachment_context)) if message \
+            else "[Attached files]\n" + "\n".join(attachment_context)
+    # Video options travel with the turn so the agent generates the preview
+    # frame in the requested view/quality, and the UI can badge the reply.
+    video_opts, video_err = validate_video_options({
+        "length": req.video_length, "quality": req.video_quality, "view": req.video_view})
+    extra_system = ""
+    if media_attachments and req.media_mode in ("image", "video"):
+        # Reference-image creation: generate from ALL attached references
+        # together with the description, in attach order, so the preview
+        # matches every one of them. The full set is attached as vision
+        # input (media_attachments) and named here with file names.
+        ref_names = ", ".join(f"'{r['name']}' ({r['path']})" for r in ref_images
+                              if r["path"].lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")))
+        extra_system = (f"The user attached {len(media_attachments)} reference image(s) for this creation"
+                        + (f": {ref_names}. " if ref_names else ". ")
+                        + "Generate the image / video preview from ALL of those exact reference "
+                          "images together with the user's description, keeping each reference's "
+                          "subject, look and composition in the order given. Do not substitute "
+                          "a different subject, and do not drop any reference. ")
+    # Profile sheet (fifth batch): one sheet image with the same subject from
+    # four views (front, left, right, rear) with the attributes applied
+    # consistently across the views.
+    profile_attrs = dict(req.profile_attrs or {})
+    prev_media = None
+    for _m in reversed(sess.get("messages", [])):
+        if _m.get("media_path"):
+            prev_media = _m
+            break
+    if prev_media and (req.profile_sheet or req.media_mode in ("image", "video")) and prev_media.get("profile_attrs"):
+        for _k, _v in (prev_media.get("profile_attrs") or {}).items():
+            profile_attrs.setdefault(_k, _v)
+    if req.media_mode in ("image", "video"):
+        extra_system += (f"The user is creating {'an image' if req.media_mode == 'image' else 'a video'} "
+                         f"in this turn (media mode: {req.media_mode}). ")
+        if req.profile_sheet:
+            _attr_bits = []
+            for _k, _label in (("outer_wrap", "Outer wrap / clothing style"), ("tattoos", "Tattoos"),
+                               ("scars", "Scars / marks"), ("other", "Other attributes")):
+                if profile_attrs.get(_k):
+                    _attr_bits.append(f"{_label}: {profile_attrs[_k]}")
+            extra_system += ("Create ONE profile sheet image: the same subject from four views "
+                             "in one image -- front, left side, right side, rear -- "
+                             + (("with these attributes applied consistently across all four views: " + "; ".join(_attr_bits) + ". ") if _attr_bits else "")
+                             + "Save it under data/images/ as a single sheet image. ")
+        if prev_media and not req.attachments:
+            # Refinement regeneration (fifth batch): a follow-up in the same
+            # session regenerates the image / profile sheet from the previous
+            # image, with the follow-up applied on top -- not a text-only reply.
+            # The previous creation's FULL reference set travels with it, so a
+            # retry / follow-up still matches every original reference.
+            _prev_refs = ", ".join(f"'{r.get('name') or r.get('path')}' ({r.get('path')})"
+                                   for r in (prev_media.get("ref_images") or [])
+                                   if r.get("path"))
+            extra_system += (f"Refinement: regenerate from the previous image at {prev_media['media_path']} "
+                             f"(keep the same subject and composition; apply this follow-up on top of it"
+                             + (f"; profile attributes carried forward: {profile_attrs}" if profile_attrs else "")
+                             + (f"; the previous creation used these reference images, keep matching all of them: {_prev_refs}" if _prev_refs else "")
+                             + "). ")
+    if req.media_mode == "video" and video_opts:
+        extra_system += (
+            f"Video options: length {VIDEO_LENGTHS[video_opts['length']]}s, "
+            f"quality {VIDEO_QUALITIES[video_opts['quality']]}, "
+            f"view {VIDEO_VIEWS[video_opts['view']]} ({video_opts['view']}). "
+            f"When you create the video preview image, save it under "
+            f"data/videos/previews/ in that aspect ratio and quality, and "
+            f"say so in your reply. Do not claim the still preview is a playable video.")
+    if req.media_mode in ("image", "video"):
+        extra_system += ("Save generated images under data/images/ (or data/videos/previews/ "
+                         "for video previews); the UI shows a preview with a download button automatically.")
+    elif video_err:
+        log_console("CHAT", f"Ignoring invalid video options: {video_err}")
+    if live_news_text:
+        extra_system = (live_news_text + "\n\n") + extra_system
+    if url_text:
+        extra_system = (url_text + "\n\n") + extra_system
+    user_msg = {"role": "user", "content": display_message, "media_mode": mode,
+                "profile_sheet": bool(req.profile_sheet), "profile_attrs": profile_attrs,
+                "media_path": (media_attachments[0]["path"] if media_attachments else ""),
+                # ALL attached reference images, in attach order (tenth batch).
+                # media_path above stays the first one for older readers.
+                "ref_images": ref_images,
+                "attachments": [{"path": a.path, "name": a.name or a.path} for a in (req.attachments or [])]}
+    append_session_message(session_id, user_msg)
+    CHAT_HISTORY.append({"role": "user", "content": display_message})
+    sess_msgs = [m for m in sess.get("messages", []) if m.get("role") in ("user", "assistant")]
+    recent = [{"role": m["role"], "content": m["content"]} for m in sess_msgs[-11:]]
+    # The enriched message (with attachment contents) is what the agent sees.
+    recent = recent[:-1] + [{"role": "user", "content": message}] if recent else [{"role": "user", "content": message}]
+    _chat_len_before = len(CHAT_HISTORY)
+
+    def _stream_with_session():
+        yield from stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
+                                     extra_system=extra_system, media_attachments=media_attachments or None)
+        # The assistant reply was appended to CHAT_HISTORY by the turn; copy
+        # it into this session (with its media mode) so the session stays whole.
+        try:
+            if len(CHAT_HISTORY) > _chat_len_before:
+                last = CHAT_HISTORY[-1]
+                if last.get("role") == "assistant":
+                    append_session_message(session_id, {"role": "assistant", "content": last["content"],
+                                                        "agent_id": routed_agent, "route_reason": route_reason,
+                                                        "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
+                                                        "profile_attrs": profile_attrs})
+        except Exception as e:
+            log_console("CHAT", f"Could not record reply in session: {e}")
+
     return StreamingResponse(
-        stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False),
-        media_type="text/event-stream"
+        _stream_with_session(),
+        media_type="text/event-stream",
+        headers={"X-Routed-Agent": routed_agent,
+                 "X-Routed-Agent-Name": get_agent(routed_agent)["name"],
+                 "X-Route-Reason": route_reason,
+                 "X-Chat-Session": session_id}
     )
+
+
+@app.post("/api/refine-prompt")
+def api_refine_prompt(req: RefineReq):
+    draft = (req.draft or "").strip()
+    if not draft:
+        return JSONResponse({"error": "Draft prompt required."}, status_code=400)
+    if req.style not in REFINE_STYLES:
+        return JSONResponse({"error": f"Unknown refine style '{req.style}'."}, status_code=400)
+    result = refine_prompt_with_engine(draft, req.style)
+    if "error" in result:
+        return JSONResponse({"error": result["error"]}, status_code=400)
+    return result
+
+
+@app.get("/api/refine-styles")
+def api_refine_styles():
+    styles = []
+    for style_id, (label, category, mode, _template) in REFINE_STYLES.items():
+        styles.append({"id": style_id, "label": label, "category": category, "mode": mode})
+    return {"styles": styles}
+
+
+@app.post("/api/chat/attachments")
+async def api_chat_attachments(files: list[UploadFile] = File(...)):
+    """Upload up to 5 files (6 MB each) for a Chat message.
+
+    Files are saved under data/uploads/ and also appear in Files. Returns
+    metadata the client sends back with POST /api/chat.
+    """
+    if len(files) > MAX_CHAT_ATTACHMENTS:
+        return JSONResponse({"error": f"At most {MAX_CHAT_ATTACHMENTS} files per message."}, status_code=400)
+    out = []
+    for file in files:
+        data = await file.read()
+        if len(data) > MAX_ATTACHMENT_BYTES:
+            return JSONResponse(
+                {"error": f"'{file.filename}' is larger than 6 MB."}, status_code=400)
+        name = os.path.basename(file.filename or "upload")
+        rel = "data/uploads/" + name
+        dest = safe_path(rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(data)
+        ext = os.path.splitext(name)[1].lower()
+        kind = "image" if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp") else (
+            "video" if ext in VIDEO_EXTS else ("text" if ext in TEXT_ATTACHMENT_EXTS else "file"))
+        out.append({"path": rel, "name": name, "size": len(data),
+                    "content_type": file.content_type or "", "kind": kind})
+        log_console("CHAT", f"Chat attachment uploaded: {rel} ({len(data)} bytes)")
+    return {"attachments": out}
+
+
+@app.post("/api/video/actual")
+def api_video_actual(req: VideoActualReq):
+    """Start generating the actual video from a preview frame only.
+
+    The preview starting image (preview_path) is the ONLY source: the
+    background job retrieves that exact file first and fails closed if it
+    cannot. Text-to-video, a new starting image and any other source are
+    not used. Poll GET /api/video/jobs/{job_id} for the result.
+    """
+    opts, err = validate_video_options(
+        {"length": req.length, "quality": req.quality, "view": req.view})
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    preview_full = resolve_existing(req.preview_path)
+    if not preview_full or not os.path.isfile(preview_full):
+        return JSONResponse(
+            {"error": "The preview starting image could not be found, so no actual video was generated. "
+                      "Ask the agent to create the video preview again."}, status_code=400)
+    if not preview_full.lower().endswith(IMAGE_EXTS):
+        return JSONResponse({"error": "The preview starting image must be an image file."}, status_code=400)
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "pending", "preview_path": req.preview_path,
+           "prompt": req.prompt or "", "options": opts, "video_path": None, "error": None,
+           "created_at": datetime.now().strftime("%H:%M:%S")}
+    with VIDEO_JOBS_LOCK:
+        VIDEO_JOBS[job_id] = job
+    log_console("VIDEO", f"Actual-video job {job_id} started from {req.preview_path} ({video_options_label(opts)})")
+    thread = threading.Thread(target=_run_actual_video_job, args=(job_id,), daemon=True)
+    thread.start()
+    return {"job_id": job_id, "status": "pending", "options": opts,
+            "label": video_options_label(opts)}
+
+
+@app.get("/api/video/jobs/{job_id}")
+def api_video_job(job_id: str):
+    with VIDEO_JOBS_LOCK:
+        job = VIDEO_JOBS.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Video job not found."}, status_code=404)
+    out = dict(job)
+    if job.get("video_path"):
+        out["video_url"] = f"/api/preview/{job['video_path']}"
+        out["download_url"] = f"/api/download/{job['video_path']}"
+    return out
+
+
+@app.get("/api/video/provider")
+def api_video_provider():
+    return video_provider_status()
+
+
+class LastFrameReq(BaseModel):
+    session_id: str
+    preview_path: str
+    video_path: str
+    image_base64: str
+    content_type: str = "image/png"
+
+
+def _message_preview_paths(msg: dict) -> set:
+    """Preview image paths a chat message references: its media_path plus
+    any [[IMAGE:...]] markers decoded from its content."""
+    paths = set()
+    if msg.get("media_path"):
+        paths.add(msg["media_path"])
+    for m in re.finditer(r"\[\[IMAGE:([A-Za-z0-9_=\-]+)\]\]", msg.get("content") or ""):
+        try:
+            raw = base64.urlsafe_b64decode(m.group(1) + "=" * (-len(m.group(1)) % 4))
+            payload = json.loads(raw.decode("utf-8"))
+            if payload.get("path"):
+                paths.add(payload["path"])
+        except Exception:
+            pass
+    return paths
+
+
+@app.post("/api/videos/last-frame")
+def api_save_last_frame(req: LastFrameReq):
+    """Save the last frame of a chat video's actual (playable) video —
+    captured in the browser from the real video file — as a reference
+    image. The frame is stored as its own image message in the same chat
+    session (so it shows in chat and in Files → Images with rename/delete
+    like any created image) and is linked back onto the video message as
+    its last-frame reference, ready to be attached as the reference image
+    for the next image/video creation. (Tenth batch, ported from the
+    hosted preview.)"""
+    sess = get_chat_session(req.session_id)
+    if not sess:
+        return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+    preview_full = resolve_existing(req.preview_path)
+    if not preview_full or not os.path.isfile(preview_full):
+        return JSONResponse({"error": "That video preview no longer exists."}, status_code=404)
+    video_full = resolve_existing(req.video_path)
+    if not video_full or not os.path.isfile(video_full):
+        return JSONResponse({"error": "Generate the actual video first — the last frame can only be saved once the playable video exists. Tap 'View actual video' on the video, then save its last frame."}, status_code=400)
+    video_msg = None
+    for m in sess.get("messages", []):
+        if m.get("role") == "assistant" and req.preview_path in _message_preview_paths(m):
+            video_msg = m
+            break
+    if not video_msg:
+        return JSONResponse({"error": "That video message could not be found in this session."}, status_code=404)
+    if video_msg.get("media_deleted"):
+        return JSONResponse({"error": "That video file was deleted — its last frame can't be saved."}, status_code=400)
+    try:
+        raw = base64.b64decode(req.image_base64, validate=False)
+    except Exception:
+        return JSONResponse({"error": "The captured last frame could not be decoded — try saving it again."}, status_code=400)
+    if not raw:
+        return JSONResponse({"error": "The captured last frame was empty — try saving it again."}, status_code=400)
+    if len(raw) > 12_000_000:
+        return JSONResponse({"error": "The captured last frame is too large to save."}, status_code=400)
+    ct = (req.content_type or "image/png").lower()
+    ext = "jpg" if ("jpeg" in ct or "jpg" in ct) else ("webp" if "webp" in ct else "png")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    short = (video_msg.get("id") or "video").replace("msg-", "")[:8]
+    name = f"last-frame-{short}-{stamp}.{ext}"
+    rel = f"data/images/{name}"
+    full = safe_path(rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as f:
+        f.write(raw)
+    frame_msg = {"role": "assistant", "content": "✓ Last frame saved.",
+                 "agent_id": video_msg.get("agent_id", ""), "media_mode": "image",
+                 "media_path": rel, "media_name": name,
+                 "last_frame_of": video_msg.get("id") or req.preview_path}
+    append_session_message(req.session_id, frame_msg)
+    # Link the saved frame back onto the video message.
+    with CHAT_SESSIONS_LOCK:
+        s = CHAT_SESSIONS.get(req.session_id)
+        if s:
+            for m in s.get("messages", []):
+                if m is video_msg or m.get("id") == video_msg.get("id"):
+                    m["last_frame_path"] = rel
+                    m["last_frame_name"] = name
+                    m["last_frame_message_id"] = frame_msg.get("id")
+            _save_chat_sessions_locked()
+    log_console("MEDIA", f"Last frame of video {req.preview_path} saved as reference image {rel} ({len(raw)} bytes).")
+    return {"status": "saved", "image_path": rel, "image_name": name,
+            "image_message_id": frame_msg.get("id"), "last_frame_path": rel}
+
+
+@app.get("/api/videos")
+def api_videos():
+    """List workspace video files, with length/quality/view metadata when a
+    matching .meta.json sidecar (written by an actual-video job) exists."""
+    items = []
+    for p, info in video_snapshot().items():
+        rel = rel_of(p)
+        meta = {}
+        try:
+            with open(p + ".meta.json", "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            pass
+        ts = file_timestamp_info(p)
+        items.append({"path": rel, "name": os.path.basename(p), "size": info[1],
+                      "mtime": info[0] // 1_000_000_000, "v": info[0],
+                      "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
+                      "created_at": ts["created_at"],
+                      "folder_id": _media_folder_id_for("video", "workspace", rel),
+                      "options": meta.get("options") or {}, "label": meta.get("length_label") or "",
+                      "preview_path": meta.get("preview_path") or ""})
+    items.sort(key=lambda i: i["v"], reverse=True)
+    with MEDIA_FOLDERS_LOCK:
+        folders = [dict(f) for f in MEDIA_FOLDERS if f.get("kind") == "video"]
+    for f in folders:
+        f["item_count"] = sum(1 for it in items if (it.get("folder_id") or None) == f["id"])
+    return {"videos": items, "folders": folders}
+
+
+@app.get("/api/flow")
+def api_flow():
+    """Flow dashboard data: nodes (bar + name + status + count only, no
+    descriptions), links with real routed counts, and the latest routing
+    decision. The UI renders this as a vertical Sankey diagram."""
+    return flow_snapshot()
+
+
+@app.post("/api/files/folders")
+def api_create_folder(req: FolderReq):
+    """Create a folder (nested paths like data/projects/ideas are allowed)."""
+    try:
+        rel = "/".join(clean_parts(req.path))
+        if not rel:
+            return JSONResponse({"error": "A folder path is required."}, status_code=400)
+        full = safe_path(rel)
+        if os.path.exists(full) and not os.path.isdir(full):
+            return JSONResponse({"error": f"'{rel}' already exists as a file."}, status_code=400)
+        os.makedirs(full, exist_ok=True)
+        log_console("FILES", f"Created folder: {rel}")
+        return {"status": "created", "path": rel}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/files/rename")
+def api_rename_path(req: RenameReq):
+    """Rename a file or folder (changing the folder part also moves it)."""
+    try:
+        return {"status": "renamed",
+                "path": rename_workspace_path(req.old_path, req.new_path)}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/files/move")
+def api_move_path(req: MoveReq):
+    """Move a file or folder into another folder."""
+    try:
+        return {"status": "moved",
+                "path": move_workspace_path(req.source_path, req.target_folder)}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/files/delete")
+def api_delete_path(req: DeleteReq):
+    """Delete a file, or a folder (recursive only when requested)."""
+    try:
+        return {"status": "deleted",
+                "path": delete_workspace_path(req.path, recursive=req.recursive)}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.get("/api/voice-profiles")
+def api_voice_profiles():
+    profiles = load_voice_profiles()
+    out = []
+    for p in profiles:
+        d = dict(p)
+        if p.get("recording_path"):
+            d["recording_url"] = f"/api/preview/{p['recording_path']}"
+        d["folder_id"] = _media_folder_id_for("audio", "voice_profile", p.get("id", ""))
+        out.append(d)
+    return {"profiles": out}
+
+
+@app.post("/api/voice-profiles")
+async def api_create_voice_profile(name: str = Form(""), voice_id: str = Form("default"),
+                                   duration_ms: int = Form(0),
+                                   recording: UploadFile = File(...)):
+    """Create a voice profile from a browser recording (MediaRecorder).
+
+    The recording is the user's own voice sample; it is stored under
+    data/audio/voice-profiles/ and only its path is kept in
+    data/voice_profiles.json. The profile does NOT clone a voice: synthesis
+    speaks with the chosen speech voice (default / Aria / Helio).
+    """
+    name = (name or "").strip()
+    if not name:
+        return JSONResponse({"error": "A profile name is required."}, status_code=400)
+    voice_id = (voice_id or "default").lower()
+    if voice_id not in SPEECH_VOICES:
+        return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+    data = await recording.read()
+    if not data:
+        return JSONResponse({"error": "The recording was empty."}, status_code=400)
+    if len(data) > 10 * 1024 * 1024:
+        return JSONResponse({"error": "The recording is larger than 10 MB."}, status_code=400)
+    ext = os.path.splitext(recording.filename or "")[1].lower() or ".webm"
+    if ext not in (".webm", ".wav", ".mp3", ".ogg", ".m4a"):
+        ext = ".webm"
+    profile_id = uuid.uuid4().hex[:10]
+    rel = f"data/audio/voice-profiles/{profile_id}{ext}"
+    dest = safe_path(rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f:
+        f.write(data)
+    label, _gemini_voice = SPEECH_VOICES[voice_id]
+    profile = {"id": profile_id, "name": name, "voice_id": voice_id,
+               "voice_label": label, "recording_path": rel,
+               "duration_ms": int(duration_ms or 0), "size": len(data),
+               "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    profiles = load_voice_profiles()
+    profiles.append(profile)
+    save_voice_profiles(profiles)
+    log_console("AUDIO", f"Voice profile created: {name} ({profile_id})")
+    return {"profile": {**profile, "recording_url": f"/api/preview/{rel}"}}
+
+
+@app.post("/api/voice-profiles/clone")
+def api_clone_voice_profile(req: CloneVoiceReq):
+    """Clone an existing voice profile under a new name.
+
+    The clone reuses the source profile's recording (the same file — no
+    re-recording needed) and, unless overridden, the speech voice it speaks
+    with. This duplicates the profile; it does NOT clone a voice: synthesis
+    still speaks with the profile's selected speech voice.
+    """
+    name = (req.name or "").strip()
+    if not name:
+        return JSONResponse({"error": "A profile name is required."}, status_code=400)
+    profiles = load_voice_profiles()
+    source = next((p for p in profiles if p.get("id") == req.source_id), None)
+    if not source:
+        return JSONResponse({"error": "That voice profile no longer exists — pick another one to clone."}, status_code=404)
+    voice_id = (req.voice_id or "").lower() or source.get("voice_id", "default")
+    if voice_id not in SPEECH_VOICES:
+        return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+    profile = {**source, "id": uuid.uuid4().hex[:10], "name": name,
+               "voice_id": voice_id, "voice_label": SPEECH_VOICES[voice_id][0],
+               "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    profiles.append(profile)
+    save_voice_profiles(profiles)
+    log_console("AUDIO", f"Voice profile cloned: {name} (from {source.get('name')})")
+    out = dict(profile)
+    if profile.get("recording_path"):
+        out["recording_url"] = f"/api/preview/{profile['recording_path']}"
+    return {"profile": out}
+
+
+@app.delete("/api/voice-profiles/{profile_id}")
+def api_delete_voice_profile(profile_id: str):
+    profiles = load_voice_profiles()
+    kept = [p for p in profiles if p.get("id") != profile_id]
+    if len(kept) == len(profiles):
+        return JSONResponse({"error": "Voice profile not found."}, status_code=404)
+    removed = [p for p in profiles if p.get("id") == profile_id][0]
+    if removed.get("recording_path"):
+        # Only delete the recording file if no remaining profile uses it —
+        # clones share the source profile's recording.
+        still_used = any(p.get("recording_path") == removed["recording_path"] for p in kept)
+        if not still_used:
+            try:
+                full = safe_path(removed["recording_path"])
+                if os.path.isfile(full):
+                    os.remove(full)
+            except Exception:
+                pass
+    save_voice_profiles(kept)
+    return {"status": "deleted"}
+
+
+@app.get("/api/speech/voices")
+def api_speech_voices():
+    return {"voices": [{"id": k, "label": v[0]} for k, v in SPEECH_VOICES.items()],
+            **speech_provider_status()}
+
+
+@app.post("/api/speech")
+def api_speech(req: SpeechReq):
+    """Start text-to-speech synthesis. Returns a job to poll; the clip is
+    saved under data/audio/chat-audio/ when ready. Fail-closed: with no
+    provider configured the job fails with an explanation, never a fake clip."""
+    text = (req.text or "").strip()
+    if not text:
+        return JSONResponse({"error": "Text to speak is required."}, status_code=400)
+    if len(text) > 4000:
+        return JSONResponse({"error": "Text is too long (max 4000 characters)."}, status_code=400)
+    voice_id = (req.voice_id or "default").lower()
+    profile = None
+    if req.profile_id:
+        profile = next((p for p in load_voice_profiles() if p.get("id") == req.profile_id), None)
+        if not profile:
+            return JSONResponse({"error": "Voice profile not found."}, status_code=404)
+        voice_id = profile.get("voice_id", "default")
+    if voice_id not in SPEECH_VOICES:
+        return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "pending", "text": text,
+           "profile_id": req.profile_id or None,
+           "profile_name": profile["name"] if profile else None,
+           "voice_id": voice_id, "voice_label": SPEECH_VOICES[voice_id][0],
+           "agent_id": "tts", "audio_path": None, "error": None,
+           "created_at": datetime.now().strftime("%H:%M:%S")}
+    with SPEECH_JOBS_LOCK:
+        SPEECH_JOBS[job_id] = job
+    log_console("AUDIO", f"Speech job {job_id} started ({voice_id})")
+    thread = threading.Thread(target=_run_speech_job, args=(job_id,), daemon=True)
+    thread.start()
+    return {"job_id": job_id, "status": "pending",
+            "voice_label": SPEECH_VOICES[voice_id][0]}
+
+
+@app.get("/api/speech/jobs/{job_id}")
+def api_speech_job(job_id: str):
+    with SPEECH_JOBS_LOCK:
+        job = SPEECH_JOBS.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Speech job not found."}, status_code=404)
+    out = dict(job)
+    if job.get("audio_path"):
+        out["audio_url"] = f"/api/preview/{job['audio_path']}"
+        out["download_url"] = f"/api/download/{job['audio_path']}"
+    return out
+
+
+@app.get("/api/audio")
+def api_audio():
+    """List workspace audio files (speech clips + voice-profile recordings)."""
+    items = []
+    for root, dirs, files in os.walk(WORKSPACE_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+        for fn in files:
+            if fn.lower().endswith(AUDIO_EXTS):
+                p = os.path.join(root, fn)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                rel = rel_of(p)
+                ts = file_timestamp_info(p)
+                items.append({"path": rel, "name": fn, "size": st.st_size,
+                              "mtime": st.st_mtime_ns // 1_000_000_000, "v": st.st_mtime_ns,
+                              "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
+                              "created_at": ts["created_at"],
+                              "folder_id": _media_folder_id_for("audio", "workspace", rel)})
+    items.sort(key=lambda i: i["v"], reverse=True)
+    with MEDIA_FOLDERS_LOCK:
+        folders = [dict(f) for f in MEDIA_FOLDERS if f.get("kind") == "audio"]
+    for f in folders:
+        f["item_count"] = sum(1 for it in items if (it.get("folder_id") or None) == f["id"])
+    return {"audio": items, "folders": folders}
 
 
 @app.post("/api/chat/clear")
@@ -1244,8 +3454,656 @@ def api_chat_clear():
     return {"status": "cleared"}
 
 
+# --- Chat sessions (fifth batch; folders + locked titles, tenth batch) ----
+@app.get("/api/chat/sessions")
+def api_list_chat_sessions(mode: str = ""):
+    mode = (mode or "").lower()
+    with CHAT_SESSIONS_LOCK:
+        sessions = [session_public(x) for x in CHAT_SESSIONS.values()
+                    if not mode or x.get("mode") == mode]
+    sessions.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
+    with CHAT_SESSIONS_LOCK:
+        folders = [_chat_folder_public(f, sum(1 for s in CHAT_SESSIONS.values()
+                                              if (s.get("folder_id") or None) == f["id"]))
+                   for f in CHAT_FOLDERS if not mode or f.get("mode") == mode]
+    folders.sort(key=lambda x: x.get("name", "").lower())
+    return {"sessions": sessions, "folders": folders}
+
+
+@app.post("/api/chat/sessions")
+def api_create_chat_session(req: dict):
+    mode = (req or {}).get("mode", "general")
+    folder_id = (req or {}).get("folder_id") or None
+    try:
+        sess = create_chat_session(mode, folder_id)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return {"session": session_public(sess)}
+
+
+@app.get("/api/chat/sessions/{session_id}")
+def api_get_chat_session(session_id: str):
+    sess = get_chat_session(session_id)
+    if not sess:
+        return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+    return {"session": session_public(sess), "messages": sess.get("messages", [])}
+
+
+@app.post("/api/chat/sessions/{session_id}/rename")
+def api_rename_chat_session(session_id: str, req: SessionRenameReq):
+    title = (req.title or "").strip()
+    if not title:
+        return JSONResponse({"error": "Title required."}, status_code=400)
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess:
+            return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+        # A renamed title is locked: auto-titling never overwrites it and
+        # clearing the session keeps it (tenth batch).
+        sess["title"] = title[:80]
+        sess["title_locked"] = True
+        sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_sessions_locked()
+    return {"session": session_public(sess)}
+
+
+@app.post("/api/chat/sessions/{session_id}/move")
+def api_move_chat_session(session_id: str, req: dict):
+    folder_id = (req or {}).get("folder_id") or None
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess:
+            return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+        if folder_id:
+            folder = _get_chat_folder(folder_id)
+            if not folder:
+                return JSONResponse({"error": "That project folder no longer exists."}, status_code=404)
+            if folder.get("mode", "general") != sess.get("mode", "general"):
+                return JSONResponse({"error": f"That folder is a {folder.get('mode')} folder — this is a {sess.get('mode')} chat, so it can only go in a {sess.get('mode')} folder."}, status_code=400)
+        sess["folder_id"] = folder_id
+        sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_sessions_locked()
+    return {"session": session_public(sess)}
+
+
+@app.delete("/api/chat/sessions/{session_id}")
+def api_delete_chat_session(session_id: str, save_artifacts: bool = False):
+    """Delete a chat session. The delete dialog defaults to deleting the
+    session's created artifacts with it (save_artifacts=false): the
+    messages' stored files — preview frames, actual videos, saved last
+    frames, clips, uploads and reference images — are removed from disk,
+    except any file a surviving message still references. With
+    save_artifacts=true the artifact files are kept on disk, so they stay
+    listed in Files (the repo's Files views are disk-based)."""
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.pop(session_id, None)
+        if not sess:
+            return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+        _save_chat_sessions_locked()
+    msgs = sess.get("messages", [])
+    artifacts = [m for m in msgs if m.get("role") == "assistant" and m.get("media_path") and not m.get("media_deleted")]
+    removed = 0
+    if not save_artifacts:
+        candidates = set()
+        for m in msgs:
+            candidates |= _message_file_refs(m)
+        removed = _delete_unreferenced_files(candidates)
+    log_console("CHAT", f"Deleted chat session {session_id} (kept_artifacts={len(artifacts) if save_artifacts else 0}, removed_files={removed})")
+    return {"status": "deleted", "deleted_messages": len(msgs),
+            "kept_artifacts": len(artifacts) if save_artifacts else 0,
+            "removed_artifacts": 0 if save_artifacts else len(artifacts),
+            "removed_files": removed}
+
+
+@app.post("/api/chat/sessions/{session_id}/clear")
+def api_clear_chat_session(session_id: str):
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess:
+            return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
+        cleared = list(sess.get("messages", []))
+        sess["messages"] = []
+        # A cleared session starts over: reset its auto title so the old
+        # topic's name doesn't stick to the next topic typed in it. A
+        # title the user explicitly renamed (title_locked) is kept.
+        if not sess.get("title_locked"):
+            sess["title"] = "New chat"
+        sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_sessions_locked()
+    candidates = set()
+    for m in cleared:
+        candidates |= _message_file_refs(m)
+    removed = _delete_unreferenced_files(candidates)
+    log_console("CHAT", f"Cleared chat session {session_id} (removed_files={removed})")
+    return {"status": "cleared", "removed_files": removed}
+
+
+# --- Chat project folders (tenth batch) --------------------------------------
+class ChatFolderReq(BaseModel):
+    name: str
+    mode: str = "general"
+
+
+@app.get("/api/chat/folders")
+def api_list_chat_folders(mode: str = ""):
+    mode = (mode or "").lower()
+    with CHAT_SESSIONS_LOCK:
+        folders = [_chat_folder_public(f, sum(1 for s in CHAT_SESSIONS.values()
+                                              if (s.get("folder_id") or None) == f["id"]))
+                   for f in CHAT_FOLDERS if not mode or f.get("mode") == mode]
+    folders.sort(key=lambda x: x.get("name", "").lower())
+    return {"folders": folders}
+
+
+@app.post("/api/chat/folders")
+def api_create_chat_folder(req: ChatFolderReq):
+    mode = (req.mode or "general").lower()
+    if mode not in CHAT_SESSION_MODES:
+        return JSONResponse({"error": f"Unknown chat category '{mode}'."}, status_code=400)
+    name = (req.name or "").strip()[:60]
+    if not name:
+        return JSONResponse({"error": "Give the project folder a name."}, status_code=400)
+    with CHAT_FOLDERS_LOCK:
+        if any(f.get("mode") == mode and f.get("name") == name for f in CHAT_FOLDERS):
+            return JSONResponse({"error": f"A {mode} project folder named '{name}' already exists."}, status_code=400)
+        now = datetime.now().isoformat(timespec="seconds")
+        folder = {"id": f"cf-{uuid.uuid4().hex[:12]}", "name": name, "mode": mode,
+                  "created_at": now, "updated_at": now}
+        CHAT_FOLDERS.append(folder)
+        _save_chat_folders_locked()
+    log_console("CHAT", f"Created {mode} project folder '{name}' ({folder['id']})")
+    return {"folder": _chat_folder_public(folder, 0)}
+
+
+@app.post("/api/chat/folders/{folder_id}/rename")
+def api_rename_chat_folder(folder_id: str, req: ChatFolderReq):
+    name = (req.name or "").strip()[:60]
+    if not name:
+        return JSONResponse({"error": "Give the project folder a name."}, status_code=400)
+    with CHAT_FOLDERS_LOCK:
+        folder = next((f for f in CHAT_FOLDERS if f.get("id") == folder_id), None)
+        if not folder:
+            return JSONResponse({"error": "That project folder no longer exists."}, status_code=404)
+        if any(f.get("mode") == folder.get("mode") and f.get("name") == name and f.get("id") != folder_id
+               for f in CHAT_FOLDERS):
+            return JSONResponse({"error": f"A {folder.get('mode')} project folder named '{name}' already exists."}, status_code=400)
+        folder["name"] = name
+        folder["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_folders_locked()
+    return {"folder": _chat_folder_public(folder, 0)}
+
+
+@app.delete("/api/chat/folders/{folder_id}")
+def api_delete_chat_folder(folder_id: str):
+    """Delete a chat project folder. The chats inside are NOT deleted —
+    they become unfiled (folder_id cleared) and stay in the category's
+    session list under 'No folder'."""
+    with CHAT_FOLDERS_LOCK:
+        folder = next((f for f in CHAT_FOLDERS if f.get("id") == folder_id), None)
+        if not folder:
+            return JSONResponse({"error": "That project folder no longer exists."}, status_code=404)
+        CHAT_FOLDERS[:] = [f for f in CHAT_FOLDERS if f.get("id") != folder_id]
+        _save_chat_folders_locked()
+    moved = 0
+    with CHAT_SESSIONS_LOCK:
+        for sess in CHAT_SESSIONS.values():
+            if (sess.get("folder_id") or None) == folder_id:
+                sess["folder_id"] = None
+                moved += 1
+        _save_chat_sessions_locked()
+    log_console("CHAT", f"Deleted project folder {folder_id} — {moved} chat(s) moved to No folder.")
+    return {"status": "deleted", "moved_sessions": moved}
+
+
+# --- Live news / web search (fifth batch) ------------------------------------
+@app.get("/api/live-news")
+def api_live_news(topic: str = "", limit: int = 10):
+    return fetch_live_news(topic=topic, limit=max(1, min(20, limit)))
+
+
+@app.get("/api/web-search")
+def api_web_search(q: str = ""):
+    q = (q or "").strip()
+    if not q:
+        return JSONResponse({"error": "Query required."}, status_code=400)
+    if q.startswith(("http://", "https://")):
+        return fetch_url_text(q)
+    news = fetch_live_news(topic=q, limit=5)
+    try:
+        results = DDGS().text(q, max_results=5) or []
+        web = [{"title": r.get("title", ""), "link": r.get("href", ""), "source": "web search",
+                "snippet": r.get("body", "")} for r in results]
+    except Exception as e:
+        news["errors"].append(f"web search: {e}")
+        web = []
+    return {"query": q, "news": news["items"], "web": web, "errors": news["errors"]}
+
+
+# --- Media rename / delete (fifth batch) -------------------------------------
+@app.post("/api/media/rename")
+def api_media_rename(req: MediaRenameReq):
+    path = (req.path or "").strip()
+    new_name = (req.new_name or "").strip()
+    if not path or not new_name:
+        return JSONResponse({"error": "Path and new name required."}, status_code=400)
+    if "/" in new_name or "\\" in new_name or new_name in (".", ".."):
+        return JSONResponse({"error": "New name must be a plain filename."}, status_code=400)
+    try:
+        full = safe_path(path)
+    except ValueError:
+        return JSONResponse({"error": "Invalid path."}, status_code=400)
+    if not os.path.isfile(full):
+        return JSONResponse({"error": "That media file no longer exists."}, status_code=404)
+    _base, ext = os.path.splitext(os.path.basename(full))
+    if not new_name.lower().endswith(ext.lower()):
+        new_name = new_name + ext  # extension stays locked; only the name part is edited
+    new_rel = os.path.join(os.path.dirname(path), new_name).replace(os.sep, "/")
+    try:
+        new_full = safe_path(new_rel)
+        if os.path.exists(new_full):
+            return JSONResponse({"error": "A file with that name already exists."}, status_code=400)
+        os.rename(full, new_full)
+    except ValueError:
+        return JSONResponse({"error": "Invalid path."}, status_code=400)
+    with CHAT_SESSIONS_LOCK:
+        for sess in CHAT_SESSIONS.values():
+            for m in sess.get("messages", []):
+                if m.get("media_path") == path:
+                    m["media_path"] = new_rel
+                if m.get("last_frame_path") == path:
+                    m["last_frame_path"] = new_rel
+                if m.get("video_path") == path:
+                    m["video_path"] = new_rel
+                for r in (m.get("ref_images") or []):
+                    if isinstance(r, dict) and r.get("path") == path:
+                        r["path"] = new_rel
+                for a in (m.get("attachments") or []):
+                    if isinstance(a, dict) and a.get("path") == path:
+                        a["path"] = new_rel
+        _save_chat_sessions_locked()
+    log_console("FILES", f"Renamed media {path} -> {new_rel}")
+    return {"status": "renamed", "path": new_rel, "name": new_name}
+
+
+@app.post("/api/media/delete")
+def api_media_delete(req: MediaDeleteReq):
+    path = (req.path or "").strip()
+    if not path:
+        return JSONResponse({"error": "Path required."}, status_code=400)
+    try:
+        full = safe_path(path)
+    except ValueError:
+        return JSONResponse({"error": "Invalid path."}, status_code=400)
+    if os.path.isfile(full):
+        os.remove(full)
+    with CHAT_SESSIONS_LOCK:
+        for sess in CHAT_SESSIONS.values():
+            for m in sess.get("messages", []):
+                if m.get("media_path") == path:
+                    m["media_deleted"] = True
+                    m["media_path"] = ""
+                if m.get("last_frame_path") == path:
+                    m["last_frame_path"] = ""
+                    m["last_frame_message_id"] = None
+                if m.get("video_path") == path:
+                    m["video_path"] = ""
+        _save_chat_sessions_locked()
+    # Drop any media-folder assignment for the deleted file.
+    with MEDIA_FOLDERS_LOCK:
+        kind = media_kind_for_path(path)
+        if kind:
+            MEDIA_ASSIGNMENTS.pop(_media_folder_key(kind, "workspace", path), None)
+            _save_media_folders_locked()
+    log_console("FILES", f"Deleted media {path}")
+    return {"status": "deleted", "path": path}
+
+
+# --- Files media project folders (tenth batch) -------------------------------
+class MediaFolderReq(BaseModel):
+    name: str
+    kind: str = "image"
+
+
+class MediaMoveReq(BaseModel):
+    item_type: str  # generated | workspace | voice_profile
+    item_id: str
+    folder_id: str = ""  # empty = No folder
+
+
+def _media_folder_public(folder: dict) -> dict:
+    return {"id": folder["id"], "name": folder.get("name", ""),
+            "kind": folder.get("kind", "image"),
+            "created_at": folder.get("created_at", ""),
+            "updated_at": folder.get("updated_at", "")}
+
+
+@app.get("/api/media/folders")
+def api_list_media_folders(kind: str = ""):
+    kind = (kind or "").lower()
+    with MEDIA_FOLDERS_LOCK:
+        folders = [_media_folder_public(f) for f in MEDIA_FOLDERS
+                   if not kind or f.get("kind") == kind]
+    return {"folders": folders}
+
+
+@app.post("/api/media/folders")
+def api_create_media_folder(req: MediaFolderReq):
+    kind = (req.kind or "image").lower()
+    if kind not in MEDIA_KINDS:
+        return JSONResponse({"error": f"Unknown media directory '{kind}'."}, status_code=400)
+    name = (req.name or "").strip()[:60]
+    if not name:
+        return JSONResponse({"error": "Give the project folder a name."}, status_code=400)
+    with MEDIA_FOLDERS_LOCK:
+        if any(f.get("kind") == kind and f.get("name") == name for f in MEDIA_FOLDERS):
+            return JSONResponse({"error": f"A {kind} project folder named '{name}' already exists in this directory."}, status_code=400)
+        now = datetime.now().isoformat(timespec="seconds")
+        folder = {"id": f"mf-{uuid.uuid4().hex[:12]}", "name": name, "kind": kind,
+                  "created_at": now, "updated_at": now}
+        MEDIA_FOLDERS.append(folder)
+        _save_media_folders_locked()
+    log_console("FILES", f"Created {kind} project folder '{name}' ({folder['id']}) in Files")
+    return {"folder": _media_folder_public(folder)}
+
+
+@app.post("/api/media/folders/{folder_id}/rename")
+def api_rename_media_folder(folder_id: str, req: MediaFolderReq):
+    name = (req.name or "").strip()[:60]
+    if not name:
+        return JSONResponse({"error": "Give the project folder a name."}, status_code=400)
+    with MEDIA_FOLDERS_LOCK:
+        folder = next((f for f in MEDIA_FOLDERS if f.get("id") == folder_id), None)
+        if not folder:
+            return JSONResponse({"error": "That project folder no longer exists."}, status_code=404)
+        if any(f.get("kind") == folder.get("kind") and f.get("name") == name and f.get("id") != folder_id
+               for f in MEDIA_FOLDERS):
+            return JSONResponse({"error": f"A {folder.get('kind')} project folder named '{name}' already exists."}, status_code=400)
+        folder["name"] = name
+        folder["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_media_folders_locked()
+    return {"folder": _media_folder_public(folder)}
+
+
+@app.delete("/api/media/folders/{folder_id}")
+def api_delete_media_folder(folder_id: str):
+    """Delete a Files media project folder. The files inside are NOT
+    deleted — they become unfiled (assignment cleared) and stay in the
+    directory under 'No folder'. Only the folder itself is removed."""
+    with MEDIA_FOLDERS_LOCK:
+        folder = next((f for f in MEDIA_FOLDERS if f.get("id") == folder_id), None)
+        if not folder:
+            return JSONResponse({"error": "That project folder no longer exists."}, status_code=404)
+        MEDIA_FOLDERS[:] = [f for f in MEDIA_FOLDERS if f.get("id") != folder_id]
+        moved = sum(1 for v in MEDIA_ASSIGNMENTS.values() if v == folder_id)
+        for k in [k for k, v in MEDIA_ASSIGNMENTS.items() if v == folder_id]:
+            MEDIA_ASSIGNMENTS.pop(k, None)
+        _save_media_folders_locked()
+    log_console("FILES", f"Deleted media project folder {folder_id} — {moved} file(s) moved to No folder.")
+    return {"status": "deleted", "moved_files": moved}
+
+
+@app.post("/api/media/move")
+def api_move_media(req: MediaMoveReq):
+    """Move a file in Files → Images / Videos / Audio into a project folder
+    of the SAME kind, or out of any folder (folder_id empty = No folder).
+    item_type: 'generated' (a created image/video/audio, item_id = its
+    workspace path), 'workspace' (a workspace file, item_id = its path),
+    or 'voice_profile' (a recording, item_id = its id, audio only). The
+    file keeps its name and content — only its folder changes; a workspace
+    file's path never moves."""
+    folder_id = (req.folder_id or "").strip() or None
+    folder = None
+    if folder_id:
+        folder = _get_media_folder(folder_id)
+        if not folder:
+            return JSONResponse({"error": "That project folder no longer exists."}, status_code=404)
+    item_type = (req.item_type or "").strip()
+    item_id = (req.item_id or "").strip()
+    if item_type not in ("generated", "workspace", "voice_profile") or not item_id:
+        return JSONResponse({"error": "item_type must be generated, workspace or voice_profile, with an item_id."}, status_code=400)
+    if item_type == "voice_profile":
+        kind = "audio"
+        profiles = load_voice_profiles()
+        if not any(p.get("id") == item_id for p in profiles):
+            return JSONResponse({"error": "That recording no longer exists."}, status_code=404)
+        if folder and folder.get("kind") != "audio":
+            return JSONResponse({"error": f"That folder is in the {folder.get('kind')} directory — a voice recording can only go in an audio folder."}, status_code=400)
+    else:
+        kind = media_kind_for_path(item_id)
+        if not kind:
+            return JSONResponse({"error": "That file isn't an image, video or audio file, so it can't go in a media project folder."}, status_code=400)
+        full = resolve_existing(item_id)
+        if not full or not os.path.isfile(full):
+            return JSONResponse({"error": "That file no longer exists."}, status_code=404)
+        if folder and folder.get("kind") != kind:
+            return JSONResponse({"error": f"That folder is in the {folder.get('kind')} directory — this is a {kind} file, so it can only go in a {kind} folder."}, status_code=400)
+    with MEDIA_FOLDERS_LOCK:
+        key = _media_folder_key(kind, item_type, item_id)
+        if folder_id:
+            MEDIA_ASSIGNMENTS[key] = folder_id
+        else:
+            MEDIA_ASSIGNMENTS.pop(key, None)
+        _save_media_folders_locked()
+    return {"status": "moved", "folder_id": folder_id}
+
+
+# --- Folder movies (tenth batch) ---------------------------------------------
+# Join the playable videos of ONE Videos project folder into one movie with
+# ffmpeg: each clip normalized to its chosen play length (1280x720,
+# H.264/AAC), then concatenated. Runs in a background thread; the movie
+# record keeps the spec so a failed join can be retried identically.
+class MovieClipReq(BaseModel):
+    path: str
+    duration_sec: int = 5
+
+
+class MovieReq(BaseModel):
+    folder_id: str
+    title: str = ""
+    clips: list[MovieClipReq] = []
+
+
+def _movie_public(movie: dict) -> dict:
+    return {"id": movie["id"], "folder_id": movie.get("folder_id"),
+            "folder_name": movie.get("folder_name", ""), "title": movie.get("title", "Movie"),
+            "clips": movie.get("clips", []), "status": movie.get("status", "pending"),
+            "video_path": movie.get("video_path"), "error": movie.get("error"),
+            "total_sec": movie.get("total_sec", 0),
+            "created_at": movie.get("created_at", ""), "updated_at": movie.get("updated_at", "")}
+
+
+def _ffprobe_has_audio(full: str) -> bool:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a",
+                            "-show_entries", "stream=index", "-of", "csv=p=0", full],
+                           capture_output=True, text=True, timeout=30)
+        return bool(r.stdout.strip())
+    except Exception:
+        return False
+
+
+def _run_movie_job(movie_id: str):
+    """Background worker: normalize each clip to its chosen length and
+    concat with ffmpeg. Fail-closed: any clip that cannot be read, or a
+    failed join, marks the movie failed with the reason — never a partial
+    movie."""
+    with MOVIES_LOCK:
+        movie = next((m for m in MOVIES if m.get("id") == movie_id), None)
+    if not movie:
+        return
+    tmpdir = None
+    try:
+        if shutil.which("ffmpeg") is None:
+            raise RuntimeError("ffmpeg is not installed on this server, so the movie could not be joined.")
+        tmpdir = os.path.join("/tmp", f"agent-bench-movie-{movie_id}")
+        os.makedirs(tmpdir, exist_ok=True)
+        seg_files = []
+        for i, clip in enumerate(movie["clips"]):
+            dur = int(clip["duration_sec"])
+            full = resolve_existing(clip["path"])
+            if not full or not os.path.isfile(full):
+                raise RuntimeError(f"Clip '{clip.get('name') or clip['path']}' could not be retrieved, so the movie was not generated from a partial set.")
+            seg = os.path.join(tmpdir, f"seg_{i}.mp4")
+            vf = ("scale=1280:720:force_original_aspect_ratio=decrease,"
+                  "pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,"
+                  f"tpad=stop_mode=clone:stop_duration=120,trim=duration={dur},setpts=PTS-STARTPTS[v]")
+            if _ffprobe_has_audio(full):
+                fc = (f"[0:v]{vf};[0:a]aresample=44100,aformat=channel_layouts=stereo,"
+                      f"apad,atrim=duration={dur},asetpts=PTS-STARTPTS[a0];"
+                      f"[1:a]atrim=duration={dur},asetpts=PTS-STARTPTS[a1];"
+                      "[a0][a1]amix=inputs=2:duration=first:dropout_transition=0[a]")
+                cmd = ["ffmpeg", "-y", "-i", full, "-f", "lavfi", "-t", str(dur),
+                       "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                       "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
+                       "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                       "-c:a", "aac", "-b:a", "128k", seg]
+            else:
+                fc = (f"[0:v]{vf};[1:a]atrim=duration={dur},asetpts=PTS-STARTPTS[a]")
+                cmd = ["ffmpeg", "-y", "-i", full, "-f", "lavfi", "-t", str(dur),
+                       "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                       "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
+                       "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                       "-c:a", "aac", "-b:a", "128k", seg]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            if r.returncode != 0:
+                raise RuntimeError(f"Normalizing clip '{clip.get('name') or clip['path']}' failed: {(r.stderr or '').strip()[-300:]}")
+            seg_files.append(seg)
+        list_path = os.path.join(tmpdir, "list.txt")
+        with open(list_path, "w", encoding="utf-8") as f:
+            for seg in seg_files:
+                f.write(f"file '{seg}'\n")
+        slug = re.sub(r"[^a-z0-9_-]", "-", (movie.get("title") or "movie").lower())[:40] or "movie"
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        rel = f"data/videos/movies/{slug}-{stamp}.mp4"
+        full_out = safe_path(rel)
+        os.makedirs(os.path.dirname(full_out), exist_ok=True)
+        r = subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0",
+                            "-i", list_path, "-c", "copy", full_out],
+                           capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 or not os.path.isfile(full_out):
+            raise RuntimeError(f"The join failed: {(r.stderr or '').strip()[-300:]}")
+        with MOVIES_LOCK:
+            m = next((x for x in MOVIES if x.get("id") == movie_id), None)
+            if m:
+                m["status"] = "ready"
+                m["video_path"] = rel
+                m["error"] = None
+                m["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                _save_movies_locked()
+        log_console("MEDIA", f"Folder movie ready: {rel} ({movie.get('total_sec')}s, {len(seg_files)} clips).")
+    except Exception as e:
+        with MOVIES_LOCK:
+            m = next((x for x in MOVIES if x.get("id") == movie_id), None)
+            if m:
+                m["status"] = "failed"
+                m["error"] = str(e)[:500]
+                m["video_path"] = None
+                m["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                _save_movies_locked()
+        log_console("MEDIA", f"Folder movie {movie_id} failed: {e}")
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+@app.get("/api/media/movies")
+def api_list_movies(folder_id: str = ""):
+    with MOVIES_LOCK:
+        movies = [_movie_public(m) for m in MOVIES
+                  if not folder_id or m.get("folder_id") == folder_id]
+    movies.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"movies": movies}
+
+
+@app.post("/api/media/movies")
+def api_generate_movie(req: MovieReq):
+    folder = _get_media_folder(req.folder_id)
+    if not folder:
+        return JSONResponse({"error": "That project folder no longer exists."}, status_code=404)
+    if folder.get("kind") != "video":
+        return JSONResponse({"error": "Movies can only be generated from a Videos project folder."}, status_code=400)
+    clips = req.clips or []
+    if len(clips) < 2 or len(clips) > 12:
+        return JSONResponse({"error": "Pick between 2 and 12 videos to join into a movie."}, status_code=400)
+    total = 0
+    seen = set()
+    spec_clips = []
+    for c in clips:
+        dur = int(c.duration_sec or 0)
+        if dur < 1 or dur > 30:
+            return JSONResponse({"error": "Each clip's play length must be between 1 and 30 seconds."}, status_code=400)
+        total += dur
+        path = (c.path or "").strip()
+        if path in seen:
+            return JSONResponse({"error": "Each video can only be selected once in a movie."}, status_code=400)
+        seen.add(path)
+        if _media_folder_id_for("video", "workspace", path) != req.folder_id:
+            return JSONResponse({"error": f"'{os.path.basename(path)}' isn't in the '{folder.get('name')}' folder — a movie only joins videos from its own folder."}, status_code=400)
+        full = resolve_existing(path)
+        if not full or not os.path.isfile(full):
+            return JSONResponse({"error": f"'{os.path.basename(path)}' no longer exists — reopen the movie builder and pick the videos again."}, status_code=404)
+        if not path.lower().endswith(VIDEO_EXTS):
+            return JSONResponse({"error": f"'{os.path.basename(path)}' doesn't have a playable video yet — only playable videos can be joined."}, status_code=400)
+        spec_clips.append({"path": path, "name": os.path.basename(path), "duration_sec": dur})
+    if total > 120:
+        return JSONResponse({"error": f"The movie would be {total}s long — keep the total at 120s or less (shorten a clip or select fewer videos)."}, status_code=400)
+    title = (req.title or "").strip()[:80] or f"{folder.get('name')} movie"
+    now = datetime.now().isoformat(timespec="seconds")
+    movie = {"id": f"movie-{uuid.uuid4().hex[:12]}", "folder_id": req.folder_id,
+             "folder_name": folder.get("name", ""), "title": title,
+             "clips": spec_clips, "status": "pending", "video_path": None,
+             "error": None, "total_sec": total, "created_at": now, "updated_at": now}
+    with MOVIES_LOCK:
+        MOVIES.append(movie)
+        _save_movies_locked()
+    log_console("MEDIA", f"Folder movie requested: '{title}' — joining {len(spec_clips)} video(s) from folder '{folder.get('name')}' ({total}s total).")
+    thread = threading.Thread(target=_run_movie_job, args=(movie["id"],), daemon=True)
+    thread.start()
+    return {"movie": _movie_public(movie), "status": "pending", "total_sec": total}
+
+
+@app.post("/api/media/movies/{movie_id}/retry")
+def api_retry_movie(movie_id: str):
+    """Retry a failed (or stalled) folder movie from its stored spec — the
+    same source videos, in the same order, each trimmed to the same chosen
+    length."""
+    with MOVIES_LOCK:
+        movie = next((m for m in MOVIES if m.get("id") == movie_id), None)
+        if not movie:
+            return JSONResponse({"error": "That movie no longer exists."}, status_code=404)
+        if movie.get("status") == "ready" and movie.get("video_path"):
+            return {"movie": _movie_public(movie), "status": "ready"}
+        # Re-validate the sources: a clip deleted or moved since the movie
+        # was first requested can't be joined any more.
+        for c in movie.get("clips", []):
+            full = resolve_existing(c.get("path") or "")
+            if not full or not os.path.isfile(full):
+                movie["status"] = "failed"
+                movie["error"] = f"'{c.get('name')}' no longer has a playable video, so the movie can't be joined from the same clips"
+                movie["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                _save_movies_locked()
+                return {"movie": _movie_public(movie), "status": "failed",
+                        "error": movie["error"]}
+        movie["status"] = "pending"
+        movie["error"] = None
+        movie["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_movies_locked()
+    thread = threading.Thread(target=_run_movie_job, args=(movie_id,), daemon=True)
+    thread.start()
+    return {"movie": _movie_public(movie), "status": "pending"}
+
+
+# --- Director output clear (fifth batch) --------------------------------------
+@app.post("/api/director/output/clear")
+def api_clear_director_output():
+    log_console("DIRECTOR", "Director output cleared.")
+    return {"status": "cleared"}
+
+
 @app.post("/api/director")
 def api_director(req: DirectorReq):
+    global DIRECTOR_RUNS
+    DIRECTOR_RUNS += 1
     log_console("DIRECTOR", f"New objective received (auto_approve={req.auto_approve}): {req.goal}")
     agents = list_agents()
     agent_summary = "\n".join(
@@ -1279,6 +4137,7 @@ def api_approve_file(approval_id: str):
     if not ok:
         return {"status": "error", "message": msg, "filename": ap["path"]}
     ap["status"] = "approved"
+    record_director_outcome("approved")
     log_console("DIRECTOR", f"User APPROVED {ap['kind']}: {ap['path']}")
     return {"status": "approved", "filename": ap["path"]}
 
@@ -1289,6 +4148,7 @@ def api_reject_file(approval_id: str):
     if not ap:
         return {"status": "error", "message": "Approval request not found."}
     ap["status"] = "rejected"
+    record_director_outcome("rejected")
     log_console("DIRECTOR", f"User REJECTED {ap['kind']}: {ap['path']}")
     return {"status": "rejected", "filename": ap["path"]}
 
@@ -1329,7 +4189,149 @@ def api_custom_tools():
 
 @app.get("/api/files")
 def api_get_files():
-    return {"files": json.loads(tool_list_files()), "categories": CATEGORIES}
+    files = json.loads(tool_list_files())
+    folders = []
+    folder_meta = {}
+    meta = {}
+    for root, dirs, names in os.walk(WORKSPACE_DIR):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".venv"))
+        rel_root = os.path.relpath(root, WORKSPACE_DIR).replace(os.sep, "/")
+        if rel_root != ".":
+            folders.append(rel_root)
+            # A folder's timestamp is its own last-modified time; the
+            # full ISO is available on hover in the UI. Rename/move keeps
+            # every file's original timestamp (os.rename keeps mtime).
+            ts = file_timestamp_info(root)
+            folder_meta[rel_root] = {"timestamp": ts["timestamp"],
+                                     "timestamp_display": ts["timestamp_display"],
+                                     "created_at": ts["created_at"]}
+        for name in names:
+            full = os.path.join(root, name)
+            rel = rel_of(full)
+            try:
+                st = os.stat(full)
+                ts = file_timestamp_info(full)
+                meta[rel] = {"size": st.st_size, "mtime": int(st.st_mtime),
+                             "timestamp": ts["timestamp"],
+                             "timestamp_display": ts["timestamp_display"],
+                             "created_at": ts["created_at"],
+                             "folder_id": _media_folder_id_for(
+                                 media_kind_for_path(rel) or "", "workspace", rel)}
+            except OSError:
+                pass
+    with MEDIA_FOLDERS_LOCK:
+        media_folders = [dict(f) for f in MEDIA_FOLDERS]
+        media_assignments = dict(MEDIA_ASSIGNMENTS)
+    return {"files": files, "categories": CATEGORIES,
+            "folders": sorted(folders), "folder_meta": folder_meta, "meta": meta,
+            "media_folders": media_folders, "media_assignments": media_assignments}
+
+
+@app.get("/api/files/content/{path:path}")
+def api_get_file_content(path: str):
+    """Read a text workspace file for the Files editor (binary files: 415)."""
+    try:
+        rel = "/".join(clean_parts(path))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    full = resolve_existing(rel)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    try:
+        with open(full, "r", encoding="utf-8") as f:
+            content = f.read()
+    except (UnicodeDecodeError, OSError):
+        return JSONResponse({"error": "That file is not a text file."}, status_code=415)
+    ts = file_timestamp_info(full)
+    return {"path": rel_of(full), "content": content,
+            "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
+            "created_at": ts["created_at"]}
+
+
+@app.post("/api/files/save")
+def api_save_file(req: SaveFileReq):
+    """Save (create or overwrite) a text workspace file from the Files editor."""
+    # Same 60,000-character limit the preview enforces (its saveFile schema):
+    # it backs the GitLab "Copy into the local workspace" cap, so a copy can
+    # never silently truncate a file.
+    if len(req.content) > 60000:
+        return JSONResponse({"error": "That file is over the local workspace's 60,000-character file limit."}, status_code=400)
+    try:
+        rel = normalize_rel(req.path)
+        write_workspace_file(rel, req.content)
+        return {"status": "saved", "path": rel}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/gitlab")
+def api_gitlab_relay(req: GitLabRelayReq):
+    """Same-origin relay for the GitLab Files source (ninth batch).
+
+    The eighth batch's direct browser fetch to a GitLab instance is
+    CORS-blocked in the embedded preview, so the browser calls this endpoint
+    instead and the server forwards one request to {instance}/api/v4{path}
+    with the PRIVATE-TOKEN header. GitLab's status/body are returned
+    unchanged (including 401/404); the token is never stored or logged here
+    — it arrives per-request and is forwarded only to that instance.
+    """
+    from urllib.parse import urlparse
+    instance = (req.instance or "").strip()
+    token = (req.token or "").strip()
+    method = (req.method or "GET").strip().upper()
+    path = req.path or ""
+    response_kind = (req.response_kind or "json").strip().lower()
+    if not instance or len(instance) > 300:
+        return JSONResponse({"error": "Enter a GitLab instance URL, for example https://gitlab.com."}, status_code=400)
+    if not token or len(token) > 512:
+        return JSONResponse({"error": "Enter a Personal Access Token."}, status_code=400)
+    if method not in ("GET", "PUT"):
+        return JSONResponse({"error": "Only GET and PUT are relayed to GitLab."}, status_code=400)
+    if response_kind not in ("json", "raw"):
+        return JSONResponse({"error": "response_kind must be json or raw."}, status_code=400)
+    if not path or len(path) > 4000:
+        return JSONResponse({"error": "Enter a GitLab API path."}, status_code=400)
+    if req.body is not None and len(req.body) > 262144:
+        return JSONResponse({"error": "That request body is too large to relay to GitLab."}, status_code=400)
+    try:
+        parsed = urlparse(instance)
+    except Exception:
+        return JSONResponse({"error": f"{instance} isn't a valid URL. Enter the GitLab instance URL, for example https://gitlab.com."}, status_code=400)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return JSONResponse({"error": f"{instance} isn't a valid URL. Enter the GitLab instance URL, for example https://gitlab.com."}, status_code=400)
+    if parsed.username or parsed.password:
+        return JSONResponse({"error": "The instance URL must not contain a username or password."}, status_code=400)
+    if _gitlab_host_is_private(parsed.hostname):
+        return JSONResponse({"error": f"{parsed.hostname} is a private or local address — the instance must be publicly reachable (for example https://gitlab.com); nothing was connected."}, status_code=400)
+    if (not path.startswith("/") or "//" in path or "://" in path or "\\" in path
+            or ".." in path.split("/")):
+        return JSONResponse({"error": "That GitLab API path is not allowed through the relay."}, status_code=400)
+    base = parsed.scheme + "://" + parsed.netloc + parsed.path.rstrip("/")
+    url = base + "/api/v4" + path
+    proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or \
+        os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY")
+    verify = os.environ.get("SSL_CERT_FILE") or True
+    headers = {"PRIVATE-TOKEN": token, "Accept": "application/json"}
+    if req.body is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        r = httpx.request(method, url, headers=headers, content=req.body,
+                          timeout=25.0, follow_redirects=True, trust_env=False,
+                          proxy=proxy or None, verify=verify)
+    except Exception as e:
+        return JSONResponse({"error": f"Couldn't reach {base} — the Agent Bench server's relay request failed before GitLab answered ({e}). Check the instance URL is correct and the instance is publicly reachable; nothing was connected."}, status_code=502)
+    if len(r.content) > GITLAB_RELAY_MAX_RESPONSE_BYTES:
+        return JSONResponse({"error": "GitLab's response was larger than 16 MB — too large to relay."}, status_code=502)
+    next_page = (r.headers.get("x-next-page") or "").strip() or None
+    content_type = r.headers.get("content-type") or ""
+    if response_kind == "raw":
+        return {"ok": True, "status": r.status_code, "next_page": next_page,
+                "content_type": content_type, "body_text": None,
+                "body_base64": base64.b64encode(r.content).decode("ascii")}
+    return {"ok": True, "status": r.status_code, "next_page": next_page,
+            "content_type": content_type,
+            "body_text": r.content.decode("utf-8", errors="replace"),
+            "body_base64": None}
 
 
 @app.post("/api/upload")
@@ -1350,10 +4352,19 @@ def api_images():
             size = os.path.getsize(p)
         except OSError:
             size = 0
-        items.append({"path": rel_of(p), "name": os.path.basename(p), "size": size,
-                      "mtime": mt // 1_000_000_000, "v": mt})
+        rel = rel_of(p)
+        ts = file_timestamp_info(p)
+        items.append({"path": rel, "name": os.path.basename(p), "size": size,
+                      "mtime": mt // 1_000_000_000, "v": mt,
+                      "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
+                      "created_at": ts["created_at"],
+                      "folder_id": _media_folder_id_for("image", "workspace", rel)})
     items.sort(key=lambda i: i["v"], reverse=True)
-    return {"images": items}
+    with MEDIA_FOLDERS_LOCK:
+        folders = [dict(f) for f in MEDIA_FOLDERS if f.get("kind") == "image"]
+    for f in folders:
+        f["item_count"] = sum(1 for it in items if (it.get("folder_id") or None) == f["id"])
+    return {"images": items, "folders": folders}
 
 
 @app.get("/api/image/{path:path}")
@@ -1380,6 +4391,9 @@ def api_preview(path: str):
         ".mpg": "video/mpeg"
     }
     media_type = media_types.get(ext)
+    if ext == ".webm" and "/audio/" in ("/" + rel_of(full).replace("\\", "/") + "/"):
+        # .webm is ambiguous: recordings under data/audio/ are audio.
+        media_type = "audio/webm"
     if not media_type:
         return JSONResponse({"error": "unsupported media type"}, status_code=415)
     return FileResponse(full, media_type=media_type)
@@ -1423,6 +4437,41 @@ def api_app_logs(name: str):
     return {"logs": tool_manage_app("logs", name)}
 
 
+@app.get("/api/apps/{name}/frontend")
+def api_app_frontend(name: str):
+    """What the Apps viewer can run live for this app.
+
+    Static apps: their real index.html, served at /apps/<name>/.
+    Server apps: their stored front-end if one exists (index.html in the
+    app folder, or the page embedded in main.py); otherwise the main.py
+    source, with an honest note that the Python backend is not live in
+    the browser -- the process itself runs under uvicorn on its port
+    when the user runs it locally, as the original app already does.
+    """
+    try:
+        d = _app_dir(name)
+    except ValueError:
+        return JSONResponse({"error": "Invalid app name."}, status_code=400)
+    if not os.path.isdir(d):
+        return JSONResponse({"error": "App not found."}, status_code=404)
+    kind = "server" if os.path.exists(os.path.join(d, "main.py")) else (
+        "static" if os.path.exists(os.path.join(d, "index.html")) else "empty")
+    running = _is_running(name)
+    main_py = ""
+    if os.path.isfile(os.path.join(d, "main.py")):
+        try:
+            with open(os.path.join(d, "main.py"), "r", encoding="utf-8", errors="replace") as f:
+                main_py = f.read()
+        except Exception:
+            main_py = ""
+    return {"name": name, "kind": kind, "running": running,
+            "port": RUNNING_APPS[name]["port"] if running else None,
+            "has_frontend": os.path.exists(os.path.join(d, "index.html")),
+            "frontend_url": f"/apps/{name}/" if os.path.exists(os.path.join(d, "index.html")) else None,
+            "main_py": main_py[:6000],
+            "backend_live": kind == "server" and running}
+
+
 @app.get("/apps/{name}")
 def app_static_root(name: str):
     return RedirectResponse(f"/apps/{name}/")
@@ -1445,6 +4494,12 @@ def app_static(name: str, path: str = ""):
 @app.get("/api/console")
 def api_console():
     return {"logs": CONSOLE_LOGS}
+
+
+@app.post("/api/console/clear")
+def api_clear_console():
+    CONSOLE_LOGS.clear()
+    return {"status": "cleared"}
 
 
 @app.get("/api/engine")

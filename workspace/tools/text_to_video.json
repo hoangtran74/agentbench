@@ -1,0 +1,39 @@
+{
+  "description": "Generates a short animated video from a text prompt: animated Pillow frames (pan, drift, colour shift, progress bar), saved as MP4 when imageio is available, otherwise as an animated GIF in outputs/.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "description": "Text description of the video scene"
+      },
+      "style": {
+        "type": "string",
+        "description": "e.g. cinematic, anime, neon, documentary"
+      },
+      "duration_seconds": {
+        "type": "number",
+        "description": "1-10 seconds, default 4"
+      },
+      "fps": {
+        "type": "integer",
+        "description": "4-12, default 8"
+      },
+      "size": {
+        "type": "string",
+        "description": "640x360, 480x480, 360x640, or landscape/square/portrait"
+      },
+      "seed": {
+        "type": "integer",
+        "description": "Optional seed for reproducibility"
+      },
+      "output_path": {
+        "type": "string",
+        "description": "Optional output path under outputs/"
+      }
+    },
+    "required": [
+      "prompt"
+    ]
+  }
+}
