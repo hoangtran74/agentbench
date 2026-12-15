@@ -60,7 +60,10 @@ MODEL_TIMEOUT = 120  # seconds per LLM API call
 # CHAT MEDIA FEATURES (preview features, ported from the hosted preview)
 # ---------------------------------------------------------------------------
 # Video creation options shown in Chat when Video mode is selected.
-VIDEO_LENGTHS = {"short": 5, "medium": 10, "long": 15}  # label -> seconds
+# Veo 3.1 alignment (eleventh batch): lengths 4/6/8s, views 16:9 / 9:16 only.
+VIDEO_LENGTHS = {"short": 4, "medium": 6, "long": 8}  # label -> seconds (Veo 3.1)
+LEGACY_VIDEO_LENGTHS = {"short": 5, "medium": 10, "long": 15}  # pre-alignment badges
+LEGACY_LENGTH_MAP = {5: "short", 10: "medium", 15: "long", 4: "short", 6: "medium", 8: "long"}
 VIDEO_QUALITIES = {
     "standard": "720p",
     "hd": "1080p",
@@ -69,9 +72,8 @@ VIDEO_QUALITIES = {
 VIDEO_VIEWS = {
     "landscape": "16:9",
     "portrait": "9:16",
-    "square": "1:1",
-    "cinematic": "21:9",
 }
+LEGACY_VIDEO_VIEWS = {"square": "1:1", "cinematic": "21:9"}  # pre-alignment badges only
 DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape"}
 
 # Chat attachments: at most 5 files, 6 MB each.
@@ -1593,29 +1595,73 @@ def video_markers(before: dict, after: dict) -> str:
 # ---------------------------------------------------------------------------
 # VIDEO OPTIONS / ACTUAL-VIDEO JOBS
 # ---------------------------------------------------------------------------
+def normalize_legacy_video_options(opts: dict) -> dict:
+    """Map pre-Veo stored options tier-for-tier for anything NEW that
+    inherits from an old clip (continuation/refinement/retry/actual video):
+    5s->4s, 10s->6s, 15s->8s, Square/Cinematic->Landscape. Old clips keep
+    their stored badges; only inheritance is mapped."""
+    opts = dict(opts or {})
+    secs = opts.get("length_sec") or opts.get("seconds")
+    if secs is None and isinstance(opts.get("length"), str):
+        m = re.match(r"^(\d+)s?$", opts["length"].strip().lower())
+        if m: secs = int(m.group(1))
+    if secs is not None:
+        try: length = LEGACY_LENGTH_MAP.get(int(secs), "short")
+        except Exception: length = "short"
+    else:
+        length = str(opts.get("length", "short")).lower()
+        if length not in VIDEO_LENGTHS: length = "short"
+    view = str(opts.get("view", "landscape")).lower()
+    if view in LEGACY_VIDEO_VIEWS or view in ("1:1", "21:9"): view = "landscape"
+    if view == "16:9": view = "landscape"
+    if view == "9:16": view = "portrait"
+    if view not in VIDEO_VIEWS: view = "landscape"
+    quality = str(opts.get("quality", "standard")).lower()
+    if quality not in VIDEO_QUALITIES: quality = "standard"
+    return {"length": length, "quality": quality, "view": view}
+
+
 def validate_video_options(opts: dict):
-    """Validate/normalise video options. Returns (options, error)."""
+    """Validate/normalise NEW video options (Veo 3.1 only). Returns (options, error).
+    Legacy 5/10/15s and Square/Cinematic are rejected for new creations;
+    normalize_legacy_video_options maps stored old options when inheriting."""
     opts = opts or {}
-    length = str(opts.get("length", DEFAULT_VIDEO_OPTIONS["length"])).lower()
-    quality = str(opts.get("quality", DEFAULT_VIDEO_OPTIONS["quality"])).lower()
-    view = str(opts.get("view", DEFAULT_VIDEO_OPTIONS["view"])).lower()
+    length = str(opts.get("length", DEFAULT_VIDEO_OPTIONS["length"])).strip().lower()
+    quality = str(opts.get("quality", DEFAULT_VIDEO_OPTIONS["quality"])).strip().lower()
+    view = str(opts.get("view", DEFAULT_VIDEO_OPTIONS["view"])).strip().lower()
+    m = re.match(r"^(\d+)s$", length)
+    if m:
+        secs = int(m.group(1))
+        inv = {v: k for k, v in VIDEO_LENGTHS.items()}
+        if secs not in inv:
+            return None, f"Invalid video length '{length}': Veo 3.1 lengths are 4s, 6s or 8s (short, medium or long)."
+        length = inv[secs]
     if length not in VIDEO_LENGTHS:
-        return None, f"Invalid video length '{length}': choose short, medium or long."
+        return None, f"Invalid video length '{length}': Veo 3.1 lengths are 4s, 6s or 8s (short, medium or long)."
     if quality not in VIDEO_QUALITIES:
         return None, f"Invalid video quality '{quality}': choose standard, hd or ultra."
+    if view == "16:9": view = "landscape"
+    if view == "9:16": view = "portrait"
     if view not in VIDEO_VIEWS:
-        return None, f"Invalid video view '{view}': choose landscape, portrait, square or cinematic."
+        return None, f"Invalid video view '{view}': Veo 3.1 views are landscape 16:9 or portrait 9:16."
     return {"length": length, "quality": quality, "view": view}, None
 
 
 def video_options_label(opts: dict) -> str:
-    """Human-readable badge, e.g. '10s · HD 1080p · Landscape 16:9'."""
+    """Human-readable badge, e.g. 'Short 4s · Standard 720p · Landscape 16:9'.
+    A stored pre-alignment clip (length_sec 5/10/15, square/cinematic) keeps
+    its original badge."""
     if not opts:
         return ""
-    secs = VIDEO_LENGTHS.get(opts.get("length", ""), "")
+    legacy_secs = opts.get("length_sec") or opts.get("seconds")
+    if legacy_secs:
+        secs = int(legacy_secs)
+        label = {5: "Short", 10: "Medium", 15: "Long"}.get(secs, "")
+    else:
+        secs = VIDEO_LENGTHS.get(opts.get("length", ""), "")
+        label = {"short": "Short", "medium": "Medium", "long": "Long"}.get(opts.get("length", ""), "")
     qual = VIDEO_QUALITIES.get(opts.get("quality", ""), "")
-    view = VIDEO_VIEWS.get(opts.get("view", ""), "")
-    label = {"short": "Short", "medium": "Medium", "long": "Long"}.get(opts.get("length", ""), "")
+    view = VIDEO_VIEWS.get(opts.get("view", ""), "") or LEGACY_VIDEO_VIEWS.get(opts.get("view", ""), "")
     view_label = {"landscape": "Landscape", "portrait": "Portrait",
                   "square": "Square", "cinematic": "Cinematic"}.get(opts.get("view", ""), "")
     parts = []
@@ -1626,6 +1672,56 @@ def video_options_label(opts: dict) -> str:
     if view:
         parts.append(f"{view_label} {view}" if view_label else view)
     return " · ".join(parts)
+
+
+# --- Reference-image detection (eleventh batch) -----------------------------
+# Image/Video chat detects which attached references a prompt points to --
+# by position ("image 2", "the second image"), by file name, or by subject
+# words in the file name ("the tiger", "the red car") -- and the creation
+# uses those only. "both/all references" keeps every image; any doubt or
+# no match falls back to ALL references (previous behaviour). The agent
+# also gets the used set as vision input with an instruction to verify it
+# against the actual image content before generating.
+_REF_STOP = {"image", "img", "photo", "picture", "preview", "video", "frame",
+             "ref", "reference", "the", "a", "an", "png", "jpg", "jpeg", "webp", "gif"}
+_ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4,
+             "1st": 0, "2nd": 1, "3rd": 2, "4th": 3, "5th": 4}
+
+def detect_reference_images(message: str, ref_images: list):
+    """Returns (used, detection_or_None). detection records attached/used/
+    skipped (name+path) and the reason, for the reply caption and storage."""
+    refs = list(ref_images or [])
+    if len(refs) <= 1:
+        return refs, None
+    text = (message or "").lower()
+    if re.search(r"\b(all|both|every|each)\b[^.]{0,30}\b(reference|references|image|images|photo|photos)\b", text) or \
+       re.search(r"\buse (all|both|every)\b", text):
+        return refs, None
+    picked = set(); reasons = []
+    for m in re.finditer(r"\b(?:image|photo|picture|reference)\s*#?(\d+)\b", text):
+        i = int(m.group(1)) - 1
+        if 0 <= i < len(refs): picked.add(i); reasons.append(f"position {i+1}")
+    for word, i in _ORDINALS.items():
+        if re.search(rf"\b{word}\s+(image|photo|picture|reference)\b", text) and i < len(refs):
+            picked.add(i); reasons.append(f"{word} image")
+    for i, r in enumerate(refs):
+        name = (r.get("name") or r.get("path") or "").lower()
+        stem = re.sub(r"\.[a-z0-9]+$", "", os.path.basename(name))
+        if stem and stem in text:
+            picked.add(i); reasons.append(f"file name '{stem}'"); continue
+        tokens = [t for t in re.split(r"[^a-z0-9]+", stem) if len(t) >= 3 and t not in _REF_STOP and not t.isdigit()]
+        hits = [t for t in tokens if re.search(rf"\b{re.escape(t)}\b", text)]
+        if hits:
+            picked.add(i); reasons.append(f"'{hits[0]}' matches {os.path.basename(name)}")
+    if not picked or len(picked) == len(refs):
+        return refs, None  # doubt / everything pointed to: keep all
+    used = [refs[i] for i in sorted(picked)]
+    skipped = [refs[i] for i in range(len(refs)) if i not in picked]
+    detection = {"attached": len(refs),
+                 "used": [{"name": r.get("name"), "path": r.get("path")} for r in used],
+                 "skipped": [{"name": r.get("name"), "path": r.get("path")} for r in skipped],
+                 "reason": "; ".join(dict.fromkeys(reasons))}
+    return used, detection
 
 
 def video_provider_status() -> dict:
@@ -2777,8 +2873,27 @@ def api_chat(req: ChatReq):
     # description. Fail closed on a partial set: if any attached image
     # cannot be read, the whole send is refused instead of generating
     # from only some of the references.
+    # "regenerate using all my reference images" restores references that
+    # detection left out of the previous creation in this session.
+    if not req.attachments and req.media_mode in ("image", "video") and \
+            re.search(r"regenerate[^.]*\ball\b[^.]*reference", message, re.I):
+        for _m in reversed(sess.get("messages", [])):
+            _det = _m.get("ref_detection") or {}
+            if _det.get("skipped"):
+                restored = (_det.get("used") or []) + (_det.get("skipped") or [])
+                req.attachments = [ChatAttachment(path=r["path"], name=r.get("name") or r["path"])
+                                   for r in restored if r.get("path")]
+                break
     ref_images = [{"path": a.path, "name": a.name or a.path}
                   for a in (req.attachments or [])]
+    ref_detection = None
+    _img_refs = [r for r in ref_images if r["path"].lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp"))]
+    if req.media_mode in ("image", "video") and len(_img_refs) > 1:
+        _used, ref_detection = detect_reference_images(message, _img_refs)
+        if ref_detection:
+            _used_paths = {r["path"] for r in _used}
+            ref_images = [r for r in ref_images if r["path"] in _used_paths or r not in _img_refs]
+            req.attachments = [a for a in req.attachments if a.path in _used_paths or a.path not in {r["path"] for r in _img_refs}]
     for att in req.attachments or []:
         full = resolve_existing(att.path)
         if not full or not os.path.isfile(full):
@@ -2876,9 +2991,14 @@ def api_chat(req: ChatReq):
         # input (media_attachments) and named here with file names.
         ref_names = ", ".join(f"'{r['name']}' ({r['path']})" for r in ref_images
                               if r["path"].lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")))
-        extra_system = (f"The user attached {len(media_attachments)} reference image(s) for this creation"
+        extra_system = (("Reference detection: the prompt pointed to "
+                         + ", ".join(r["name"] for r in ref_detection["used"])
+                         + "; left out: " + ", ".join(r["name"] for r in ref_detection["skipped"])
+                         + ". Verify against the actual image content and generate from the used references only. ")
+                        if ref_detection else "")
+        extra_system += (f"The user attached {len(media_attachments)} reference image(s) for this creation"
                         + (f": {ref_names}. " if ref_names else ". ")
-                        + "Generate the image / video preview from ALL of those exact reference "
+                        + "Generate the image / video preview from those exact reference "
                           "images together with the user's description, keeping each reference's "
                           "subject, look and composition in the order given. Do not substitute "
                           "a different subject, and do not drop any reference. ")
@@ -2943,7 +3063,7 @@ def api_chat(req: ChatReq):
                 "media_path": (media_attachments[0]["path"] if media_attachments else ""),
                 # ALL attached reference images, in attach order (tenth batch).
                 # media_path above stays the first one for older readers.
-                "ref_images": ref_images,
+                "ref_images": ref_images, "ref_detection": ref_detection,
                 "attachments": [{"path": a.path, "name": a.name or a.path} for a in (req.attachments or [])]}
     append_session_message(session_id, user_msg)
     CHAT_HISTORY.append({"role": "user", "content": display_message})
@@ -2953,7 +3073,15 @@ def api_chat(req: ChatReq):
     recent = recent[:-1] + [{"role": "user", "content": message}] if recent else [{"role": "user", "content": message}]
     _chat_len_before = len(CHAT_HISTORY)
 
+    _det_caption = ""
+    if ref_detection:
+        _det_caption = ("🔎 Reference detection: your prompt pointed to "
+                        + ", ".join(r["name"] for r in ref_detection["used"])
+                        + " — " + ", ".join(r["name"] for r in ref_detection["skipped"])
+                        + " was left out. Say 'regenerate using all my reference images' to restore it.\n\n")
     def _stream_with_session():
+        if _det_caption:
+            yield _det_caption
         yield from stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
                                      extra_system=extra_system, media_attachments=media_attachments or None)
         # The assistant reply was appended to CHAT_HISTORY by the turn; copy
@@ -2962,7 +3090,7 @@ def api_chat(req: ChatReq):
             if len(CHAT_HISTORY) > _chat_len_before:
                 last = CHAT_HISTORY[-1]
                 if last.get("role") == "assistant":
-                    append_session_message(session_id, {"role": "assistant", "content": last["content"],
+                    append_session_message(session_id, {"role": "assistant", "content": _det_caption + last["content"], "ref_detection": ref_detection,
                                                         "agent_id": routed_agent, "route_reason": route_reason,
                                                         "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
                                                         "profile_attrs": profile_attrs})
@@ -3363,6 +3491,162 @@ def api_delete_voice_profile(profile_id: str):
                 pass
     save_voice_profiles(kept)
     return {"status": "deleted"}
+
+
+class VoiceRenameReq(BaseModel):
+    name: str
+
+
+@app.post("/api/voice-profiles/{profile_id}/rename")
+def api_rename_voice_profile(profile_id: str, req: VoiceRenameReq):
+    """Rename a voice profile's display name (eleventh batch; preview
+    renameVoiceProfile). Recording and speech voice are unchanged."""
+    name = (req.name or "").strip()
+    if not name:
+        return JSONResponse({"error": "A profile name is required."}, status_code=400)
+    profiles = load_voice_profiles()
+    prof = next((p for p in profiles if p.get("id") == profile_id), None)
+    if not prof:
+        return JSONResponse({"error": "Voice profile not found."}, status_code=404)
+    prof["name"] = name[:120]
+    save_voice_profiles(profiles)
+    out = dict(prof)
+    if prof.get("recording_path"):
+        out["recording_url"] = f"/api/preview/{prof['recording_path']}"
+    log_console("AUDIO", f"Voice profile renamed: {name} ({profile_id})")
+    return {"profile": out}
+
+
+class RefineClipReq(BaseModel):
+    session_id: str = ""
+    preview_path: str
+    voice_id: str = ""
+    voice_profile_id: str = ""
+    dialogue: str = ""
+    look: str = ""
+    action: str = ""
+    scene: str = ""
+    style: str = ""
+    camera: str = ""
+    notes: str = ""
+    length: str = ""    # empty = keep (legacy-mapped)
+    quality: str = ""
+    view: str = ""
+
+
+@app.post("/api/videos/refine-clip")
+def api_refine_video_clip(req: RefineClipReq):
+    """Refine ONE created video clip (eleventh batch): a NEW clip in the
+    same session, generated from the original clip's preview frame, with
+    character voice / dialogue / look / action / scene / style / camera /
+    notes and optional Veo length/quality/view. Original never changed.
+    Generated movies and empty refinements are refused."""
+    preview_path = (req.preview_path or "").strip()
+    if preview_path.startswith("data/videos/movies/") or any(
+            m.get("video_path") == preview_path for m in MOVIES):
+        return JSONResponse({"error": "Generated movies can't be refined — refine one of its source clips instead, then generate the movie again."}, status_code=400)
+    fields = {k: (getattr(req, k) or "").strip() for k in
+              ("voice_id", "voice_profile_id", "dialogue", "look", "action", "scene", "style", "camera", "notes", "length", "quality", "view")}
+    if not any(fields.values()):
+        return JSONResponse({"error": "Nothing to refine — change at least one thing (character voice, dialogue, look, action, scene, style, camera, notes, or length/quality/view)."}, status_code=400)
+    full = resolve_existing(preview_path)
+    if not full or not os.path.isfile(full) or not preview_path.lower().endswith(IMAGE_EXTS):
+        return JSONResponse({"error": "That clip's preview frame could not be found, so it can't be refined from it."}, status_code=404)
+    voice_label = ""
+    if fields["voice_profile_id"]:
+        prof = next((p for p in load_voice_profiles() if p.get("id") == fields["voice_profile_id"]), None)
+        if not prof:
+            return JSONResponse({"error": f"Voice profile '{fields['voice_profile_id']}' no longer exists — pick another voice profile."}, status_code=400)
+        voice_label = prof.get("name", "")
+        fields["voice_id"] = prof.get("voice_id", "default")
+    elif fields["voice_id"]:
+        if fields["voice_id"].lower() not in SPEECH_VOICES:
+            return JSONResponse({"error": f"Unknown voice '{fields['voice_id']}' — choose default, aria or helio, or a voice profile."}, status_code=400)
+        fields["voice_id"] = fields["voice_id"].lower()
+        voice_label = SPEECH_VOICES[fields["voice_id"]][0]
+    sess = resolve_chat_session("video", req.session_id)
+    session_id = sess["id"]
+    # Original clip's stored options/description, legacy-mapped for the new clip.
+    orig_msg = next((m for m in reversed(sess.get("messages", []))
+                     if m.get("media_path") == preview_path or preview_path in (m.get("content") or "")), None)
+    orig_opts = (orig_msg or {}).get("video_options") or {}
+    kept = normalize_legacy_video_options(orig_opts)
+    new_opts_in = {"length": fields["length"] or kept["length"],
+                   "quality": fields["quality"] or kept["quality"],
+                   "view": fields["view"] or kept["view"]}
+    opts, err = validate_video_options(new_opts_in)
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    clauses = []
+    if voice_label: clauses.append(f"character voice → {voice_label}")
+    for k, lab in (("dialogue", "dialogue"), ("look", "look"), ("action", "action"),
+                   ("scene", "scene"), ("style", "style"), ("camera", "camera"), ("notes", "notes")):
+        if fields[k]: clauses.append(f"{lab}: {fields[k]}")
+    if fields["length"] or fields["quality"] or fields["view"]:
+        clauses.append("options: " + video_options_label(opts))
+    summary = "; ".join(clauses)
+    refinement = {**fields, "voice_label": voice_label, "summary": summary,
+                  "refined_from": preview_path, "options": opts}
+    prompt = ("Refine this video clip: " + summary +
+              ". Generate a NEW preview frame image-to-image from the original clip's "
+              f"preview frame at {preview_path}, keeping the same subject/scene except "
+              "for the changes above, and save it under data/videos/previews/. "
+              f"Video options (Veo 3.1): {VIDEO_LENGTHS[opts['length']]}s, "
+              f"{VIDEO_QUALITIES[opts['quality']]}, {VIDEO_VIEWS[opts['view']]}.")
+    if fields["dialogue"]:
+        prompt += f' The character says: "{fields["dialogue"]}"' + (f" in the voice: {voice_label}." if voice_label else ".")
+    append_session_message(session_id, {"role": "user", "content": prompt, "media_mode": "video",
+                                        "media_path": preview_path,
+                                        "ref_images": [{"path": preview_path, "name": os.path.basename(preview_path)}],
+                                        "video_refinement": refinement, "video_options": opts})
+    # Run the agent turn (vision input = original preview frame only). With
+    # no key this fails honestly and the refined clip lands in failed/Retry
+    # state -- the original is never touched either way.
+    with open(full, "rb") as f:
+        frame_b64 = base64.b64encode(f.read()).decode("ascii")
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".webp": "image/webp", ".gif": "image/gif"}.get(os.path.splitext(full)[1].lower(), "image/png")
+    history = [{"role": "user", "content": prompt}]
+    reply = ""
+    try:
+        for chunk in stream_agent_turn("default", history, save_to_chat=False,
+                                       extra_system="Refine the clip from its exact preview frame only; do not substitute another source.",
+                                       media_attachments=[{"path": preview_path, "mime_type": mime, "data_b64": frame_b64}]):
+            reply += chunk
+    except Exception as e:
+        reply = f"Refinement generation failed: {e}"
+    new_preview = ""
+    for m in re.finditer(r"\[\[IMAGE:([A-Za-z0-9_=\-]+)\]\]", reply):
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(m.group(1) + "=" * (-len(m.group(1)) % 4)))
+            if payload.get("path") and payload["path"] != preview_path:
+                new_preview = payload["path"]
+        except Exception:
+            pass
+    status = "ready" if new_preview else "failed"
+    badge = f"Refined from {os.path.basename(preview_path)} — {summary}"
+    content = (f"🎬 {badge}\n\n" + (reply.strip() or "Refined clip preview generated.")
+               if new_preview else
+               f"🎬 {badge}\n\nRefined clip preview could not be generated yet. {reply.strip()[:500]} Use Refine this clip again to retry.")
+    msg = {"role": "assistant", "content": content, "media_mode": "video",
+           "media_path": new_preview or preview_path, "refined_from": preview_path,
+           "video_refinement": refinement, "video_options": opts,
+           "voice_id": fields["voice_id"], "voice_label": voice_label,
+           "voice_profile_id": fields["voice_profile_id"], "status": status}
+    append_session_message(session_id, msg)
+    # Same Files folder as the original clip, when it has one.
+    try:
+        fid = _media_folder_id_for("video", "workspace", preview_path)
+        if fid and new_preview:
+            MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", new_preview)] = fid
+            _save_media_folders_locked()
+    except Exception:
+        pass
+    log_console("VIDEO", f"Clip refined from {preview_path}: {summary} ({status})")
+    return {"status": status, "session_id": session_id, "refined_from": preview_path,
+            "preview_path": new_preview or None, "badge": badge,
+            "video_refinement": refinement, "options": opts,
+            "label": video_options_label(opts), "message": msg}
 
 
 @app.get("/api/speech/voices")
@@ -3895,6 +4179,7 @@ def api_move_media(req: MediaMoveReq):
 class MovieClipReq(BaseModel):
     path: str
     duration_sec: int = 5
+    start_sec: float = 0  # starting time in the source video (eleventh batch)
 
 
 class MovieReq(BaseModel):
@@ -3910,6 +4195,17 @@ def _movie_public(movie: dict) -> dict:
             "video_path": movie.get("video_path"), "error": movie.get("error"),
             "total_sec": movie.get("total_sec", 0),
             "created_at": movie.get("created_at", ""), "updated_at": movie.get("updated_at", "")}
+
+
+def _ffprobe_duration(full: str):
+    """Real probed duration in seconds, or None. Start-time validation uses
+    this -- never a stored length option, which can disagree with the file."""
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                            "-of", "csv=p=0", full], capture_output=True, text=True, timeout=30)
+        return float(r.stdout.strip())
+    except Exception:
+        return None
 
 
 def _ffprobe_has_audio(full: str) -> bool:
@@ -3940,6 +4236,7 @@ def _run_movie_job(movie_id: str):
         seg_files = []
         for i, clip in enumerate(movie["clips"]):
             dur = int(clip["duration_sec"])
+            start = float(clip.get("start_sec") or 0)
             full = resolve_existing(clip["path"])
             if not full or not os.path.isfile(full):
                 raise RuntimeError(f"Clip '{clip.get('name') or clip['path']}' could not be retrieved, so the movie was not generated from a partial set.")
@@ -3952,14 +4249,14 @@ def _run_movie_job(movie_id: str):
                       f"apad,atrim=duration={dur},asetpts=PTS-STARTPTS[a0];"
                       f"[1:a]atrim=duration={dur},asetpts=PTS-STARTPTS[a1];"
                       "[a0][a1]amix=inputs=2:duration=first:dropout_transition=0[a]")
-                cmd = ["ffmpeg", "-y", "-i", full, "-f", "lavfi", "-t", str(dur),
+                cmd = ["ffmpeg", "-y", "-ss", str(start), "-i", full, "-f", "lavfi", "-t", str(dur),
                        "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                        "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
                        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
                        "-c:a", "aac", "-b:a", "128k", seg]
             else:
                 fc = (f"[0:v]{vf};[1:a]atrim=duration={dur},asetpts=PTS-STARTPTS[a]")
-                cmd = ["ffmpeg", "-y", "-i", full, "-f", "lavfi", "-t", str(dur),
+                cmd = ["ffmpeg", "-y", "-ss", str(start), "-i", full, "-f", "lavfi", "-t", str(dur),
                        "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                        "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
                        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
@@ -4030,6 +4327,9 @@ def api_generate_movie(req: MovieReq):
     spec_clips = []
     for c in clips:
         dur = int(c.duration_sec or 0)
+        start = float(c.start_sec or 0)
+        if start < 0 or start > 3600:
+            return JSONResponse({"error": "Each clip's starting time must be between 0 and 3600 seconds."}, status_code=400)
         if dur < 1 or dur > 30:
             return JSONResponse({"error": "Each clip's play length must be between 1 and 30 seconds."}, status_code=400)
         total += dur
@@ -4044,7 +4344,14 @@ def api_generate_movie(req: MovieReq):
             return JSONResponse({"error": f"'{os.path.basename(path)}' no longer exists — reopen the movie builder and pick the videos again."}, status_code=404)
         if not path.lower().endswith(VIDEO_EXTS):
             return JSONResponse({"error": f"'{os.path.basename(path)}' doesn't have a playable video yet — only playable videos can be joined."}, status_code=400)
-        spec_clips.append({"path": path, "name": os.path.basename(path), "duration_sec": dur})
+        probed = _ffprobe_duration(full)
+        # A start at/past the probed end is clamped by the join (last frame
+        # freezes for the clip length) instead of failing; validation here
+        # only rejects a start the probed file cannot contain at all when
+        # it is wildly beyond it, naming the real probed duration.
+        if probed is not None and start > probed + 120:
+            return JSONResponse({"error": f"'{os.path.basename(path)}' is {probed:.1f}s long (probed) — pick a starting time before {probed:.1f}s."}, status_code=400)
+        spec_clips.append({"path": path, "name": os.path.basename(path), "duration_sec": dur, "start_sec": start})
     if total > 120:
         return JSONResponse({"error": f"The movie would be {total}s long — keep the total at 120s or less (shorten a clip or select fewer videos)."}, status_code=400)
     title = (req.title or "").strip()[:80] or f"{folder.get('name')} movie"

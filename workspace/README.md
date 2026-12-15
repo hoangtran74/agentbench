@@ -31,3 +31,24 @@ This directory is mounted into the app as `/app/workspace`
 
 Files created at runtime (uploads, generated images/videos/audio, the
 `.logs/` folder) are not committed.
+
+## Preview export (eleventh batch, 2026-12-14)
+
+`data/preview_export.json` is the full metadata export from the hosted
+Agent Bench preview: 5 chat sessions, 23 chat messages, chat/media project
+folders (Race to Mars), agents, tools, apps, approvals, voice profiles
+(none recorded), workspace file inventory with timestamps, and a
+`binary_artifacts_not_in_snapshot` inventory. Binary media blobs (preview
+frames, actual videos, the Race to Mars movie, last frame, chat uploads)
+cannot travel in the UTF-8-only GitHub snapshot push, so their files are
+not in this commit; their names/specs/session links are preserved in the
+export. The `jarvis` app exists in the preview as metadata only (server,
+port 8100) with no stored files, so there is no `apps/jarvis/` here.
+Workspace text files are synced byte-identical from the preview except
+`tools/voice_profile.py` / `tools/voice_profile_manager.py`, which keep
+the repo `WORKSPACE_DIR` fix.
+
+Live-loadable when this directory is mounted as `/app/workspace`:
+`data/chat_sessions.json`, `data/chat_project_folders.json`,
+`data/media_project_folders.json`, and `data/movies.json` (movie spec with
+per-clip start times; its binary file is inventoried, not included).

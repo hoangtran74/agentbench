@@ -340,18 +340,18 @@
     <header>
         <h1>Agent Bench</h1>
         <nav>
-            <button type="button" class="active" onclick="showTab('director', this)">Director <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
-            <button type="button" onclick="showTab('chat', this)">Chat</button>
+            <button type="button" class="active" onclick="showTab('chat', this)">Chat</button>
             <button type="button" onclick="showTab('agents', this)">Agents</button>
             <button type="button" onclick="showTab('files', this)">Files</button>
             <button type="button" onclick="showTab('apps', this)">Apps</button>
+            <button type="button" onclick="showTab('director', this)">Director <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
             <button type="button" onclick="showTab('engine', this)">Engine</button>
         </nav>
     </header>
 
     <main>
         <!-- DIRECTOR TAB -->
-        <div id="director" class="panel active">
+        <div id="director" class="panel">
             <div class="card">
                 <h3>Director — Autonomous Task Orchestrator</h3>
                 <p style="color:#8b949e; font-size:14px;">Assign a goal. The Director can build sub agents, model profiles, tools and apps, filing each in the right workspace folder (agents/, models/, tools/, apps/, data/), then hand work to the sub agents. With auto-approve off, every file waits for your Approve / Reject below. To talk to the agents directly, use the Chat tab — the router there picks the active agent for each message automatically, and its flow dashboard shows the routing.</p>
@@ -386,7 +386,7 @@
         </div>
 
         <!-- CHAT TAB -->
-        <div id="chat" class="panel">
+        <div id="chat" class="panel active">
             <div class="dc-layout" id="dcLayout">
                 <aside class="session-sidebar" aria-label="Chat sessions">
                     <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
@@ -418,18 +418,18 @@
                     </div>
                 </div>
                 <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
-                    <span style="font-size:13px; color:#8b949e;">Create:</span>
                     <button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">Auto-detect</button>
                     <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">Image</button>
                     <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">Video</button>
                     <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
                 </div>
                 <div id="videoOptionsPanel" class="video-opts" style="display:none;">
+                    <span style="font-size:13px; font-weight:600;">🎬 Video options (Veo 3.1)</span>
                     <div><label>Length</label>
                         <select id="videoLength" onchange="onVideoOptionsChange()">
-                            <option value="short" selected>Short 5s</option>
-                            <option value="medium">Medium 10s</option>
-                            <option value="long">Long 15s</option>
+                            <option value="short" selected>Short 4s</option>
+                            <option value="medium">Medium 6s</option>
+                            <option value="long">Long 8s</option>
                         </select></div>
                     <div><label>Quality</label>
                         <select id="videoQuality" onchange="onVideoOptionsChange()">
@@ -441,10 +441,8 @@
                         <select id="videoView" onchange="onVideoOptionsChange()">
                             <option value="landscape" selected>Landscape 16:9</option>
                             <option value="portrait">Portrait 9:16</option>
-                            <option value="square">Square 1:1</option>
-                            <option value="cinematic">Cinematic 21:9</option>
                         </select></div>
-                    <span class="opts-badge" id="videoOptsBadge">Short 5s · Standard 720p · Landscape 16:9</span>
+                    <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9</span>
                 </div>
                 <div id="audioPanel" class="audio-panel" style="display:none;">
                     <h4>🎙️ Voice profiles &amp; text to speech</h4>
@@ -1002,7 +1000,7 @@
         // Chat media features (ported from the hosted preview).
         let chatMediaMode = 'auto';  // auto | image | video
         let videoOptions = { length: 'short', quality: 'standard', view: 'landscape' };
-        let lastVideoOptionsLabel = 'Short 5s · Standard 720p · Landscape 16:9';
+        let lastVideoOptionsLabel = 'Short 4s · Standard 720p · Landscape 16:9';
         let lastChatMessage = '';
         let chatPendingFilesByMode = { auto: [], image: [], video: [], audio: [] };  // per-mode files, never mixed
         let chatSessions = [];  // sessions of the current mode
@@ -1168,7 +1166,7 @@
         }
 
         function videoOptionsLabel(opts) {
-            const secs = { short: 5, medium: 10, long: 15 }[opts.length] || 5;
+            const secs = opts.length_sec || { short: 4, medium: 6, long: 8 }[opts.length] || 4;
             const label = { short: 'Short', medium: 'Medium', long: 'Long' }[opts.length] || 'Short';
             const qual = { standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[opts.quality] || 'Standard 720p';
             const view = { landscape: 'Landscape 16:9', portrait: 'Portrait 9:16', square: 'Square 1:1', cinematic: 'Cinematic 21:9' }[opts.view] || 'Landscape 16:9';
@@ -1236,8 +1234,10 @@
                         <span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>
                     <div class="img-actions"><a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download frame</a>
                         ${actual ? '' : `<button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button>`}
+                        <button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(path)}')">🎬 Refine this clip</button>
                         <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
                         <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
+                    <div class="refine-clip-slot"></div>
                     ${playerHtml}${lfHtml}
                     <div class="actual-video-status"></div>
                 </div>`;
@@ -2248,6 +2248,7 @@
                 return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, '${kind}', 'workspace', '${escapeHtml(f)}')" ondragend="mediaDragEnd(event)"><div style="padding:12px;">${player}</div>
                     <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}<br>${fmtFileMeta(f)}</div>
                     <div class="row">${openBtn}<a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
+                    ${kind === 'video' ? `<button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(f)}')">🎬 Refine this clip</button>` : ''}
                     <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
                     <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
                     <div class="row">${mediaFolderMenuHtml(kind, 'workspace', f, fid)}</div>
@@ -2263,7 +2264,7 @@
                 const dl = mv.status === 'ready' && mv.video_path
                     ? `<a class="secondary" href="/api/download/${enc}" download="${escapeHtml(mv.title)}.mp4">⬇ Download</a>` : '';
                 return `<div class="thumb"><div style="padding:12px;">${player}</div>
-                    <div class="meta"><b>${escapeHtml(mv.title)}<span class="movie-badge">MOVIE</span></b>${mv.clips.map(c => escapeHtml(c.name)).join(' · ')}<br>${mv.total_sec}s total · ${escapeHtml(mv.status)}</div>
+                    <div class="meta"><b>${escapeHtml(mv.title)}<span class="movie-badge">MOVIE</span></b>${mv.clips.map((c, i) => `${i + 1}. ${escapeHtml(c.name)} — from ${c.start_sec || 0}s, ${c.duration_sec}s`).join(' · ')}<br>${mv.total_sec}s total · ${escapeHtml(mv.status)}</div>
                     <div class="row">${dl}${retry}</div></div>`;
             };
             // Group workspace files per project folder + "No folder".
@@ -2318,7 +2319,7 @@
                                     return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, 'audio', 'voice_profile', '${p.id}')" ondragend="mediaDragEnd(event)">
                                         <div style="padding:12px;"><audio class="media-player" controls preload="metadata" src="${p.recording_url || ''}"></audio></div>
                                         <div class="meta"><b>${escapeHtml(p.name)}</b>${p.recording_path ? escapeHtml(p.recording_path) : ''}<br>${p.duration_ms ? (p.duration_ms / 1000).toFixed(1) + 's · ' : ''}${fmtSize(p.size || 0)}</div>
-                                        <div class="row">${mediaFolderMenuHtml('audio', 'voice_profile', p.id, fid)}</div>
+                                        <div class="row"><button type="button" class="secondary" onclick="renameVoiceProfileUI('${p.id}')">Rename</button>${mediaFolderMenuHtml('audio', 'voice_profile', p.id, fid)}</div>
                                     </div>`;
                                 }).join('')}</div>`);
                         }).join('');
@@ -2332,7 +2333,7 @@
 
         // --- "Generate movie" per Files → Videos project folder (tenth batch) ---
         let movieBuilderFolderId = null;
-        let movieBuilderClips = [];  // [{path, name, duration_sec, selected}]
+        let movieBuilderClips = [];  // [{path, name, duration_sec, start_sec, selected}]
         async function openMovieBuilder(folderId) {
             movieBuilderFolderId = folderId;
             // Playable videos in this folder (selectable) + previews with no
@@ -2352,7 +2353,7 @@
                 const idata = await ires.json();
                 previews = (idata.images || []).filter(im => im.path.startsWith('data/videos/previews/') && !joinedPreviews.has(im.path));
             } catch (e) {}
-            movieBuilderClips = sortPaths(inFolder, 'name').map(p => ({ path: p, name: p.split('/').pop(), duration_sec: 5, selected: false }));
+            movieBuilderClips = sortPaths(inFolder, 'name').map(p => ({ path: p, name: p.split('/').pop(), duration_sec: 5, start_sec: 0, selected: false }));
             renderMovieBuilder(folderId, previews);
         }
         function renderMovieBuilder(folderId, previews) {
@@ -2367,12 +2368,13 @@
                     <h3 style="margin:0;" class="truncate">🎬 Generate movie — 📁 ${escapeHtml(folder ? folder.name : '')}</h3>
                     <button type="button" class="secondary" onclick="closeMovieBuilder()">Close</button>
                 </div>
-                <p style="color:#8b949e; font-size:13px;">Tick the videos to join, drag rows (or use ↑/↓) to order them, and set each clip's play length in seconds. 2–12 clips, up to 120s in total.</p>
+                <p style="color:#8b949e; font-size:13px;">Tick the videos to join, drag rows (or use ↑/↓) to order them, set each clip's starting time (Start, 0 = from the beginning) and play length in seconds. 2–12 clips, up to 120s in total.</p>
                 <div>${movieBuilderClips.map((c, i) => `<div class="movie-clip-row" draggable="true" data-clip-idx="${i}"
                         ondragstart="movieClipDragStart(event, ${i})" ondragover="movieClipDragOver(event)" ondrop="movieClipDrop(event, ${i})" ondragend="movieClipDragEnd(event)">
                     <input type="checkbox" ${c.selected ? 'checked' : ''} onchange="movieClipToggle(${i}, this.checked)" aria-label="Include ${escapeHtml(c.name)}">
                     <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(c.path)}">${i + 1}. ${escapeHtml(c.name)}</span>
-                    <label style="font-size:12px; color:#8b949e;">play <input type="number" min="1" max="30" value="${c.duration_sec}" onchange="movieClipDuration(${i}, this.value)"> s</label>
+                    <label style="font-size:12px; color:#8b949e;">Start (sec) <input type="number" min="0" step="0.5" value="${c.start_sec || 0}" onchange="movieClipStart(${i}, this.value)"></label>
+                    <label style="font-size:12px; color:#8b949e;">Length <input type="number" min="1" max="30" value="${c.duration_sec}" onchange="movieClipDuration(${i}, this.value)"> s</label>
                     <button type="button" class="secondary" onclick="movieClipMove(${i}, -1)" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
                     <button type="button" class="secondary" onclick="movieClipMove(${i}, 1)" ${i === movieBuilderClips.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
                 </div>`).join('') || '<div style="color:#8b949e;">No playable videos in this folder yet.</div>'}</div>
@@ -2394,6 +2396,10 @@
         }
         function movieClipToggle(i, checked) {
             movieBuilderClips[i].selected = checked;
+            renderMovieBuilder(movieBuilderFolderId);
+        }
+        function movieClipStart(i, v) {
+            movieBuilderClips[i].start_sec = Math.max(0, parseFloat(v) || 0);
             renderMovieBuilder(movieBuilderFolderId);
         }
         function movieClipDuration(i, v) {
@@ -2422,7 +2428,7 @@
         }
         function movieClipDragEnd() { movieClipDragIdx = null; }
         async function generateMovie() {
-            const clips = movieBuilderClips.filter(c => c.selected).map(c => ({ path: c.path, duration_sec: parseInt(c.duration_sec, 10) || 5 }));
+            const clips = movieBuilderClips.filter(c => c.selected).map(c => ({ path: c.path, duration_sec: parseInt(c.duration_sec, 10) || 5, start_sec: parseFloat(c.start_sec) || 0 }));
             const title = (document.getElementById('movieTitleInput').value || '').trim();
             const statusEl = document.getElementById('movieBuilderStatus');
             if (statusEl) statusEl.innerText = 'Starting the join…';
@@ -4514,6 +4520,59 @@
             }
         }
 
+        // --- Refine this clip (eleventh batch) ---
+        function openRefineClip(btn, previewPath) {
+            const card = btn.closest('.img-card, .thumb') || btn.parentElement;
+            let slot = card.querySelector('.refine-clip-slot');
+            if (!slot) { slot = document.createElement('div'); slot.className = 'refine-clip-slot'; card.appendChild(slot); }
+            const profOpts = (voiceProfiles || []).map(p => `<option value="${p.id}">${escapeHtml(p.name)} (voice profile)</option>`).join('');
+            slot.innerHTML = `<div class="refine-clip-panel" role="group" aria-label="Refine this clip" style="border:1px solid #30363d; border-radius:8px; padding:10px; margin-top:8px;">
+                <b>🎬 Refine this clip</b> <span style="color:#8b949e; font-size:12px;">${escapeHtml(previewPath.split('/').pop())} — a new clip is generated from this clip's preview frame; the original stays unchanged.</span>
+                <label>Character voice</label>
+                <select class="rc-voice"><option value="">Keep current voice</option><option value="default">Your voice</option><option value="aria">Aria</option><option value="helio">Helio</option></select>
+                <label>Or voice profile</label>
+                <select class="rc-profile"><option value="">No voice profile</option>${profOpts}</select>
+                <label>Dialogue</label><input class="rc-dialogue" placeholder="Line the character says">
+                <label>Look</label><input class="rc-look" placeholder="Character look / clothing">
+                <label>Action</label><input class="rc-action" placeholder="What happens">
+                <label>Scene</label><input class="rc-scene" placeholder="Setting">
+                <label>Style</label><input class="rc-style" placeholder="Visual style">
+                <label>Camera</label><input class="rc-camera" placeholder="Camera move / shot">
+                <label>Notes</label><input class="rc-notes" placeholder="Anything else">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <span><label>Length</label><select class="rc-length"><option value="">Keep (Veo-mapped)</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option></select></span>
+                  <span><label>Quality</label><select class="rc-quality"><option value="">Keep</option><option value="standard">Standard 720p</option><option value="hd">HD 1080p</option><option value="ultra">Ultra 4K</option></select></span>
+                  <span><label>View</label><select class="rc-view"><option value="">Keep (Veo-mapped)</option><option value="landscape">Landscape 16:9</option><option value="portrait">Portrait 9:16</option></select></span>
+                </div>
+                <div style="display:flex; gap:8px; margin-top:8px;">
+                  <button type="button" class="primary" onclick="submitRefineClip(this, '${escapeHtml(previewPath)}')">Refine clip</button>
+                  <button type="button" class="secondary" onclick="this.closest('.refine-clip-slot').innerHTML=''">Cancel</button>
+                </div>
+                <div class="rc-status" style="font-size:13px; color:#8b949e; margin-top:6px;"></div>
+            </div>`;
+            slot.scrollIntoView({ block: 'nearest' });
+        }
+        async function submitRefineClip(btn, previewPath) {
+            const panel = btn.closest('.refine-clip-panel');
+            const val = sel => panel.querySelector(sel).value.trim();
+            const body = { session_id: activeSessionByMode.video || '', preview_path: previewPath,
+                voice_id: val('.rc-voice'), voice_profile_id: val('.rc-profile'),
+                dialogue: val('.rc-dialogue'), look: val('.rc-look'), action: val('.rc-action'),
+                scene: val('.rc-scene'), style: val('.rc-style'), camera: val('.rc-camera'),
+                notes: val('.rc-notes'), length: val('.rc-length'), quality: val('.rc-quality'), view: val('.rc-view') };
+            const status = panel.querySelector('.rc-status');
+            status.innerText = 'Refining… generating a new clip from the original preview frame.';
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/videos/refine-clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                const data = await res.json();
+                if (!res.ok || data.error) { status.innerHTML = `<span style="color:#f85149;">${escapeHtml(data.error || 'Refinement failed.')}</span>`; btn.disabled = false; return; }
+                status.innerText = data.status === 'ready' ? `✓ ${data.badge}` : `${data.badge} — preview generation failed; see the Video chat session to retry.`;
+                if (data.session_id) { activeSessionByMode.video = data.session_id; }
+                loadSessions(); loadFiles();
+            } catch (e) { status.innerText = 'Refinement failed: ' + e.message; btn.disabled = false; }
+        }
+
         // --- Audio: voice profiles + text to speech ---
         let voiceProfiles = [];
         let selectedProfileId = '';
@@ -4531,6 +4590,7 @@
                     const using = selectedProfileId === p.id;
                     return `<div class="vp-row"><b>${escapeHtml(p.name)}</b><span style="color:#8b949e;">${escapeHtml(p.voice_label || '')}</span>${rec}
                         <button type="button" class="secondary" onclick="useVoiceProfile('${p.id}')">${using ? 'Speaking with this ✓' : 'Use for speech'}</button>
+                        <button type="button" class="secondary" onclick="renameVoiceProfileUI('${p.id}')">Rename</button>
                         <button type="button" class="secondary" onclick="cloneVoiceProfileUI('${p.id}')">⧉ Clone</button>
                         <button type="button" class="danger" onclick="deleteVoiceProfile('${p.id}')">Delete</button></div>`;
                 }).join('') : '<div style="color:#8b949e; font-size:13px;">No voice profiles yet — record one below.</div>';
@@ -4548,6 +4608,15 @@
                     voiceProfiles.map(p => `<option value="${p.id}" ${selectedProfileId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} — ${escapeHtml(p.voice_label || '')}</option>`).join('');
                 sel.onchange = () => { selectedProfileId = sel.value; loadVoiceProfiles(); };
             }
+        }
+        async function renameVoiceProfileUI(id) {
+            const cur = (voiceProfiles.find(p => p.id === id) || {}).name || '';
+            const name = prompt('Rename voice profile:', cur);
+            if (!name || !name.trim() || name.trim() === cur) return;
+            const res = await fetch(`/api/voice-profiles/${encodeURIComponent(id)}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim() }) });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Could not rename the voice profile.'); return; }
+            loadVoiceProfiles(); loadFiles();
         }
         function useVoiceProfile(id) {
             selectedProfileId = id;
@@ -4749,6 +4818,7 @@
             });
         })();
         loadSessions();
+        loadVoiceProfiles(); renderFlow(); loadConsole();
         updateChatVisibility();
         document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderFlow(); updateRouteLine(); } });
     </script>

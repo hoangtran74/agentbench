@@ -1,0 +1,28 @@
+[
+  {
+    "id": "preview-movie-84",
+    "folder_id": "mfolder-1796699508811-a7gu68",
+    "folder_name": "Race to Mars",
+    "title": "Race to Mars movie",
+    "clips": [
+      {
+        "path": "data/videos/video-preview-74.png",
+        "name": "video-preview-74.png",
+        "duration_sec": 5,
+        "start_sec": 0
+      },
+      {
+        "path": "data/videos/video-preview-83.png",
+        "name": "video-preview-83.png",
+        "duration_sec": 5,
+        "start_sec": 0
+      }
+    ],
+    "status": "ready",
+    "video_path": null,
+    "error": "Preview movie file is a binary blob not carried in the UTF-8 snapshot; spec preserved for retry after source clips are restored.",
+    "total_sec": 10,
+    "created_at": "2026-12-08T03:28:15.247Z",
+    "updated_at": "2026-12-08T03:28:15.247Z"
+  }
+]
