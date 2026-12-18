@@ -1,0 +1,22 @@
+{
+  "app": "media_studio",
+  "title": "Media Studio",
+  "version": 1,
+  "updated_at": "2026-12-17T00:00:00Z",
+  "note": "Form + request history. Generate opens Chat Image/Video with prompt/style/size prefilled; generation itself happens in Chat.",
+  "form": {
+    "image": {
+      "prompt": "a lighthouse at sunset, dramatic clouds, photorealistic",
+      "style": "photorealistic",
+      "size": "1024x1024"
+    },
+    "video": {
+      "prompt": "a lighthouse beam sweeping across waves at night",
+      "style": "cinematic",
+      "size": "16:9",
+      "duration_seconds": 4,
+      "quality": "720p"
+    }
+  },
+  "history": []
+}

@@ -27,10 +27,70 @@ import uvicorn
 
 app = FastAPI()
 
+# --- Owner token gate (twelfth batch, Hoang decision B) ---------------------
+# Code-running / workspace-writing features are DISABLED unless
+# AGENTBENCH_OWNER_TOKEN is set, and then require that token
+# (X-AgentBench-Owner-Token header or Authorization: Bearer <token>).
+import hmac as _hmac
+from fastapi import Request as _Request
+from fastapi.responses import JSONResponse as _JSONResponse
+
+OWNER_TOKEN = os.environ.get("AGENTBENCH_OWNER_TOKEN", "").strip()
+_OWNER_GATED_PREFIXES = (
+    "/api/ide", "/api/apps/import", "/api/git-deployer", "/api/terminal",
+    "/api/provision", "/api/app-data",
+)
+_OWNER_GATED_EXACT = {
+    "/api/files/save", "/api/files/rename", "/api/files/move",
+    "/api/files/delete", "/api/files/folders", "/api/upload",
+    "/api/agents", "/api/engine", "/api/console/clear",
+}
+
+def owner_token_ok(request) -> bool:
+    if not OWNER_TOKEN:
+        return False
+    supplied = request.headers.get("x-agentbench-owner-token", "")
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        supplied = auth[7:].strip()
+    return bool(supplied) and _hmac.compare_digest(supplied, OWNER_TOKEN)
+
+def owner_gate_response():
+    if not OWNER_TOKEN:
+        return _JSONResponse(status_code=403, content={
+            "error": "Owner features are disabled: set AGENTBENCH_OWNER_TOKEN in the server environment to enable code-running/workspace-writing features, then enter that token in the UI.",
+            "owner_gate": "disabled"})
+    return _JSONResponse(status_code=403, content={
+        "error": "Owner token required or incorrect (X-AgentBench-Owner-Token).",
+        "owner_gate": "token_required"})
+
+@app.middleware("http")
+async def _owner_gate_middleware(request: _Request, call_next):
+    path = request.url.path
+    gated = path.startswith(_OWNER_GATED_PREFIXES)
+    if not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        if path in _OWNER_GATED_EXACT:
+            gated = True
+        elif path.startswith("/api/apps/") and any(x in path for x in ("/run", "/stop", "/backend", "/gui", "/audio", "/mic", "/setup", "/pairing")):
+            gated = True
+        elif path.startswith("/api/director/approvals/"):
+            gated = True
+        elif path.startswith("/api/files/") and request.method == "DELETE":
+            gated = True
+    if gated and not owner_token_ok(request):
+        return owner_gate_response()
+    return await call_next(request)
+
+@app.get("/api/owner-gate")
+def api_owner_gate(request: _Request):
+    return {"enabled": bool(OWNER_TOKEN), "authenticated": owner_token_ok(request),
+            "env_var": "AGENTBENCH_OWNER_TOKEN",
+            "note": "Code-running features are disabled unless AGENTBENCH_OWNER_TOKEN is set; then the UI must send it as X-AgentBench-Owner-Token."}
+
 # ---------------------------------------------------------------------------
 # WORKSPACE LAYOUT
 # ---------------------------------------------------------------------------
-WORKSPACE_DIR = "/app/workspace"
+WORKSPACE_DIR = os.environ.get("AGENTBENCH_WORKSPACE", "/app/workspace")
 
 CATEGORIES = {
     "agents": "Sub-agent definitions. One <id>.json per agent (name, role, tools, model_profile).",
@@ -200,7 +260,7 @@ RUNNING_APPS = {}
 # own mode -- a session_id from another mode is never written into. Sessions
 # persist in data/chat_sessions.json so they survive a server restart.
 # "push all update to repo include workspace" -- Hoang, 2026-12-06 22:13 EST.
-CHAT_SESSION_MODES = ("general", "image", "video", "audio")
+CHAT_SESSION_MODES = ("general", "image", "video", "audio", "story")
 CHAT_SESSIONS_FILE = "data/chat_sessions.json"
 CHAT_SESSIONS = {}  # id -> session dict
 CHAT_SESSIONS_LOCK = threading.Lock()
@@ -208,7 +268,7 @@ CHAT_SESSIONS_LOCK = threading.Lock()
 
 def _mode_for_media_mode(media_mode: str) -> str:
     m = (media_mode or "auto").lower()
-    return {"image": "image", "video": "video", "audio": "audio"}.get(m, "general")
+    return {"image": "image", "video": "video", "audio": "audio", "story": "story"}.get(m, "general")
 
 
 def _sessions_path() -> str:
@@ -1039,22 +1099,15 @@ def load_voice_profiles() -> list:
 
 
 def _normalize_voice_profile(p: dict) -> dict:
-    """Fill in the fields the Audio panel and /api/speech need.
-
-    Profiles shipped in workspace/data/voice_profiles.json (from the hosted
-    preview) use edge-tts voice names (e.g. "en-US-AriaNeural") and have no
-    recording; map those to the speech voices this app supports, by language,
-    so the seeded profiles are usable instead of failing with "Unknown voice".
-    The file itself is left untouched — this only normalizes in memory.
-    """
+    """Clone semantics (twelfth batch): a profile IS its original sample.
+    Preset voice fields are stripped; creations clone the sample and never
+    substitute a default voice."""
     p = dict(p)
-    voice_id = str(p.get("voice_id") or "").lower()
-    if voice_id not in SPEECH_VOICES:
-        lang = str(p.get("language") or "").lower()
-        voice_id = "aria" if lang.startswith("es") else "default"
-    p["voice_id"] = voice_id
-    p["voice_label"] = SPEECH_VOICES[voice_id][0]
-    p.setdefault("recording_path", None)
+    for k in ("speaks_with", "preset_voice", "preset"):
+        p.pop(k, None)
+    p["voice_id"] = "clone"
+    p["voice_label"] = "Cloned from your original sample"
+    p.setdefault("recording_path", p.get("sample_path"))
     p.setdefault("language", "en-US")
     return p
 
@@ -4878,6 +4931,75 @@ def api_list_models(req: ModelsReq):
     except Exception as e:
         log_console("ENGINE", f"Model fetch failed for {p}: {e}")
         return {"models": [], "error": str(e)}
+
+
+# --- Twelfth batch registration -------------------------------------------
+try:
+    from twelfth_backend import register_twelfth as _register_twelfth
+    from twelfth_voice_story import register_voice_story as _register_voice_story
+    _tw12_ctx = {
+        "WORKSPACE_DIR": WORKSPACE_DIR, "APPS_DIR": APPS_DIR,
+        "safe_path": safe_path, "rel_of": rel_of, "log_console": log_console,
+        "RUNNING_APPS": RUNNING_APPS, "APP_PORTS": APP_PORTS,
+        "clean_env": clean_env, "load_voice_profiles": load_voice_profiles,
+        "save_voice_profiles": save_voice_profiles,
+        "create_chat_session": create_chat_session,
+        "story_in_chat_sessions": True,
+        "owner_token": OWNER_TOKEN,
+    }
+    _register_twelfth(app, _tw12_ctx)
+    _register_voice_story(app, _tw12_ctx)
+    # Frontend-contract aliases for the /api/twelfth/* routes.
+    def _alias(old, new):
+        for _r in list(app.router.routes):
+            if getattr(_r, "path", None) == old:
+                app.router.add_api_route(new, _r.endpoint, methods=list(_r.methods or ["GET"]))
+                return
+    for _old, _new in [
+        ("/api/twelfth/ide/scopes", "/api/ide/scopes"),
+        ("/api/twelfth/ide/files", "/api/ide/files"),
+        ("/api/twelfth/ide/file", "/api/ide/file"),
+        ("/api/twelfth/ide/terminal/run", "/api/ide/run"),
+        ("/api/twelfth/ide/terminal/jobs/{job_id}", "/api/ide/jobs/{job_id}"),
+        ("/api/twelfth/ide/terminal/jobs/{job_id}/cancel", "/api/ide/jobs/{job_id}/cancel"),
+        ("/api/twelfth/ide/terminal/complete", "/api/ide/complete"),
+        ("/api/twelfth/ide/pip/reset", "/api/ide/reset-packages"),
+        ("/api/twelfth/ide/pip/install", "/api/ide/install-requirements"),
+        ("/api/twelfth/apps/import/git", "/api/apps/import"),
+        ("/api/twelfth/apps/import/zip", "/api/apps/import/zip"),
+        ("/api/twelfth/apps/{name}/backend/start", "/api/apps/{name}/backend/run"),
+        ("/api/twelfth/apps/{name}/backend/stop", "/api/apps/{name}/backend/stop"),
+        ("/api/twelfth/apps/{name}/backend/restart", "/api/apps/{name}/gui/restart"),
+        ("/api/twelfth/apps/{name}/backend/status", "/api/apps/{name}/backend/status"),
+        ("/api/twelfth/apps/{name}/gui/status", "/api/apps/{name}/gui/status"),
+        ("/api/twelfth/apps/{name}/gui/screenshot", "/api/apps/{name}/gui/frame"),
+        ("/api/twelfth/apps/{name}/gui/input", "/api/apps/{name}/gui/input"),
+        ("/api/twelfth/apps/{name}/gui/setup", "/api/apps/{name}/gui/setup"),
+        ("/api/twelfth/apps/{name}/gui/audio/speaker.pcm", "/api/apps/{name}/audio/stream"),
+        ("/api/twelfth/apps/{name}/gui/audio/test-tone", "/api/apps/{name}/audio/test"),
+        ("/api/twelfth/apps/{name}/gui/audio/mic", "/api/apps/{name}/audio/mic"),
+        ("/api/twelfth/apps/{name}/app-data", "/api/app-data/{name}"),
+        ("/api/profile-sheets/audio-mapping", "/api/voice-profiles/sheet-mapping"),
+    ]:
+        _alias(_old, _new)
+except Exception as _e:  # never block startup on twelfth modules
+    log_console("TWELFTH", f"Twelfth-batch registration failed: {_e}")
+
+@app.get("/api/story")
+def api_story_sources():
+    """Story source inventory for the Story panel."""
+    try:
+        export = {}
+        _p = safe_path("data/preview_export.json")
+        if os.path.isfile(_p):
+            with open(_p, encoding="utf-8") as _f:
+                export = json.load(_f)
+    except Exception:
+        export = {}
+    return {"voice_profiles": load_voice_profiles(),
+            "apps": [a.get("name") for a in export.get("apps", [])],
+            "media_folders": export.get("media_folders", []),
+            "note": "Story is text; no default voice is substituted for a profile."}
 
 
 if __name__ == "__main__":

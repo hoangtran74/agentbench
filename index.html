@@ -334,7 +334,103 @@
             .dc-divider, .session-resizer { display: none; }
             .flow-dash { position: static; }
         }
+    .files-tree-wrap{display:none!important} #filesViewTitle,#filesViewDescription{display:none!important}
+        .apps-split{display:grid;grid-template-columns:var(--apps-list-w,360px) 8px 1fr;gap:0;align-items:start}
+        .apps-divider{cursor:col-resize;width:8px;min-height:300px;background:#21262d;border-radius:4px}
+        @media(max-width:900px){.apps-split{grid-template-columns:1fr}.apps-divider{display:none}}
     </style>
+<style>
+/* ---- twelfth batch (items 1,14,15,18-32) ---- */
+.tw12-note{color:#8b949e;font-size:12px;margin:4px 0}
+.tw12-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tw12-row>label{font-size:13px;color:#c9d1d9}
+.tw12-row select,.tw12-row input{width:auto;margin:0}
+.tw12-grow{flex:1;min-width:160px}
+.tw12-banner{display:none;border:1px solid #d29922;background:#d2992214;color:#e6edf3;
+  border-radius:6px;padding:8px 10px;font-size:13px;margin:8px 0}
+.tw12-banner.show{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tw12-error{color:#f85149;font-size:13px;white-space:pre-wrap}
+.tw12-ok{color:#3fb950;font-size:13px}
+.tw12-log{background:#090c10;border:1px solid #30363d;border-radius:6px;padding:10px;
+  font-family:monospace;font-size:12px;white-space:pre-wrap;overflow:auto;max-height:320px;margin:8px 0}
+.tw12-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:12px;border:1px solid #30363d;color:#8b949e}
+.tw12-badge.running{color:#3fb950;border-color:#238636;background:#23863622}
+.tw12-badge.starting,.tw12-badge.installing,.tw12-badge.waiting{color:#d29922;border-color:#d29922;background:#d2992222}
+.tw12-badge.failed{color:#f85149;border-color:#da3633;background:#da363322}
+/* Story (item 15) + Audio Speak-with / Maya1 (items 18,19,24-26) */
+.tw12-panel{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px 12px;margin-bottom:12px}
+.tw12-panel h4{margin:0 0 8px}
+.tw12-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:8px 0}
+.tw12-source-box{border:1px solid #21262d;border-radius:6px;padding:8px;max-height:220px;overflow:auto}
+.tw12-source-box h5{margin:0 0 6px;font-size:12px;color:#58a6ff;text-transform:uppercase;letter-spacing:.04em}
+.tw12-source-item{display:flex;gap:6px;align-items:flex-start;font-size:13px;padding:3px 0;cursor:pointer}
+.tw12-source-item input{width:auto;margin:2px 0 0}
+.tw12-source-item .dim{color:#8b949e;font-size:12px}
+.tw12-vp-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #21262d}
+.tw12-vp-row audio{max-width:220px;height:32px}
+.tw12-tag-btn{font-size:12px;padding:3px 8px}
+/* Files cleanup (item 1): no left tree, no "My files" title/description.
+   The nav sidebar (My files/Images/Audio/Videos) stays; only the Folders
+   tree inside it and the right-side title/description go. */
+#filesTreeWrap{display:none!important}
+.tw12-files-clean #filesViewTitle,.tw12-files-clean #filesViewDescription{display:none!important}
+.tw12-wsdir{border:1px solid #30363d;border-radius:6px;background:#0d1117;padding:8px 10px;margin:10px 0}
+.tw12-wsdir-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.tw12-wsdir-head b{font-size:13px}
+.tw12-dir-children{margin-left:16px;padding-left:10px;border-left:1px solid #21262d}
+.tw12-dir-row{display:flex;gap:6px;align-items:center;padding:3px 0;font-family:monospace;font-size:13px}
+.tw12-dir-toggle{background:transparent;border:0;color:#8b949e;cursor:pointer;padding:2px 4px;font:inherit}
+.tw12-dir-name{background:transparent;border:0;color:#c9d1d9;cursor:pointer;padding:2px 4px;font:inherit;text-align:left}
+.tw12-dir-name:hover{color:#58a6ff}
+.tw12-dir-row .dim{color:#8b949e;font-size:12px}
+/* Apps resizable split (item 30) */
+.tw12-apps-split{display:grid;grid-template-columns:var(--tw12-apps-width,420px) 8px minmax(0,1fr);
+  gap:0;align-items:stretch;min-height:420px}
+.tw12-apps-left{min-width:0;overflow:auto;max-height:78vh;padding-right:10px}
+.tw12-apps-right{min-width:0;overflow:auto;max-height:78vh;padding-left:10px}
+.tw12-apps-divider{cursor:col-resize;border-left:1px solid #30363d;border-right:1px solid #21262d;
+  background:#161b22;border-radius:4px;min-height:100%}
+.tw12-apps-divider:hover,.tw12-apps-divider:focus,.tw12-apps-divider.dragging{background:#1f6feb44;outline:none}
+.tw12-app-row{display:flex;justify-content:space-between;align-items:center;gap:10px;
+  padding:10px 8px;border-bottom:1px solid #21262d;border-radius:6px}
+.tw12-app-row.viewed{background:#1f6feb1c;outline:1px solid #1f6feb55}
+.tw12-app-row .actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.tw12-app-row .dim{color:#8b949e;font-size:12px}
+.tw12-apps-below{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.tw12-apps-below .card{margin-bottom:0}
+@media (max-width:760px){
+  .tw12-apps-split{grid-template-columns:1fr;min-height:0}
+  .tw12-apps-divider{display:none}
+  .tw12-apps-right{order:-1;padding-left:0;max-height:none} /* preview first on phones */
+  .tw12-apps-left{max-height:none;padding-right:0}
+}
+/* Web IDE (items 3-7,11,12,16) */
+.tw12-ide-grid{display:grid;grid-template-columns:230px minmax(0,1fr);gap:12px;align-items:start}
+.tw12-ide-files{max-height:420px;overflow:auto;border:1px solid #21262d;border-radius:6px;padding:6px}
+.tw12-ide-file{display:block;width:100%;text-align:left;background:transparent;border:0;color:#c9d1d9;
+  padding:4px 6px;border-radius:4px;cursor:pointer;font-family:monospace;font-size:12px;overflow-wrap:anywhere}
+.tw12-ide-file:hover{background:#161b22}.tw12-ide-file.active{background:#1f6feb26;color:#79c0ff}
+.tw12-ide-editor{font-family:monospace;font-size:13px;min-height:300px;white-space:pre}
+.tw12-term-out{min-height:140px;max-height:380px}
+.tw12-term-line{display:flex;gap:8px;align-items:center}
+.tw12-term-prompt{font-family:monospace;color:#3fb950;white-space:nowrap}
+.tw12-term-line input{font-family:monospace;margin:0}
+@media (max-width:760px){.tw12-ide-grid{grid-template-columns:1fr}}
+/* Mark-LVIII streamed GUI: single surface (items 27-29) */
+.tw12-gui-wrap{background:#090c10;border:1px solid #30363d;border-radius:6px;padding:8px}
+.tw12-gui-img{display:block;width:100%;height:auto;background:#000;border-radius:4px;cursor:default}
+.tw12-gui-img:focus{outline:2px solid #1f6feb;outline-offset:2px}
+.tw12-gui-img.text-cursor{cursor:text}.tw12-gui-img.pointer-cursor{cursor:pointer}
+.tw12-gui-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.tw12-gui-bar input[type=range]{width:110px;margin:0}
+/* Owner-token prompt + ancestry fallback (items 31,32) */
+.tw12-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:120;
+  align-items:center;justify-content:center;padding:20px}
+.tw12-modal.open{display:flex}
+.tw12-modal-box{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:18px;
+  width:min(460px,94vw)}
+.tw12-modal-box h3{margin:0 0 8px}
+</style>
 </head>
 <body>
     <header>
@@ -346,6 +442,8 @@
             <button type="button" onclick="showTab('apps', this)">Apps</button>
             <button type="button" onclick="showTab('director', this)">Director <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
             <button type="button" onclick="showTab('engine', this)">Engine</button>
+        <button type="button" id="tw12OwnerTokenBtn" onclick="tw12PromptOwnerToken(false)"
+        title="Owner token for Import / Web IDE / app backends (kept only for this browser session)">🔑 Owner</button>
         </nav>
     </header>
 
@@ -422,6 +520,7 @@
                     <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">Image</button>
                     <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">Video</button>
                     <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
+                    <button type="button" class="secondary mode-btn" data-mode="story" onclick="setMediaMode('story', this)">📖 Story</button>
                 </div>
                 <div id="videoOptionsPanel" class="video-opts" style="display:none;">
                     <span style="font-size:13px; font-weight:600;">🎬 Video options (Veo 3.1)</span>
@@ -446,35 +545,53 @@
                 </div>
                 <div id="audioPanel" class="audio-panel" style="display:none;">
                     <h4>🎙️ Voice profiles &amp; text to speech</h4>
-                    <label>Speak with</label>
-                    <select id="speakVoiceSelect">
-                        <option value="default" selected>Your voice (default)</option>
-                        <option value="aria">Aria — warm, friendly (F)</option>
-                        <option value="helio">Helio — gentle, friendly (M)</option>
-                    </select>
-                    <label>Or use a voice profile</label>
-                    <select id="speakProfileSelect"><option value="">Default voice (no profile)</option></select>
-                    <div id="voiceProfileList"></div>
-                    <h4 style="margin-top:12px;">Create a voice profile — record your voice</h4>
-                    <label>Start from</label>
-                    <select id="vpStartFrom" onchange="onVpStartFromChange()"><option value="">Record a new voice</option></select>
-                    <div id="vpCloneNote" style="font-size:12px; color:#8b949e; margin-top:4px; display:none;"></div>
-                    <label>Profile name</label>
-                    <input id="vpName" placeholder="e.g. My voice">
-                    <label>Speaks with</label>
-                    <select id="vpVoiceSelect">
-                        <option value="default" selected>Your voice (default)</option>
-                        <option value="aria">Aria — warm, friendly (F)</option>
-                        <option value="helio">Helio — gentle, friendly (M)</option>
-                    </select>
-                    <div id="vpRecordRow" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
-                        <button type="button" class="mic-btn" id="vpRecordBtn" onclick="toggleVoiceRecording()">● Record</button>
-                        <span id="vpRecordingLabel" class="recording-label" style="display:none;"></span>
-                        <audio id="vpPreview" controls style="display:none; max-width:220px; height:32px;"></audio>
-                        <button type="button" class="primary" id="vpSaveBtn" onclick="saveVoiceProfile()" disabled>Save profile</button>
-                        <button type="button" class="secondary" onclick="discardVoiceRecording()">Discard</button>
-                    </div>
-                    <div style="font-size:12px; color:#8b949e; margin-top:6px;">10–30 seconds is plenty. Your recording is stored as your voice sample; speech is spoken with the voice above — it is not a voice clone. Cloning a profile copies it and reuses its recording; speech still uses the selected voice.</div>
+                    <label for="speakWithSelect">Speak with</label>
+<select id="speakWithSelect" onchange="tw12OnSpeakWithChange()"></select>
+<div id="mayaPanel" class="tw12-panel" style="display:none; margin-top:8px;">
+  <h4>🎭 Maya1 expressive (CPU) — voice design</h4>
+  <p class="tw12-note">Maya1 designs a voice from your description; it cannot clone a sample,
+    so it never replaces a voice profile. Runs locally on CPU — expect a couple of minutes.</p>
+  <label for="mayaDescription">Voice description</label>
+  <input id="mayaDescription" placeholder="e.g. warm middle-aged male narrator, calm and clear">
+  <div class="tw12-row">
+    <span class="tw12-note">Presets:</span>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12MayaPreset('warm friendly female narrator, bright and expressive')">Warm narrator (F)</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12MayaPreset('deep calm male storyteller, slow and deliberate')">Deep storyteller (M)</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12MayaPreset('cheerful young voice, energetic and playful')">Cheerful young</button>
+  </div>
+  <div class="tw12-row" style="margin-top:6px;">
+    <span class="tw12-note">Emotion tags (inserted into the Audio text):</span>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12InsertEmotionTag('happy')">[happy]</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12InsertEmotionTag('sad')">[sad]</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12InsertEmotionTag('excited')">[excited]</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12InsertEmotionTag('whispering')">[whispering]</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12InsertEmotionTag('laughing')">[laughing]</button>
+  </div>
+</div>
+<h4 style="margin-top:12px;">Voice profiles</h4>
+<div id="voiceProfileList"></div>
+<h4 style="margin-top:12px;">Create a voice profile — record, import, or clone</h4>
+<label for="vpStartFrom">Start from</label>
+<select id="vpStartFrom" onchange="tw12OnVpStartFromChange()"><option value="">Record or import a new voice</option></select>
+<div id="vpCloneNote" class="tw12-note" style="display:none;"></div>
+<label for="vpName">Profile name</label>
+<input id="vpName" placeholder="e.g. My voice">
+<div id="vpImportRow">
+  <label for="vpImportFile">Import an audio file (mp3/wav/m4a/ogg/webm/flac/aac, ≤ 6 MB) — works even when the mic is blocked</label>
+  <input type="file" id="vpImportFile" accept=".mp3,.wav,.m4a,.ogg,.webm,.flac,.aac,audio/*"
+         onchange="tw12OnVpImportChosen(this)">
+  <div class="tw12-note" id="vpImportNote"></div>
+</div>
+<div id="vpRecordRow" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+  <button type="button" class="mic-btn" id="vpRecordBtn" onclick="toggleVoiceRecording()">● Record</button>
+  <span id="vpRecordingLabel" class="recording-label" style="display:none;"></span>
+  <audio id="vpPreview" controls style="display:none; max-width:220px; height:32px;"></audio>
+  <button type="button" class="primary" id="vpSaveBtn" onclick="tw12SaveVoiceProfile()" disabled>Save profile</button>
+  <button type="button" class="secondary" onclick="tw12DiscardVoiceSample()">Discard</button>
+</div>
+<div class="tw12-note">10–30 seconds clones closest. The sample itself is what speaks: creations
+  clone this exact recording (word-for-word), never a default-voice substitute. Saved profiles
+  live in Files → Audio → 📁 Voice Profile and appear immediately in every voice dropdown.</div>
                     <div class="host-mic-card" id="hostMicCard">
                         <h4 style="margin:0 0 6px;">🎤 Host microphone</h4>
                         <div id="hostMicStatus" style="font-size:13px; color:#8b949e;">Host microphone not enabled yet.</div>
@@ -492,6 +609,36 @@
                         <div id="hostMicDiag" class="mic-diag"></div>
                     </div>
                 </div>
+                <div class="tw12-banner" id="tw12AutoSessionBanner" role="status"></div>
+<div id="storyPanel" class="tw12-panel" style="display:none;">
+  <h4>📖 Story sources</h4>
+  <div class="tw12-row">
+    <label for="storyVoiceProfile">🎙️ Voice profile</label>
+    <select id="storyVoiceProfile" onchange="tw12OnStoryVoiceChange()">
+      <option value="">None — no narration voice profile</option>
+    </select>
+    <label for="storyLength">Story length</label>
+    <select id="storyLength">
+      <option value="short">Short — 3 scenes</option>
+      <option value="medium" selected>Medium — 5 scenes</option>
+      <option value="long">Long — 8 scenes</option>
+    </select>
+    <button type="button" class="secondary" onclick="tw12LoadStorySources(true)">↻ Refresh sources</button>
+  </div>
+  <p class="tw12-note">The chosen voice profile is the story narration/dialogue voice and is kept
+    for follow-ups. A profile-sheet character mapped to its own audio profile keeps that voice.
+    Story is text: no default voice is substituted for a profile.</p>
+  <div class="tw12-sources">
+    <div class="tw12-source-box"><h5>Reference images</h5><div id="storyRefImages"></div>
+      <input type="file" id="storyRefUpload" accept="image/*" multiple
+             onchange="tw12OnStoryRefUpload(this)" style="margin:6px 0 0;">
+      <div class="tw12-note">Upload adds reference images for this story.</div></div>
+    <div class="tw12-source-box"><h5>Profile sheets (characters)</h5><div id="storySheets"></div></div>
+    <div class="tw12-source-box"><h5>Video clips</h5><div id="storyClips"></div></div>
+    <div class="tw12-source-box"><h5>Video projects</h5><div id="storyProjects"></div></div>
+  </div>
+  <div class="tw12-note" id="storySourceStatus"></div>
+</div>
                 <div id="chatOutputWrap"><div id="chatBox"></div></div>
                 <div class="refine-bar">
                     <span style="font-size:13px; color:#8b949e;">✦ Refine prompt:</span>
@@ -533,6 +680,8 @@
                             <label>Tattoos</label><input id="psTattoos" placeholder="e.g. tribal sleeve tattoo on the left arm">
                             <label>Scars / marks</label><input id="psScars" placeholder="e.g. scar on the left cheek">
                             <label>Other attributes</label><input id="psOther" placeholder="e.g. silver braid, green eyes">
+                            <label for="psAudioProfile">🎙️ Audio profile (voice for this character)</label>
+<select id="psAudioProfile" class="tw12-sheet-audio"><option value="">None</option></select>
                         </div>
                     </div>
                     <div id="chatAttachChips-image" class="attach-chips"></div>
@@ -572,6 +721,23 @@
                 </div>
             </div>
                 </div>
+                <div class="composer-mode" data-composer="story">
+  <div id="chatAttachChips-story" class="attach-chips"></div>
+  <div style="display:flex; gap:8px;">
+    <div class="composer-wrap">
+      <button type="button" class="attach-btn" title="Attach reference images (up to 5 files, 6 MB each)"
+              onclick="document.getElementById('chatFileInput-story').click()">📎</button>
+      <input type="file" id="chatFileInput-story" multiple hidden accept="image/*"
+             onchange="onChatFilesChosen(this, 'story')">
+      <input id="chatInput-story" style="margin:0;"
+             placeholder="Describe the story to create from the picked sources…"
+             onkeydown="if(event.key==='Enter') tw12SendStory()">
+    </div>
+    <button type="button" class="mic-btn" id="chatMicBtn-story" title="Speak message"
+            onclick="toggleMic('chatInput-story', 'chatMicBtn-story', true)">🎤</button>
+    <button type="button" class="primary" onclick="tw12SendStory()">📖 Create Story</button>
+  </div>
+</div>
                 <div class="dc-divider" id="dcDivider" role="separator" aria-orientation="vertical"
                      aria-label="Resize Agent flow panel" tabindex="0"
                      title="Drag to resize the Agent flow panel (240–760px). Arrow keys resize, Home or double-click resets to 350px."></div>
@@ -693,6 +859,15 @@
                                 </div>
                                 <p class="hint">Tip: you can also drag the item onto any folder in the list or the folder tree.</p>
                             </div>
+                            <div class="tw12-wsdir" id="tw12WsDir">
+  <div class="tw12-wsdir-head">
+    <b>🗂️ Workspace directory</b>
+    <button type="button" class="secondary" onclick="tw12WsDirExpandAll(true)">Expand all</button>
+    <button type="button" class="secondary" onclick="tw12WsDirExpandAll(false)">Collapse all</button>
+    <span class="tw12-note">Folders expand inline here — there is no separate folder tree.</span>
+  </div>
+  <div id="tw12WsDirBody"><span class="tw12-note">Loading…</span></div>
+</div>
                             <div class="explorer-box" id="explorerBox" aria-label="Contents of workspace root">
                                 <ul class="explorer-list" id="fileList"></ul>
                             </div>
@@ -909,34 +1084,235 @@
         </div>
 
         <!-- APPS TAB -->
-        <div id="apps" class="panel">
-            <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3 style="margin:0;">Workspace Apps</h3>
-                    <button type="button" class="secondary" onclick="loadApps()">Refresh</button>
-                </div>
-                <p style="color:#8b949e; font-size:13px;">Apps built into <code>apps/</code>. Static pages open at <code>/apps/&lt;name&gt;/</code>; server apps (main.py) run in the container on a port from the published range.</p>
-                <div class="card" id="appViewerCard" style="display:none; margin-bottom: 12px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                        <h3 id="appViewerTitle" style="margin:0;">App viewer</h3>
-                        <span id="appViewerBanner" style="font-size:13px;"></span>
-                        <span style="display:flex; gap:6px; flex-wrap:wrap;">
-                            <button type="button" class="secondary" onclick="reloadAppViewer()">Reload</button>
-                            <button type="button" class="secondary" onclick="openAppViewerTab()">Open in new tab</button>
-                            <button type="button" class="secondary" onclick="toggleAppViewerFull()">Open in full</button>
-                            <button type="button" class="secondary" id="appViewerMainPyBtn" onclick="toggleAppViewerMainPy()">View main.py</button>
-                            <button type="button" class="secondary" onclick="stopAppViewer()">Stop</button>
-                            <button type="button" class="secondary" onclick="closeAppViewer()">Close viewer</button>
-                        </span>
-                    </div>
-                    <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin" style="width:100%; height:480px; border:1px solid #30363d; border-radius:6px; margin-top:8px; background:#fff;"></iframe>
-                    <pre id="appViewerMainPy" style="display:none; margin-top:8px; max-height:480px; overflow:auto; background:#161b22; padding:12px; border-radius:6px; white-space:pre-wrap;"></pre>
-                </div>
-                <div id="appList"></div>
-            </div>
+        <div id="apps" class="panel"> with
+     the block below (the old single card + #appViewerCard + #appList go;
+     #appList/#appViewerCard ids are kept inside the split so existing
+     loadApps()/openAppViewer() call sites keep working until they are
+     pointed at tw12LoadApps()/tw12ViewApp()).
+     ===================================================================== -->
+<div id="apps" class="panel">
+  <div class="card">
+    <div class="tw12-apps-split" id="tw12AppsSplit">
+      <!-- LEFT: all Workspace Apps -->
+      <div class="tw12-apps-left">
+        <div class="tw12-row" style="justify-content:space-between;">
+          <h3 style="margin:0;">Workspace Apps <span class="tw12-note" id="tw12AppsCount"></span></h3>
+          <button type="button" class="secondary" onclick="tw12LoadApps()">Refresh</button>
         </div>
+        <details style="margin:6px 0;">
+          <summary style="cursor:pointer; color:#8b949e; font-size:13px;">How apps work</summary>
+          <p class="tw12-note">Apps live in <code>apps/&lt;name&gt;/</code>. A folder with files registers
+            automatically under its exact name; a root <code>main.py</code> makes it a server app whose
+            real backend starts on Run (requirements install into its own environment first).
+            Static pages open live in the preview. Import, the Web IDE and backends are owner-only.</p>
+        </details>
+        <div id="appList"><span class="tw12-note">Loading apps…</span></div>
+      </div>
+      <!-- DIVIDER: drag, arrow keys, Home / double-click resets, remembered -->
+      <div class="tw12-apps-divider" id="tw12AppsDivider" role="separator" aria-orientation="vertical"
+           aria-label="Resize Workspace Apps list" tabindex="0"
+           title="Drag to resize the apps list. Arrow keys resize, Home or double-click resets."></div>
+      <!-- RIGHT: running app's live preview -->
+      <div class="tw12-apps-right">
+        <div id="tw12PreviewEmpty">
+          <h3 style="margin:0 0 6px;">Preview</h3>
+          <p class="tw12-note">Pick <b>View</b> on an app, or open a running one:</p>
+          <div id="tw12RunningPicker" class="tw12-row"></div>
+        </div>
+        <div id="appViewerCard" style="display:none;">
+          <div class="tw12-row" style="justify-content:space-between;">
+            <h3 id="appViewerTitle" style="margin:0;">App viewer</h3>
+            <span id="appViewerBanner" style="font-size:13px;"></span>
+          </div>
+          <div class="tw12-row" style="margin:8px 0;">
+            <span class="tw12-badge" id="tw12BackendBadge" style="display:none;"></span>
+            <button type="button" class="secondary" id="tw12BackendRunBtn" onclick="tw12BackendRun()" style="display:none;">▶ Run backend</button>
+            <button type="button" class="secondary" id="tw12BackendStopBtn" onclick="tw12BackendStop()" style="display:none;">■ Stop backend</button>
+            <button type="button" class="secondary" onclick="tw12ReloadPreview()">Reload</button>
+            <button type="button" class="secondary" onclick="tw12OpenPreviewTab()">Open in new tab</button>
+            <button type="button" class="secondary" onclick="tw12TogglePreviewFull()">Open in full</button>
+            <button type="button" class="secondary" id="appViewerMainPyBtn" onclick="toggleAppViewerMainPy()" style="display:none;">View main.py</button>
+            <button type="button" class="secondary" onclick="tw12ClosePreview()">Close viewer</button>
+          </div>
+          <div class="tw12-banner" id="tw12BackendBanner" role="status"></div>
+          <pre class="tw12-log" id="tw12BackendLog" style="display:none;"></pre>
 
-        <!-- ENGINE TAB -->
+          <!-- Mark-LVIII streamed GUI: the ONLY surface. No dashboard panel
+               under it, no duplicate command inputs (item 29) — the single
+               command line is #tw12GuiCommand, and typing in the focused
+               GUI window itself also works. -->
+          <div id="tw12GuiPanel" style="display:none;">
+            <div class="tw12-banner" id="tw12GuiRestartBanner" role="alert">
+              <span>This backend was started before the GUI bridge (no audio/scroll yet).</span>
+              <button type="button" class="primary" onclick="tw12GuiRestart()">↻ Restart for audio &amp; scroll</button>
+            </div>
+            <div class="tw12-gui-wrap">
+              <img id="tw12GuiImg" class="tw12-gui-img" tabindex="0" draggable="false"
+                   alt="Streamed app window — click to interact, type to send keys">
+              <div class="tw12-note" id="tw12GuiStatus">Waiting for the GUI window…</div>
+            </div>
+            <div class="tw12-gui-bar">
+              <input id="tw12GuiCommand" class="tw12-grow" placeholder="Type a command for the app, Enter sends…"
+                     onkeydown="if(event.key==='Enter') tw12GuiSendCommand()">
+              <button type="button" class="primary" onclick="tw12GuiSendCommand()">Send</button>
+              <button type="button" class="secondary" onclick="tw12GuiScroll(-1)" title="Scroll up">▲ Scroll</button>
+              <button type="button" class="secondary" onclick="tw12GuiScroll(1)" title="Scroll down">▼ Scroll</button>
+            </div>
+            <div class="tw12-gui-bar">
+              <button type="button" class="secondary" id="tw12HearBtn" onclick="tw12ToggleHear()">🔈 Hear audio</button>
+              <button type="button" class="secondary" onclick="tw12TestSound()">Test sound</button>
+              <label for="tw12GuiVolume">Volume</label>
+              <input type="range" id="tw12GuiVolume" min="0" max="100" value="80" oninput="tw12SetGuiVolume(this.value)">
+              <button type="button" class="secondary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
+              <span class="tw12-note" id="tw12GuiAudioStatus"></span>
+            </div>
+            <details id="tw12GuiSetup">
+              <summary style="cursor:pointer; color:#8b949e; font-size:13px;">First-run setup (API key / local model)</summary>
+              <p class="tw12-note">The key goes straight to the app's own config on this server —
+                it is never stored in the browser or shown in chat.</p>
+              <label for="tw12GuiSetupKey">Gemini API key</label>
+              <input id="tw12GuiSetupKey" type="password" autocomplete="off" placeholder="Paste key…">
+              <label class="tw12-row" style="margin:6px 0;">
+                <input type="checkbox" id="tw12GuiSetupLocal" style="width:auto; margin:0;">
+                Run with a local model instead (no key)
+              </label>
+              <button type="button" class="primary" onclick="tw12GuiSetup()">Save setup &amp; continue</button>
+              <span class="tw12-note" id="tw12GuiSetupStatus"></span>
+            </details>
+          </div>
+
+          <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin"
+                  style="width:100%; height:560px; border:1px solid #30363d; border-radius:6px; margin-top:8px; background:#fff;"></iframe>
+
+          <!-- ancestry_tree dead-frame fallback (items 31,32): only shown
+               when the frame's scripts never started. Data still saves to
+               data/ancestry_tree/app-data.json via /api/app-data. -->
+          <div id="tw12AncestryFallback" style="display:none; margin-top:10px;">
+            <div class="tw12-banner show" role="alert">
+              <span>⚠️ The ancestry_tree page rendered but its scripts did not start in this window,
+                so its own “+ Add Root Person” is dead. Add the root person here instead — it saves
+                to <code>data/ancestry_tree/app-data.json</code>.</span>
+            </div>
+            <div class="tw12-row">
+              <input id="tw12RootName" class="tw12-grow" placeholder="Root person name">
+              <input id="tw12RootBirth" placeholder="Birth (e.g. 1948)" style="width:130px;">
+              <input id="tw12RootDeath" placeholder="Death (optional)" style="width:130px;">
+            </div>
+            <input id="tw12RootNotes" placeholder="Notes (optional)" style="margin-top:8px;">
+            <div class="tw12-row">
+              <button type="button" class="primary" onclick="tw12AddRootPerson()">+ Add Root Person</button>
+              <span class="tw12-note" id="tw12AncestryStatus"></span>
+            </div>
+          </div>
+          <pre id="appViewerMainPy" style="display:none; margin-top:8px; max-height:480px; overflow:auto; background:#161b22; padding:12px; border-radius:6px; white-space:pre-wrap;"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BELOW the split, full width: Import / Web IDE / Create App (item 30) -->
+  <div class="tw12-apps-below">
+    <div class="card" id="tw12ImportCard">
+      <h3 style="margin-top:0;">⬇️ Import app</h3>
+      <p class="tw12-note">Clone a git repo, download a GitHub ZIP archive, or upload a ZIP into
+        <code>apps/&lt;name&gt;/</code>. A root <code>main.py</code> makes it a server app.
+        Binary/oversized files are skipped and listed. Owner-only.</p>
+      <label for="tw12ImportUrl">Git repo URL or GitHub ZIP archive URL</label>
+      <input id="tw12ImportUrl" placeholder="https://github.com/owner/repo  ·  https://github.com/owner/repo/archive/refs/heads/main.zip">
+      <label for="tw12ImportZip">…or upload a ZIP</label>
+      <input type="file" id="tw12ImportZip" accept=".zip,application/zip">
+      <label for="tw12ImportName">App name (folder under apps/)</label>
+      <input id="tw12ImportName" placeholder="e.g. Mark-LVIII">
+      <label class="tw12-row" style="margin:6px 0;">
+        <input type="checkbox" id="tw12ImportReplace" style="width:auto; margin:0;">
+        Replace existing app of the same name
+      </label>
+      <button type="button" class="primary" id="tw12ImportBtn" onclick="tw12ImportApp()">Import</button>
+      <div class="tw12-note" id="tw12ImportStatus" role="status"></div>
+      <pre class="tw12-log" id="tw12ImportSkipped" style="display:none;"></pre>
+    </div>
+
+    <div class="card" id="tw12CreateCard">
+      <h3 style="margin-top:0;">✨ Create App</h3>
+      <p class="tw12-note">Start a new workspace app. It appears in the list on the left and
+        opens in the preview on the right.</p>
+      <label for="tw12CreateName">App name</label>
+      <input id="tw12CreateName" placeholder="e.g. my_app">
+      <label for="tw12CreateDesc">What should it do?</label>
+      <textarea id="tw12CreateDesc" rows="3" placeholder="Describe the app…"></textarea>
+      <label for="tw12CreateKind">Kind</label>
+      <select id="tw12CreateKind">
+        <option value="static">Static page</option>
+        <option value="server">Server app (main.py backend)</option>
+      </select>
+      <button type="button" class="primary" onclick="tw12CreateApp()">Create App</button>
+      <div class="tw12-note" id="tw12CreateStatus" role="status"></div>
+    </div>
+  </div>
+
+  <!-- Web IDE (items 3–7, 11, 12, 16): full width below Import/Create -->
+  <div class="card" id="tw12IdeCard" style="margin-top:16px;">
+    <div class="tw12-row" style="justify-content:space-between;">
+      <h3 style="margin:0;">🛠️ Web IDE</h3>
+      <span class="tw12-note">Owner-only. Real command line, no interactive TTY.</span>
+    </div>
+    <div class="tw12-row" style="margin:8px 0;">
+      <label for="tw12IdeScope">Scope</label>
+      <select id="tw12IdeScope" onchange="tw12IdeSetScope(this.value)"></select>
+      <button type="button" class="secondary" onclick="tw12IdeInstallRequirements()">Install requirements.txt</button>
+      <button type="button" class="secondary" onclick="tw12IdeResetPackages()">Reset packages</button>
+      <span class="tw12-note" id="tw12IdeScopeNote"></span>
+    </div>
+    <div class="tw12-ide-grid">
+      <div class="tw12-ide-files" id="tw12IdeFiles"><span class="tw12-note">Pick a scope…</span></div>
+      <div>
+        <div class="tw12-row" style="justify-content:space-between;">
+          <b id="tw12IdePath" style="font-family:monospace; font-size:13px;">No file open</b>
+          <span class="tw12-row">
+            <span class="tw12-note" id="tw12IdeSaveState"></span>
+            <button type="button" class="secondary" onclick="tw12IdeRunFile()">▶ Run file</button>
+            <button type="button" class="primary" onclick="tw12IdeSave()">Save</button>
+          </span>
+        </div>
+        <textarea id="tw12IdeEditor" class="tw12-ide-editor" spellcheck="false"
+                  placeholder="Open a file on the left. Cursor, scroll and unsaved drafts are remembered per file."></textarea>
+      </div>
+    </div>
+    <h4 style="margin:14px 0 6px;">Terminal</h4>
+    <div class="tw12-row">
+      <label for="tw12TermShell">Shell</label>
+      <select id="tw12TermShell" onchange="tw12TermSetShell(this.value)">
+        <option value="bash">bash</option>
+        <option value="sh">sh</option>
+        <option value="python">Python</option>
+        <option value="node">Node</option>
+        <option value="powershell">PowerShell</option>
+      </select>
+      <label for="tw12TermTimeout">Timeout</label>
+      <select id="tw12TermTimeout">
+        <option value="120">2 min</option>
+        <option value="600" selected>10 min</option>
+        <option value="900">15 min</option>
+      </select>
+      <span class="tw12-note">Install/setup commands automatically get 15 min. Tab completes paths,
+        then recalls previous commands (Shift+Tab back, Esc restores what you typed). cd persists.</span>
+    </div>
+    <pre class="tw12-log tw12-term-out" id="tw12TermOut">Terminal ready.</pre>
+    <div class="tw12-row" id="tw12JobRow" style="display:none;">
+      <span class="tw12-badge starting" id="tw12JobBadge">running</span>
+      <span class="tw12-note" id="tw12JobElapsed"></span>
+      <button type="button" class="danger" onclick="tw12IdeCancelJob()">Cancel job</button>
+    </div>
+    <div class="tw12-term-line">
+      <span class="tw12-term-prompt" id="tw12TermPrompt">$</span>
+      <input id="tw12TermInput" class="tw12-grow" autocomplete="off" spellcheck="false"
+             placeholder="Type a command, Enter runs it…">
+      <button type="button" class="primary" onclick="tw12TermSubmit()">Run</button>
+    </div>
+    <div class="tw12-note" id="tw12TermHint"></div>
+  </div>
+</div>
+
         <div id="engine" class="panel">
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
@@ -975,6 +1351,25 @@
                 <button type="button" class="primary" onclick="saveEngine()">Apply Engine Settings</button>
             </div>
         </div>
+    <div class="tw12-modal" id="tw12OwnerModal" role="dialog" aria-modal="true" aria-labelledby="tw12OwnerTitle">
+  <div class="tw12-modal-box">
+    <h3 id="tw12OwnerTitle">🔑 Owner token</h3>
+    <p class="tw12-note">Import, the Web IDE terminal, app backends and the streamed GUI are
+      owner-only. Paste the token configured on the server
+      (<code>AGENTBENCH_OWNER_TOKEN</code>). It is kept only in
+      <code>sessionStorage</code> for this browser session — never in local storage,
+      never sent anywhere except as the <code>X-AgentBench-Owner-Token</code> header
+      to this Agent Bench. Leave blank and save to forget it.</p>
+    <label for="tw12OwnerInput">Owner token</label>
+    <input id="tw12OwnerInput" type="password" autocomplete="off" placeholder="Owner token"
+           onkeydown="if(event.key==='Enter')tw12SaveOwnerToken(); if(event.key==='Escape')tw12CloseOwnerModal();">
+    <div class="tw12-row">
+      <button type="button" class="primary" onclick="tw12SaveOwnerToken()">Save for this session</button>
+      <button type="button" class="secondary" onclick="tw12CloseOwnerModal()">Cancel</button>
+      <span class="tw12-note" id="tw12OwnerState"></span>
+    </div>
+  </div>
+</div>
     </main>
 
     <div id="lightbox" class="lightbox" onclick="if (event.target === this) closeLightbox()">
@@ -4628,7 +5023,7 @@
             const sel = document.getElementById('vpStartFrom');
             if (sel) sel.value = id;
             document.getElementById('vpName').value = (src.name || 'Voice') + ' (copy)';
-            document.getElementById('vpVoiceSelect').value = src.voice_id || 'default';
+            /* clone semantics: no preset voice */
             onVpStartFromChange();
             document.getElementById('vpName').focus();
             document.getElementById('vpName').scrollIntoView({ block: 'nearest' });
@@ -4710,7 +5105,7 @@
             if (cloneSourceId) {
                 const res = await fetch('/api/voice-profiles/clone', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ source_id: cloneSourceId, name, voice_id: document.getElementById('vpVoiceSelect').value })
+                    body: JSON.stringify({ source_id: cloneSourceId, name, voice_id: 'clone' })
                 });
                 const data = await res.json();
                 if (!res.ok || data.error) { alert(data.error || 'Could not clone the profile.'); return; }
@@ -4724,7 +5119,7 @@
             if (!recordedBlob) { alert('Record your voice first.'); return; }
             const fd = new FormData();
             fd.append('name', name);
-            fd.append('voice_id', document.getElementById('vpVoiceSelect').value);
+            fd.append('voice_id', 'clone');
             fd.append('duration_ms', String(Date.now() - recordingStart));
             fd.append('recording', recordedBlob, 'recording.webm');
             const res = await fetch('/api/voice-profiles', { method: 'POST', body: fd });
@@ -4822,5 +5217,1887 @@
         updateChatVisibility();
         document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderFlow(); updateRouteLine(); } });
     </script>
+<script>
+'use strict';
+/* ================= twelfth batch frontend (items 1,14,15,18-32) ================= */
+function tw12El(id) { return document.getElementById(id); }
+function tw12Esc(s) {
+  if (typeof escapeHtml === 'function') return escapeHtml(String(s == null ? '' : s));
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function tw12EncPath(p) {
+  if (typeof encPath === 'function') return encPath(p);
+  return String(p).split('/').map(encodeURIComponent).join('/');
+}
+function tw12Store(key, fallback) {
+  try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); }
+  catch (e) { return fallback; }
+}
+function tw12Save(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
+
+/* ---- Owner token: sessionStorage ONLY, header injection (gating B) ---- */
+const TW12_OWNER_KEY = 'agent-bench-owner-token';
+let tw12OwnerPromptResolve = null;
+function tw12OwnerToken() {
+  try { return sessionStorage.getItem(TW12_OWNER_KEY) || ''; } catch (e) { return ''; }
+}
+function tw12SetOwnerToken(token) {
+  try {
+    if (token) sessionStorage.setItem(TW12_OWNER_KEY, token);
+    else sessionStorage.removeItem(TW12_OWNER_KEY);
+  } catch (e) {}
+  tw12RefreshOwnerBtn();
+}
+function tw12RefreshOwnerBtn() {
+  const btn = tw12El('tw12OwnerTokenBtn');
+  if (btn) btn.textContent = tw12OwnerToken() ? '🔑 Owner ✓' : '🔑 Owner';
+}
+function tw12PromptOwnerToken(from401) {
+  const modal = tw12El('tw12OwnerModal');
+  if (!modal) return Promise.resolve(tw12OwnerToken());
+  tw12El('tw12OwnerInput').value = tw12OwnerToken();
+  tw12El('tw12OwnerState').textContent = from401
+    ? 'The server refused that token (or none was set). Paste the owner token and save.'
+    : (tw12OwnerToken() ? 'A token is set for this session.' : 'No token set yet.');
+  modal.classList.add('open');
+  setTimeout(() => tw12El('tw12OwnerInput').focus(), 30);
+  return new Promise(resolve => { tw12OwnerPromptResolve = resolve; });
+}
+function tw12CloseOwnerModal() {
+  const modal = tw12El('tw12OwnerModal');
+  if (modal) modal.classList.remove('open');
+  if (tw12OwnerPromptResolve) { tw12OwnerPromptResolve(tw12OwnerToken()); tw12OwnerPromptResolve = null; }
+}
+function tw12SaveOwnerToken() {
+  tw12SetOwnerToken(tw12El('tw12OwnerInput').value.trim());
+  tw12CloseOwnerModal();
+}
+/* Every owner-gated call goes through here. On 401/403 it prompts once and
+   retries once with the fresh token; a second refusal is returned as-is so
+   callers can show the server's plain error (never a generic shrug). */
+async function ownerFetch(url, opts) {
+  opts = opts || {};
+  const send = () => {
+    const headers = Object.assign({}, opts.headers || {});
+    const token = tw12OwnerToken();
+    if (token) headers['X-AgentBench-Owner-Token'] = token;
+    return fetch(url, Object.assign({}, opts, { headers }));
+  };
+  let res = await send();
+  if ((res.status === 401 || res.status === 403) && !opts.__tw12Retried) {
+    const before = tw12OwnerToken();
+    const after = await tw12PromptOwnerToken(true);
+    if (after && after !== before) {
+      res = await ownerFetch(url, Object.assign({}, opts, { __tw12Retried: true }));
+    }
+  }
+  return res;
+}
+async function tw12OwnerJson(url, opts) {
+  const res = await ownerFetch(url, opts);
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok || data.error) {
+    throw new Error(data.error || data.detail || ('Request failed (' + res.status + ')'));
+  }
+  return data;
+}
+function tw12JsonOpts(method, body) {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) };
+}
+
+/* ---- Generation restore points (items 20, 21, 23) ----
+   Pinned server-side (POST /api/generation-restore) because the embedded
+   view does not reliably preserve browser storage; a sessionStorage copy is
+   only a fast path. Polling is non-stacking: one in-flight check at a time. */
+let tw12RestorePolling = false;
+let tw12Restoring = false; /* suppresses fresh-chat clearing during restore */
+async function tw12PinRestore(point) {
+  try { sessionStorage.setItem('agent-bench-generation-restore', JSON.stringify(point)); } catch (e) {}
+  try { await ownerFetch('/api/generation-restore', tw12JsonOpts('POST', point)); } catch (e) {}
+}
+async function tw12ClearRestore() {
+  try { sessionStorage.removeItem('agent-bench-generation-restore'); } catch (e) {}
+  try { await ownerFetch('/api/generation-restore', { method: 'DELETE' }); } catch (e) {}
+}
+async function tw12FetchRestore() {
+  try {
+    const data = await tw12OwnerJson('/api/generation-restore');
+    if (data && data.restore) return data.restore;
+  } catch (e) {}
+  try { return JSON.parse(sessionStorage.getItem('agent-bench-generation-restore') || 'null'); }
+  catch (e) { return null; }
+}
+async function tw12RestoreGeneration() {
+  if (tw12RestorePolling) return;
+  const point = await tw12FetchRestore();
+  if (!point || !point.mode) return;
+  if (Date.now() - (point.pinned_at || 0) > 30 * 60 * 1000) { tw12ClearRestore(); return; }
+  /* Reopen the right section/session instead of landing on General. */
+  tw12Restoring = true;
+  if (typeof setMediaMode === 'function') setMediaMode(point.mode);
+  if (point.session_id && typeof openSession === 'function') openSession(point.session_id, true);
+  tw12Restoring = false;
+  if (point.draft) {
+    const input = tw12El('chatInput-' + point.mode);
+    if (input && !input.value) input.value = point.draft;
+  }
+  if (point.files_view && typeof showTab === 'function') {
+    showTab('files');
+    if (typeof showFilesView === 'function') showFilesView(point.files_view);
+  }
+  tw12RestorePolling = true;
+  const started = Date.now();
+  const tick = async () => {
+    let done = false;
+    try {
+      const data = await tw12OwnerJson('/api/generation-restore');
+      done = !data.restore || data.restore.status === 'done' || data.restore.status === 'failed';
+      if (data.restore && data.restore.session_id && typeof openSession === 'function') {
+        openSession(data.restore.session_id, true);
+      }
+    } catch (e) { /* transient refresh failure: keep polling, never unmount Chat */ }
+    if (done || Date.now() - started > 10 * 60 * 1000) {
+      tw12RestorePolling = false;
+      tw12ClearRestore();
+      if (typeof loadSessions === 'function') loadSessions();
+      return;
+    }
+    setTimeout(tick, 3000);
+  };
+  setTimeout(tick, 3000);
+}
+
+/* ---- Auto-assigned chat sessions (item 14) ----
+   Opening Chat or switching category starts a fresh empty chat; the first
+   message assigns a brand-new session server-side (active id cleared here
+   so /api/chat creates one). Clicking a listed session still continues it;
+   ➕ New chat still works. */
+const tw12FreshModes = {};
+function tw12StartFreshChat(mode) {
+  const sessionMode = mode === 'auto' ? 'general' : mode;
+  tw12FreshModes[sessionMode] = true;
+  if (typeof activeSessionByMode !== 'undefined') {
+    delete activeSessionByMode[sessionMode];
+    tw12Save('agent-bench-active-sessions', activeSessionByMode);
+  }
+  const box = tw12El('chatBox');
+  if (box) box.innerHTML = '';
+  if (typeof updateChatVisibility === 'function') updateChatVisibility();
+  const banner = tw12El('tw12AutoSessionBanner');
+  if (banner) {
+    const label = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio', story: 'Story' }[sessionMode] || sessionMode;
+    banner.textContent = '✨ Fresh ' + label + ' chat — your first message starts a new session automatically.';
+    banner.classList.add('show');
+  }
+  if (typeof renderSessionList === 'function') renderSessionList();
+}
+function tw12NoteFirstMessage(mode, sessionId) {
+  const sessionMode = mode === 'auto' ? 'general' : mode;
+  if (!tw12FreshModes[sessionMode]) return;
+  delete tw12FreshModes[sessionMode];
+  if (sessionId && typeof activeSessionByMode !== 'undefined') {
+    activeSessionByMode[sessionMode] = sessionId;
+    tw12Save('agent-bench-active-sessions', activeSessionByMode);
+  }
+  const banner = tw12El('tw12AutoSessionBanner');
+  if (banner) banner.classList.remove('show');
+}
+
+/* ---- Voice profiles: Speak-with order, Maya1, import/list (18,19,24-26) ----
+   Profiles FIRST and auto-selected (pick remembered), then Maya1
+   expressive, then default voices. There are NO "Speaks with" preset
+   dropdowns anywhere: a profile clones its exact sample. */
+let tw12Profiles = [];
+let tw12ImportedSample = null; /* File chosen via #vpImportFile */
+const TW12_DEFAULT_VOICES = [
+  { id: 'default', label: 'Your voice (default)' },
+  { id: 'aria', label: 'Aria — warm, friendly (F)' },
+  { id: 'helio', label: 'Helio — gentle, friendly (M)' }
+];
+function tw12SpeakPick() { return tw12Store('agent-bench-speak-with', ''); }
+function tw12SetSpeakPick(v) { tw12Save('agent-bench-speak-with', v); }
+function tw12ProfileOptions(selectedId, includeNone) {
+  let html = includeNone ? '<option value="">None — no narration voice profile</option>' : '';
+  html += tw12Profiles.map(p =>
+    '<option value="' + tw12Esc(p.id) + '"' + (p.id === selectedId ? ' selected' : '') + '>🎙️ ' +
+    tw12Esc(p.name) + ' (clone of your sample)</option>').join('');
+  return html;
+}
+function tw12RenderSpeakWith() {
+  const sel = tw12El('speakWithSelect');
+  if (!sel) return;
+  let pick = tw12SpeakPick();
+  const valid = v => v === 'maya1' || TW12_DEFAULT_VOICES.some(d => d.id === v) ||
+    tw12Profiles.some(p => p.id === v);
+  if (!valid(pick)) pick = tw12Profiles.length ? tw12Profiles[0].id : 'default';
+  sel.innerHTML =
+    (tw12Profiles.length
+      ? '<optgroup label="Your voice profiles (clone)">' + tw12ProfileOptions(pick, false) + '</optgroup>' : '') +
+    '<optgroup label="Expressive voice design">' +
+      '<option value="maya1"' + (pick === 'maya1' ? ' selected' : '') + '>🎭 Maya1 expressive (CPU) — voice design</option></optgroup>' +
+    '<optgroup label="Default voices">' + TW12_DEFAULT_VOICES.map(d =>
+      '<option value="' + d.id + '"' + (pick === d.id ? ' selected' : '') + '>' + tw12Esc(d.label) + '</option>').join('') +
+    '</optgroup>';
+  sel.value = pick;
+  tw12SetSpeakPick(pick);
+  if (typeof selectedProfileId !== 'undefined') {
+    selectedProfileId = tw12Profiles.some(p => p.id === pick) ? pick : '';
+  }
+  const maya = tw12El('mayaPanel');
+  if (maya) maya.style.display = pick === 'maya1' ? 'block' : 'none';
+}
+function tw12OnSpeakWithChange() {
+  const sel = tw12El('speakWithSelect');
+  if (!sel) return;
+  tw12SetSpeakPick(sel.value);
+  tw12RenderSpeakWith();
+  tw12RenderProfileList();
+}
+function tw12RenderStoryVoice() {
+  const sel = tw12El('storyVoiceProfile');
+  if (!sel) return;
+  const remembered = tw12Store('agent-bench-story-voice-profile', '');
+  const pick = tw12Profiles.some(p => p.id === remembered) ? remembered
+    : (tw12Profiles.length ? tw12Profiles[0].id : '');
+  sel.innerHTML = tw12ProfileOptions(pick, true);
+  sel.value = pick;
+}
+function tw12OnStoryVoiceChange() {
+  const sel = tw12El('storyVoiceProfile');
+  if (sel) tw12Save('agent-bench-story-voice-profile', sel.value);
+}
+function tw12RenderSheetAudioSelects() {
+  document.querySelectorAll('.tw12-sheet-audio').forEach(sel => {
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">None</option>' + tw12Profiles.map(p =>
+      '<option value="' + tw12Esc(p.id) + '">🎙️ ' + tw12Esc(p.name) + '</option>').join('');
+    if (tw12Profiles.some(p => p.id === prev)) sel.value = prev;
+  });
+}
+/* For bubble/lightbox/Files → Images cards: mapping select, default None,
+   saves immediately; deleting a profile unmaps server-side (item 15). */
+function tw12SheetAudioSelectHtml(sheetId, mappedProfileId) {
+  return '<label style="font-size:12px;">🎙️ Audio profile ' +
+    '<select class="tw12-sheet-audio" onchange="tw12MapSheetAudio(\'' + tw12Esc(sheetId) + '\', this.value)">' +
+    '<option value="">None</option>' + tw12Profiles.map(p =>
+      '<option value="' + tw12Esc(p.id) + '"' + (p.id === mappedProfileId ? ' selected' : '') + '>🎙️ ' +
+      tw12Esc(p.name) + '</option>').join('') + '</select></label>';
+}
+async function tw12MapSheetAudio(sheetId, profileId) {
+  try {
+    await tw12OwnerJson('/api/voice-profiles/sheet-mapping', tw12JsonOpts('POST',
+      { sheet_id: sheetId, profile_id: profileId || null }));
+  } catch (e) { alert('Could not save the audio mapping: ' + e.message); }
+}
+function tw12RenderProfileList() {
+  const list = tw12El('voiceProfileList');
+  if (!list) return;
+  const pick = tw12SpeakPick();
+  list.innerHTML = tw12Profiles.length ? tw12Profiles.map(p => {
+    const rec = p.recording_url
+      ? '<audio controls preload="metadata" src="' + tw12Esc(p.recording_url) + '"></audio>'
+      : '<span class="tw12-note">No sample yet — Update to add one</span>';
+    return '<div class="tw12-vp-row"><b>' + tw12Esc(p.name) + '</b>' + rec +
+      '<button type="button" class="secondary" onclick="tw12UseProfile(\'' + tw12Esc(p.id) + '\')">' +
+        (pick === p.id ? 'Speaking with this ✓' : 'Use for speech') + '</button>' +
+      '<button type="button" class="secondary" onclick="tw12RenameProfile(\'' + tw12Esc(p.id) + '\')">Rename</button>' +
+      '<button type="button" class="secondary" onclick="tw12UpdateProfile(\'' + tw12Esc(p.id) + '\')">Update sample</button>' +
+      '<button type="button" class="secondary" onclick="tw12CloneProfile(\'' + tw12Esc(p.id) + '\')">⧉ Clone</button>' +
+      '<button type="button" class="danger" onclick="tw12DeleteProfile(\'' + tw12Esc(p.id) + '\')">Delete</button></div>';
+  }).join('') : '<div class="tw12-note">No voice profiles yet — record or import one below.</div>';
+  const startFrom = tw12El('vpStartFrom');
+  if (startFrom) {
+    const prev = startFrom.value;
+    startFrom.innerHTML = '<option value="">Record or import a new voice</option>' + tw12Profiles.map(p =>
+      '<option value="' + tw12Esc(p.id) + '">Clone: ' + tw12Esc(p.name) + '</option>').join('');
+    if (tw12Profiles.some(p => p.id === prev)) startFrom.value = prev;
+  }
+}
+async function tw12LoadVoiceProfiles() {
+  try {
+    const data = await tw12OwnerJson('/api/voice-profiles');
+    tw12Profiles = data.profiles || [];
+    if (typeof voiceProfiles !== 'undefined') voiceProfiles = tw12Profiles;
+  } catch (e) { tw12Profiles = []; }
+  tw12RenderSpeakWith();
+  tw12RenderStoryVoice();
+  tw12RenderSheetAudioSelects();
+  tw12RenderProfileList();
+}
+function tw12UseProfile(id) {
+  tw12SetSpeakPick(id);
+  tw12Save('agent-bench-story-voice-profile', id);
+  tw12RenderSpeakWith(); tw12RenderStoryVoice(); tw12RenderProfileList();
+}
+async function tw12RenameProfile(id) {
+  const cur = (tw12Profiles.find(p => p.id === id) || {}).name || '';
+  const name = prompt('Rename voice profile:', cur);
+  if (!name || !name.trim() || name.trim() === cur) return;
+  try {
+    await tw12OwnerJson('/api/voice-profiles/' + encodeURIComponent(id),
+      tw12JsonOpts('PUT', { name: name.trim() }));
+    await tw12LoadVoiceProfiles();
+    if (typeof loadFiles === 'function') loadFiles();
+  } catch (e) { alert(e.message); }
+}
+function tw12UpdateProfile(id) {
+  /* Keeps the profile id; replaces the sample by import (or record, then
+     Save while this profile is the clone source — see tw12SaveVoiceProfile). */
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = '.mp3,.wav,.m4a,.ogg,.webm,.flac,.aac,audio/*';
+  picker.onchange = async () => {
+    const file = picker.files[0];
+    if (!file || !tw12ValidateSample(file)) return;
+    const fd = new FormData();
+    fd.append('sample', file, file.name);
+    try {
+      await tw12OwnerJson('/api/voice-profiles/' + encodeURIComponent(id) + '/sample',
+        { method: 'POST', body: fd });
+      await tw12LoadVoiceProfiles();
+      alert('Sample updated — creations now clone the new recording.');
+    } catch (e) { alert(e.message); }
+  };
+  picker.click();
+}
+function tw12CloneProfile(id) {
+  const src = tw12Profiles.find(p => p.id === id);
+  if (!src) return;
+  const sel = tw12El('vpStartFrom');
+  if (sel) sel.value = id;
+  tw12El('vpName').value = (src.name || 'Voice') + ' (copy)';
+  tw12OnVpStartFromChange();
+  tw12El('vpName').focus();
+  tw12El('vpName').scrollIntoView({ block: 'nearest' });
+}
+async function tw12DeleteProfile(id) {
+  if (!confirm('Delete this voice profile? Profile sheets mapped to it become unmapped.')) return;
+  try {
+    await tw12OwnerJson('/api/voice-profiles/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (tw12SpeakPick() === id) tw12SetSpeakPick('');
+    await tw12LoadVoiceProfiles();
+    if (typeof loadFiles === 'function') loadFiles();
+  } catch (e) { alert(e.message); }
+}
+function tw12OnVpStartFromChange() {
+  const sel = tw12El('vpStartFrom');
+  const note = tw12El('vpCloneNote');
+  const src = sel && sel.value ? tw12Profiles.find(p => p.id === sel.value) : null;
+  if (note) {
+    note.style.display = src ? 'block' : 'none';
+    if (src) note.textContent = 'Cloning "' + src.name + '" — reuses its exact sample, so no need to record or import again.';
+  }
+  const recRow = tw12El('vpRecordRow');
+  const impRow = tw12El('vpImportRow');
+  if (recRow) recRow.style.display = src ? 'none' : 'flex';
+  if (impRow) impRow.style.display = src ? 'none' : 'block';
+  const save = tw12El('vpSaveBtn');
+  if (save) save.disabled = !(src || tw12ImportedSample ||
+    (typeof recordedBlob !== 'undefined' && recordedBlob));
+}
+function tw12ValidateSample(file) {
+  if (!/\.(mp3|wav|m4a|ogg|webm|flac|aac)$/i.test(file.name)) {
+    alert('Import an audio file: mp3, wav, m4a, ogg, webm, flac or aac.');
+    return false;
+  }
+  if (file.size > 6 * 1024 * 1024) { alert('That sample is larger than 6 MB.'); return false; }
+  return true;
+}
+function tw12OnVpImportChosen(input) {
+  const file = input.files && input.files[0];
+  tw12ImportedSample = null;
+  if (file && tw12ValidateSample(file)) {
+    tw12ImportedSample = file;
+    const preview = tw12El('vpPreview');
+    if (preview) { preview.src = URL.createObjectURL(file); preview.style.display = 'block'; }
+    tw12El('vpImportNote').textContent = 'Imported sample ready: ' + file.name +
+      ' — name the profile and Save. It clones this exact audio.';
+    if (!tw12El('vpName').value.trim()) {
+      tw12El('vpName').value = file.name.replace(/\.[^.]+$/, '');
+    }
+  }
+  tw12OnVpStartFromChange();
+}
+function tw12DiscardVoiceSample() {
+  tw12ImportedSample = null;
+  const imp = tw12El('vpImportFile'); if (imp) imp.value = '';
+  if (typeof discardVoiceRecording === 'function') discardVoiceRecording();
+  tw12OnVpStartFromChange();
+}
+async function tw12SaveVoiceProfile() {
+  const name = tw12El('vpName').value.trim();
+  if (!name) { alert('Give the profile a name first.'); return; }
+  const cloneSourceId = tw12El('vpStartFrom').value;
+  try {
+    let data;
+    if (cloneSourceId) {
+      data = await tw12OwnerJson('/api/voice-profiles/' + encodeURIComponent(cloneSourceId) + '/clone',
+        tw12JsonOpts('POST', { name }));
+    } else if (tw12ImportedSample) {
+      const fd = new FormData();
+      fd.append('name', name);
+      fd.append('sample', tw12ImportedSample, tw12ImportedSample.name);
+      data = await tw12OwnerJson('/api/voice-profiles/import', { method: 'POST', body: fd });
+    } else if (typeof recordedBlob !== 'undefined' && recordedBlob) {
+      const fd = new FormData();
+      fd.append('name', name);
+      fd.append('recording', recordedBlob, 'recording.webm');
+      data = await tw12OwnerJson('/api/voice-profiles', { method: 'POST', body: fd });
+    } else {
+      alert('Record your voice or import an audio file first.');
+      return;
+    }
+    tw12El('vpName').value = '';
+    tw12El('vpStartFrom').value = '';
+    tw12DiscardVoiceSample();
+    /* Immediately available AND selected everywhere, no refresh (item 18). */
+    if (data.profile && data.profile.id) tw12UseProfile(data.profile.id);
+    await tw12LoadVoiceProfiles();
+    if (data.profile && data.profile.id) tw12UseProfile(data.profile.id);
+    if (typeof loadFiles === 'function') loadFiles();
+  } catch (e) { alert(e.message); }
+}
+function tw12MayaPreset(description) {
+  const el = tw12El('mayaDescription');
+  if (el) el.value = description;
+}
+function tw12InsertEmotionTag(tag) {
+  const input = tw12El('chatInput-audio');
+  if (!input) return;
+  const at = input.selectionStart == null ? input.value.length : input.selectionStart;
+  input.value = input.value.slice(0, at) + '[' + tag + '] ' + input.value.slice(at);
+  input.focus();
+}
+/* The one speech payload: profile → clone the exact sample; maya1 → voice
+   design from the description; otherwise a default voice. Never both a
+   profile and a preset (that mismatch was item 24's bug). */
+function tw12SpeechPayload(text) {
+  const pick = tw12SpeakPick();
+  if (tw12Profiles.some(p => p.id === pick)) return { text, profile_id: pick, clone: true };
+  if (pick === 'maya1') {
+    return { text, voice_id: 'maya1',
+      maya_description: (tw12El('mayaDescription') || {}).value || '' };
+  }
+  return { text, voice_id: pick || 'default' };
+}
+
+/* ---- Story mode (items 15, 19, 21) ---- */
+let tw12StorySources = { reference_images: [], profile_sheets: [], video_clips: [], video_projects: [] };
+let tw12StoryUploads = []; /* File objects picked in the source panel */
+let tw12StoryLoaded = false;
+function tw12StoryChecked(containerId) {
+  const box = tw12El(containerId);
+  if (!box) return [];
+  return Array.from(box.querySelectorAll('input[type=checkbox]:checked')).map(c => c.value);
+}
+function tw12RenderStorySources() {
+  const item = (value, label, dim) =>
+    '<label class="tw12-source-item"><input type="checkbox" value="' + tw12Esc(value) + '">' +
+    '<span>' + tw12Esc(label) + (dim ? ' <span class="dim">' + tw12Esc(dim) + '</span>' : '') + '</span></label>';
+  const fill = (id, rows, empty) => {
+    const el = tw12El(id);
+    if (el) el.innerHTML = rows.length ? rows.join('') : '<div class="tw12-note">' + empty + '</div>';
+  };
+  fill('storyRefImages', tw12StorySources.reference_images.map(r =>
+    item(r.path || r.id, r.name || r.path, '')), 'No reference images yet — upload one below.');
+  fill('storySheets', tw12StorySources.profile_sheets.map(s => {
+    const mapped = tw12Profiles.find(p => p.id === s.audio_profile_id);
+    return item(s.id || s.path, s.name || s.path,
+      mapped ? '🎙️ ' + mapped.name : 'no audio profile mapped');
+  }), 'No profile sheets yet — create one in Image mode.');
+  fill('storyClips', tw12StorySources.video_clips.map(c =>
+    item(c.id || c.path, c.name || c.path, c.duration_sec ? c.duration_sec + 's' : '')),
+    'No video clips yet.');
+  fill('storyProjects', tw12StorySources.video_projects.map(p =>
+    item(p.id, p.name, (p.clip_count || 0) + ' clips')), 'No video projects yet.');
+}
+async function tw12LoadStorySources(force) {
+  if (tw12StoryLoaded && !force) return;
+  const status = tw12El('storySourceStatus');
+  try {
+    const data = await tw12OwnerJson('/api/story');
+    tw12StorySources = {
+      reference_images: data.reference_images || [],
+      profile_sheets: data.profile_sheets || [],
+      video_clips: data.video_clips || [],
+      video_projects: data.video_projects || []
+    };
+    if (data.voice_profiles) { tw12Profiles = data.voice_profiles; tw12RenderStoryVoice(); }
+    tw12StoryLoaded = true;
+    if (status) status.textContent = '';
+  } catch (e) {
+    if (status) status.textContent = 'Could not load story sources: ' + e.message;
+  }
+  tw12RenderStorySources();
+}
+function tw12OnStoryRefUpload(input) {
+  const files = Array.from(input.files || []);
+  for (const f of files) {
+    if (f.size > 6 * 1024 * 1024) { alert("'" + f.name + "' is larger than 6 MB."); continue; }
+    tw12StoryUploads.push(f);
+  }
+  input.value = '';
+  const status = tw12El('storySourceStatus');
+  if (status) status.textContent = tw12StoryUploads.length
+    ? tw12StoryUploads.length + ' uploaded reference image(s) will travel with the story: ' +
+      tw12StoryUploads.map(f => f.name).join(', ')
+    : '';
+}
+async function tw12UploadStoryRefs() {
+  const attached = (typeof modeFiles === 'function') ? modeFiles('story').slice() : [];
+  const files = tw12StoryUploads.concat(attached);
+  if (!files.length) return [];
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+  const res = await ownerFetch('/api/chat/attachments', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || 'Reference upload failed.');
+  return (data.attachments || []).map(a => a.path);
+}
+async function tw12SendStory() {
+  const input = tw12El('chatInput-story');
+  const prompt = input.value.trim();
+  if (!prompt) { alert('Describe the story first.'); return; }
+  const voiceSel = tw12El('storyVoiceProfile');
+  const payload = {
+    prompt,
+    length: tw12El('storyLength').value,
+    voice_profile_id: voiceSel && voiceSel.value ? voiceSel.value : null,
+    reference_images: tw12StoryChecked('storyRefImages'),
+    profile_sheet_ids: tw12StoryChecked('storySheets'),
+    video_clip_ids: tw12StoryChecked('storyClips'),
+    video_project_ids: tw12StoryChecked('storyProjects'),
+    session_id: (typeof activeSessionByMode !== 'undefined' && activeSessionByMode.story) || null
+  };
+  input.value = '';
+  const box = tw12El('chatBox');
+  const addBubble = (cls, html) => {
+    const row = document.createElement('div');
+    row.className = 'msg-row ' + cls;
+    row.innerHTML = '<div class="bubble">' + html + '</div>';
+    box.appendChild(row);
+    box.scrollTop = box.scrollHeight;
+    if (typeof updateChatVisibility === 'function') updateChatVisibility();
+    return row.firstChild;
+  };
+  const voiceName = payload.voice_profile_id
+    ? (tw12Profiles.find(p => p.id === payload.voice_profile_id) || {}).name : null;
+  addBubble('user', tw12Esc(prompt) +
+    '<div style="margin-top:6px;"><span class="opts-badge">📖 STORY · ' + tw12Esc(payload.length) +
+    (voiceName ? ' · 🎙️ ' + tw12Esc(voiceName) : '') + '</span></div>');
+  const agentBubble = addBubble('agent', '<div class="actual-video-status">STORY GENERATING…</div>');
+  /* Record the generating intent BEFORE sending (item 21): a reset or tab
+     switch mid-generation reopens Story, not General. */
+  await tw12PinRestore({ mode: 'story', session_id: payload.session_id, draft: prompt,
+    status: 'generating', pinned_at: Date.now() });
+  try {
+    payload.uploaded_reference_images = await tw12UploadStoryRefs();
+    const data = await tw12OwnerJson('/api/story', tw12JsonOpts('POST', payload));
+    tw12StoryUploads = [];
+    if (typeof chatPendingFilesByMode !== 'undefined') {
+      chatPendingFilesByMode.story = [];
+      if (typeof renderAttachChips === 'function') renderAttachChips('story');
+    }
+    tw12NoteFirstMessage('story', data.session_id);
+    await tw12PinRestore({ mode: 'story', session_id: data.session_id || payload.session_id,
+      status: 'done', pinned_at: Date.now() });
+    const scenes = (data.scenes || []).map((s, i) =>
+      '<p><b>Scene ' + (i + 1) + (s.title ? ' — ' + tw12Esc(s.title) : '') + '</b><br>' +
+      tw12Esc(s.text || s.narration || '') +
+      (s.voice_profile_name ? '<br><span class="tw12-note">🎙️ ' + tw12Esc(s.voice_profile_name) + '</span>' : '') +
+      '</p>').join('');
+    agentBubble.innerHTML = (data.title ? '<p><b>' + tw12Esc(data.title) + '</b></p>' : '') +
+      (scenes || ('<p>' + tw12Esc(data.story || data.text || 'Story created.') + '</p>')) +
+      (voiceName ? '<div class="tw12-note">Narration/dialogue voice: 🎙️ ' + tw12Esc(voiceName) +
+        ' (mapped profile-sheet characters keep their own voice)</div>' : '');
+    if (typeof loadSessions === 'function') loadSessions();
+  } catch (e) {
+    /* If the request never reached the server, restore the draft (item 21). */
+    input.value = prompt;
+    agentBubble.innerHTML = '<div class="actual-video-status"><span class="error">STORY FAILED: ' +
+      tw12Esc(e.message) + '</span></div>' +
+      '<button type="button" class="secondary" onclick="tw12SendStory()">Retry story</button>';
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+/* ---- Files cleanup + inline workspace directory (item 1) ---- */
+let tw12WsExpanded = tw12Store('agent-bench-wsdir-expanded', {}); /* path -> true; collapsed by default */
+function tw12ApplyFilesCleanup() {
+  const tree = tw12El('filesTreeWrap');
+  if (tree) tree.remove(); /* no left Folders tree — not hidden, gone */
+  const view = (typeof currentFilesView !== 'undefined') ? currentFilesView : 'all';
+  document.body.classList.toggle('tw12-files-clean', view === 'all');
+  if (view === 'all') {
+    const title = tw12El('filesViewTitle');
+    const desc = tw12El('filesViewDescription');
+    if (title) title.textContent = '';
+    if (desc) desc.textContent = '';
+  }
+}
+function tw12WsTreeData() {
+  const state = (typeof filesState !== 'undefined') ? filesState : { files: [], folders: [] };
+  const folders = new Set(state.folders || []);
+  (state.files || []).forEach(f => {
+    const parts = f.split('/').filter(Boolean);
+    let acc = '';
+    parts.slice(0, -1).forEach(part => { acc = acc ? acc + '/' + part : part; folders.add(acc); });
+  });
+  return { folders: Array.from(folders).sort(), files: (state.files || []).slice().sort() };
+}
+function tw12RenderWsDir() {
+  const body = tw12El('tw12WsDirBody');
+  if (!body) return;
+  const { folders, files } = tw12WsTreeData();
+  const childFolders = parent => folders.filter(f =>
+    (parent ? f.startsWith(parent + '/') : true) &&
+    f.split('/').length === (parent ? parent.split('/').length + 1 : 1));
+  const childFiles = parent => files.filter(f => {
+    const dir = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
+    return dir === parent;
+  });
+  const renderLevel = parent => {
+    let html = '';
+    childFolders(parent).forEach(folder => {
+      const name = folder.split('/').pop();
+      const open = !!tw12WsExpanded[folder];
+      const count = files.filter(f => f.startsWith(folder + '/')).length;
+      html += '<div class="tw12-dir-row">' +
+        '<button type="button" class="tw12-dir-toggle" aria-expanded="' + open + '"' +
+        ' onclick="tw12WsToggle(\'' + tw12Esc(folder) + '\')">' + (open ? '▾' : '▸') + '</button>' +
+        '<button type="button" class="tw12-dir-name" onclick="tw12WsOpenFolder(\'' + tw12Esc(folder) + '\')">📁 ' +
+        tw12Esc(name) + '</button><span class="dim">' + count + ' file(s)</span></div>';
+      if (open) html += '<div class="tw12-dir-children">' + renderLevel(folder) + '</div>';
+    });
+    childFiles(parent).forEach(file => {
+      html += '<div class="tw12-dir-row"><span>📄</span>' +
+        '<button type="button" class="tw12-dir-name" onclick="tw12WsOpenFile(\'' + tw12Esc(file) + '\')">' +
+        tw12Esc(file.split('/').pop()) + '</button></div>';
+    });
+    return html;
+  };
+  body.innerHTML = renderLevel('') ||
+    '<span class="tw12-note">The workspace is empty. Create a folder or file to get started.</span>';
+}
+function tw12WsToggle(folder) {
+  tw12WsExpanded[folder] = !tw12WsExpanded[folder];
+  tw12Save('agent-bench-wsdir-expanded', tw12WsExpanded);
+  tw12RenderWsDir();
+}
+function tw12WsDirExpandAll(open) {
+  const { folders } = tw12WsTreeData();
+  tw12WsExpanded = {};
+  if (open) folders.forEach(f => { tw12WsExpanded[f] = true; });
+  tw12Save('agent-bench-wsdir-expanded', tw12WsExpanded);
+  tw12RenderWsDir();
+}
+function tw12WsOpenFolder(folder) {
+  tw12WsExpanded[folder] = true;
+  tw12Save('agent-bench-wsdir-expanded', tw12WsExpanded);
+  tw12RenderWsDir();
+  if (typeof openFolder === 'function') openFolder(folder);
+}
+function tw12WsOpenFile(file) {
+  if (typeof openEditor === 'function') openEditor(file);
+}
+async function tw12RefreshWsDir() {
+  if (typeof filesState === 'undefined' || !(filesState.files || []).length) {
+    try {
+      const res = await fetch('/api/files');
+      const data = await res.json();
+      if (typeof filesState !== 'undefined') {
+        filesState.files = data.files || [];
+        filesState.folders = data.folders || [];
+      }
+    } catch (e) {}
+  }
+  tw12ApplyFilesCleanup();
+  tw12RenderWsDir();
+}
+
+/* ---- Per-app data folder (item 31): data/<app>/app-data.json ---- */
+async function tw12LoadAppData(app) {
+  const data = await tw12OwnerJson('/api/app-data/' + encodeURIComponent(app));
+  return data.data || data || {};
+}
+async function tw12SaveAppData(app, value) {
+  /* Credential-like keys never land in the data file (item 31). */
+  const clean = {};
+  Object.keys(value || {}).forEach(k => {
+    if (!/(key|token|secret|password|credential)/i.test(k)) clean[k] = value[k];
+  });
+  return tw12OwnerJson('/api/app-data/' + encodeURIComponent(app),
+    tw12JsonOpts('PUT', { data: clean }));
+}
+/* media_studio Generate → Chat Image/Video, prompt/style/size prefilled
+   for review; Send there uses the Chat generator (item 31). */
+function tw12OpenChatGeneration(mode, prompt, style, size) {
+  if (typeof showTab === 'function') showTab('chat');
+  if (typeof setMediaMode === 'function') setMediaMode(mode === 'video' ? 'video' : 'image');
+  const input = tw12El('chatInput-' + (mode === 'video' ? 'video' : 'image'));
+  if (input) {
+    input.value = [prompt, style ? 'Style: ' + style : '', size ? 'Size: ' + size : '']
+      .filter(Boolean).join('\n');
+    input.focus();
+  }
+}
+
+/* ---- Apps resizable split + list + backends (items 8,9,16,17,30) ---- */
+let tw12Apps = [];
+let tw12ViewedApp = null;
+let tw12BackendPoll = null;
+let tw12AppsWidth = Math.min(720, Math.max(260,
+  parseInt(localStorage.getItem('agent-bench-apps-width') || '420', 10) || 420));
+function tw12ApplyAppsWidth() {
+  const split = tw12El('tw12AppsSplit');
+  if (split) split.style.setProperty('--tw12-apps-width', tw12AppsWidth + 'px');
+  localStorage.setItem('agent-bench-apps-width', String(tw12AppsWidth));
+}
+function tw12InitAppsSplit() {
+  tw12ApplyAppsWidth();
+  const divider = tw12El('tw12AppsDivider');
+  if (!divider || divider.__tw12Bound) return;
+  divider.__tw12Bound = true;
+  let dragging = false, startX = 0, startW = 0;
+  divider.addEventListener('pointerdown', e => {
+    dragging = true; startX = e.clientX; startW = tw12AppsWidth;
+    divider.classList.add('dragging');
+    divider.setPointerCapture(e.pointerId);
+  });
+  divider.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    tw12AppsWidth = Math.min(720, Math.max(260, startW + (e.clientX - startX)));
+    tw12ApplyAppsWidth();
+  });
+  const end = () => { dragging = false; divider.classList.remove('dragging'); };
+  divider.addEventListener('pointerup', end);
+  divider.addEventListener('pointercancel', end);
+  divider.addEventListener('dblclick', () => { tw12AppsWidth = 420; tw12ApplyAppsWidth(); });
+  divider.addEventListener('keydown', e => {
+    const step = e.shiftKey ? 40 : 10;
+    if (e.key === 'ArrowLeft') tw12AppsWidth = Math.max(260, tw12AppsWidth - step);
+    else if (e.key === 'ArrowRight') tw12AppsWidth = Math.min(720, tw12AppsWidth + step);
+    else if (e.key === 'Home') tw12AppsWidth = 420;
+    else return;
+    e.preventDefault();
+    tw12ApplyAppsWidth();
+  });
+}
+function tw12BackendBadgeHtml(app) {
+  const st = app.backend_status || (app.running ? 'running' : 'stopped');
+  const label = { running: '● running' + (app.port ? ' :' + app.port : ''),
+    starting: '◐ starting…', installing: '◐ installing requirements…',
+    waiting: '◐ waiting for setup', failed: '● backend failed',
+    stopped: '○ stopped', static: 'static' }[st] || st;
+  const cls = st === 'running' ? 'running' : st === 'failed' ? 'failed'
+    : (st === 'starting' || st === 'installing' || st === 'waiting') ? st : '';
+  return '<span class="tw12-badge ' + cls + '">' + tw12Esc(label) + '</span>';
+}
+async function tw12LoadApps() {
+  let data;
+  try {
+    const res = await fetch('/api/apps');
+    data = await res.json();
+  } catch (e) {
+    const el = tw12El('appList');
+    if (el) el.innerHTML = '<span class="tw12-error">Could not load apps: ' + tw12Esc(e.message) + '</span>';
+    return;
+  }
+  /* Dedupe by name, case-insensitively: exactly one record per app and
+     auto-register never creates a case-variant duplicate (item 28). */
+  const seen = {};
+  tw12Apps = (data.apps || []).filter(a => {
+    const key = String(a.name || '').toLowerCase();
+    if (!key || seen[key]) return false;
+    seen[key] = true;
+    return true;
+  });
+  const count = tw12El('tw12AppsCount');
+  if (count) count.textContent = tw12Apps.length ? '(' + tw12Apps.length + ')' : '';
+  const el = tw12El('appList');
+  if (el) {
+    el.innerHTML = tw12Apps.length ? tw12Apps.map(a => {
+      const viewed = tw12ViewedApp === a.name;
+      const isServer = a.type === 'server' || a.kind === 'server' || a.has_main_py;
+      return '<div class="tw12-app-row' + (viewed ? ' viewed' : '') + '">' +
+        '<div><b>' + tw12Esc(a.name) + '</b> ' + tw12BackendBadgeHtml(a) +
+        '<div class="dim">' + tw12Esc(a.description || a.type || '') +
+        (viewed ? ' · ▲ In viewer — same app' : '') + '</div></div>' +
+        '<div class="actions">' +
+        '<button type="button" class="secondary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\')">View</button>' +
+        (isServer && !a.running
+          ? '<button type="button" class="primary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\', true)">Run</button>' : '') +
+        (isServer && a.running
+          ? '<button type="button" class="danger" onclick="tw12BackendStop(\'' + tw12Esc(a.name) + '\')">Stop</button>' : '') +
+        '<button type="button" class="secondary" onclick="tw12IdeOpenScope(\'' + tw12Esc(a.name) + '\')">IDE</button>' +
+        '<button type="button" class="danger" onclick="tw12DeleteApp(\'' + tw12Esc(a.name) + '\')">Delete</button>' +
+        '</div></div>';
+    }).join('') : '<div class="tw12-note">No apps yet. Import one below, or ask the Director to build one.</div>';
+  }
+  const picker = tw12El('tw12RunningPicker');
+  if (picker) {
+    const running = tw12Apps.filter(a => a.running);
+    picker.innerHTML = running.length ? running.map(a =>
+      '<button type="button" class="secondary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\')">▶ ' +
+      tw12Esc(a.name) + '</button>').join('')
+      : '<span class="tw12-note">Nothing is running yet.</span>';
+  }
+}
+async function tw12DeleteApp(name) {
+  if (!confirm('Delete app "' + name + '"? An auto-registered app will not resurrect.')) return;
+  try {
+    await tw12OwnerJson('/api/apps/' + encodeURIComponent(name), { method: 'DELETE' });
+    if (tw12ViewedApp === name) tw12ClosePreview();
+    await tw12LoadApps();
+  } catch (e) { alert(e.message); }
+}
+async function tw12ViewApp(name, runBackend) {
+  tw12ViewedApp = name;
+  if (typeof viewerApp !== 'undefined') viewerApp = name;
+  const empty = tw12El('tw12PreviewEmpty');
+  const card = tw12El('appViewerCard');
+  if (empty) empty.style.display = 'none';
+  if (card) card.style.display = 'block';
+  tw12El('appViewerTitle').textContent = '▶ ' + name;
+  tw12LoadApps();
+  const app = tw12Apps.find(a => a.name === name) || {};
+  const isServer = app.type === 'server' || app.kind === 'server' || app.has_main_py;
+  tw12El('tw12BackendRunBtn').style.display = isServer ? '' : 'none';
+  tw12El('tw12BackendStopBtn').style.display = isServer ? '' : 'none';
+  tw12El('tw12BackendBadge').style.display = isServer ? '' : 'none';
+  let info = {};
+  try {
+    const res = await fetch('/api/apps/' + encodeURIComponent(name) + '/frontend');
+    info = await res.json();
+  } catch (e) {}
+  if (typeof viewerFrontend !== 'undefined') viewerFrontend = info;
+  const frame = tw12El('appViewerFrame');
+  const pre = tw12El('appViewerMainPy');
+  pre.style.display = 'none';
+  tw12El('appViewerMainPyBtn').style.display = info.main_py ? '' : 'none';
+  pre.textContent = info.main_py || '';
+  const banner = tw12El('appViewerBanner');
+  const guiCapable = !!(info.gui || app.gui || /mark-lviii/i.test(name));
+  tw12El('tw12GuiPanel').style.display = guiCapable ? 'block' : 'none';
+  frame.style.display = guiCapable ? 'none' : 'block';
+  if (guiCapable) {
+    banner.textContent = '▶ Live GUI (single surface)';
+    tw12GuiStart(name);
+  } else {
+    tw12GuiStop();
+    if (info.has_frontend) {
+      /* Inline-script delivery for voice_studio/media_studio and external
+         for the rest is chosen server-side via frontend_url (item 32). */
+      frame.src = info.frontend_url;
+      banner.textContent = '▶ Live';
+      tw12WatchDeadFrame(name, frame);
+    } else if (isServer && (info.running || app.running)) {
+      frame.src = '/api/apps/' + encodeURIComponent(name) + '/backend/proxy/';
+      banner.textContent = '▶ Live (backend relay)';
+    } else if (isServer) {
+      frame.removeAttribute('src');
+      banner.textContent = '⏸ Backend not running — Run starts main.py for real.';
+      pre.style.display = info.main_py ? 'block' : 'none';
+    } else {
+      frame.removeAttribute('src');
+      banner.textContent = 'No front-end stored for this app.';
+    }
+  }
+  if (isServer) tw12PollBackend(name);
+  if (runBackend) tw12BackendRun(name);
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function tw12ClosePreview() {
+  tw12ViewedApp = null;
+  tw12GuiStop();
+  if (tw12BackendPoll) { clearInterval(tw12BackendPoll); tw12BackendPoll = null; }
+  const card = tw12El('appViewerCard');
+  if (card) card.style.display = 'none';
+  const empty = tw12El('tw12PreviewEmpty');
+  if (empty) empty.style.display = 'block';
+  const frame = tw12El('appViewerFrame');
+  if (frame) frame.removeAttribute('src');
+  tw12LoadApps();
+}
+function tw12ReloadPreview() {
+  if (!tw12ViewedApp) return;
+  const frame = tw12El('appViewerFrame');
+  if (frame && frame.style.display !== 'none' && frame.src) frame.src = frame.src;
+  else tw12ViewApp(tw12ViewedApp);
+}
+function tw12OpenPreviewTab() {
+  const frame = tw12El('appViewerFrame');
+  if (frame && frame.src) window.open(frame.src, '_blank', 'noopener');
+  else if (tw12ViewedApp) window.open('/apps/' + encodeURIComponent(tw12ViewedApp) + '/', '_blank', 'noopener');
+}
+function tw12TogglePreviewFull() {
+  const card = tw12El('appViewerCard');
+  if (card) card.classList.toggle('app-viewer-full');
+}
+/* Backend run/stop/status: returns promptly as "starting backend…" and
+   polls real process state; a lost start response recovers the real
+   state + log instead of "Something went wrong" (items 9, 16, 17).
+   Badge is green only when alive AND its port accepts. */
+async function tw12BackendRun(name) {
+  name = name || tw12ViewedApp;
+  if (!name) return;
+  tw12ShowBackendState(name, { status: 'starting', message: 'starting backend…' });
+  try {
+    const data = await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/backend/run',
+      tw12JsonOpts('POST', {}));
+    tw12ShowBackendState(name, data);
+  } catch (e) {
+    tw12ShowBackendState(name, { status: 'starting',
+      message: 'Start response lost — checking the real backend state…' });
+  }
+  tw12PollBackend(name);
+}
+async function tw12BackendStop(name) {
+  name = name || tw12ViewedApp;
+  if (!name) return;
+  try {
+    await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/backend/stop',
+      tw12JsonOpts('POST', {}));
+  } catch (e) { alert(e.message); }
+  tw12PollBackend(name);
+  tw12LoadApps();
+}
+function tw12ShowBackendState(name, st) {
+  if (tw12ViewedApp !== name) return;
+  const badge = tw12El('tw12BackendBadge');
+  const banner = tw12El('tw12BackendBanner');
+  const log = tw12El('tw12BackendLog');
+  const status = st.status || (st.running ? 'running' : 'stopped');
+  if (badge) {
+    badge.style.display = '';
+    badge.className = 'tw12-badge ' + (status === 'running' && st.port_accepts !== false ? 'running'
+      : status === 'failed' ? 'failed' : status);
+    badge.textContent = { running: '● running' + (st.port ? ' :' + st.port : ''),
+      starting: '◐ starting backend…', installing: '◐ installing requirements…',
+      waiting: '◐ waiting for first-run setup', failed: '● backend failed',
+      stopped: '○ stopped' }[status] || status;
+  }
+  const note = st.message || st.error ||
+    (status === 'failed' ? 'The backend exited — see its log below.' : '');
+  if (banner) {
+    banner.textContent = note;
+    banner.classList.toggle('show', !!note && status !== 'running');
+  }
+  if (log) {
+    log.style.display = st.log ? 'block' : 'none';
+    if (st.log) log.textContent = st.log;
+  }
+  if (st.needs_restart_for_bridge) {
+    const rb = tw12El('tw12GuiRestartBanner');
+    if (rb) rb.classList.add('show');
+  }
+}
+function tw12PollBackend(name) {
+  if (tw12BackendPoll) clearInterval(tw12BackendPoll);
+  let inFlight = false;
+  const tick = async () => {
+    if (inFlight || tw12ViewedApp !== name) return;
+    inFlight = true;
+    try {
+      const st = await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/backend/status');
+      tw12ShowBackendState(name, st);
+      if (st.status === 'running' || st.status === 'failed' || st.status === 'stopped') {
+        clearInterval(tw12BackendPoll); tw12BackendPoll = null;
+        tw12LoadApps();
+        if (st.status === 'running' && tw12El('tw12GuiPanel').style.display !== 'none') {
+          tw12GuiStart(name);
+        }
+      }
+    } catch (e) { /* keep polling through transient failures */ }
+    inFlight = false;
+  };
+  tick();
+  tw12BackendPoll = setInterval(tick, 2000);
+}
+/* Import (item 2) + Create App */
+async function tw12ImportApp() {
+  const status = tw12El('tw12ImportStatus');
+  const skipped = tw12El('tw12ImportSkipped');
+  const url = tw12El('tw12ImportUrl').value.trim();
+  const zip = tw12El('tw12ImportZip').files[0];
+  const name = tw12El('tw12ImportName').value.trim();
+  const replace = tw12El('tw12ImportReplace').checked;
+  if (!url && !zip) { status.textContent = 'Paste a git/GitHub ZIP URL or choose a ZIP file.'; return; }
+  const btn = tw12El('tw12ImportBtn');
+  btn.disabled = true;
+  status.textContent = 'Importing… (clones/downloads can take a while)';
+  skipped.style.display = 'none';
+  try {
+    let data;
+    if (zip) {
+      const fd = new FormData();
+      fd.append('file', zip, zip.name);
+      if (name) fd.append('name', name);
+      fd.append('replace', replace ? 'true' : 'false');
+      data = await tw12OwnerJson('/api/apps/import/zip', { method: 'POST', body: fd });
+    } else {
+      data = await tw12OwnerJson('/api/apps/import',
+        tw12JsonOpts('POST', { url, name: name || null, replace }));
+    }
+    status.innerHTML = '<span class="tw12-ok">Imported ' + tw12Esc(data.name || name) +
+      ' (' + (data.file_count != null ? data.file_count + ' files' : 'done') +
+      (data.kind === 'server' || data.has_main_py ? ', server app — root main.py' : '') + ').</span>';
+    if (data.skipped && data.skipped.length) {
+      skipped.style.display = 'block';
+      skipped.textContent = 'Skipped (binary/oversized):\n' + data.skipped.join('\n');
+    }
+    await tw12LoadApps();
+    if (data.name) tw12ViewApp(data.name);
+    if (typeof loadFiles === 'function') loadFiles();
+  } catch (e) {
+    status.innerHTML = '<span class="tw12-error">Import failed: ' + tw12Esc(e.message) + '</span>';
+  }
+  btn.disabled = false;
+}
+async function tw12CreateApp() {
+  const status = tw12El('tw12CreateStatus');
+  const name = tw12El('tw12CreateName').value.trim();
+  if (!name) { status.textContent = 'Name the app first.'; return; }
+  try {
+    const data = await tw12OwnerJson('/api/apps', tw12JsonOpts('POST', {
+      name, description: tw12El('tw12CreateDesc').value.trim(),
+      kind: tw12El('tw12CreateKind').value
+    }));
+    status.innerHTML = '<span class="tw12-ok">Created ' + tw12Esc(data.name || name) + '.</span>';
+    await tw12LoadApps();
+    tw12ViewApp(data.name || name);
+  } catch (e) {
+    status.innerHTML = '<span class="tw12-error">' + tw12Esc(e.message) + '</span>';
+  }
+}
+/* Dead-frame detection + ancestry fallback (items 31, 32): if the sealed
+   frame never posts app-ready, its scripts did not start. */
+let tw12DeadFrameTimer = null;
+function tw12WatchDeadFrame(name, frame) {
+  const fallback = tw12El('tw12AncestryFallback');
+  if (fallback) fallback.style.display = 'none';
+  if (tw12DeadFrameTimer) clearTimeout(tw12DeadFrameTimer);
+  let ready = false;
+  const onMsg = e => {
+    if (e.data && (e.data.type === 'app-ready' || e.data.type === 'agentbench-app-ready')) ready = true;
+  };
+  window.addEventListener('message', onMsg);
+  tw12DeadFrameTimer = setTimeout(() => {
+    window.removeEventListener('message', onMsg);
+    if (!ready && tw12ViewedApp === name && /ancestry/i.test(name) && fallback) {
+      fallback.style.display = 'block';
+      tw12AncestryStatus();
+    }
+  }, 4000);
+}
+async function tw12AncestryStatus() {
+  const status = tw12El('tw12AncestryStatus');
+  try {
+    const data = await tw12LoadAppData('ancestry_tree');
+    const people = data.people || data.roots || [];
+    if (status) status.textContent = people.length
+      ? people.length + ' person(s) already saved in data/ancestry_tree/app-data.json.'
+      : 'No people saved yet.';
+  } catch (e) {
+    if (status) status.textContent = 'Could not read saved tree: ' + e.message;
+  }
+}
+async function tw12AddRootPerson() {
+  const name = tw12El('tw12RootName').value.trim();
+  const status = tw12El('tw12AncestryStatus');
+  if (!name) { status.textContent = 'Enter the root person name.'; return; }
+  try {
+    const data = await tw12LoadAppData('ancestry_tree').catch(() => ({}));
+    const person = { id: 'p' + Date.now(), name,
+      birth: tw12El('tw12RootBirth').value.trim() || null,
+      death: tw12El('tw12RootDeath').value.trim() || null,
+      notes: tw12El('tw12RootNotes').value.trim() || null, root: true };
+    data.title = data.title || 'ancestry_tree';
+    data.people = (data.people || []).concat([person]);
+    data.roots = (data.roots || []).concat([person.id]);
+    await tw12SaveAppData('ancestry_tree', data);
+    tw12El('tw12RootName').value = '';
+    tw12El('tw12RootBirth').value = '';
+    tw12El('tw12RootDeath').value = '';
+    tw12El('tw12RootNotes').value = '';
+    status.innerHTML = '<span class="tw12-ok">Saved ' + tw12Esc(name) +
+      ' to data/ancestry_tree/app-data.json · last saved ' + new Date().toLocaleTimeString() + '</span>';
+    if (typeof loadFiles === 'function') loadFiles();
+  } catch (e) {
+    status.innerHTML = '<span class="tw12-error">Could not save: ' + tw12Esc(e.message) + '</span>';
+  }
+}
+
+/* ---- Web IDE (items 3-7, 11, 12, 16) ---- */
+let tw12Ide = { scope: 'workspace', path: null, scopes: [] };
+let tw12Job = { id: null, timer: null, started: 0, inFlight: false };
+function tw12IdeDraftKey(scope, path) { return 'agent-bench-ide-draft:' + scope + ':' + path; }
+function tw12IdeCursorKey(scope, path) { return 'agent-bench-ide-cursor:' + scope + ':' + path; }
+async function tw12IdeLoadScopes() {
+  const sel = tw12El('tw12IdeScope');
+  if (!sel) return;
+  try {
+    const data = await tw12OwnerJson('/api/ide/scopes');
+    tw12Ide.scopes = data.scopes || [{ id: 'workspace', label: 'Workspace' }];
+  } catch (e) {
+    tw12Ide.scopes = [{ id: 'workspace', label: 'Workspace' }];
+    const note = tw12El('tw12IdeScopeNote');
+    if (note) note.textContent = 'Scopes unavailable (' + e.message + ') — owner token set?';
+  }
+  const remembered = tw12Store('agent-bench-ide-scope', 'workspace');
+  sel.innerHTML = tw12Ide.scopes.map(s =>
+    '<option value="' + tw12Esc(s.id) + '">' + tw12Esc(s.label || s.id) + '</option>').join('');
+  sel.value = tw12Ide.scopes.some(s => s.id === remembered) ? remembered : 'workspace';
+  tw12Ide.scope = sel.value;
+  await tw12IdeLoadFiles();
+  const openPath = tw12Store('agent-bench-ide-open:' + tw12Ide.scope, '');
+  if (openPath) tw12IdeOpenFile(openPath);
+  tw12TermRestore();
+}
+function tw12IdeOpenScope(appName) {
+  const card = tw12El('tw12IdeCard');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const scopeId = 'app:' + appName;
+  const sel = tw12El('tw12IdeScope');
+  if (sel && Array.from(sel.options).some(o => o.value === scopeId)) {
+    sel.value = scopeId;
+    tw12IdeSetScope(scopeId);
+  } else {
+    tw12IdeLoadScopes().then(() => {
+      if (Array.from(sel.options).some(o => o.value === scopeId)) {
+        sel.value = scopeId;
+        tw12IdeSetScope(scopeId);
+      }
+    });
+  }
+}
+async function tw12IdeSetScope(scope) {
+  tw12IdeSaveEditorState();
+  tw12Ide.scope = scope;
+  tw12Save('agent-bench-ide-scope', scope);
+  tw12Ide.path = null;
+  tw12El('tw12IdePath').textContent = 'No file open';
+  tw12El('tw12IdeEditor').value = '';
+  await tw12IdeLoadFiles();
+  const openPath = tw12Store('agent-bench-ide-open:' + scope, '');
+  if (openPath) tw12IdeOpenFile(openPath);
+  tw12TermRestore();
+}
+async function tw12IdeLoadFiles() {
+  const box = tw12El('tw12IdeFiles');
+  if (!box) return;
+  try {
+    const data = await tw12OwnerJson('/api/ide/files?scope=' + encodeURIComponent(tw12Ide.scope));
+    const files = data.files || [];
+    box.innerHTML = files.length ? files.map(f => {
+      const path = typeof f === 'string' ? f : f.path;
+      return '<button type="button" class="tw12-ide-file' + (path === tw12Ide.path ? ' active' : '') +
+        '" onclick="tw12IdeOpenFile(\'' + tw12Esc(path) + '\')">' + tw12Esc(path) + '</button>';
+    }).join('') : '<span class="tw12-note">No files in this scope.</span>';
+    const note = tw12El('tw12IdeScopeNote');
+    if (note) note.textContent = data.cwd ? 'cwd: ' + data.cwd : '';
+  } catch (e) {
+    box.innerHTML = '<span class="tw12-error">' + tw12Esc(e.message) + '</span>';
+  }
+}
+function tw12IdeSaveEditorState() {
+  if (!tw12Ide.path) return;
+  const editor = tw12El('tw12IdeEditor');
+  tw12Save(tw12IdeDraftKey(tw12Ide.scope, tw12Ide.path), editor.value);
+  tw12Save(tw12IdeCursorKey(tw12Ide.scope, tw12Ide.path), {
+    start: editor.selectionStart, end: editor.selectionEnd, scroll: editor.scrollTop
+  });
+}
+async function tw12IdeOpenFile(path) {
+  tw12IdeSaveEditorState();
+  tw12Ide.path = path;
+  tw12Save('agent-bench-ide-open:' + tw12Ide.scope, path);
+  tw12El('tw12IdePath').textContent = path;
+  const editor = tw12El('tw12IdeEditor');
+  const draft = tw12Store(tw12IdeDraftKey(tw12Ide.scope, path), null);
+  try {
+    const data = await tw12OwnerJson('/api/ide/file?scope=' + encodeURIComponent(tw12Ide.scope) +
+      '&path=' + encodeURIComponent(path));
+    const saved = data.content == null ? '' : data.content;
+    editor.value = (draft != null && draft !== saved) ? draft : saved;
+    tw12El('tw12IdeSaveState').textContent =
+      (draft != null && draft !== saved) ? 'Unsaved draft restored' : '';
+  } catch (e) {
+    editor.value = draft || '';
+    tw12El('tw12IdeSaveState').textContent = 'Could not load: ' + e.message;
+  }
+  const cursor = tw12Store(tw12IdeCursorKey(tw12Ide.scope, path), null);
+  if (cursor) {
+    editor.scrollTop = cursor.scroll || 0;
+    try { editor.setSelectionRange(cursor.start || 0, cursor.end || 0); } catch (e) {}
+  }
+  tw12IdeLoadFiles();
+}
+async function tw12IdeSave() {
+  if (!tw12Ide.path) { alert('Open a file first.'); return; }
+  const editor = tw12El('tw12IdeEditor');
+  try {
+    await tw12OwnerJson('/api/ide/file', tw12JsonOpts('PUT', {
+      scope: tw12Ide.scope, path: tw12Ide.path, content: editor.value
+    }));
+    try { localStorage.removeItem(tw12IdeDraftKey(tw12Ide.scope, tw12Ide.path)); } catch (e) {}
+    tw12El('tw12IdeSaveState').textContent = 'Saved ' + new Date().toLocaleTimeString() + ' · synced back';
+    if (typeof loadFiles === 'function') loadFiles();
+  } catch (e) {
+    tw12El('tw12IdeSaveState').textContent = 'Save failed: ' + e.message;
+  }
+}
+function tw12IdeRunFile() {
+  if (!tw12Ide.path) { alert('Open a file first.'); return; }
+  const p = tw12Ide.path;
+  const cmd = /\.py$/i.test(p) ? 'python3 ' + p
+    : /\.ps1$/i.test(p) ? 'pwsh -File ' + p
+    : /\.sh$/i.test(p) ? 'bash ' + p
+    : /\.js$/i.test(p) ? 'node ' + p : './' + p;
+  tw12TermRun(cmd);
+}
+async function tw12IdeInstallRequirements() {
+  tw12TermRun('python3 -m pip install -r requirements.txt');
+}
+async function tw12IdeResetPackages() {
+  if (!confirm('Reset the Python packages for scope "' + tw12Ide.scope + '"?')) return;
+  try {
+    await tw12OwnerJson('/api/ide/reset-packages', tw12JsonOpts('POST', { scope: tw12Ide.scope }));
+    tw12TermPrint('Packages reset for ' + tw12Ide.scope + '.');
+  } catch (e) { tw12TermPrint('Reset failed: ' + e.message); }
+}
+/* Terminal: per-shell history, cd persists, Tab path-completion then
+   history recall, half-typed command + caret remembered (items 3,7,11). */
+let tw12Term = { shell: 'bash', cwdByKey: tw12Store('agent-bench-term-cwd', {}),
+  historyIdx: -1, typedBeforeTab: null, completions: [], completionIdx: -1 };
+function tw12TermKey() { return tw12Ide.scope + ':' + tw12Term.shell; }
+function tw12TermHistory() { return tw12Store('agent-bench-term-history:' + tw12Term.shell, []); }
+function tw12TermPromptText() {
+  const cwd = tw12Term.cwdByKey[tw12TermKey()] || '';
+  const mark = { bash: '$', sh: '$', python: '>>>', node: '>', powershell: 'PS>' }[tw12Term.shell] || '$';
+  return (cwd ? cwd + ' ' : '') + mark;
+}
+function tw12TermPrint(text) {
+  const out = tw12El('tw12TermOut');
+  if (!out) return;
+  out.textContent += (out.textContent && !out.textContent.endsWith('\n') ? '\n' : '') + text;
+  out.scrollTop = out.scrollHeight;
+}
+function tw12TermRestore() {
+  const input = tw12El('tw12TermInput');
+  if (!input) return;
+  const saved = tw12Store('agent-bench-term-draft:' + tw12TermKey(), null);
+  input.value = saved ? saved.text : '';
+  if (saved && saved.caret != null) {
+    try { input.setSelectionRange(saved.caret, saved.caret); } catch (e) {}
+  }
+  tw12El('tw12TermPrompt').textContent = tw12TermPromptText();
+  tw12Term.historyIdx = -1;
+  tw12Term.typedBeforeTab = null;
+}
+function tw12TermSetShell(shell) {
+  tw12TermSaveDraft();
+  tw12Term.shell = shell;
+  tw12TermRestore();
+}
+function tw12TermSaveDraft() {
+  const input = tw12El('tw12TermInput');
+  if (!input) return;
+  tw12Save('agent-bench-term-draft:' + tw12TermKey(),
+    { text: input.value, caret: input.selectionStart });
+}
+function tw12TermSubmit() {
+  const input = tw12El('tw12TermInput');
+  const command = input.value.trim();
+  if (!command) return;
+  input.value = '';
+  tw12TermSaveDraft();
+  tw12TermRun(command);
+}
+function tw12IsLongCommand(command) {
+  return /(pip\s+install|setup\.py|playwright|npm\s+(install|ci|run\s+build)|yarn|pnpm|git\s+clone|Install-Module|apt|make\b|cmake|docker\s+(build|compose))/i
+    .test(command);
+}
+async function tw12TermRun(command) {
+  const history = tw12TermHistory().filter(h => h !== command);
+  history.push(command);
+  tw12Save('agent-bench-term-history:' + tw12Term.shell, history.slice(-200));
+  tw12Term.historyIdx = -1;
+  tw12TermPrint(tw12TermPromptText() + ' ' + command);
+  const picker = parseInt((tw12El('tw12TermTimeout') || {}).value || '600', 10);
+  const timeout = tw12IsLongCommand(command) ? Math.max(picker, 900) : picker;
+  tw12ShowJob('running', command);
+  try {
+    /* Install/setup commands return as background jobs almost immediately;
+       closing the page does not kill them (items 5, 6, 16). */
+    const data = await tw12OwnerJson('/api/ide/run', tw12JsonOpts('POST', {
+      scope: tw12Ide.scope, shell: tw12Term.shell, command,
+      cwd: tw12Term.cwdByKey[tw12TermKey()] || null, timeout_sec: timeout
+    }));
+    if (data.cwd) {
+      tw12Term.cwdByKey[tw12TermKey()] = data.cwd;
+      tw12Save('agent-bench-term-cwd', tw12Term.cwdByKey);
+      tw12El('tw12TermPrompt').textContent = tw12TermPromptText();
+    }
+    if (data.job_id) tw12PollJob(data.job_id, command, timeout);
+    else tw12FinishJob(data, command, timeout);
+  } catch (e) {
+    /* Lost start response: recover the running/finished job into this same
+       terminal entry instead of a generic failure (item 16). */
+    tw12TermPrint('Start response lost (' + e.message + ') — recovering the job…');
+    try {
+      const data = await tw12OwnerJson('/api/ide/jobs/latest?scope=' +
+        encodeURIComponent(tw12Ide.scope) + '&shell=' + encodeURIComponent(tw12Term.shell));
+      if (data.job_id) { tw12PollJob(data.job_id, command, timeout); return; }
+    } catch (e2) {}
+    tw12ShowJob('failed', command);
+    tw12TermPrint('Could not recover the job. Re-run at 15 min if it timed out: ' + command);
+  }
+}
+function tw12ShowJob(state, command) {
+  const row = tw12El('tw12JobRow');
+  if (row) row.style.display = state === 'running' ? 'flex' : 'none';
+  const badge = tw12El('tw12JobBadge');
+  if (badge) badge.textContent = state + (command ? ': ' + command : '');
+  tw12Job.started = Date.now();
+}
+function tw12PollJob(jobId, command, timeout) {
+  tw12Job.id = jobId;
+  if (tw12Job.timer) clearInterval(tw12Job.timer);
+  let lastOutput = '';
+  const tick = async () => {
+    if (tw12Job.inFlight) return;
+    tw12Job.inFlight = true;
+    try {
+      const job = await tw12OwnerJson('/api/ide/jobs/' + encodeURIComponent(jobId));
+      if (job.output && job.output !== lastOutput) {
+        tw12TermPrint(job.output.slice(lastOutput.length).replace(/\n$/, ''));
+        lastOutput = job.output;
+      }
+      const elapsed = Math.round((Date.now() - tw12Job.started) / 1000);
+      const el = tw12El('tw12JobElapsed');
+      if (el) el.textContent = elapsed + 's elapsed · timeout ' + timeout + 's';
+      if (job.cwd) {
+        tw12Term.cwdByKey[tw12TermKey()] = job.cwd;
+        tw12Save('agent-bench-term-cwd', tw12Term.cwdByKey);
+        tw12El('tw12TermPrompt').textContent = tw12TermPromptText();
+      }
+      if (job.status !== 'running' && job.status !== 'pending') {
+        clearInterval(tw12Job.timer); tw12Job.timer = null; tw12Job.id = null;
+        tw12FinishJob(job, command, timeout);
+      }
+    } catch (e) { /* transient: keep polling the same job */ }
+    tw12Job.inFlight = false;
+  };
+  tick();
+  tw12Job.timer = setInterval(tick, 1500);
+}
+function tw12FinishJob(job, command, timeout) {
+  tw12ShowJob('done', '');
+  if (job.output) tw12TermPrint(job.output.replace(/\n$/, ''));
+  const code = job.exit_code == null ? '' : ' (exit ' + job.exit_code + ')';
+  if (job.status === 'timeout' || job.timed_out) {
+    tw12TermPrint('Timed out after ' + timeout + 's' + code + '. ' +
+      'Set Timeout to 15 min and re-run: ' + command);
+  } else {
+    tw12TermPrint('— finished' + code + ' —');
+  }
+  /* File changes sync back to Files/Apps. */
+  tw12IdeLoadFiles();
+  if (typeof loadFiles === 'function') loadFiles();
+  tw12LoadApps();
+  tw12RefreshWsDir();
+}
+async function tw12IdeCancelJob() {
+  if (!tw12Job.id) return;
+  try {
+    await tw12OwnerJson('/api/ide/jobs/' + encodeURIComponent(tw12Job.id) + '/cancel',
+      tw12JsonOpts('POST', {}));
+    tw12TermPrint('Cancel requested…');
+  } catch (e) { tw12TermPrint('Cancel failed: ' + e.message); }
+}
+async function tw12TermTab(input, backwards) {
+  const hint = tw12El('tw12TermHint');
+  const text = input.value;
+  const caret = input.selectionStart == null ? text.length : input.selectionStart;
+  const before = text.slice(0, caret);
+  const wordMatch = before.match(/(\S*)$/);
+  const word = wordMatch ? wordMatch[1] : '';
+  /* 1) Shell-style path completion against the current folder/scope:
+        cd apps/M → cd apps/Mark-LVIII/ · python3 ma → main.py (item 11). */
+  if ((word && /[/.]/.test(word)) || /^(cd|python3?|bash|sh|pwsh|powershell|node|cat|ls)\s+\S*$/.test(before)) {
+    try {
+      const data = await tw12OwnerJson('/api/ide/complete?scope=' + encodeURIComponent(tw12Ide.scope) +
+        '&cwd=' + encodeURIComponent(tw12Term.cwdByKey[tw12TermKey()] || '') +
+        '&prefix=' + encodeURIComponent(word));
+      const matches = data.matches || [];
+      if (matches.length) {
+        if (tw12Term.typedBeforeTab == null) tw12Term.typedBeforeTab = text;
+        tw12Term.completions = matches;
+        tw12Term.completionIdx = backwards
+          ? (tw12Term.completionIdx - 1 + matches.length) % matches.length
+          : (tw12Term.completionIdx + 1) % matches.length;
+        const done = matches[tw12Term.completionIdx];
+        input.value = before.slice(0, before.length - word.length) + done + text.slice(caret);
+        const at = before.length - word.length + done.length;
+        input.setSelectionRange(at, at);
+        if (hint) hint.textContent = matches.length > 1
+          ? 'Matches: ' + matches.join('  ') + '  (Tab cycles)' : '';
+        tw12TermSaveDraft();
+        return;
+      }
+    } catch (e) { /* fall through to history recall */ }
+  }
+  /* 2) Previous-command recall for non-path input (item 7). */
+  const history = tw12TermHistory();
+  if (!history.length) return;
+  if (tw12Term.typedBeforeTab == null) tw12Term.typedBeforeTab = text;
+  const typed = tw12Term.typedBeforeTab;
+  const candidates = history.filter(h => !typed || h.startsWith(typed));
+  if (!candidates.length) return;
+  tw12Term.historyIdx = backwards
+    ? (tw12Term.historyIdx - 1 + candidates.length) % candidates.length
+    : (tw12Term.historyIdx + 1) % candidates.length;
+  input.value = candidates[candidates.length - 1 - tw12Term.historyIdx];
+  input.setSelectionRange(input.value.length, input.value.length);
+  if (hint) hint.textContent = 'Previous command (Tab cycles, Shift+Tab back, Esc restores).';
+  tw12TermSaveDraft();
+}
+function tw12InitTerminal() {
+  const input = tw12El('tw12TermInput');
+  if (!input || input.__tw12Bound) return;
+  input.__tw12Bound = true;
+  input.addEventListener('input', () => {
+    tw12Term.typedBeforeTab = null;
+    tw12Term.historyIdx = -1;
+    tw12Term.completionIdx = -1;
+    tw12TermSaveDraft();
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); tw12TermSubmit(); }
+    else if (e.key === 'Tab') { e.preventDefault(); tw12TermTab(input, e.shiftKey); }
+    else if (e.key === 'Escape' && tw12Term.typedBeforeTab != null) {
+      input.value = tw12Term.typedBeforeTab;
+      tw12Term.typedBeforeTab = null;
+      tw12Term.historyIdx = -1;
+      tw12TermSaveDraft();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      tw12TermTab(input, e.key === 'ArrowDown');
+    }
+  });
+  const editor = tw12El('tw12IdeEditor');
+  if (editor && !editor.__tw12Bound) {
+    editor.__tw12Bound = true;
+    editor.addEventListener('input', () => {
+      tw12IdeSaveEditorState();
+      tw12El('tw12IdeSaveState').textContent = 'Unsaved draft (remembered)';
+    });
+    editor.addEventListener('keyup', tw12IdeSaveEditorState);
+    editor.addEventListener('click', tw12IdeSaveEditorState);
+    editor.addEventListener('scroll', tw12IdeSaveEditorState);
+    editor.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault(); tw12IdeSave();
+      }
+    });
+  }
+}
+
+/* ---- Mark-LVIII streamed GUI, single surface (items 27-29) ----
+   Frames are fetched with the owner header (an <img src> cannot send one)
+   and shown via object URLs. Click/type/wheel/hover/drag relay to
+   /gui/input with coordinates scaled to the window's natural size. */
+let tw12Gui = { app: null, timer: null, inFlight: false, objectUrl: null,
+  naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false };
+function tw12GuiUrl(suffix) {
+  return '/api/apps/' + encodeURIComponent(tw12Gui.app) + '/gui' + suffix;
+}
+async function tw12GuiSend(payload) {
+  if (!tw12Gui.app) return;
+  try { await ownerFetch(tw12GuiUrl('/input'), tw12JsonOpts('POST', payload)); }
+  catch (e) { tw12GuiStatus('Input failed: ' + e.message); }
+}
+function tw12GuiStatus(text) {
+  const el = tw12El('tw12GuiStatus');
+  if (el) el.textContent = text;
+}
+function tw12GuiCoords(e) {
+  const img = tw12El('tw12GuiImg');
+  const rect = img.getBoundingClientRect();
+  const scaleX = (tw12Gui.naturalW || rect.width) / rect.width;
+  const scaleY = (tw12Gui.naturalH || rect.height) / rect.height;
+  return { x: Math.round((e.clientX - rect.left) * scaleX),
+           y: Math.round((e.clientY - rect.top) * scaleY) };
+}
+async function tw12GuiFetchFrame() {
+  if (!tw12Gui.app || tw12Gui.inFlight) return;
+  tw12Gui.inFlight = true;
+  try {
+    const res = await ownerFetch(tw12GuiUrl('/frame'));
+    if (!res.ok) throw new Error('GUI stream HTTP ' + res.status);
+    const blob = await res.blob();
+    const img = tw12El('tw12GuiImg');
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      tw12Gui.naturalW = img.naturalWidth;
+      tw12Gui.naturalH = img.naturalHeight;
+      if (tw12Gui.objectUrl) URL.revokeObjectURL(tw12Gui.objectUrl);
+      tw12Gui.objectUrl = url;
+    };
+    img.src = url;
+    tw12GuiStatus('Live — click the window, type, scroll. One command line below, nothing else.');
+  } catch (e) {
+    tw12GuiStatus('GUI stream error: ' + e.message +
+      ' — is the backend running? Run it above, or restart for the bridge.');
+  }
+  tw12Gui.inFlight = false;
+}
+async function tw12GuiCheckStatus() {
+  if (!tw12Gui.app) return;
+  try {
+    const st = await tw12OwnerJson(tw12GuiUrl('/status'));
+    const rb = tw12El('tw12GuiRestartBanner');
+    if (rb) rb.classList.toggle('show', !!(st.needs_restart_for_bridge || st.pre_bridge));
+    if (st.cursor) {
+      const img = tw12El('tw12GuiImg');
+      img.classList.toggle('text-cursor', st.cursor === 'text');
+      img.classList.toggle('pointer-cursor', st.cursor === 'pointer');
+      img.title = st.tooltip || '';
+    }
+    if (st.waiting_for_setup) {
+      tw12GuiStatus('Waiting on first-run setup — use the setup form below the audio controls.');
+      const setup = tw12El('tw12GuiSetup');
+      if (setup) setup.open = true;
+    }
+  } catch (e) { tw12GuiStatus('GUI status error: ' + e.message); }
+}
+function tw12GuiStart(app) {
+  tw12GuiStop();
+  tw12Gui.app = app;
+  tw12GuiBind();
+  tw12GuiCheckStatus();
+  tw12GuiFetchFrame();
+  tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 700);
+  /* Speaker audio should just play after a bridge restart (item 29):
+     start Hear automatically when the browser allows it. */
+  if (tw12Store('agent-bench-gui-hear', true)) tw12StartHear(true);
+}
+function tw12GuiStop() {
+  if (tw12Gui.timer) clearInterval(tw12Gui.timer);
+  tw12Gui.timer = null;
+  tw12Gui.app = null;
+  tw12StopHear();
+  tw12StopTalk();
+}
+async function tw12GuiRestart() {
+  const app = tw12Gui.app || tw12ViewedApp;
+  if (!app) return;
+  const rb = tw12El('tw12GuiRestartBanner');
+  if (rb) rb.classList.remove('show');
+  tw12ShowBackendState(app, { status: 'starting', message: 'Restarting for audio & scroll…' });
+  try {
+    await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/restart',
+      tw12JsonOpts('POST', {}));
+  } catch (e) {
+    try {
+      await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/backend/stop',
+        tw12JsonOpts('POST', {}));
+      await tw12BackendRun(app);
+    } catch (e2) { alert('Restart failed: ' + e2.message); return; }
+  }
+  tw12PollBackend(app);
+  tw12GuiStart(app);
+}
+async function tw12GuiSetup() {
+  const app = tw12Gui.app || tw12ViewedApp;
+  if (!app) return;
+  const status = tw12El('tw12GuiSetupStatus');
+  const key = tw12El('tw12GuiSetupKey').value;
+  const localOnly = tw12El('tw12GuiSetupLocal').checked;
+  if (!key && !localOnly) { status.textContent = 'Paste a key or tick local model.'; return; }
+  try {
+    await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/setup',
+      tw12JsonOpts('POST', { gemini_api_key: key || null, local_only: localOnly }));
+    tw12El('tw12GuiSetupKey').value = ''; /* never kept in the browser */
+    status.textContent = 'Setup saved — the app should continue past its setup screen.';
+    tw12GuiCheckStatus();
+    tw12PollBackend(app);
+  } catch (e) { status.textContent = 'Setup failed: ' + e.message; }
+}
+function tw12GuiSendCommand() {
+  const input = tw12El('tw12GuiCommand');
+  const text = input.value;
+  if (!text) return;
+  input.value = '';
+  /* Routed to the app's actual editable field even when Qt focus sits on
+     the container; UTF-8-safe queueing is server-side (item 28). */
+  tw12GuiSend({ type: 'command', text });
+}
+function tw12GuiScroll(dir) {
+  tw12GuiSend({ type: 'key', key: dir < 0 ? 'PageUp' : 'PageDown' });
+}
+function tw12GuiBind() {
+  const img = tw12El('tw12GuiImg');
+  if (!img || tw12Gui.bound) return;
+  tw12Gui.bound = true;
+  img.addEventListener('click', e => {
+    img.focus();
+    const c = tw12GuiCoords(e);
+    tw12GuiSend({ type: 'click', x: c.x, y: c.y, button: 'left' });
+  });
+  img.addEventListener('dblclick', e => {
+    const c = tw12GuiCoords(e);
+    tw12GuiSend({ type: 'dblclick', x: c.x, y: c.y, button: 'left' });
+  });
+  img.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const c = tw12GuiCoords(e);
+    tw12GuiSend({ type: 'click', x: c.x, y: c.y, button: 'right' });
+  });
+  img.addEventListener('pointerdown', e => {
+    tw12Gui.dragging = true;
+    const c = tw12GuiCoords(e);
+    tw12GuiSend({ type: 'press', x: c.x, y: c.y, button: e.button === 2 ? 'right' : 'left' });
+  });
+  img.addEventListener('pointermove', e => {
+    const now = Date.now();
+    if (!tw12Gui.dragging && now - tw12Gui.lastHover < 120) return;
+    tw12Gui.lastHover = now;
+    const c = tw12GuiCoords(e);
+    tw12GuiSend({ type: tw12Gui.dragging ? 'drag' : 'hover', x: c.x, y: c.y });
+  });
+  const release = e => {
+    if (!tw12Gui.dragging) return;
+    tw12Gui.dragging = false;
+    const c = tw12GuiCoords(e);
+    tw12GuiSend({ type: 'release', x: c.x, y: c.y });
+  };
+  img.addEventListener('pointerup', release);
+  img.addEventListener('pointerleave', release);
+  img.addEventListener('wheel', e => {
+    e.preventDefault();
+    const c = tw12GuiCoords(e);
+    tw12GuiSend({ type: 'wheel', x: c.x, y: c.y,
+      delta_x: Math.round(e.deltaX), delta_y: Math.round(e.deltaY) });
+  }, { passive: false });
+  img.addEventListener('keydown', e => {
+    if (e.key === 'Tab') return; /* keep keyboard navigation usable */
+    e.preventDefault();
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      tw12GuiSend({ type: 'text', text: e.key });
+    } else {
+      tw12GuiSend({ type: 'key', key: e.key,
+        ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
+    }
+  });
+}
+/* Speaker PCM tee + Talk mic relay (item 29). Stream is s16le PCM;
+   sample rate from X-Sample-Rate (default 22050). */
+let tw12Audio = { ctx: null, gain: null, abort: null, hearing: false,
+  talkStream: null, talkRecorder: null, talking: false };
+function tw12GuiAudioStatus(text) {
+  const el = tw12El('tw12GuiAudioStatus');
+  if (el) el.textContent = text;
+}
+function tw12SetGuiVolume(v) {
+  if (tw12Audio.gain) tw12Audio.gain.gain.value = Number(v) / 100;
+  tw12Save('agent-bench-gui-volume', Number(v));
+}
+async function tw12StartHear(auto) {
+  if (tw12Audio.hearing || !tw12Gui.app) return;
+  const app = tw12Gui.app;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error('Web Audio unavailable in this browser.');
+    tw12Audio.ctx = tw12Audio.ctx || new AC();
+    if (tw12Audio.ctx.state === 'suspended') await tw12Audio.ctx.resume();
+    tw12Audio.gain = tw12Audio.gain || tw12Audio.ctx.createGain();
+    tw12Audio.gain.gain.value = (tw12Store('agent-bench-gui-volume', 80)) / 100;
+    tw12Audio.gain.connect(tw12Audio.ctx.destination);
+    tw12Audio.abort = new AbortController();
+    const res = await ownerFetch('/api/apps/' + encodeURIComponent(app) + '/audio/stream',
+      { signal: tw12Audio.abort.signal });
+    if (!res.ok || !res.body) throw new Error('Audio stream HTTP ' + res.status);
+    const rate = parseInt(res.headers.get('X-Sample-Rate') || '22050', 10) || 22050;
+    tw12Audio.hearing = true;
+    tw12Save('agent-bench-gui-hear', true);
+    const btn = tw12El('tw12HearBtn');
+    if (btn) btn.textContent = '🔊 Hearing audio (tap to mute)';
+    tw12GuiAudioStatus('Playing the app speaker…');
+    const reader = res.body.getReader();
+    let carry = new Uint8Array(0);
+    let nextAt = tw12Audio.ctx.currentTime + 0.1;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || !tw12Audio.hearing) break;
+      const buf = new Uint8Array(carry.length + value.length);
+      buf.set(carry); buf.set(value, carry.length);
+      const usable = buf.length - (buf.length % 2);
+      carry = buf.slice(usable);
+      if (!usable) continue;
+      const frames = usable / 2;
+      const audioBuf = tw12Audio.ctx.createBuffer(1, frames, rate);
+      const channel = audioBuf.getChannelData(0);
+      const view = new DataView(buf.buffer, buf.byteOffset, usable);
+      for (let i = 0; i < frames; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
+      const src = tw12Audio.ctx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(tw12Audio.gain);
+      nextAt = Math.max(nextAt, tw12Audio.ctx.currentTime + 0.05);
+      src.start(nextAt);
+      nextAt += frames / rate;
+    }
+  } catch (e) {
+    if (!auto) tw12GuiAudioStatus('Hear failed: ' + e.message);
+    else tw12GuiAudioStatus('Tap Hear audio to play the app speaker.');
+  }
+  tw12Audio.hearing = false;
+  const btn = tw12El('tw12HearBtn');
+  if (btn) btn.textContent = '🔈 Hear audio';
+}
+function tw12StopHear() {
+  tw12Audio.hearing = false;
+  if (tw12Audio.abort) { try { tw12Audio.abort.abort(); } catch (e) {} tw12Audio.abort = null; }
+}
+function tw12ToggleHear() {
+  if (tw12Audio.hearing) {
+    tw12StopHear();
+    tw12Save('agent-bench-gui-hear', false);
+    tw12GuiAudioStatus('Muted.');
+    const btn = tw12El('tw12HearBtn');
+    if (btn) btn.textContent = '🔈 Hear audio';
+  } else {
+    tw12StartHear(false);
+  }
+}
+async function tw12TestSound() {
+  /* Local beep proves the browser side; the POST proves the app side. */
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = tw12Audio.ctx || new AC();
+    tw12Audio.ctx = ctx;
+    if (ctx.state === 'suspended') await ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.value = (tw12Store('agent-bench-gui-volume', 80)) / 100 * 0.2;
+    osc.frequency.value = 880;
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.25);
+  } catch (e) {}
+  if (tw12Gui.app) {
+    try {
+      await tw12OwnerJson('/api/apps/' + encodeURIComponent(tw12Gui.app) + '/audio/test',
+        tw12JsonOpts('POST', {}));
+      tw12GuiAudioStatus('Test sound sent — you should hear the app side too if Hear is on.');
+    } catch (e) { tw12GuiAudioStatus('App test sound failed: ' + e.message); }
+  }
+}
+async function tw12ToggleTalk() {
+  if (tw12Audio.talking) { tw12StopTalk(); return; }
+  const app = tw12Gui.app || tw12ViewedApp;
+  if (!app) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    tw12GuiAudioStatus('Microphone is not available in this browser/frame.');
+    return;
+  }
+  try {
+    tw12Audio.talkStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    /* Embedded-frame mic permission may still block Talk (item 29). */
+    tw12GuiAudioStatus('Mic blocked by this window (' + e.message +
+      '). Open Agent Bench outside the embedded frame, or type instead.');
+    return;
+  }
+  tw12Audio.talking = true;
+  const btn = tw12El('tw12TalkBtn');
+  if (btn) { btn.textContent = '⏹ Stop talking'; btn.classList.add('recording'); }
+  tw12GuiAudioStatus('Talking — your mic feeds the app input…');
+  const recorder = new MediaRecorder(tw12Audio.talkStream);
+  tw12Audio.talkRecorder = recorder;
+  recorder.ondataavailable = async e => {
+    if (!e.data || !e.data.size) return;
+    const fd = new FormData();
+    fd.append('chunk', e.data, 'mic.webm');
+    try {
+      await ownerFetch('/api/apps/' + encodeURIComponent(app) + '/audio/mic',
+        { method: 'POST', body: fd });
+    } catch (err) { tw12GuiAudioStatus('Mic relay failed: ' + err.message); }
+  };
+  recorder.start(500);
+}
+function tw12StopTalk() {
+  tw12Audio.talking = false;
+  if (tw12Audio.talkRecorder && tw12Audio.talkRecorder.state !== 'inactive') {
+    try { tw12Audio.talkRecorder.stop(); } catch (e) {}
+  }
+  tw12Audio.talkRecorder = null;
+  if (tw12Audio.talkStream) {
+    tw12Audio.talkStream.getTracks().forEach(t => t.stop());
+    tw12Audio.talkStream = null;
+  }
+  const btn = tw12El('tw12TalkBtn');
+  if (btn) { btn.textContent = '🎤 Talk'; btn.classList.remove('recording'); }
+}
+
+/* ---- Mode wiring + init ---- */
+function tw12OnModeChange(mode) {
+  if (tw12Restoring) {
+    const storyEl = tw12El('storyPanel');
+    if (storyEl) storyEl.style.display = mode === 'story' ? 'block' : 'none';
+    return;
+  }
+  const story = tw12El('storyPanel');
+  if (story) story.style.display = mode === 'story' ? 'block' : 'none';
+  if (mode === 'story') { tw12LoadVoiceProfiles(); tw12LoadStorySources(false); }
+  if (mode === 'audio') tw12LoadVoiceProfiles();
+  tw12StartFreshChat(mode);
+}
+function tw12Init() {
+  tw12RefreshOwnerBtn();
+  const vol = tw12El('tw12GuiVolume');
+  if (vol) vol.value = tw12Store('agent-bench-gui-volume', 80);
+  /* Wrap setMediaMode once: Story panel + auto-assigned fresh session
+     (items 14, 15) without rewriting the existing function. Deliberate
+     session clicks (openSession) are untouched and still continue. */
+  if (typeof setMediaMode === 'function' && !window.__tw12ModeWrapped) {
+    window.__tw12ModeWrapped = true;
+    const original = setMediaMode;
+    window.setMediaMode = function (mode, btn) {
+      original(mode, btn);
+      tw12OnModeChange(mode);
+    };
+  }
+  if (typeof showFilesView === 'function' && !window.__tw12FilesWrapped) {
+    window.__tw12FilesWrapped = true;
+    const originalShow = showFilesView;
+    window.showFilesView = function (view, btn) {
+      originalShow(view, btn);
+      tw12ApplyFilesCleanup();
+      if (view === 'all') tw12RefreshWsDir();
+    };
+  }
+  tw12InitAppsSplit();
+  tw12InitTerminal();
+  tw12ApplyFilesCleanup();
+  tw12RefreshWsDir();
+  tw12LoadVoiceProfiles();
+  tw12LoadApps();
+  tw12IdeLoadScopes();
+  tw12RestoreGeneration();
+  /* Keep the inline directory honest after Files reloads. */
+  setInterval(() => {
+    const dir = tw12El('tw12WsDir');
+    if (dir && dir.offsetParent !== null) tw12RenderWsDir();
+  }, 5000);
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', tw12Init);
+} else {
+  tw12Init();
+}
+</script>
 </body>
 </html>

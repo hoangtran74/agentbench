@@ -1,0 +1,2105 @@
+"""Agent Bench twelfth-batch backend (chunk A).
+
+Self-contained FastAPI route registration for the preview features in
+twelfth-batch plan items 1-17 and 27-32 that need a server side:
+owner-token gate, Web IDE + terminal jobs, Apps Import, folder-app
+auto-register/dedupe, real server-app backends with HTTP/WebSocket relay,
+headless GUI bridge (Xvfb/PulseAudio/screenshot/input/audio PCM), pairing
+and first-run setup, per-app data files, and script-delivery info.
+
+Usage (from agent_web.py, once Hoang lifts the port hold):
+
+    from twelfth_backend import register_twelfth
+    register_twelfth(app, {
+        "WORKSPACE_DIR": WORKSPACE_DIR, "APPS_DIR": APPS_DIR,
+        "safe_path": safe_path, "rel_of": rel_of,
+        "log_console": log_console, "RUNNING_APPS": RUNNING_APPS,
+        "APP_PORTS": APP_PORTS, "clean_env": clean_env,
+    })
+
+Security model (plan option B): every endpoint here except the plain
+status probe requires AGENTBENCH_OWNER_TOKEN to be set in the environment
+AND presented as `X-AgentBench-Owner-Token: <token>` or
+`Authorization: Bearer <token>` (constant-time compare). When the env var
+is unset the whole surface is disabled with a plain 403 JSON body, so a
+reachable deployment never exposes code execution unauthenticated.
+No secret is hard-coded; the owner token and API keys are never logged
+and are stripped from child-process environments.
+
+Stdlib + fastapi/pydantic/httpx only.
+"""
+import asyncio
+import base64
+import hashlib
+import hmac
+import io
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+import zipfile
+from pathlib import Path
+
+import httpx
+from fastapi import File, Form, Request, UploadFile, WebSocket
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
+
+# --------------------------------------------------------------------------
+# Constants
+# --------------------------------------------------------------------------
+TOKEN_ENV = "AGENTBENCH_OWNER_TOKEN"
+INLINE_SCRIPT_APPS = {"voice_studio", "media_studio"}  # plan item 32
+APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+MAX_TEXT_BYTES = 2 * 1024 * 1024
+MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024
+MAX_ZIP_BYTES = 200 * 1024 * 1024
+MAX_JOB_OUTPUT = 512 * 1024
+DEFAULT_TIMEOUT = 600
+INSTALL_TIMEOUT = 900
+MAX_TIMEOUT = 900
+INSTALL_RE = re.compile(
+    r"(pip3?\s+install|setup\.py|playwright\s+install|npm\s+(install|ci)|"
+    r"yarn\s+install|pnpm\s+install|git\s+clone|apt(-get)?\s+install|"
+    r"install-module|install-package|cargo\s+build|make\b|cmake\b|"
+    r"docker\s+(build|compose)|download)", re.I)
+BINARY_EXTS = {
+    ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".obj", ".class",
+    ".pyc", ".pyo", ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".db",
+    ".sqlite", ".sqlite3", ".mp4", ".mov", ".avi", ".mkv", ".webm",
+    ".onnx", ".pt", ".pth", ".ckpt", ".gguf", ".safetensors",
+}
+CREDENTIAL_KEY_RE = re.compile(
+    r"(api[_-]?key|access[_-]?token|auth|bearer|cookie|credential|passwd|"
+    r"password|private[_-]?key|secret|session[_-]?id|token)", re.I)
+SHELLS = ("bash", "sh", "python", "node", "pwsh", "powershell")
+SECRET_ENV_RE = re.compile(
+    r"(TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE|CREDENTIAL|AUTH)", re.I)
+
+
+def _now():
+    return time.time()
+
+
+def _err(status, message, **extra):
+    body = {"ok": False, "error": message}
+    body.update(extra)
+    return JSONResponse(body, status_code=status)
+
+
+class IdeFileWrite(BaseModel):
+    scope: str = "workspace"
+    path: str
+    content: str = ""
+
+
+class IdeCreate(BaseModel):
+    scope: str = "workspace"
+    path: str
+    kind: str = "file"  # file | dir
+    content: str = ""
+
+
+class IdeDelete(BaseModel):
+    scope: str = "workspace"
+    path: str
+
+
+class IdeRename(BaseModel):
+    scope: str = "workspace"
+    path: str
+    new_path: str
+
+
+class TerminalRun(BaseModel):
+    scope: str = "workspace"
+    shell: str = "bash"
+    command: str
+    session_id: str = "default"
+    timeout: int | None = None
+    cwd: str | None = None
+
+
+class RunFile(BaseModel):
+    scope: str = "workspace"
+    path: str
+    args: list[str] = Field(default_factory=list)
+    timeout: int | None = None
+    session_id: str = "default"
+
+
+class CompleteReq(BaseModel):
+    scope: str = "workspace"
+    shell: str = "bash"
+    session_id: str = "default"
+    input: str = ""
+    cursor: int | None = None
+
+
+class PipReq(BaseModel):
+    scope: str = "workspace"
+    packages: list[str] = Field(default_factory=list)
+    requirements: str | None = None  # path inside scope; default requirements.txt
+    timeout: int | None = None
+
+
+class ImportGit(BaseModel):
+    url: str
+    name: str | None = None
+    branch: str | None = None
+    replace: bool = False
+
+
+class ImportZipUrl(BaseModel):
+    url: str
+    name: str | None = None
+    replace: bool = False
+
+
+class GuiInput(BaseModel):
+    action: str  # click|dblclick|move|hover|wheel|drag|key|type|scroll
+    x: int | None = None
+    y: int | None = None
+    x2: int | None = None
+    y2: int | None = None
+    button: int = 1
+    delta_y: int = 0
+    key: str | None = None
+    text: str | None = None
+
+
+class SetupReq(BaseModel):
+    gemini_api_key: str | None = None
+    local_only: bool | None = None
+    pipeline: str | None = None
+    extra: dict = Field(default_factory=dict)
+
+
+class AppDataReq(BaseModel):
+    data: dict = Field(default_factory=dict)
+
+
+class PairReq(BaseModel):
+    key: str = ""
+
+
+# --------------------------------------------------------------------------
+# Registration
+# --------------------------------------------------------------------------
+def register_twelfth(app, ctx):
+    """Register all twelfth-batch backend routes on `app`. Returns info dict."""
+    workspace = os.path.realpath(ctx["WORKSPACE_DIR"])
+    apps_dir = os.path.realpath(ctx.get("APPS_DIR") or os.path.join(workspace, "apps"))
+    safe_path = ctx["safe_path"]
+    rel_of = ctx["rel_of"]
+    log_console = ctx.get("log_console") or (lambda s, m: None)
+    running_apps = ctx.setdefault("RUNNING_APPS", {})
+    app_ports = list(ctx.get("APP_PORTS") or range(8100, 8111))
+    clean_env = ctx.get("clean_env") or (
+        lambda k, d="": (os.environ.get(k) or d).strip().strip('"').strip("'"))
+
+    state_dir = os.path.join(workspace, ".twelfth")
+    os.makedirs(apps_dir, exist_ok=True)
+    os.makedirs(state_dir, exist_ok=True)
+    os.makedirs(os.path.join(state_dir, "logs"), exist_ok=True)
+    os.makedirs(os.path.join(state_dir, "venvs"), exist_ok=True)
+
+    jobs = {}            # job_id -> dict
+    jobs_lock = threading.Lock()
+    sessions = {}        # (session_id, shell, scope) -> {"cwd": abs path}
+    backends = {}        # app name -> backend state dict
+    backends_lock = threading.Lock()
+    audio = {}           # app name -> {"speaker": bytearray, "speaker_seq": int,
+    #                                     "mic": bytearray, "mic_seq": int, ...}
+    audio_lock = threading.Lock()
+    bridge = {"display": None, "xauthority": None, "xvfb_proc": None,
+              "pulse": False, "lock": threading.Lock()}
+
+    # -- token gate ---------------------------------------------------------
+    def owner_token():
+        return clean_env(TOKEN_ENV)
+
+    def gate(request):
+        """None if allowed, else plain 403 JSONResponse (disabled or bad token)."""
+        expected = owner_token()
+        if not expected:
+            return _err(403, "Owner features are disabled: set "
+                             "AGENTBENCH_OWNER_TOKEN on the server to enable "
+                             "the Web IDE, import, terminal and GUI bridge.")
+        presented = request.headers.get("x-agentbench-owner-token") or ""
+        if not presented:
+            auth = request.headers.get("authorization") or ""
+            if auth.lower().startswith("bearer "):
+                presented = auth[7:].strip()
+        if not presented or not hmac.compare_digest(presented, expected):
+            return _err(403, "Forbidden: a valid owner token is required "
+                             "(X-AgentBench-Owner-Token or Authorization: Bearer).")
+        return None
+
+    def gate_ws(websocket):
+        expected = owner_token()
+        if not expected:
+            return False
+        presented = (websocket.headers.get("x-agentbench-owner-token")
+                     or websocket.query_params.get("token") or "")
+        if not presented:
+            auth = websocket.headers.get("authorization") or ""
+            if auth.lower().startswith("bearer "):
+                presented = auth[7:].strip()
+        return bool(presented) and hmac.compare_digest(presented, expected)
+
+    # -- path helpers -------------------------------------------------------
+    def scope_root(scope):
+        """Resolve scope id -> (root_abs, scope_id). Raises ValueError."""
+        s = (scope or "workspace").strip()
+        if s in ("workspace", "", "."):
+            return workspace, "workspace"
+        name = s[4:] if s.startswith("app:") else s
+        if not APP_NAME_RE.match(name) or name in (".", ".."):
+            raise ValueError(f"Invalid scope: {scope!r}")
+        # Exact-case folder wins; fall back to case-insensitive match so a
+        # typed 'mark-lviii' still finds Mark-LVIII without duplicating it.
+        exact = os.path.join(apps_dir, name)
+        if os.path.isdir(exact):
+            return os.path.realpath(exact), f"app:{name}"
+        for entry in sorted(os.listdir(apps_dir)) if os.path.isdir(apps_dir) else []:
+            if entry.lower() == name.lower() and os.path.isdir(os.path.join(apps_dir, entry)):
+                return os.path.realpath(os.path.join(apps_dir, entry)), f"app:{entry}"
+        return os.path.realpath(exact), f"app:{name}"
+
+    def inside(root, rel):
+        rel = (rel or "").replace("\\", "/").lstrip("/")
+        full = os.path.realpath(os.path.join(root, rel))
+        if full != root and not full.startswith(root + os.sep):
+            raise ValueError("Path escapes its scope.")
+        return full
+
+    def app_folder(name):
+        """Exact-case app folder for `name` (case-insensitive lookup, no dup)."""
+        if not APP_NAME_RE.match(name or ""):
+            raise ValueError(f"Invalid app name: {name!r}")
+        exact = os.path.join(apps_dir, name)
+        if os.path.isdir(exact):
+            return exact, name
+        if os.path.isdir(apps_dir):
+            for entry in sorted(os.listdir(apps_dir)):
+                if entry.lower() == name.lower() and os.path.isdir(os.path.join(apps_dir, entry)):
+                    return os.path.join(apps_dir, entry), entry
+        return exact, name
+
+    def child_env(extra=None, scope_id="workspace"):
+        """Environment for terminal/app children: no owner token or API keys."""
+        env = {}
+        for k in ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "USER", "SHELL",
+                  "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+            if os.environ.get(k):
+                env[k] = os.environ[k]
+        env.setdefault("HOME", workspace)
+        env.setdefault("TERM", "xterm-256color")
+        env["PYTHONUNBUFFERED"] = "1"
+        env["WORKSPACE_DIR"] = workspace
+        # Native-library cache (plan item 10) if provisioned.
+        for cand in (os.path.join(state_dir, "native-libs"),
+                     os.path.join(workspace, ".cache", "native-libs")):
+            if os.path.isdir(cand):
+                env["LD_LIBRARY_PATH"] = cand + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+                break
+        venv = venv_dir(scope_id)
+        if os.path.isfile(os.path.join(venv, "bin", "python")):
+            env["VIRTUAL_ENV"] = venv
+            env["PATH"] = os.path.join(venv, "bin") + os.pathsep + env.get("PATH", "")
+        disp = ensure_display()
+        if disp:
+            env["DISPLAY"] = disp
+            if bridge.get("xauthority"):
+                env["XAUTHORITY"] = bridge["xauthority"]
+            env.setdefault("QT_QPA_PLATFORM", "xcb")
+        else:
+            env.setdefault("QT_QPA_PLATFORM", "offscreen")
+        if ensure_pulse():
+            env.setdefault("PULSE_SERVER", "unix:/tmp/pulse/native")
+        for k, v in (extra or {}).items():
+            if SECRET_ENV_RE.search(k):
+                continue
+            env[k] = str(v)
+        return env
+
+    # -- headless display / audio provisioning (best effort, honest) -------
+    def ensure_display():
+        with bridge["lock"]:
+            if bridge["display"]:
+                proc = bridge.get("xvfb_proc")
+                if proc is None or proc.poll() is None:
+                    return bridge["display"]
+                bridge["display"] = None
+            if os.environ.get("DISPLAY"):
+                bridge["display"] = os.environ["DISPLAY"]
+                bridge["xauthority"] = os.environ.get("XAUTHORITY")
+                return bridge["display"]
+            xvfb = shutil.which("Xvfb")
+            if not xvfb:
+                return None
+            for num in range(99, 120):
+                sock = f"/tmp/.X11-unix/X{num}"
+                if os.path.exists(sock):
+                    bridge["display"] = f":{num}"
+                    return bridge["display"]
+                try:
+                    proc = subprocess.Popen(
+                        [xvfb, f":{num}", "-screen", "0", "1280x800x24",
+                         "-nolisten", "tcp"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        start_new_session=True)
+                except Exception:
+                    return None
+                for _ in range(30):
+                    if os.path.exists(sock):
+                        bridge["display"] = f":{num}"
+                        bridge["xvfb_proc"] = proc
+                        # Cookie file so XAUTHORITY is always settable.
+                        auth = os.path.join(state_dir, "Xauthority")
+                        if not os.path.exists(auth):
+                            Path(auth).touch()
+                            os.chmod(auth, 0o600)
+                        bridge["xauthority"] = auth
+                        log_console("APPS", f"Virtual X display {bridge['display']} ready (Xvfb).")
+                        return bridge["display"]
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.1)
+            return None
+
+    def ensure_pulse():
+        if bridge["pulse"]:
+            return True
+        if not (shutil.which("pulseaudio") and shutil.which("pactl")):
+            return False
+        try:
+            subprocess.run(["pulseaudio", "--start", "--exit-idle-time=-1"],
+                           capture_output=True, timeout=10)
+            sinks = subprocess.run(["pactl", "list", "short", "sinks"],
+                                   capture_output=True, text=True, timeout=10).stdout
+            if "agentbench_null" not in sinks:
+                subprocess.run(["pactl", "load-module", "module-null-sink",
+                                "sink_name=agentbench_null",
+                                "sink_properties=device.description=AgentBench"],
+                               capture_output=True, timeout=10)
+            sources = subprocess.run(["pactl", "list", "short", "sources"],
+                                     capture_output=True, text=True, timeout=10).stdout
+            if "agentbench_mic" not in sources:
+                subprocess.run(["pactl", "load-module", "module-virtual-source",
+                                "source_name=agentbench_mic",
+                                "master=agentbench_null.monitor"],
+                               capture_output=True, timeout=10)
+            subprocess.run(["pactl", "set-default-sink", "agentbench_null"],
+                           capture_output=True, timeout=10)
+            subprocess.run(["pactl", "set-default-source", "agentbench_mic"],
+                           capture_output=True, timeout=10)
+            bridge["pulse"] = True
+            return True
+        except Exception:
+            return False
+
+    # -- per-scope venvs ----------------------------------------------------
+    def venv_dir(scope_id):
+        key = "workspace" if scope_id == "workspace" else scope_id.split(":", 1)[-1]
+        return os.path.join(state_dir, "venvs", re.sub(r"[^A-Za-z0-9._-]", "_", key))
+
+    def venv_python(scope_id):
+        p = os.path.join(venv_dir(scope_id), "bin", "python")
+        return p if os.path.isfile(p) else sys.executable
+
+    def ensure_venv(scope_id, log=None):
+        venv = venv_dir(scope_id)
+        py = os.path.join(venv, "bin", "python")
+        if os.path.isfile(py):
+            return py
+        if log:
+            log(f"Creating Python environment for {scope_id} …\n")
+        r = subprocess.run([sys.executable, "-m", "venv",
+                            "--system-site-packages", venv],
+                           capture_output=True, text=True, timeout=300,
+                           env=child_env(scope_id=scope_id))
+        if r.returncode != 0 or not os.path.isfile(py):
+            raise RuntimeError(f"venv creation failed: {(r.stderr or r.stdout)[-500:]}")
+        # A venv created from a venv interpreter does not inherit the parent
+        # venv's packages via --system-site-packages, so point it at the
+        # current interpreter's site-packages too (apps may use FastAPI etc.
+        # that Agent Bench itself runs on). App-installed packages still win
+        # because the venv's own site-packages comes first on sys.path.
+        try:
+            import site as _site
+            import sysconfig as _sysconfig
+            parents = []
+            for p in list(_site.getsitepackages()) + [_sysconfig.get_paths()["purelib"]]:
+                if p and os.path.isdir(p) and p not in parents:
+                    parents.append(p)
+            for lib in Path(venv).glob("lib/python*/site-packages"):
+                (lib / "agentbench-parent.pth").write_text(
+                    "\n".join(parents) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+        return py
+
+    # -- background jobs (terminal / run-file / pip / import) ---------------
+    def history_path():
+        return os.path.join(state_dir, "ide_history.json")
+
+    def load_history():
+        try:
+            with open(history_path(), encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def record_history(scope_id, shell, session_id, command):
+        try:
+            hist = load_history()
+            key = f"{scope_id}|{shell}|{session_id}"
+            entries = [e for e in hist.get(key, []) if e != command]
+            entries.append(command)
+            hist[key] = entries[-200:]
+            tmp = history_path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(hist, f)
+            os.replace(tmp, history_path())
+        except Exception:
+            pass
+
+    def job_view(job, offset=0):
+        out = job["output"]
+        return {
+            "id": job["id"], "kind": job["kind"], "scope": job["scope"],
+            "shell": job.get("shell"), "command": job.get("command"),
+            "cwd": rel_of(job["cwd"]) if job.get("cwd") else None,
+            "status": job["status"],  # running|done|failed|cancelled|timeout
+            "exit_code": job.get("exit_code"),
+            "started": job["started"], "finished": job.get("finished"),
+            "elapsed": round((job.get("finished") or _now()) - job["started"], 1),
+            "timeout": job["timeout"],
+            "output": out[offset:], "output_offset": offset,
+            "output_total": len(out), "truncated": job.get("truncated", False),
+            "rerun_hint": (f"Timed out after {job['timeout']}s — re-run with "
+                           f"timeout={INSTALL_TIMEOUT} for install/setup commands."
+                           if job["status"] == "timeout" and job["timeout"] < INSTALL_TIMEOUT
+                           else None),
+        }
+
+    def start_job(kind, scope_id, cwd, argv=None, fn=None, shell=None,
+                  command=None, timeout=None, env_extra=None):
+        if timeout is None:
+            timeout = INSTALL_TIMEOUT if command and INSTALL_RE.search(command) else DEFAULT_TIMEOUT
+        timeout = max(1, min(int(timeout), MAX_TIMEOUT))
+        job = {"id": uuid.uuid4().hex[:16], "kind": kind, "scope": scope_id,
+               "shell": shell, "command": command, "cwd": cwd,
+               "status": "running", "exit_code": None, "started": _now(),
+               "finished": None, "timeout": timeout, "output": "",
+               "proc": None, "truncated": False}
+        with jobs_lock:
+            jobs[job["id"]] = job
+            # Keep the registry bounded; finished jobs go first.
+            if len(jobs) > 100:
+                for jid in [j for j, v in jobs.items() if v["status"] != "running"][:20]:
+                    jobs.pop(jid, None)
+
+        def append(text):
+            if not text:
+                return
+            job["output"] += text
+            if len(job["output"]) > MAX_JOB_OUTPUT:
+                job["output"] = job["output"][-MAX_JOB_OUTPUT:]
+                job["truncated"] = True
+
+        job["append"] = append
+
+        def runner():
+            try:
+                if fn is not None:
+                    code = fn(append, job) or 0
+                    job["exit_code"] = int(code)
+                    job["status"] = "done" if code == 0 else "failed"
+                else:
+                    proc = subprocess.Popen(
+                        argv, cwd=cwd, env=child_env(env_extra, scope_id),
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL, text=True, errors="replace",
+                        start_new_session=True)
+                    job["proc"] = proc
+                    deadline = _now() + timeout
+                    assert proc.stdout is not None
+                    while True:
+                        line = proc.stdout.readline()
+                        if line:
+                            append(line)
+                        if proc.poll() is not None:
+                            rest = proc.stdout.read()
+                            if rest:
+                                append(rest)
+                            break
+                        if job["status"] == "cancelled":
+                            break
+                        if _now() > deadline:
+                            job["status"] = "timeout"
+                            _kill_tree(proc)
+                            append(f"\n[timed out after {timeout}s]\n")
+                            break
+                        if not line:
+                            time.sleep(0.05)
+                    job["exit_code"] = proc.poll()
+                    if job["status"] == "running":
+                        job["status"] = "done" if proc.returncode == 0 else "failed"
+            except Exception as e:  # plain failure, never a generic shrug
+                append(f"\n[error: {e}]\n")
+                if job["status"] == "running":
+                    job["status"] = "failed"
+                    job["exit_code"] = job.get("exit_code") or 1
+            finally:
+                job["finished"] = _now()
+                job["proc"] = None
+
+        threading.Thread(target=runner, daemon=True,
+                         name=f"twelfth-job-{job['id']}").start()
+        return job
+
+    def _kill_tree(proc):
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def session_cwd(scope_id, root, shell, session_id, requested=None):
+        key = (session_id or "default", shell, scope_id)
+        if requested:
+            try:
+                cand = inside(workspace, requested) if not os.path.isabs(requested) \
+                    else os.path.realpath(requested)
+                if cand.startswith(workspace) and os.path.isdir(cand):
+                    sessions[key] = {"cwd": cand}
+                    return cand, key
+            except ValueError:
+                pass
+        cur = sessions.get(key, {}).get("cwd")
+        if not cur or not os.path.isdir(cur):
+            cur = root
+            sessions[key] = {"cwd": cur}
+        return cur, key
+
+    def shell_argv(shell, command, scope_id):
+        sh = (shell or "bash").lower()
+        if sh == "powershell":
+            sh = "pwsh"
+        if sh not in SHELLS:
+            raise ValueError(f"Unknown shell {shell!r}; use one of {', '.join(SHELLS)}.")
+        if sh == "python":
+            return sh, [venv_python(scope_id), "-u", "-c", command]
+        if sh == "node":
+            exe = shutil.which("node")
+            if not exe:
+                raise ValueError("Node.js is not installed on this server.")
+            return sh, [exe, "-e", command]
+        if sh == "pwsh":
+            exe = shutil.which("pwsh") or shutil.which("powershell")
+            if not exe:
+                raise ValueError("PowerShell (pwsh) is not installed on this server; "
+                                 "provision pwsh 7.7.1 into the cache or install it "
+                                 "on the host — .ps1 files cannot run without it.")
+            return sh, [exe, "-NoLogo", "-NoProfile", "-Command", command]
+        exe = shutil.which(sh) or ("/bin/bash" if sh == "bash" else "/bin/sh")
+        return sh, [exe, "--noprofile", "--norc", "-c", command] if sh == "bash" \
+            else [exe, "-c", command]
+
+    # ======================================================================
+    # Status (ungated, reveals only whether the gate is configured)
+    # ======================================================================
+    @app.get("/api/twelfth/status")
+    def twelfth_status():
+        return {"ok": True, "owner_gate_configured": bool(owner_token()),
+                "shells": {s: bool(shutil.which("pwsh" if s in ("pwsh", "powershell") else s))
+                           for s in SHELLS},
+                "xvfb": bool(shutil.which("Xvfb")), "xdotool": bool(shutil.which("xdotool")),
+                "pulseaudio": bool(shutil.which("pulseaudio")),
+                "app_ports": app_ports,
+                "inline_script_apps": sorted(INLINE_SCRIPT_APPS)}
+
+    # ======================================================================
+    # Web IDE: scopes + files (plan items 3, 7)
+    # ======================================================================
+    @app.get("/api/twelfth/ide/scopes")
+    def ide_scopes(request: Request):
+        if (r := gate(request)) is not None:
+            return r
+        scopes = [{"id": "workspace", "name": "Workspace", "path": "."}]
+        if os.path.isdir(apps_dir):
+            for entry in sorted(os.listdir(apps_dir)):
+                if os.path.isdir(os.path.join(apps_dir, entry)):
+                    scopes.append({"id": f"app:{entry}", "name": entry,
+                                   "path": rel_of(os.path.join(apps_dir, entry))})
+        return {"ok": True, "scopes": scopes}
+
+    @app.get("/api/twelfth/ide/files")
+    def ide_files(request: Request, scope: str = "workspace", path: str = ""):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(scope)
+            base = inside(root, path)
+        except ValueError as e:
+            return _err(400, str(e))
+        if not os.path.isdir(base):
+            return _err(404, f"Folder not found in scope {scope_id}: {path or '.'}")
+        entries = []
+        for entry in sorted(os.listdir(base),
+                            key=lambda n: (not os.path.isdir(os.path.join(base, n)), n.lower())):
+            full = os.path.join(base, entry)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            entries.append({
+                "name": entry,
+                "path": os.path.relpath(full, root).replace(os.sep, "/"),
+                "workspace_path": rel_of(full),
+                "kind": "dir" if os.path.isdir(full) else "file",
+                "size": st.st_size if os.path.isfile(full) else None,
+                "modified": st.st_mtime,
+                "executable": bool(st.st_mode & 0o111),
+            })
+        return {"ok": True, "scope": scope_id, "path": path, "entries": entries}
+
+    @app.get("/api/twelfth/ide/file")
+    def ide_read(request: Request, scope: str = "workspace", path: str = ""):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(scope)
+            full = inside(root, path)
+        except ValueError as e:
+            return _err(400, str(e))
+        if not os.path.isfile(full):
+            return _err(404, f"File not found: {path}")
+        if os.path.getsize(full) > MAX_TEXT_BYTES:
+            return _err(413, f"File is larger than {MAX_TEXT_BYTES // 1024} KB; "
+                             "open it from Files/download instead.")
+        raw = Path(full).read_bytes()
+        if b"\x00" in raw[:8192]:
+            return _err(415, "Binary file — the IDE editor only opens text files.")
+        return {"ok": True, "scope": scope_id, "path": path,
+                "workspace_path": rel_of(full),
+                "content": raw.decode("utf-8", errors="replace"),
+                "size": len(raw), "modified": os.path.getmtime(full)}
+
+    @app.post("/api/twelfth/ide/file")
+    def ide_write(request: Request, req: IdeFileWrite):
+        if (r := gate(request)) is not None:
+            return r
+        if len(req.content.encode("utf-8")) > MAX_TEXT_BYTES:
+            return _err(413, "Content too large for the IDE editor.")
+        try:
+            root, scope_id = scope_root(req.scope)
+            full = inside(root, req.path)
+        except ValueError as e:
+            return _err(400, str(e))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        tmp = full + ".twelfth-tmp"
+        Path(tmp).write_text(req.content, encoding="utf-8")
+        os.replace(tmp, full)
+        log_console("IDE", f"Wrote {rel_of(full)} ({len(req.content)} chars)")
+        return {"ok": True, "scope": scope_id, "path": req.path,
+                "workspace_path": rel_of(full), "size": os.path.getsize(full)}
+
+    @app.post("/api/twelfth/ide/create")
+    def ide_create(request: Request, req: IdeCreate):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(req.scope)
+            full = inside(root, req.path)
+        except ValueError as e:
+            return _err(400, str(e))
+        if os.path.exists(full):
+            return _err(409, f"Already exists: {req.path}")
+        if req.kind == "dir":
+            os.makedirs(full)
+        else:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            Path(full).write_text(req.content or "", encoding="utf-8")
+        return {"ok": True, "scope": scope_id, "path": req.path, "kind": req.kind}
+
+    @app.post("/api/twelfth/ide/delete")
+    def ide_delete(request: Request, req: IdeDelete):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(req.scope)
+            full = inside(root, req.path)
+        except ValueError as e:
+            return _err(400, str(e))
+        if full == root:
+            return _err(400, "Refusing to delete the scope root.")
+        if not os.path.exists(full):
+            return _err(404, f"Not found: {req.path}")
+        if os.path.isdir(full):
+            shutil.rmtree(full)
+        else:
+            os.remove(full)
+        log_console("IDE", f"Deleted {rel_of(full)}")
+        return {"ok": True, "scope": scope_id, "path": req.path}
+
+    @app.post("/api/twelfth/ide/rename")
+    def ide_rename(request: Request, req: IdeRename):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(req.scope)
+            src, dst = inside(root, req.path), inside(root, req.new_path)
+        except ValueError as e:
+            return _err(400, str(e))
+        if not os.path.exists(src):
+            return _err(404, f"Not found: {req.path}")
+        if os.path.exists(dst):
+            return _err(409, f"Already exists: {req.new_path}")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        os.rename(src, dst)
+        return {"ok": True, "scope": scope_id, "path": req.new_path}
+
+    @app.post("/api/twelfth/ide/run-file")
+    def ide_run_file(request: Request, req: RunFile):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(req.scope)
+            full = inside(root, req.path)
+        except ValueError as e:
+            return _err(400, str(e))
+        if not os.path.isfile(full):
+            return _err(404, f"File not found: {req.path}")
+        ext = os.path.splitext(full)[1].lower()
+        if ext == ".py":
+            argv = [venv_python(scope_id), "-u", full] + req.args
+        elif ext in (".sh", ".bash"):
+            argv = [shutil.which("bash") or "/bin/bash", full] + req.args
+        elif ext in (".js", ".mjs", ".cjs"):
+            if not shutil.which("node"):
+                return _err(503, "Node.js is not installed on this server.")
+            argv = [shutil.which("node"), full] + req.args
+        elif ext == ".ps1":
+            exe = shutil.which("pwsh") or shutil.which("powershell")
+            if not exe:
+                return _err(503, "PowerShell (pwsh) is not installed on this server.")
+            argv = [exe, "-NoLogo", "-NoProfile", "-File", full] + req.args
+        elif os.access(full, os.X_OK):
+            argv = [full] + req.args
+        else:
+            return _err(415, f"Don't know how to run {ext or 'this file'}; "
+                             "supported: .py .sh .js .ps1 or an executable file.")
+        job = start_job("run-file", scope_id, os.path.dirname(full), argv=argv,
+                        command=f"run {req.path}", timeout=req.timeout)
+        return {"ok": True, "job": job_view(job)}
+
+    # ======================================================================
+    # Terminal jobs: cd persistence, history, cancel, polling (items 3-7,11,16)
+    # ======================================================================
+    @app.post("/api/twelfth/ide/terminal/run")
+    def terminal_run(request: Request, req: TerminalRun):
+        if (r := gate(request)) is not None:
+            return r
+        command = (req.command or "").strip()
+        if not command:
+            return _err(400, "Empty command.")
+        try:
+            root, scope_id = scope_root(req.scope)
+            shell = "pwsh" if (req.shell or "bash").lower() == "powershell" \
+                else (req.shell or "bash").lower()
+            cwd, key = session_cwd(scope_id, root, shell, req.session_id, req.cwd)
+        except ValueError as e:
+            return _err(400, str(e))
+        record_history(scope_id, shell, req.session_id, command)
+
+        # cd / pwd are handled here so the directory persists per session;
+        # a leading `cd X && rest` updates the session then runs `rest` there.
+        rest = command
+        cd_match = re.match(r"^cd(?:\s+(?P<arg>[^&;|]+?))?\s*(?:&&\s*(?P<rest>.+))?$",
+                            command, re.S)
+        if shell in ("bash", "sh", "pwsh") and cd_match:
+            arg = (cd_match.group("arg") or "").strip().strip('"').strip("'")
+            target = root if arg in ("", "~") else os.path.realpath(
+                os.path.join(cwd, os.path.expanduser(arg)))
+            if not (target == workspace or target.startswith(workspace + os.sep)):
+                return _err(400, "cd would leave the workspace.")
+            if not os.path.isdir(target):
+                job = start_job("terminal", scope_id, cwd,
+                                fn=lambda a, j, t=target: (a(f"cd: no such directory: {t}\n"), 1)[1],
+                                shell=shell, command=command, timeout=req.timeout)
+                return {"ok": True, "job": job_view(job)}
+            sessions[key] = {"cwd": target}
+            cwd = target
+            rest = (cd_match.group("rest") or "").strip()
+            if not rest:
+                job = start_job("terminal", scope_id, cwd,
+                                fn=lambda a, j, t=target: (a(rel_of(t) + "\n"), 0)[1],
+                                shell=shell, command=command, timeout=req.timeout)
+                return {"ok": True, "job": job_view(job)}
+        if shell in ("bash", "sh", "pwsh") and rest == "pwd":
+            job = start_job("terminal", scope_id, cwd,
+                            fn=lambda a, j, t=cwd: (a(rel_of(t) + "\n"), 0)[1],
+                            shell=shell, command=command, timeout=req.timeout)
+            return {"ok": True, "job": job_view(job)}
+        try:
+            shell, argv = shell_argv(shell, rest, scope_id)
+        except ValueError as e:
+            return _err(503, str(e))
+        job = start_job("terminal", scope_id, cwd, argv=argv, shell=shell,
+                        command=command, timeout=req.timeout)
+        return {"ok": True, "job": job_view(job)}
+
+    @app.get("/api/twelfth/ide/terminal/jobs")
+    def terminal_jobs(request: Request):
+        if (r := gate(request)) is not None:
+            return r
+        with jobs_lock:
+            items = sorted(jobs.values(), key=lambda j: -j["started"])[:50]
+        return {"ok": True, "jobs": [job_view(j, offset=len(j["output"])) for j in items]}
+
+    @app.get("/api/twelfth/ide/terminal/jobs/{job_id}")
+    def terminal_job(request: Request, job_id: str, offset: int = 0):
+        if (r := gate(request)) is not None:
+            return r
+        job = jobs.get(job_id)
+        if not job:
+            return _err(404, f"Unknown job {job_id} (it may have been pruned; "
+                             "re-run the command).")
+        return {"ok": True, "job": job_view(job, offset=max(0, offset))}
+
+    @app.post("/api/twelfth/ide/terminal/jobs/{job_id}/cancel")
+    def terminal_cancel(request: Request, job_id: str):
+        if (r := gate(request)) is not None:
+            return r
+        job = jobs.get(job_id)
+        if not job:
+            return _err(404, f"Unknown job {job_id}.")
+        proc = job.get("proc")
+        if job["status"] == "running":
+            job["status"] = "cancelled"
+            if proc is not None:
+                threading.Thread(target=_kill_tree, args=(proc,), daemon=True).start()
+            job["append"]("\n[cancelled]\n")
+        return {"ok": True, "job": job_view(job)}
+
+    @app.get("/api/twelfth/ide/terminal/history")
+    def terminal_history(request: Request, scope: str = "workspace",
+                         shell: str = "bash", session_id: str = "default"):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            _, scope_id = scope_root(scope)
+        except ValueError as e:
+            return _err(400, str(e))
+        shell = "pwsh" if shell.lower() == "powershell" else shell.lower()
+        hist = load_history()
+        return {"ok": True, "scope": scope_id, "shell": shell,
+                "history": hist.get(f"{scope_id}|{shell}|{session_id}", [])}
+
+    @app.post("/api/twelfth/ide/terminal/complete")
+    def terminal_complete(request: Request, req: CompleteReq):
+        """Tab completion: paths (cd/scripts) first, then commands + history."""
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(req.scope)
+            shell = "pwsh" if (req.shell or "bash").lower() == "powershell" \
+                else (req.shell or "bash").lower()
+            cwd, _ = session_cwd(scope_id, root, shell, req.session_id)
+        except ValueError as e:
+            return _err(400, str(e))
+        text = req.input or ""
+        cursor = len(text) if req.cursor is None else max(0, min(req.cursor, len(text)))
+        before = text[:cursor]
+        token_match = re.search(r"([^\s;|&]*)$", before)
+        token = token_match.group(1) if token_match else ""
+        start = cursor - len(token)
+        words = before[:start].strip().split()
+        first_word = not words
+        matches, kind = [], "path"
+        # Path completion when the token looks like a path or follows a
+        # file-taking command (cd, python3, bash, pwsh, ./run …).
+        file_cmds = {"cd", "python", "python3", "bash", "sh", "node", "pwsh",
+                     "powershell", "cat", "ls", "rm", "cp", "mv", "chmod"}
+        want_path = ("/" in token or token.startswith((".", "~"))
+                     or (words and words[-1].lower() in file_cmds)
+                     or (words and words[0].lower() in file_cmds))
+        if want_path:
+            dir_part, _, base = token.rpartition("/")
+            search_dir = os.path.realpath(os.path.join(
+                cwd, os.path.expanduser(dir_part))) if dir_part else cwd
+            if not os.path.isdir(search_dir):
+                # Fall back to the scope root so `cd apps/De` completes even
+                # when the session cwd is already inside an app.
+                alt = os.path.realpath(os.path.join(
+                    root, os.path.expanduser(dir_part))) if dir_part else root
+                if os.path.isdir(alt):
+                    search_dir = alt
+            if search_dir.startswith(workspace) and os.path.isdir(search_dir):
+                for entry in sorted(os.listdir(search_dir)):
+                    if not entry.lower().startswith(base.lower()):
+                        continue
+                    full = os.path.join(search_dir, entry)
+                    suffix = "/" if os.path.isdir(full) else ""
+                    matches.append((f"{dir_part}/{entry}{suffix}" if dir_part
+                                    else f"{entry}{suffix}"))
+                matches = matches[:50]
+        if not matches and first_word and token:
+            kind = "command"
+            seen = set()
+            for p in os.environ.get("PATH", "").split(os.pathsep):
+                try:
+                    for entry in os.listdir(p):
+                        if entry.startswith(token) and entry not in seen:
+                            seen.add(entry)
+                            matches.append(entry)
+                except OSError:
+                    continue
+            matches = sorted(matches)[:50]
+        history_matches = []
+        if token:
+            hist = load_history().get(f"{scope_id}|{shell}|{req.session_id}", [])
+            history_matches = [h for h in reversed(hist)
+                               if h.startswith(text.strip()) and h != text.strip()][:10]
+        common = os.path.commonprefix(matches) if matches else token
+        return {"ok": True, "kind": kind, "token": token,
+                "replace_start": start, "replace_end": cursor,
+                "matches": matches, "common_prefix": common,
+                "history_matches": history_matches,
+                "cwd": rel_of(cwd)}
+
+    # -- per-scope packages (plan item 4) ------------------------------------
+    @app.post("/api/twelfth/ide/pip/install")
+    def pip_install(request: Request, req: PipReq):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(req.scope)
+        except ValueError as e:
+            return _err(400, str(e))
+
+        def work(append, job):
+            py = ensure_venv(scope_id, append)
+            argv = [py, "-m", "pip", "install", "--disable-pip-version-check"]
+            if req.packages:
+                argv += req.packages
+            else:
+                req_file = inside(root, req.requirements or "requirements.txt")
+                if not os.path.isfile(req_file):
+                    append(f"No requirements file at {req_file} and no packages given.\n")
+                    return 1
+                argv += ["-r", req_file]
+            append("$ " + " ".join(argv) + "\n")
+            proc = subprocess.Popen(argv, cwd=root, env=child_env(scope_id=scope_id),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace", start_new_session=True)
+            job["proc"] = proc
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                append(line)
+                if job["status"] == "cancelled":
+                    _kill_tree(proc)
+                    break
+            return proc.wait()
+
+        job = start_job("pip-install", scope_id, root, fn=work,
+                        command="pip install", timeout=req.timeout or INSTALL_TIMEOUT)
+        return {"ok": True, "job": job_view(job)}
+
+    @app.post("/api/twelfth/ide/pip/reset")
+    def pip_reset(request: Request, req: PipReq):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            _, scope_id = scope_root(req.scope)
+        except ValueError as e:
+            return _err(400, str(e))
+        venv = venv_dir(scope_id)
+        if os.path.isdir(venv):
+            shutil.rmtree(venv)
+        log_console("IDE", f"Reset Python environment for {scope_id}")
+        return {"ok": True, "scope": scope_id, "reset": True}
+
+    @app.get("/api/twelfth/ide/pip/status")
+    def pip_status(request: Request, scope: str = "workspace"):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            _, scope_id = scope_root(scope)
+        except ValueError as e:
+            return _err(400, str(e))
+        py = os.path.join(venv_dir(scope_id), "bin", "python")
+        return {"ok": True, "scope": scope_id, "venv": os.path.isfile(py),
+                "python": py if os.path.isfile(py) else sys.executable}
+
+    # ======================================================================
+    # Apps Import (plan item 2) + folder auto-register/dedupe (items 8, 28)
+    # ======================================================================
+    def derive_app_name(raw, fallback="imported-app"):
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", (raw or "").strip()).strip("-.")
+        name = re.sub(r"\.git$", "", name)
+        return name[:80] if APP_NAME_RE.match(name or "") else fallback
+
+    def prune_import_tree(root):
+        """Remove binary/oversized files; return (kept, skipped list)."""
+        kept, skipped = 0, []
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__",
+                                                            "node_modules", ".venv")]
+            for fn in filenames:
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, root).replace(os.sep, "/")
+                try:
+                    size = os.path.getsize(full)
+                except OSError:
+                    continue
+                ext = os.path.splitext(fn)[1].lower()
+                if size > MAX_IMPORT_FILE_BYTES:
+                    skipped.append({"path": rel, "reason": f"oversized ({size} bytes)"})
+                    os.remove(full)
+                elif ext in BINARY_EXTS:
+                    skipped.append({"path": rel, "reason": "binary"})
+                    os.remove(full)
+                else:
+                    kept += 1
+        return kept, skipped
+
+    def finish_import(tmp_root, name, replace):
+        dest, existing = app_folder(name)
+        if os.path.isdir(dest) and os.listdir(dest) and not replace:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            return _err(409, f"App '{existing}' already exists; "
+                             "send replace=true to overwrite it.")
+        kept, skipped = prune_import_tree(tmp_root)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        os.makedirs(apps_dir, exist_ok=True)
+        shutil.move(tmp_root, dest)
+        clear_tombstone(existing)
+        kind = "server" if os.path.isfile(os.path.join(dest, "main.py")) else (
+            "static" if os.path.isfile(os.path.join(dest, "index.html")) else "folder")
+        log_console("APPS", f"Imported {existing} ({kind}, {kept} files, "
+                            f"{len(skipped)} skipped)")
+        return {"ok": True, "name": existing, "type": kind, "files": kept,
+                "skipped": skipped, "path": rel_of(dest),
+                "script_delivery": script_delivery(existing)}
+
+    @app.post("/api/twelfth/apps/import/git")
+    def import_git(request: Request, req: ImportGit):
+        if (r := gate(request)) is not None:
+            return r
+        url = (req.url or "").strip()
+        if not re.match(r"^(https?://|git://|ssh://|git@[\w.-]+:)", url):
+            return _err(400, "Git URL must start with https://, git://, ssh:// or git@host:.")
+        if not shutil.which("git"):
+            return _err(503, "git is not installed on this server.")
+        name = derive_app_name(req.name or url.rstrip("/").rsplit("/", 1)[-1]
+                               .rsplit(":", 1)[-1])
+        tmp = os.path.join(state_dir, f"import-{uuid.uuid4().hex[:12]}")
+
+        def work(append, job):
+            argv = ["git", "clone", "--depth", "1"]
+            if req.branch:
+                argv += ["--branch", req.branch]
+            argv += [url, tmp]
+            append("$ git clone " + ("--branch " + req.branch + " " if req.branch else "")
+                   + url + "\n")
+            proc = subprocess.Popen(argv, env=child_env(), stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True,
+                                    errors="replace", start_new_session=True)
+            job["proc"] = proc
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                append(line)
+            code = proc.wait()
+            if code != 0:
+                shutil.rmtree(tmp, ignore_errors=True)
+                return code
+            result = finish_import(tmp, name, req.replace)
+            job["result"] = result if isinstance(result, dict) else {
+                "ok": False, "error": "import conflict"}
+            append(json.dumps(job["result"]) + "\n")
+            return 0 if job["result"].get("ok") else 1
+
+        job = start_job("import-git", "workspace", workspace, fn=work,
+                        command=f"git clone {url}", timeout=INSTALL_TIMEOUT)
+        return {"ok": True, "name": name, "job": job_view(job)}
+
+    def extract_zip(data, name, replace):
+        if len(data) > MAX_ZIP_BYTES:
+            return _err(413, f"ZIP is larger than {MAX_ZIP_BYTES // (1024 * 1024)} MB.")
+        tmp = os.path.join(state_dir, f"import-{uuid.uuid4().hex[:12]}")
+        os.makedirs(tmp)
+        skipped = []
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                infos = [i for i in zf.infolist() if not i.is_dir()]
+                # Strip a single shared top folder (GitHub archives).
+                tops = {i.filename.split("/")[0] for i in infos if "/" in i.filename}
+                top = next(iter(tops)) if len(tops) == 1 else None
+                strip = top + "/" if top and all(
+                    i.filename.startswith(top + "/") for i in infos) else ""
+                for info in infos:
+                    rel = info.filename[len(strip):] if strip else info.filename
+                    rel = rel.replace("\\", "/").lstrip("/")
+                    if not rel or ".." in rel.split("/"):
+                        skipped.append({"path": info.filename, "reason": "unsafe path"})
+                        continue
+                    if info.file_size > MAX_IMPORT_FILE_BYTES:
+                        skipped.append({"path": rel, "reason": "oversized"})
+                        continue
+                    if os.path.splitext(rel)[1].lower() in BINARY_EXTS:
+                        skipped.append({"path": rel, "reason": "binary"})
+                        continue
+                    dest = inside(tmp, rel)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with zf.open(info) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+        except zipfile.BadZipFile:
+            shutil.rmtree(tmp, ignore_errors=True)
+            return _err(400, "That file is not a readable ZIP archive.")
+        result = finish_import(tmp, name, replace)
+        if isinstance(result, dict):
+            result["skipped"] = skipped + result.get("skipped", [])
+        return result
+
+    @app.post("/api/twelfth/apps/import/zip-url")
+    def import_zip_url(request: Request, req: ImportZipUrl):
+        if (r := gate(request)) is not None:
+            return r
+        url = (req.url or "").strip()
+        if not url.lower().startswith(("https://", "http://")):
+            return _err(400, "ZIP URL must start with https:// (GitHub archive URL).")
+        name = derive_app_name(req.name or urllib.parse.urlparse(url).path
+                               .rstrip("/").rsplit("/", 1)[-1].removesuffix(".zip"))
+        try:
+            with httpx.Client(follow_redirects=True, timeout=120) as client:
+                resp = client.get(url, headers={"User-Agent": "AgentBench"})
+                resp.raise_for_status()
+                data = resp.content
+        except Exception as e:
+            return _err(502, f"Could not download ZIP: {e}")
+        return extract_zip(data, name, req.replace)
+
+    @app.post("/api/twelfth/apps/import/zip")
+    async def import_zip_upload(request: Request, file: UploadFile = File(...),
+                                name: str = Form(""), replace: bool = Form(False)):
+        if (r := gate(request)) is not None:
+            return r
+        data = await file.read()
+        app_name = derive_app_name(name or os.path.splitext(file.filename or "")[0])
+        return extract_zip(data, app_name, replace)
+
+    # -- registry / tombstones ----------------------------------------------
+    def registry_path():
+        return os.path.join(state_dir, "apps_registry.json")
+
+    def load_registry():
+        try:
+            with open(registry_path(), encoding="utf-8") as f:
+                data = json.load(f)
+            return {"apps": data.get("apps", {}),
+                    "tombstones": data.get("tombstones", [])}
+        except Exception:
+            return {"apps": {}, "tombstones": []}
+
+    def save_registry(reg):
+        tmp = registry_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(reg, f, indent=2)
+        os.replace(tmp, registry_path())
+
+    def clear_tombstone(name):
+        reg = load_registry()
+        reg["tombstones"] = [t for t in reg["tombstones"]
+                             if t.lower() != name.lower()]
+        save_registry(reg)
+
+    def script_delivery(name):
+        mode = "inline" if name.lower() in INLINE_SCRIPT_APPS else "external"
+        return {"mode": mode,
+                "inline_apps": sorted(INLINE_SCRIPT_APPS),
+                "note": ("Deliver shim + app scripts + inline handlers all "
+                         "inline (no data: script files, no handler bootstrap)."
+                         if mode == "inline" else
+                         "Deliver as blob document with scripts as separate "
+                         "external files; dead-frame banner if delivery blocks.")}
+
+    def scan_apps():
+        """Auto-register folder apps, dedupe case-insensitively (items 8, 28)."""
+        reg = load_registry()
+        tomb = {t.lower() for t in reg["tombstones"]}
+        found = {}
+        if os.path.isdir(apps_dir):
+            for entry in sorted(os.listdir(apps_dir)):
+                full = os.path.join(apps_dir, entry)
+                if not os.path.isdir(full):
+                    continue
+                files = sum(len(fns) for _, _, fns in os.walk(full))
+                if files == 0:
+                    continue
+                key = entry.lower()
+                # One record per name: prefer the running one, then most files.
+                prev = found.get(key)
+                cand = {"name": entry, "path": full, "files": files}
+                if prev is None or (entry in running_apps and prev["name"] not in running_apps) \
+                        or files > prev["files"]:
+                    found[key] = cand
+        apps = []
+        changed = False
+        for key, cand in sorted(found.items()):
+            if key in tomb:
+                continue
+            name = cand["name"]
+            if name not in reg["apps"]:
+                reg["apps"][name] = {"name": name, "auto_registered": True,
+                                     "registered_at": _now()}
+                changed = True
+            kind = "server" if os.path.isfile(os.path.join(cand["path"], "main.py")) else (
+                "static" if os.path.isfile(os.path.join(cand["path"], "index.html"))
+                else "folder")
+            status = backend_status(name)
+            apps.append({
+                "name": name, "type": kind, "files": cand["files"],
+                "path": rel_of(cand["path"]),
+                "auto_registered": bool(reg["apps"][name].get("auto_registered")),
+                "has_frontend": os.path.isfile(os.path.join(cand["path"], "index.html")),
+                "script_delivery": script_delivery(name),
+                "backend": status,
+            })
+        if changed:
+            save_registry(reg)
+        return apps
+
+    @app.get("/api/twelfth/apps")
+    def twelfth_apps(request: Request):
+        if (r := gate(request)) is not None:
+            return r
+        return {"ok": True, "apps": scan_apps()}
+
+    @app.delete("/api/twelfth/apps/{name}/registration")
+    def twelfth_app_unregister(request: Request, name: str,
+                               delete_files: bool = False):
+        if (r := gate(request)) is not None:
+            return r
+        folder, exact = app_folder(name)
+        reg = load_registry()
+        reg["apps"].pop(exact, None)
+        if exact.lower() not in {t.lower() for t in reg["tombstones"]}:
+            reg["tombstones"].append(exact)  # auto-register must not resurrect it
+        save_registry(reg)
+        if delete_files and os.path.isdir(folder):
+            stop_backend(exact)
+            shutil.rmtree(folder)
+        return {"ok": True, "name": exact, "deleted_files": bool(delete_files)}
+
+    # ======================================================================
+    # Server-app backends (items 9, 10, 16, 17, 27, 28)
+    # ======================================================================
+    def port_accepts(port):
+        # SO_REUSEADDR-aware probe: a TIME_WAIT socket must not read as a
+        # live listener, and a genuinely live listener must (item 28).
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.settimeout(0.3)
+            return s.connect_ex(("127.0.0.1", int(port))) == 0
+
+    def port_bindable(port):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", int(port)))
+                return True
+            except OSError:
+                return False
+
+    def backend_log_path(name):
+        return os.path.join(state_dir, "logs", f"{name}.log")
+
+    def tail(path, n=6000):
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - n))
+                return f.read().decode("utf-8", errors="replace")
+        except Exception:
+            return ""
+
+    def diagnose_waiting(name, state):
+        log = tail(backend_log_path(name), 4000).lower()
+        if any(k in log for k in ("api key", "api_key", "wait_for_api_key",
+                                  "setup", "gemini")):
+            return ("Process is alive but waiting on first-run setup "
+                    "(API-key/config screen) — complete the setup form, "
+                    "then restart the backend.")
+        if state.get("phase") == "installing":
+            return "Installing requirements into the app environment…"
+        return ("Process is alive but its port is not accepting yet; "
+                "it may still be starting or waiting on a GUI/setup screen. "
+                "See the backend log.")
+
+    def backend_status(name):
+        folder, exact = app_folder(name)
+        with backends_lock:
+            state = dict(backends.get(exact) or {})
+        info = running_apps.get(exact) or {}
+        proc = info.get("proc") or state.get("proc")
+        alive = bool(proc and proc.poll() is None)
+        assigned = info.get("port") or state.get("port")
+        adopted = state.get("adopted_port")
+        effective = adopted or assigned
+        accepting = bool(alive and effective and port_accepts(effective))
+        if accepting:
+            status = "running"
+        elif alive and state.get("phase") == "installing":
+            status = "installing"
+        elif alive:
+            status = "waiting" if _now() - (state.get("started") or _now()) > 8 else "starting"
+        elif state.get("phase") in ("installing", "starting"):
+            status = state["phase"]
+        elif state.get("exit_code") is not None:
+            status = "failed"
+        else:
+            status = "stopped"
+        return {
+            "name": exact, "status": status,
+            "badge": ("green" if status == "running" else
+                      "amber" if status in ("starting", "installing", "waiting") else
+                      "red" if status == "failed" else "gray"),
+            "alive": alive, "pid": proc.pid if alive else None,
+            "assigned_port": assigned, "adopted_port": adopted,
+            "port": effective if accepting else None,
+            "port_accepts": accepting,
+            "started": state.get("started") or info.get("started"),
+            "exit_code": state.get("exit_code"),
+            "diagnosis": diagnose_waiting(exact, state) if status == "waiting" else None,
+            "relay_base": f"/api/twelfth/apps/{exact}/relay/",
+            "relay_ws": f"/api/twelfth/apps/{exact}/relay-ws/",
+            "log_tail": tail(backend_log_path(exact), 3000),
+        }
+
+    def requirements_marker(scope_id, req_file):
+        digest = hashlib.sha256(Path(req_file).read_bytes()).hexdigest()
+        return os.path.join(venv_dir(scope_id), ".requirements.sha256"), digest
+
+    def start_backend(name, install=True):
+        folder, exact = app_folder(name)
+        if not os.path.isdir(folder):
+            return _err(404, f"apps/{exact}/ does not exist.")
+        if not os.path.isfile(os.path.join(folder, "main.py")):
+            return _err(400, f"'{exact}' has no root main.py, so it is not a "
+                             "server app; static apps are served as pages.")
+        current = backend_status(exact)
+        if current["alive"]:
+            return {"ok": True, "backend": current, "note": "Already running."}
+        used = {i.get("port") for i in running_apps.values() if i.get("port")}
+        port = next((p for p in app_ports
+                     if p not in used and not port_accepts(p) and port_bindable(p)), None)
+        if port is None:
+            return _err(409, f"No free port in {app_ports[0]}-{app_ports[-1]}; "
+                             "stop another app first.")
+        scope_id = f"app:{exact}"
+        state = {"phase": "starting", "port": port, "adopted_port": None,
+                 "started": _now(), "exit_code": None, "proc": None}
+        with backends_lock:
+            backends[exact] = state
+        log_path = backend_log_path(exact)
+
+        def work(append, job):
+            logf = open(log_path, "ab")
+            try:
+                req_file = os.path.join(folder, "requirements.txt")
+                if install and os.path.isfile(req_file):
+                    marker, digest = requirements_marker(scope_id, req_file)
+                    installed = ""
+                    try:
+                        installed = Path(marker).read_text().strip()
+                    except Exception:
+                        pass
+                    if installed != digest:
+                        state["phase"] = "installing"
+                        append("Installing requirements into the app environment…\n")
+                        logf.write(b"[agentbench] installing requirements...\n")
+                        logf.flush()
+                        py = ensure_venv(scope_id, append)
+                        proc = subprocess.Popen(
+                            [py, "-m", "pip", "install",
+                             "--disable-pip-version-check", "-r", req_file],
+                            cwd=folder, env=child_env(scope_id=scope_id),
+                            stdout=logf, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+                        job["proc"] = proc
+                        code = proc.wait()
+                        if job["status"] == "cancelled":
+                            state["phase"] = "stopped"
+                            return 1
+                        if code != 0:
+                            state.update(phase="failed", exit_code=code)
+                            append(f"Requirements install failed (exit {code}); "
+                                   "see backend log.\n")
+                            return code
+                        Path(marker).write_text(digest)
+                state["phase"] = "starting"
+                env = child_env({"PORT": port, "HOST": "127.0.0.1",
+                                 "AGENTBENCH_APP": exact}, scope_id)
+                logf.write(f"[agentbench] starting main.py on assigned port {port}\n".encode())
+                logf.flush()
+                proc = subprocess.Popen(
+                    [venv_python(scope_id), "-u", "main.py"], cwd=folder, env=env,
+                    stdout=logf, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, start_new_session=True)
+                state["proc"] = proc
+                job["proc"] = proc
+                running_apps[exact] = {"proc": proc, "port": port,
+                                       "started": state["started"]}
+                log_console("APPS", f"Started backend {exact} (assigned port {port})")
+                # Watch: adopt a hardcoded port the app actually listens on
+                # (e.g. a dashboard on 8000 ignoring $PORT), item 27.
+                deadline = _now() + 120
+                while proc.poll() is None and _now() < deadline:
+                    if port_accepts(port):
+                        state["phase"] = "running"
+                        append(f"Backend accepting on assigned port {port}.\n")
+                        break
+                    log_text = tail(log_path, 8000)
+                    for m in re.finditer(r"(?:port|listening|dashboard)[^\d]{0,30}(\d{4,5})",
+                                         log_text, re.I):
+                        cand = int(m.group(1))
+                        if cand != port and 1024 <= cand <= 65535 and port_accepts(cand):
+                            state["adopted_port"] = cand
+                            state["phase"] = "running"
+                            append(f"App ignored $PORT; adopted its listening "
+                                   f"port {cand} for the relay.\n")
+                            break
+                    if state["phase"] == "running":
+                        break
+                    time.sleep(1)
+                else:
+                    if proc.poll() is None:
+                        state["phase"] = "waiting"
+                        append(diagnose_waiting(exact, state) + "\n")
+                code = proc.wait()
+                state.update(phase="failed" if code else "stopped", exit_code=code)
+                if running_apps.get(exact, {}).get("proc") is proc:
+                    running_apps.pop(exact, None)
+                append(f"Backend exited with code {code}.\n")
+                return code
+            finally:
+                logf.close()
+
+        job = start_job("backend", scope_id, folder, fn=work,
+                        command=f"run backend {exact}", timeout=MAX_TIMEOUT)
+        state["job_id"] = job["id"]
+        # Prompt return as "starting backend…" (item 16); poll status.
+        return {"ok": True, "backend": backend_status(exact), "job_id": job["id"]}
+
+    def stop_backend(name):
+        folder, exact = app_folder(name)
+        info = running_apps.pop(exact, None)
+        with backends_lock:
+            state = backends.get(exact) or {}
+            proc = (info or {}).get("proc") or state.get("proc")
+            if state:
+                state.update(phase="stopped", adopted_port=None)
+        job = jobs.get(state.get("job_id") or "")
+        if job and job["status"] == "running":
+            job["status"] = "cancelled"
+        if proc and proc.poll() is None:
+            _kill_tree(proc)
+            log_console("APPS", f"Stopped backend {exact}")
+            return True
+        return False
+
+    @app.post("/api/twelfth/apps/{name}/backend/start")
+    def backend_start(request: Request, name: str, install: bool = True):
+        if (r := gate(request)) is not None:
+            return r
+        return start_backend(name, install=install)
+
+    @app.post("/api/twelfth/apps/{name}/backend/stop")
+    def backend_stop(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        stopped = stop_backend(name)
+        return {"ok": True, "stopped": stopped, "backend": backend_status(name)}
+
+    @app.post("/api/twelfth/apps/{name}/backend/restart")
+    def backend_restart(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        stop_backend(name)
+        return start_backend(name)
+
+    @app.get("/api/twelfth/apps/{name}/backend/status")
+    def backend_status_ep(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        return {"ok": True, "backend": backend_status(name)}
+
+    @app.get("/api/twelfth/apps/{name}/backend/logs")
+    def backend_logs(request: Request, name: str, chars: int = 6000):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        return {"ok": True, "name": exact,
+                "log": tail(backend_log_path(exact), max(0, min(chars, 100000)))}
+
+    # ======================================================================
+    # Relay to the running backend: HTTP + WebSocket (items 9, 27)
+    # ======================================================================
+    def relay_target(name):
+        status = backend_status(name)
+        port = status["adopted_port"] or status["assigned_port"]
+        if not status["alive"] or not port:
+            return None, _err(503, f"Backend for '{status['name']}' is not running "
+                                   f"(status: {status['status']}). "
+                                   + (status["diagnosis"] or "Start it first."),
+                              backend=status)
+        return port, None
+
+    @app.api_route("/api/twelfth/apps/{name}/relay/{path:path}",
+                   methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    async def relay_http(request: Request, name: str, path: str):
+        if (r := gate(request)) is not None:
+            return r
+        port, err = relay_target(name)
+        if err is not None:
+            return err
+        url = f"http://127.0.0.1:{port}/{path}"
+        if request.url.query:
+            url += "?" + request.url.query
+        headers = {k: v for k, v in request.headers.items()
+                   if k.lower() not in ("host", "content-length",
+                                        "x-agentbench-owner-token", "authorization",
+                                        "connection")}
+        body = await request.body()
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                resp = await client.request(request.method, url, headers=headers,
+                                            content=body)
+        except Exception as e:
+            return _err(502, f"Relay to backend on port {port} failed: {e}")
+        out_headers = {k: v for k, v in resp.headers.items()
+                       if k.lower() not in ("content-length", "transfer-encoding",
+                                            "connection", "content-encoding")}
+        return Response(resp.content, status_code=resp.status_code,
+                        headers=out_headers)
+
+    async def _ws_read_frame(reader):
+        head = await reader.readexactly(2)
+        fin_op, b2 = head[0], head[1]
+        opcode = fin_op & 0x0F
+        masked = bool(b2 & 0x80)
+        length = b2 & 0x7F
+        if length == 126:
+            length = struct.unpack(">H", await reader.readexactly(2))[0]
+        elif length == 127:
+            length = struct.unpack(">Q", await reader.readexactly(8))[0]
+        mask = await reader.readexactly(4) if masked else b""
+        payload = await reader.readexactly(length) if length else b""
+        if masked:
+            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        return opcode, payload
+
+    def _ws_frame(opcode, payload, mask=False):
+        head = bytes([0x80 | opcode])
+        length = len(payload)
+        mask_bit = 0x80 if mask else 0
+        if length < 126:
+            head += bytes([mask_bit | length])
+        elif length < 65536:
+            head += bytes([mask_bit | 126]) + struct.pack(">H", length)
+        else:
+            head += bytes([mask_bit | 127]) + struct.pack(">Q", length)
+        if mask:
+            key = secrets.token_bytes(4)
+            payload = bytes(b ^ key[i % 4] for i, b in enumerate(payload))
+            return head + key + payload
+        return head + payload
+
+    @app.websocket("/api/twelfth/apps/{name}/relay-ws/{path:path}")
+    async def relay_ws(websocket: WebSocket, name: str, path: str):
+        if not gate_ws(websocket):
+            await websocket.close(code=4403)
+            return
+        port, err = relay_target(name)
+        if err is not None:
+            await websocket.close(code=4503)
+            return
+        query = websocket.url.query
+        # Strip our token from the forwarded query.
+        params = [(k, v) for k, v in urllib.parse.parse_qsl(query) if k != "token"]
+        target = "/" + path + (("?" + urllib.parse.urlencode(params)) if params else "")
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        except Exception:
+            await websocket.close(code=4502)
+            return
+        key = base64.b64encode(secrets.token_bytes(16)).decode()
+        writer.write((
+            f"GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        ).encode())
+        await writer.drain()
+        try:
+            status_line = await asyncio.wait_for(reader.readline(), timeout=10)
+            while True:
+                line = await asyncio.wait_for(reader.readline(), timeout=10)
+                if line in (b"\r\n", b"", b"\n"):
+                    break
+        except Exception:
+            writer.close()
+            await websocket.close(code=4502)
+            return
+        if b"101" not in status_line:
+            writer.close()
+            await websocket.close(code=4502)
+            return
+        await websocket.accept()
+
+        async def client_to_backend():
+            try:
+                while True:
+                    msg = await websocket.receive()
+                    if msg["type"] == "websocket.disconnect":
+                        break
+                    if msg.get("bytes") is not None:
+                        writer.write(_ws_frame(2, msg["bytes"], mask=True))
+                    elif msg.get("text") is not None:
+                        writer.write(_ws_frame(1, msg["text"].encode(), mask=True))
+                    await writer.drain()
+            except Exception:
+                pass
+            finally:
+                try:
+                    writer.write(_ws_frame(8, b"", mask=True))
+                    writer.close()
+                except Exception:
+                    pass
+
+        async def backend_to_client():
+            try:
+                while True:
+                    opcode, payload = await _ws_read_frame(reader)
+                    if opcode == 8:
+                        break
+                    if opcode == 9:  # ping -> pong
+                        writer.write(_ws_frame(10, payload, mask=True))
+                        await writer.drain()
+                        continue
+                    if opcode == 1:
+                        await websocket.send_text(payload.decode("utf-8", "replace"))
+                    elif opcode == 2:
+                        await websocket.send_bytes(payload)
+            except Exception:
+                pass
+            finally:
+                try:
+                    await websocket.close()
+                except Exception:
+                    pass
+
+        await asyncio.gather(client_to_backend(), backend_to_client(),
+                             return_exceptions=True)
+
+    @app.get("/api/twelfth/apps/{name}/relay-info")
+    def relay_info(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        status = backend_status(name)
+        return {"ok": True, "backend": status,
+                "http_relay": status["relay_base"] + "<path>",
+                "websocket_relay": status["relay_ws"] + "<path>",
+                "auth": "Owner token header (or ?token= for WebSocket only)."}
+
+    # ======================================================================
+    # Headless GUI bridge (items 27-29): screenshot, input, audio PCM,
+    # pairing + first-run setup. Plain errors when a tool is missing —
+    # never a fake frame.
+    # ======================================================================
+    def gui_env():
+        env = child_env()
+        return env
+
+    @app.get("/api/twelfth/apps/{name}/gui/status")
+    def gui_status(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        display = ensure_display()
+        return {"ok": True, "name": exact, "display": display,
+                "xauthority": bridge.get("xauthority"),
+                "xvfb": bool(shutil.which("Xvfb")),
+                "xdotool": bool(shutil.which("xdotool")),
+                "screenshot_tools": [t for t in ("ffmpeg", "scrot", "import", "xwd")
+                                     if shutil.which(t)],
+                "pulseaudio": ensure_pulse(),
+                "backend": backend_status(exact),
+                "audio": audio_status(exact)}
+
+    @app.get("/api/twelfth/apps/{name}/gui/screenshot")
+    def gui_screenshot(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        display = ensure_display()
+        if not display:
+            return _err(503, "No X display and Xvfb is not installed, so the GUI "
+                             "cannot be grabbed. Install xvfb (and xdotool for "
+                             "input) on the host, or run the app locally. Qt "
+                             "offscreen renders invisibly and cannot be grabbed "
+                             "from another process.")
+        env = gui_env()
+        attempts = []
+        if shutil.which("ffmpeg"):
+            attempts.append(["ffmpeg", "-y", "-f", "x11grab", "-video_size",
+                             "1280x800", "-i", display, "-frames:v", "1",
+                             "-f", "image2pipe", "-vcodec", "png", "-"])
+        if shutil.which("scrot"):
+            attempts.append(["scrot", "-o", "-"])
+        if shutil.which("import"):
+            attempts.append(["import", "-window", "root", "png:-"])
+        for argv in attempts:
+            try:
+                r = subprocess.run(argv, capture_output=True, timeout=15, env=env)
+                if r.returncode == 0 and r.stdout[:8] == b"\x89PNG\r\n\x1a\n":
+                    return Response(r.stdout, media_type="image/png",
+                                    headers={"Cache-Control": "no-store"})
+            except Exception:
+                continue
+        return _err(503, "GUI grab failed: no working screenshot tool "
+                         "(tried ffmpeg x11grab / scrot / ImageMagick import). "
+                         "Install one of them; the app itself may still be "
+                         "running — see backend status/log.",
+                    backend=backend_status(name))
+
+    @app.post("/api/twelfth/apps/{name}/gui/input")
+    def gui_input(request: Request, name: str, req: GuiInput):
+        if (r := gate(request)) is not None:
+            return r
+        display = ensure_display()
+        xdotool = shutil.which("xdotool")
+        if not display or not xdotool:
+            return _err(503, "Input injection needs an X display (Xvfb) and "
+                             "xdotool; one of them is missing on this host.")
+        env = gui_env()
+        cmds = []
+        a = req.action.lower()
+        if a in ("move", "hover") and req.x is not None:
+            cmds = [["mousemove", str(req.x), str(req.y or 0)]]
+        elif a in ("click", "dblclick"):
+            if req.x is not None:
+                cmds.append(["mousemove", str(req.x), str(req.y or 0)])
+            cmds.append(["click", "--repeat", "2" if a == "dblclick" else "1",
+                         str(req.button or 1)])
+        elif a == "wheel" or a == "scroll":
+            if req.x is not None:
+                cmds.append(["mousemove", str(req.x), str(req.y or 0)])
+            btn = "5" if (req.delta_y or 0) > 0 else "4"
+            cmds.append(["click", "--repeat", str(max(1, abs(req.delta_y or 1) // 40 or 1)), btn])
+        elif a == "drag" and None not in (req.x, req.y, req.x2, req.y2):
+            cmds = [["mousemove", str(req.x), str(req.y)],
+                    ["mousedown", str(req.button or 1)],
+                    ["mousemove", str(req.x2), str(req.y2)],
+                    ["mouseup", str(req.button or 1)]]
+        elif a == "key" and req.key:
+            cmds = [["key", "--", req.key]]
+        elif a == "type" and req.text is not None:
+            cmds = [["type", "--delay", "5", "--", req.text]]
+        else:
+            return _err(400, f"Unknown or incomplete GUI action: {req.action!r}. "
+                             "Use click/dblclick/move/hover/wheel/scroll/drag/key/type "
+                             "with x/y, key, or text as appropriate.")
+        for cmd in cmds:
+            r = subprocess.run([xdotool] + cmd, capture_output=True, text=True,
+                               timeout=15, env=env)
+            if r.returncode != 0:
+                return _err(502, f"xdotool {' '.join(cmd[:1])} failed: "
+                                 f"{(r.stderr or r.stdout).strip()[-300:]}")
+        return {"ok": True, "action": a}
+
+    # -- speaker PCM tee / mic PCM intake (item 29) --------------------------
+    def audio_bucket(name):
+        with audio_lock:
+            return audio.setdefault(name, {
+                "speaker": bytearray(), "speaker_seq": 0,
+                "mic": bytearray(), "mic_seq": 0,
+                "sample_rate": 24000, "channels": 1, "format": "s16le",
+                "capture_proc": None, "play_proc": None})
+
+    def audio_status(name):
+        b = audio_bucket(name)
+        return {"sample_rate": b["sample_rate"], "channels": b["channels"],
+                "format": b["format"], "speaker_bytes": len(b["speaker"]),
+                "speaker_seq": b["speaker_seq"], "mic_bytes": len(b["mic"]),
+                "mic_seq": b["mic_seq"], "pulseaudio": bridge["pulse"]}
+
+    def _append_pcm(bucket, kind, data):
+        with audio_lock:
+            bucket[kind] += data
+            bucket[kind + "_seq"] += len(data)
+            if len(bucket[kind]) > 4 * 1024 * 1024:
+                del bucket[kind][:len(bucket[kind]) - 4 * 1024 * 1024]
+
+    @app.post("/api/twelfth/apps/{name}/gui/audio/speaker")
+    async def speaker_push(request: Request, name: str):
+        """Bridge/app tees raw speaker PCM here; viewer polls it back."""
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        data = await request.body()
+        _append_pcm(audio_bucket(exact), "speaker", data)
+        return {"ok": True, "audio": audio_status(exact)}
+
+    @app.get("/api/twelfth/apps/{name}/gui/audio/speaker.pcm")
+    def speaker_pull(request: Request, name: str, since: int = 0):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        b = audio_bucket(exact)
+        with audio_lock:
+            start = max(0, len(b["speaker"]) - (b["speaker_seq"] - since)) \
+                if since else 0
+            data = bytes(b["speaker"][start:])
+            seq = b["speaker_seq"]
+        return Response(data, media_type="application/octet-stream", headers={
+            "X-Audio-Seq": str(seq), "X-Audio-Sample-Rate": str(b["sample_rate"]),
+            "X-Audio-Channels": str(b["channels"]), "X-Audio-Format": b["format"],
+            "Cache-Control": "no-store"})
+
+    @app.post("/api/twelfth/apps/{name}/gui/audio/test-tone")
+    def speaker_test_tone(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        b = audio_bucket(exact)
+        rate = b["sample_rate"]
+        frames = b"".join(struct.pack(
+            "<h", int(12000 * math.sin(2 * math.pi * 440 * i / rate)))
+            for i in range(rate // 2))
+        _append_pcm(b, "speaker", frames)
+        return {"ok": True, "audio": audio_status(exact)}
+
+    @app.post("/api/twelfth/apps/{name}/gui/audio/mic")
+    async def mic_push(request: Request, name: str):
+        """Viewer Talk path: browser mic PCM in; app/bridge pulls it, and it
+        is also played into the PulseAudio virtual source when available."""
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        data = await request.body()
+        b = audio_bucket(exact)
+        _append_pcm(b, "mic", data)
+        if ensure_pulse() and shutil.which("pacat"):
+            try:
+                proc = b.get("play_proc")
+                if proc is None or proc.poll() is not None:
+                    proc = subprocess.Popen(
+                        ["pacat", "--playback", "--device=agentbench_mic",
+                         f"--rate={b['sample_rate']}", f"--channels={b['channels']}",
+                         "--format=s16le"],
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+                    b["play_proc"] = proc
+                proc.stdin.write(data)
+                proc.stdin.flush()
+            except Exception:
+                pass
+        return {"ok": True, "audio": audio_status(exact)}
+
+    @app.get("/api/twelfth/apps/{name}/gui/audio/mic.pcm")
+    def mic_pull(request: Request, name: str, since: int = 0):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        b = audio_bucket(exact)
+        with audio_lock:
+            start = max(0, len(b["mic"]) - (b["mic_seq"] - since)) if since else 0
+            data = bytes(b["mic"][start:])
+            seq = b["mic_seq"]
+        return Response(data, media_type="application/octet-stream", headers={
+            "X-Audio-Seq": str(seq), "Cache-Control": "no-store"})
+
+    # -- pairing + first-run setup (items 27, 28) ----------------------------
+    def pairing_path(name):
+        return os.path.join(state_dir, f"pairing-{name}.json")
+
+    @app.post("/api/twelfth/apps/{name}/gui/pairing/mint")
+    def pairing_mint(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        key = secrets.token_urlsafe(24)
+        record = {"sha256": hashlib.sha256(key.encode()).hexdigest(),
+                  "minted": _now(), "attempts": 0}
+        Path(pairing_path(exact)).write_text(json.dumps(record))
+        os.chmod(pairing_path(exact), 0o600)
+        return {"ok": True, "pairing_key": key,
+                "note": "Shown once; only its hash is stored. At most 3 "
+                        "failed verify attempts, then mint again."}
+
+    @app.post("/api/twelfth/apps/{name}/gui/pairing/verify")
+    def pairing_verify(request: Request, name: str, req: PairReq):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        try:
+            record = json.loads(Path(pairing_path(exact)).read_text())
+        except Exception:
+            return _err(404, "No pairing key minted for this app; mint one first.")
+        if record.get("attempts", 0) >= 3:
+            return _err(429, "Pairing failed 3 times — use 'Pair dashboard "
+                             "again' to mint a fresh key.")
+        ok = hmac.compare_digest(
+            hashlib.sha256((req.key or "").encode()).hexdigest(),
+            record.get("sha256", ""))
+        if not ok:
+            record["attempts"] = record.get("attempts", 0) + 1
+            Path(pairing_path(exact)).write_text(json.dumps(record))
+            return _err(403, "Pairing key does not match.")
+        return {"ok": True, "paired": True}
+
+    @app.post("/api/twelfth/apps/{name}/gui/setup")
+    def gui_setup(request: Request, name: str, req: SetupReq):
+        """First-run setup form: writes config/api_keys.json (0600).
+        The key value is never logged or echoed back."""
+        if (r := gate(request)) is not None:
+            return r
+        folder, exact = app_folder(name)
+        if not os.path.isdir(folder):
+            return _err(404, f"apps/{exact}/ does not exist.")
+        config_dir = os.path.join(folder, "config")
+        os.makedirs(config_dir, exist_ok=True)
+        config_path = os.path.join(config_dir, "api_keys.json")
+        config = {}
+        try:
+            config = json.loads(Path(config_path).read_text())
+        except Exception:
+            pass
+        if req.gemini_api_key:
+            config["gemini_api_key"] = req.gemini_api_key
+            config["os_system"] = config.get("os_system", "agentbench")
+        if req.local_only is not None:
+            config["local_only"] = bool(req.local_only)
+            config.setdefault("os_system", "agentbench")
+        if req.pipeline:
+            config["pipeline"] = req.pipeline
+        for k, v in (req.extra or {}).items():
+            if re.match(r"^[A-Za-z0-9_.-]{1,64}$", k):
+                config[k] = v
+        tmp = config_path + ".tmp"
+        Path(tmp).write_text(json.dumps(config, indent=2))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, config_path)
+        log_console("APPS", f"Setup config written for {exact} "
+                            f"(keys: {', '.join(sorted(config))}; values not logged)")
+        return {"ok": True, "name": exact,
+                "config_path": rel_of(config_path),
+                "configured_keys": sorted(config),
+                "note": "Restart the backend to pick up the new config."}
+
+    # ======================================================================
+    # Per-app data folder (item 31) + script delivery (item 32)
+    # ======================================================================
+    def strip_credentials(value, path="", skipped=None):
+        skipped = skipped if skipped is not None else []
+        if isinstance(value, dict):
+            out = {}
+            for k, v in value.items():
+                child = f"{path}.{k}" if path else str(k)
+                if CREDENTIAL_KEY_RE.search(str(k)):
+                    skipped.append(child)
+                    continue
+                out[k] = strip_credentials(v, child, skipped)
+            return out
+        if isinstance(value, list):
+            return [strip_credentials(v, f"{path}[{i}]", skipped)
+                    for i, v in enumerate(value)]
+        return value
+
+    def app_data_path(name):
+        _, exact = app_folder(name)
+        folder = os.path.join(workspace, "data", exact)
+        return exact, os.path.join(folder, "app-data.json")
+
+    @app.get("/api/twelfth/apps/{name}/app-data")
+    def app_data_load(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        exact, path = app_data_path(name)
+        if not os.path.isfile(path):
+            return {"ok": True, "name": exact, "data": {},
+                    "path": rel_of(path), "exists": False}
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception as e:
+            return _err(500, f"app-data.json is not valid JSON: {e}")
+        return {"ok": True, "name": exact, "data": data,
+                "path": rel_of(path), "exists": True,
+                "modified": os.path.getmtime(path)}
+
+    @app.put("/api/twelfth/apps/{name}/app-data")
+    @app.post("/api/twelfth/apps/{name}/app-data")
+    def app_data_save(request: Request, name: str, req: AppDataReq):
+        if (r := gate(request)) is not None:
+            return r
+        exact, path = app_data_path(name)
+        skipped = []
+        clean = strip_credentials(req.data or {}, skipped=skipped)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        Path(tmp).write_text(json.dumps(clean, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+        return {"ok": True, "name": exact, "path": rel_of(path),
+                "skipped_credential_keys": skipped,
+                "modified": os.path.getmtime(path)}
+
+    @app.delete("/api/twelfth/apps/{name}/app-data")
+    def app_data_delete(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        exact, path = app_data_path(name)
+        if os.path.isfile(path):
+            os.remove(path)
+        return {"ok": True, "name": exact, "deleted": True}
+
+    @app.get("/api/twelfth/apps/{name}/script-delivery")
+    def script_delivery_ep(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        return {"ok": True, "name": exact, **script_delivery(exact)}
+
+    log_console("APPS", "Twelfth-batch backend registered "
+                        f"(owner gate {'configured' if owner_token() else 'DISABLED — set ' + TOKEN_ENV}).")
+    return {"registered": True, "owner_gate_configured": bool(owner_token()),
+            "prefix": "/api/twelfth"}

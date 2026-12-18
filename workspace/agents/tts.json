@@ -1,0 +1,6 @@
+{
+  "name": "Text-to-Speech Agent",
+  "role": "Turns text into spoken audio with the selected voice profile, and saves the clip to data/audio/.",
+  "tools": [],
+  "model_profile": ""
+}

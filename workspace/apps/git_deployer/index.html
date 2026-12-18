@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Git Deployer — assess, clone, run</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;background:#0f172a;color:#e2e8f0}
+h1{font-size:28px}.card{background:#1e293b;border-radius:12px;padding:18px;margin:14px 0}
+label{display:block;margin:10px 0 4px;font-weight:600}
+input,select,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;box-sizing:border-box}
+button{background:#2563eb;color:#fff;border:0;padding:10px 16px;border-radius:8px;cursor:pointer;margin:8px 6px 0 0;font-weight:700}
+button.secondary{background:#334155}.muted{color:#94a3b8;font-size:14px}
+code{background:#0f172a;padding:2px 6px;border-radius:4px}pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}
+#toast{position:sticky;top:8px;background:#14532d;color:#dcfce7;border-radius:8px;padding:8px 12px;display:none}
+</style>
+</head>
+<body>
+<h1>🚀 Git Deployer</h1>
+<div id="toast" role="status"></div>
+<p class="muted">Assess, clone, install and run a git repository through the <strong>Git Deployer Agent</strong>
+(<code>git_deployer</code> tool). This is <strong>owner / token-gated</strong>: the server only enables
+deploy/clone/run when an owner token is configured (see <code>data/git_deployer/README.md</code>);
+this page never asks for, stores, or sends a token or any secret. Never put credentials in a repo URL.</p>
+
+<div class="card">
+  <label for="repo">Repository URL (https, no credentials)</label>
+  <input id="repo" placeholder="https://github.com/owner/repo.git">
+  <label for="name">App name (folder under apps/)</label>
+  <input id="name" placeholder="my-app">
+  <label for="notes">Notes for the agent (entry point, setup steps, port…)</label>
+  <textarea id="notes" rows="3" placeholder="Follow the repo README/setup instructions; report the real running state and log, not just a badge."></textarea>
+  <p>
+    <button type="button" data-action="assess">Assess</button>
+    <button type="button" data-action="clone">Clone</button>
+    <button type="button" data-action="deploy">Deploy (clone + install + run)</button>
+    <button type="button" class="secondary" data-action="status">Status</button>
+    <button type="button" class="secondary" data-action="stop">Stop</button>
+    <button type="button" class="secondary" data-action="list">List deployments</button>
+  </p>
+  <p id="status" class="muted">Pick an action. In Chat you can also just ask: “deploy &lt;repo url&gt;”.</p>
+  <pre id="out" aria-live="polite"></pre>
+</div>
+
+<div class="card">
+  <h2>Supported</h2>
+  <p class="muted">Python apps (<code>main.py</code> / <code>agent_web.py</code> / <code>app.py</code>,
+  <code>requirements.txt</code>), Node apps (<code>package.json</code> start script), and static sites
+  (<code>index.html</code>). Assessment reads README/setup/requirements first and reports what it found
+  before running anything. Docker/compose deploys need a Docker CLI/daemon on the host and are reported
+  plainly when unavailable. A deployment counts as running only when its process is alive and its port
+  answers — the status check verifies both and shows the log tail on failure.</p>
+</div>
+
+<script>
+'use strict';
+/* Inline script. Actions go to the parent (which owns the token gate and the
+   git_deployer tool routing) via postMessage, and to POST /api/git-deployer
+   when served directly by agent_web.py. No token/secret is handled here. */
+var $ = function (id) { return document.getElementById(id); };
+function toast(msg){var t=$('toast');t.textContent=msg;t.style.display='block';setTimeout(function(){t.style.display='none';},3500);}
+function validRepo(url){
+  if(!url) return 'Enter a repository URL first.';
+  if(!/^https:\/\//i.test(url)) return 'Use an https:// repository URL.';
+  if(/^https:\/\/[^/]*@/i.test(url)) return 'Remove credentials from the URL — never paste tokens here.';
+  return '';
+}
+function run(action){
+  var repo = $('repo').value.trim(), name = $('name').value.trim(), notes = $('notes').value.trim();
+  if(action !== 'list' && action !== 'status' && action !== 'stop'){
+    var err = validRepo(repo);
+    if(err){ $('status').textContent = err; toast(err); return; }
+  }
+  if((action === 'status' || action === 'stop') && !name && !repo){
+    $('status').textContent = 'Enter the app name (or repo URL) first.'; return;
+  }
+  var payload = { type:'agentbench:git-deployer', app:'git_deployer', action:action,
+                  repo_url:repo, name:name, notes:notes };
+  try{ window.parent.postMessage(payload,'*'); }catch(e){}
+  try{ localStorage.setItem('agentbench:git_deployer', JSON.stringify({repo:repo,name:name,notes:notes})); }catch(e){}
+  $('status').textContent = 'Sent “'+action+'” to the Git Deployer Agent — watch Chat / this panel for the real result (process + port + log).';
+  $('out').textContent = JSON.stringify({action:action,repo_url:repo,name:name,notes:notes},null,2);
+  toast('Git Deployer: '+action+' sent.');
+  if(window.fetch){
+    fetch('/api/git-deployer',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:action,repo_url:repo,name:name,notes:notes})})
+      .then(function(r){return r.text().then(function(t){return {ok:r.ok,status:r.status,text:t};});})
+      .then(function(res){
+        if(res.ok){ $('out').textContent = res.text; $('status').textContent='Done — see result below.'; }
+        else if(res.status===401||res.status===403){
+          $('status').textContent='Refused by the server gate ('+res.status+'): git deployer is owner/token-gated and disabled unless the owner token is configured. See data/git_deployer/README.md.';
+        } else if(res.status!==404){
+          $('status').textContent='Server replied '+res.status+' — see below.'; $('out').textContent=res.text;
+        } /* 404: parent postMessage path owns it */
+      }).catch(function(){ /* parent postMessage path owns it */ });
+  }
+}
+document.querySelectorAll('[data-action]').forEach(function(b){
+  b.addEventListener('click',function(){run(b.getAttribute('data-action'));});
+});
+window.addEventListener('message',function(ev){
+  var m=ev.data||{};
+  if(m.type==='agentbench:git-deployer:result'){
+    $('status').textContent=m.message||'Result received.';
+    $('out').textContent=typeof m.result==='string'?m.result:JSON.stringify(m.result,null,2);
+  }
+});
+try{
+  var saved=JSON.parse(localStorage.getItem('agentbench:git_deployer')||'null');
+  if(saved){$('repo').value=saved.repo||'';$('name').value=saved.name||'';$('notes').value=saved.notes||'';}
+}catch(e){}
+</script>
+</body>
+</html>

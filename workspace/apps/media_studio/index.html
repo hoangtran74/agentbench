@@ -1,1 +1,136 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Media Studio — Text to Image & Video</title><style>body{font-family:system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;background:#0f172a;color:#e2e8f0}h1{font-size:28px}h2{margin-top:28px}.card{background:#1e293b;border-radius:12px;padding:18px;margin:14px 0}label{display:block;margin:10px 0 4px}input,select,button{width:100%;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;box-sizing:border-box}button{background:#2563eb;border:none;cursor:pointer;font-weight:700;margin-top:12px}button:hover{background:#1d4ed8}img,video,canvas{max-width:100%;border-radius:8px;margin-top:12px;display:block}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}code{background:#0f172a;padding:2px 6px;border-radius:4px;font-size:13px}.muted{color:#94a3b8;font-size:14px}</style></head><body><h1>🎨 Media Studio</h1><p class="muted">Text-to-Image and Text-to-Video, in your browser. In chat, the same work is done by the Text-to-Image Agent and Text-to-Video Agent using the <code>text_to_image</code> / <code>text_to_video</code> tools.</p><div class="card"><h2>🖼️ Text to Image</h2><label>Prompt</label><input id="ip" value="a lighthouse at sunset, dramatic clouds, photorealistic"><div class="row"><div><label>Style</label><select id="is"><option>photorealistic</option><option>anime</option><option>watercolor</option><option>cyberpunk</option><option>logo</option></select></div><div><label>Size</label><select id="isz"><option value="1024x1024">Square 1024×1024</option><option value="1280x720">Landscape 1280×720</option><option value="720x1280">Portrait 720×1280</option></select></div></div><button onclick="makeImage()">Generate image</button><p id="ist" class="muted"></p><img id="img" alt=""><a id="idl" href="#" download="image.png"></a></div><div class="card"><h2>🎬 Text to Video</h2><label>Prompt</label><input id="vp" value="a lighthouse beam sweeping across waves at night"><div class="row"><div><label>Duration (seconds)</label><input id="vd" type="number" value="4" min="2" max="8"></div><div><label>Style</label><select id="vs"><option>cinematic</option><option>anime</option><option>neon</option><option>documentary</option></select></div></div><button onclick="makeVideo()">Generate video (WebM, recorded live)</button><p id="vt" class="muted"></p><canvas id="cv" width="640" height="360"></canvas><video id="vid" controls></video><a id="vdl" href="#" download="video.webm"></a></div><div class="card"><h2>🤖 For other agents</h2><p class="muted">Delegate in real time — do not describe media you have not generated:</p><code>text_to_image(prompt="...", style="photorealistic", size="1280x720")</code><br><br><code>text_to_video(prompt="...", duration_seconds=4, fps=8, size="640x360")</code><p class="muted">Both tools return <code>{ok, path, prompt, style, seed, ...}</code>. Share the returned <code>path</code> exactly.</p></div><script>function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h}function makeImage(){const p=document.getElementById('ip').value.trim();if(!p)return alert('Enter a prompt');const s=document.getElementById('is').value,[w,h]=document.getElementById('isz').value.split('x');const seed=hash(p)%100000;const url=`https://image.pollinations.ai/prompt/${encodeURIComponent(p+', '+s+' style')}?width=${w}&height=${h}&seed=${seed}&model=flux&nologo=true`;document.getElementById('ist').textContent='Generating…';const im=document.getElementById('img');im.onload=()=>{document.getElementById('ist').textContent=`Done — ${w}×${h}, seed ${seed}`;const a=document.getElementById('idl');a.href=url;a.textContent='⬇ Download image'};im.onerror=()=>document.getElementById('ist').textContent='Image service failed — try again.';im.src=url}async function makeVideo(){const p=document.getElementById('vp').value.trim();if(!p)return alert('Enter a prompt');const dur=Math.max(2,Math.min(8,+document.getElementById('vd').value||4));const cv=document.getElementById('cv'),ctx=cv.getContext('2d');const hue=hash(p)%360;const stream=cv.captureStream(30);const rec=new MediaRecorder(stream,{mimeType:'video/webm'});const chunks=[];rec.ondataavailable=e=>chunks.push(e.data);rec.onstop=()=>{const blob=new Blob(chunks,{type:'video/webm'});const url=URL.createObjectURL(blob);const v=document.getElementById('vid');v.src=url;const a=document.getElementById('vdl');a.href=url;a.textContent='⬇ Download video (WebM)';document.getElementById('vt').textContent=`Done — ${dur}s WebM`};document.getElementById('vt').textContent='Recording…';rec.start();const t0=performance.now();(function frame(now){const t=(now-t0)/1000/dur;const g=ctx.createLinearGradient(0,0,0,360);g.addColorStop(0,`hsl(${(hue+t*30)%360} 70% 60%)`);g.addColorStop(1,`hsl(${(hue+50)%360} 70% 25%)`);ctx.fillStyle=g;ctx.fillRect(0,0,640,360);for(let i=0;i<6;i++){ctx.beginPath();ctx.arc(((i*97+now/20)%640),180+Math.sin(now/500+i)*40,30+i*6,0,7);ctx.fillStyle='rgba(255,255,255,.25)';ctx.fill()}ctx.fillStyle='#fff';ctx.font='bold 28px system-ui';ctx.textAlign='center';ctx.fillText(p.slice(0,42),320,170);ctx.fillRect(0,352,640*t,8);if(t<1)requestAnimationFrame(frame);else rec.stop()})(t0)}</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Media Studio — Generate in Chat</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;background:#0f172a;color:#e2e8f0}
+h1{font-size:28px}h2{margin-top:8px}.card{background:#1e293b;border-radius:12px;padding:18px;margin:14px 0}
+label{display:block;margin:10px 0 4px}input,select,textarea,button{width:100%;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;box-sizing:border-box}
+button{background:#2563eb;border:none;cursor:pointer;font-weight:700;margin-top:12px}button:hover{background:#1d4ed8}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:640px){.row{grid-template-columns:1fr}}
+code{background:#0f172a;padding:2px 6px;border-radius:4px;font-size:13px}.muted{color:#94a3b8;font-size:14px}
+#toast{position:sticky;top:8px;background:#14532d;color:#dcfce7;border-radius:8px;padding:8px 12px;display:none}
+.history div{border-top:1px solid #334155;padding:8px 0;font-size:14px}
+</style>
+</head>
+<body>
+<h1>🎨 Media Studio</h1>
+<div id="toast" role="status"></div>
+<p class="muted">Generate opens <strong>Chat → Image</strong> or <strong>Chat → Video</strong> with your prompt, style and size
+filled in for review — press Send there and Chat's generator makes the media (preview inline in chat).
+This app no longer generates via Pollinations or a canvas recording.
+Your form and request history autosave to <code>data/media_studio/app-data.json</code>.</p>
+<p id="saveStatus" class="muted">Not saved yet this session.</p>
+<div class="card">
+  <h2>🖼️ Text to Image</h2>
+  <label for="ip">Prompt</label>
+  <textarea id="ip" rows="3">a lighthouse at sunset, dramatic clouds, photorealistic</textarea>
+  <div class="row">
+    <div><label for="is">Style</label>
+      <select id="is"><option>photorealistic</option><option>anime</option><option>watercolor</option><option>cyberpunk</option><option>logo</option></select></div>
+    <div><label for="isz">Size</label>
+      <select id="isz"><option value="1024x1024">Square 1024×1024</option><option value="1280x720">Landscape 1280×720</option><option value="720x1280">Portrait 720×1280</option></select></div>
+  </div>
+  <button id="genImage" type="button">Generate image in Chat →</button>
+  <p id="ist" class="muted"></p>
+</div>
+<div class="card">
+  <h2>🎬 Text to Video</h2>
+  <label for="vp">Prompt</label>
+  <textarea id="vp" rows="3">a lighthouse beam sweeping across waves at night</textarea>
+  <div class="row">
+    <div><label for="vs">Style</label>
+      <select id="vs"><option>cinematic</option><option>anime</option><option>neon</option><option>documentary</option></select></div>
+    <div><label for="vsz">View / size</label>
+      <select id="vsz"><option value="16:9">Landscape 16:9</option><option value="9:16">Portrait 9:16</option></select></div>
+    <div><label for="vd">Length</label>
+      <select id="vd"><option value="4">4s</option><option value="6">6s</option><option value="8">8s</option></select></div>
+    <div><label for="vq">Quality</label>
+      <select id="vq"><option>720p</option><option>1080p</option><option>4K</option></select></div>
+  </div>
+  <button id="genVideo" type="button">Generate video in Chat →</button>
+  <p id="vt" class="muted"></p>
+</div>
+<div class="card history"><h2>Request history</h2><div id="history"><p class="muted">No requests yet.</p></div></div>
+<div class="card">
+  <h2>🤖 For other agents</h2>
+  <p class="muted">Delegate in real time — do not describe media you have not generated:</p>
+  <code>text_to_image(prompt="...", style="photorealistic", size="1280x720")</code><br><br>
+  <code>text_to_video(prompt="...", duration_seconds=4, size="16:9")</code>
+  <p class="muted">Both tools return <code>{ok, path, prompt, style, seed, ...}</code>. Share the returned <code>path</code> exactly.</p>
+</div>
+<script>
+'use strict';
+/* Inline script (item 32): everything this app needs is in this file.
+   App-data protocol (shared by ancestry_tree / media_studio / voice_studio):
+   - Save: postMessage {type:'agentbench:app-data:save', app, path, data} to the
+     parent, plus PUT /api/apps/<app>/app-data {app, path, data} when served by
+     agent_web.py. localStorage is only an offline fallback.
+   - Load: postMessage {type:'agentbench:app-data:load', app, path}; the parent
+     may reply {type:'agentbench:app-data', app, data}. Also tries
+     GET /api/apps/<app>/app-data. */
+var APP = 'media_studio';
+var APP_DATA_PATH = 'data/media_studio/app-data.json';
+var $ = function (id) { return document.getElementById(id); };
+var history = [];
+var dirty = false, saveTimer = null;
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function toast(msg){var t=$('toast');t.textContent=msg;t.style.display='block';setTimeout(function(){t.style.display='none';},3500);}
+function formState(){return {
+  image:{prompt:$('ip').value,style:$('is').value,size:$('isz').value},
+  video:{prompt:$('vp').value,style:$('vs').value,size:$('vsz').value,duration_seconds:Number($('vd').value)||4,quality:$('vq').value}};}
+function appData(){return {app:APP,title:'Media Studio',version:1,updated_at:new Date().toISOString(),form:formState(),history:history.slice(-50)};}
+function saveAppData(){
+  var data=appData();
+  try{localStorage.setItem('agentbench:'+APP,JSON.stringify(data));}catch(e){}
+  try{window.parent.postMessage({type:'agentbench:app-data:save',app:APP,path:APP_DATA_PATH,data:data},'*');}catch(e){}
+  if(window.fetch){fetch('/api/apps/'+APP+'/app-data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({app:APP,path:APP_DATA_PATH,data:data})})
+    .then(function(r){if(r.ok)$('saveStatus').textContent='Saved to '+APP_DATA_PATH+' · '+new Date().toLocaleTimeString();}).catch(function(){});}
+  $('saveStatus').textContent='Saved (autosave) · '+new Date().toLocaleTimeString();
+}
+function scheduleSave(){dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(saveAppData,600);}
+function applyData(data){
+  if(!data||typeof data!=='object')return;
+  var f=data.form||{};
+  if(f.image){$('ip').value=f.image.prompt||$('ip').value;$('is').value=f.image.style||$('is').value;$('isz').value=f.image.size||$('isz').value;}
+  if(f.video){$('vp').value=f.video.prompt||$('vp').value;$('vs').value=f.video.style||$('vs').value;$('vsz').value=f.video.size||$('vsz').value;$('vd').value=String(f.video.duration_seconds||4);$('vq').value=f.video.quality||$('vq').value;}
+  if(Array.isArray(data.history))history=data.history;
+  renderHistory();
+}
+function renderHistory(){
+  $('history').innerHTML=history.length?history.slice().reverse().map(function(h){
+    return '<div><strong>'+esc(h.mode)+'</strong> · '+esc(h.prompt)+'<br><span class="muted">'+esc(h.style||'')+' · '+esc(h.size||'')+(h.duration_seconds?' · '+esc(h.duration_seconds)+'s':'')+' · '+esc(h.at||'')+'</span></div>';
+  }).join(''):'<p class="muted">No requests yet.</p>';
+}
+function loadAppData(){
+  try{var local=localStorage.getItem('agentbench:'+APP);if(local)applyData(JSON.parse(local));}catch(e){}
+  window.addEventListener('message',function(ev){var m=ev.data||{};
+    if((m.type==='agentbench:app-data'||m.type==='agentbench:app-data:loaded')&&(!m.app||m.app===APP)&&m.data&&!dirty)applyData(m.data);});
+  try{window.parent.postMessage({type:'agentbench:app-data:load',app:APP,path:APP_DATA_PATH},'*');}catch(e){}
+  if(window.fetch){fetch('/api/apps/'+APP+'/app-data').then(function(r){return r.ok?r.json():null;})
+    .then(function(j){if(j&&!dirty)applyData(j.data||j);}).catch(function(){});}
+}
+function generateInChat(mode){
+  var f=formState()[mode];
+  if(!f.prompt.trim()){toast('Enter a prompt first.');return;}
+  var req={mode:mode,category:mode,prompt:f.prompt.trim(),style:f.style,size:f.size,
+           duration_seconds:f.duration_seconds||null,quality:f.quality||null,at:new Date().toISOString()};
+  history.push(req);renderHistory();scheduleSave();
+  var msg={type:'agentbench:open-chat',app:APP,mode:mode,category:mode,prompt:req.prompt,
+           style:req.style,size:req.size,duration_seconds:req.duration_seconds,quality:req.quality};
+  try{window.parent.postMessage(msg,'*');}catch(e){}
+  var status=mode==='image'?$('ist'):$('vt');
+  status.textContent=(window.parent===window
+    ? 'Open Agent Bench Chat → '+(mode==='image'?'Image':'Video')+' and paste this prompt (style: '+req.style+', size: '+req.size+'). Request saved to history.'
+    : 'Opening Chat → '+(mode==='image'?'Image':'Video')+' with prompt/style/size filled in — review, then press Send there.');
+  toast('Sent to Chat '+mode+' for review.');
+}
+$('genImage').addEventListener('click',function(){generateInChat('image');});
+$('genVideo').addEventListener('click',function(){generateInChat('video');});
+['ip','is','isz','vp','vs','vsz','vd','vq'].forEach(function(id){$(id).addEventListener('input',scheduleSave);$(id).addEventListener('change',scheduleSave);});
+loadAppData();renderHistory();
+</script>
+</body>
+</html>

@@ -3,7 +3,8 @@
     {
       "created_at": "2026-12-08T03:11:48.812Z",
       "id": "mfolder-1796699508811-a7gu68",
-      "item_count": 4,
+      "is_voice_profile_folder": false,
+      "item_count": 5,
       "kind": "video",
       "name": "Race to Mars",
       "updated_at": "2026-12-08T03:11:48.812Z"
@@ -11,17 +12,20 @@
     {
       "created_at": "2026-12-08T11:23:37.627Z",
       "id": "mfolder-1796729017626-5vmxlq",
+      "is_voice_profile_folder": false,
       "item_count": 1,
       "kind": "image",
       "name": "Race to Mars",
       "updated_at": "2026-12-08T11:23:37.627Z"
+    },
+    {
+      "created_at": "2026-12-16T00:33:17.990Z",
+      "id": "voice-profile-folder",
+      "is_voice_profile_folder": true,
+      "item_count": 1,
+      "kind": "audio",
+      "name": "Voice Profile",
+      "updated_at": "2026-12-16T00:33:17.990Z"
     }
-  ],
-  "assignments": {
-    "video:workspace:data/videos/previews/video-preview-74.png": "mfolder-1796699508811-a7gu68",
-    "image:workspace:data/images/last-frame-74.png": "mfolder-1796729017626-5vmxlq",
-    "video:workspace:data/videos/previews/video-preview-83.png": "mfolder-1796699508811-a7gu68",
-    "video:workspace:data/videos/previews/Race to Mars movie.mp4": "mfolder-1796699508811-a7gu68",
-    "video:workspace:data/videos/previews/video-preview-86.png": "mfolder-1796699508811-a7gu68"
-  }
+  ]
 }

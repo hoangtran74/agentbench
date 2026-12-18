@@ -1,0 +1,6 @@
+{
+  "name": "Voice Profile Agent",
+  "role": "Creates and manages voice profiles from recorded voice samples.",
+  "tools": [],
+  "model_profile": ""
+}
