@@ -70,6 +70,14 @@ and the config volume; on Docker Desktop also try restarting Docker
 Desktop). Avoid `docker compose down -v` unless you intend to delete
 the Engine config volume (saved API keys).
 
+If startup fails with
+`exec /app/docker-entrypoint.sh: no such file or directory`, the script
+reached the image with Windows CRLF line endings (git `core.autocrlf`
+on checkout), so its shebang pointed at a nonexistent `/bin/sh\r`.
+`.gitattributes` now pins `*.sh` to LF, the Dockerfile strips CR at
+build time, and the entrypoint is invoked via `/bin/sh` — pull, then
+`docker compose up --build --force-recreate` (never `down -v`).
+
 ## Owner token gate (required for code-running features)
 
 The hosted preview gates code-running features to the owner. This repo app

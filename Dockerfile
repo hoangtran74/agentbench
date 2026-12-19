@@ -61,11 +61,19 @@ COPY workspace ./workspace
 RUN useradd --create-home --uid 10001 agentbench \
  && mkdir -p /app/workspace /app/.agentbench \
  && chown -R agentbench:agentbench /app \
- && chmod +x /app/docker-entrypoint.sh
+ && sed -i 's/\r$//' /app/docker-entrypoint.sh \
+ && chmod 755 /app/docker-entrypoint.sh
 # No USER here: the entrypoint starts as root only to fix ownership of
 # the bind-mounted workspace / config volume, then drops to the
 # unprivileged agentbench user before exec'ing the app.
-ENTRYPOINT ["/app/docker-entrypoint.sh"]
+# Invoke via /bin/sh explicitly, never via the script's shebang: a
+# Windows checkout (core.autocrlf) can turn docker-entrypoint.sh CRLF,
+# making the shebang "#!/bin/sh\r" and startup fail with
+# "exec /app/docker-entrypoint.sh: no such file or directory" even
+# though the file is right there. The sed above strips any CR that
+# slipped through (.gitattributes pins eol=lf as well), and /bin/sh
+# invocation makes the exec bit / shebang irrelevant.
+ENTRYPOINT ["/bin/sh", "/app/docker-entrypoint.sh"]
 
 # 8000 = Agent Bench. 8100-8110 = server apps it creates/runs.
 EXPOSE 8000 8100-8110
