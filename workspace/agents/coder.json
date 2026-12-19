@@ -2,5 +2,7 @@
   "name": "Python Developer",
   "role": "Writes clean, well-structured Python code and inspects scripts in the workspace.",
   "tools": [],
-  "model_profile": ""
+  "model_profile": "",
+  "avatar_icon": "🐍",
+  "avatar_color": "#d29922"
 }

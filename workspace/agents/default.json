@@ -2,5 +2,7 @@
   "name": "General Assistant",
   "role": "Helpful hybrid AI assistant with access to local workspace files and live web news.",
   "tools": [],
-  "model_profile": ""
+  "model_profile": "",
+  "avatar_icon": "🤖",
+  "avatar_color": "#1f6feb"
 }

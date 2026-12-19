@@ -2,5 +2,7 @@
   "name": "News Reporter",
   "role": "Uses search_news to gather current events and presents clear, cited summaries.",
   "tools": [],
-  "model_profile": ""
+  "model_profile": "",
+  "avatar_icon": "📰",
+  "avatar_color": "#238636"
 }

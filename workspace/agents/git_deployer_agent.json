@@ -4,5 +4,7 @@
   "tools": [
     "git_deployer"
   ],
-  "model_profile": ""
+  "model_profile": "",
+  "avatar_icon": "🚀",
+  "avatar_color": "#da3633"
 }

@@ -90,6 +90,8 @@ async def _owner_gate_middleware(request: _Request, call_next):
             gated = True
         elif path.startswith("/api/director/approvals/"):
             gated = True
+        elif path.startswith("/api/agents/") and path.endswith("/avatar"):
+            gated = True  # avatar change writes agents/<id>.json
         elif path.startswith("/api/files/") and request.method == "DELETE":
             gated = True
     if gated and not owner_token_ok(request):
@@ -1119,13 +1121,47 @@ DEFAULT_AGENTS = {
 AGENTS = {}
 AGENTS_LOCK = threading.Lock()
 
+# Agent avatars shown above the Agent flow Sankey. Icon + colour are stored
+# per agent in agents/<id>.json (avatar_icon / avatar_color) so a change
+# persists across restarts; these defaults give every kept agent a distinct
+# avatar before any customisation, and the Sankey bar uses the same colour.
+AGENT_AVATAR_ICONS = ["🤖", "🔎", "📰", "🐍", "🚀", "🌐", "🌳", "🧠",
+                      "🛠️", "🎨", "📊", "🧭", "🦉", "🐙", "⭐", "💡"]
+AGENT_AVATAR_COLORS = ["#1f6feb", "#8957e5", "#d29922", "#238636", "#da3633",
+                       "#2da44e", "#bc4c00", "#8250df", "#0a7ea4", "#a40e4c",
+                       "#57606a", "#1a7f37"]
+AGENT_AVATAR_DEFAULTS = {
+    "default": ("🤖", "#1f6feb"),
+    "analyst": ("🔎", "#8957e5"),
+    "reporter": ("📰", "#238636"),
+    "coder": ("🐍", "#d29922"),
+    "git_deployer_agent": ("🚀", "#da3633"),
+    "internet_access_agent": ("🌐", "#0a7ea4"),
+    "ancestry_helper": ("🌳", "#2da44e"),
+}
+
+
+def agent_avatar(aid: str, data: dict = None) -> tuple:
+    """Validated (icon, colour) for an agent, falling back to its default."""
+    data = data or {}
+    icon = str(data.get("avatar_icon") or "")
+    color = str(data.get("avatar_color") or "").lower()
+    d_icon, d_color = AGENT_AVATAR_DEFAULTS.get(aid, ("🤖", "#57606a"))
+    if icon not in AGENT_AVATAR_ICONS:
+        icon = d_icon
+    if color not in AGENT_AVATAR_COLORS:
+        color = d_color
+    return icon, color
+
 
 def seed_default_agents():
     for aid, a in DEFAULT_AGENTS.items():
         p = os.path.join(AGENTS_DIR, f"{aid}.json")
         if not os.path.exists(p):
+            icon, color = agent_avatar(aid)
             with open(p, "w", encoding="utf-8") as f:
-                json.dump({**a, "tools": [], "model_profile": ""}, f, indent=2)
+                json.dump({**a, "tools": [], "model_profile": "",
+                           "avatar_icon": icon, "avatar_color": color}, f, indent=2)
 
 
 def refresh_agents():
@@ -1137,16 +1173,21 @@ def refresh_agents():
                 d = json.load(f)
             if d.get("removed"):
                 continue  # tombstone for a pruned agent; never render/route
+            icon, color = agent_avatar(aid, d)
             found[aid] = {
                 "name": str(d.get("name") or aid),
                 "role": str(d.get("role") or ""),
                 "tools": [str(t) for t in (d.get("tools") or [])],
                 "model_profile": str(d.get("model_profile") or ""),
+                "avatar_icon": icon,
+                "avatar_color": color,
             }
         except Exception as e:
             log_console("AGENTS", f"Skipped invalid agent file {aid}.json: {e}")
     if "default" not in found:
-        found["default"] = {**DEFAULT_AGENTS["default"], "tools": [], "model_profile": ""}
+        icon, color = agent_avatar("default")
+        found["default"] = {**DEFAULT_AGENTS["default"], "tools": [], "model_profile": "",
+                            "avatar_icon": icon, "avatar_color": color}
     with AGENTS_LOCK:
         AGENTS.clear()
         AGENTS.update(found)
@@ -1272,7 +1313,9 @@ def flow_snapshot() -> dict:
                   "status": "Active" if sum(agent_counts.values()) else "Idle",
                   "count": sum(agent_counts.values())})
     for aid, ag in agents.items():
-        nodes.append({"id": f"agent:{aid}", "label": ag["name"],
+        nodes.append({"id": f"agent:{aid}", "agent_id": aid, "label": ag["name"],
+                      "avatar_icon": ag.get("avatar_icon") or agent_avatar(aid)[0],
+                      "avatar_color": ag.get("avatar_color") or agent_avatar(aid)[1],
                       "status": "Active" if last_route.get("agent_id") == aid else "Idle",
                       "count": agent_counts.get(aid, 0)})
     for outcome, label in FLOW_OUTCOME_LABELS.items():
@@ -3110,6 +3153,13 @@ class AgentReq(BaseModel):
     role: str
     tools: list[str] = []
     model_profile: str = ""
+    avatar_icon: str = ""
+    avatar_color: str = ""
+
+
+class AgentAvatarReq(BaseModel):
+    avatar_icon: str = ""
+    avatar_color: str = ""
 
 class EngineReq(BaseModel):
     provider: str
@@ -4824,10 +4874,59 @@ def api_save_agent(req: AgentReq):
         return {"status": "error", "message": "That media agent was removed — Media Studio handles image/video/audio/story and voice profiles."}
     if not SLUG_RE.match(aid):
         return {"status": "error", "message": "Agent ID must be lowercase letters, digits, '-' or '_'."}
-    data = {"name": req.name, "role": req.role, "tools": req.tools, "model_profile": req.model_profile.strip()}
+    # Preserve the existing avatar when the edit form does not send one.
+    existing = {}
+    try:
+        with open(os.path.join(AGENTS_DIR, f"{aid}.json"), encoding="utf-8") as f:
+            existing = json.load(f)
+    except Exception:
+        existing = {}
+    icon, color = agent_avatar(aid, {
+        "avatar_icon": req.avatar_icon or existing.get("avatar_icon"),
+        "avatar_color": req.avatar_color or existing.get("avatar_color"),
+    })
+    data = {"name": req.name, "role": req.role, "tools": req.tools,
+            "model_profile": req.model_profile.strip(),
+            "avatar_icon": icon, "avatar_color": color}
     write_workspace_file(f"agents/{aid}.json", json.dumps(data, indent=2))
     log_console("AGENTS", f"Saved agent profile: {req.name} ({aid})")
     return {"status": "saved", "agents": list_agents()}
+
+
+@app.post("/api/agents/{aid}/avatar")
+def api_save_agent_avatar(aid: str, req: AgentAvatarReq):
+    """Change one agent's avatar icon/colour. Owner-gated in middleware
+    (workspace-writing); persisted in agents/<id>.json so it survives
+    restarts, and the Sankey bar colour follows avatar_color."""
+    aid = aid.strip().lower()
+    from thirteenth_video import REMOVED_AGENT_IDS
+    if aid in REMOVED_AGENT_IDS or not SLUG_RE.match(aid):
+        return JSONResponse({"error": "Unknown agent."}, status_code=404)
+    path = os.path.join(AGENTS_DIR, f"{aid}.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return JSONResponse({"error": "Unknown agent."}, status_code=404)
+    if data.get("removed"):
+        return JSONResponse({"error": "Unknown agent."}, status_code=404)
+    icon = req.avatar_icon.strip()
+    color = req.avatar_color.strip().lower()
+    if icon and icon not in AGENT_AVATAR_ICONS:
+        return JSONResponse({"error": "Pick an avatar icon from the choices shown."},
+                            status_code=400)
+    if color and color not in AGENT_AVATAR_COLORS:
+        return JSONResponse({"error": "Pick an avatar colour from the choices shown."},
+                            status_code=400)
+    cur_icon, cur_color = agent_avatar(aid, data)
+    data["avatar_icon"] = icon or cur_icon
+    data["avatar_color"] = color or cur_color
+    write_workspace_file(f"agents/{aid}.json", json.dumps(data, indent=2))
+    refresh_agents()
+    log_console("AGENTS", f"Avatar updated: {aid} {data['avatar_icon']} {data['avatar_color']}")
+    return {"status": "saved", "agent_id": aid,
+            "avatar_icon": data["avatar_icon"], "avatar_color": data["avatar_color"],
+            "agents": list_agents()}
 
 
 @app.get("/api/models")
