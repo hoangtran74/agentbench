@@ -1605,7 +1605,8 @@
                 const cleanFinal = cleanStream(accumulated).trim();
                 targetEl.innerHTML = renderMarkdown(cleanFinal || 'Done.') + imageCardsHtml(accumulated) + videoCardsHtml(accumulated);
                 if (onComplete) onComplete(accumulated);
-                speakText(cleanFinal);
+                // Provider quota/token errors are shown in chat, not read aloud.
+                if (!cleanFinal.startsWith('⚠️')) speakText(cleanFinal);
             } catch (err) {
                 // Lost response: check with the server automatically
                 // instead of telling the user to reload; if the creation

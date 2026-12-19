@@ -1092,8 +1092,11 @@ def register_voice_story(app, ctx):
                                   for i, ln in enumerate(lines[:count])]
                         generated_by = "llm"
                 except Exception as e:
-                    notice = f"LLM story generation failed ({e}); " \
-                             "structured fallback scenes are shown instead."
+                    _fmt = C("format_provider_error")
+                    _detail = _fmt(e) if callable(_fmt) else \
+                        f"LLM story generation failed ({e})."
+                    notice = f"{_detail} Structured fallback scenes " \
+                             "are shown instead."
             if scenes is None:
                 scenes = fallback_scenes(prompt, sources, voices, count)
                 if not notice:

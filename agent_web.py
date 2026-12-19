@@ -940,6 +940,153 @@ def log_console(source: str, message: str):
 
 
 # ---------------------------------------------------------------------------
+# PROVIDER API ERRORS (quota / rate limit / token-context limit)
+# ---------------------------------------------------------------------------
+# When an agent API call fails because the account exceeded its quota or
+# token allowance, the chat must SAY so as an assistant response — plainly
+# named, with retry guidance — never a silent/empty/generic failure, and
+# never with the API key echoed. classify_provider_error() distinguishes
+# quota vs rate-limit vs context-too-long from the provider's own error
+# (status code, error code/type, message); format_provider_error() builds
+# the user-facing response. Used by every agent-API surface: chat turns
+# (general/news/media/Director/delegation/clip refine), prompt refine,
+# speech, actual video, Engine model fetch, and Story (via ctx hook).
+PROVIDER_LABELS = {
+    "genai": "Google GenAI",
+    "openai": "OpenAI",
+    "claude": "Anthropic Claude",
+    "ollama": "Ollama (local)",
+}
+
+
+def _redact_secrets(text: str) -> str:
+    """Strip anything key-shaped from provider error text before it is
+    shown in chat or logged. Configured keys are replaced verbatim, plus
+    common key/token shapes a provider might echo back."""
+    out = str(text or "")
+    try:
+        for key in (ENGINE_CONFIG.get("keys") or {}).values():
+            if key and len(str(key)) >= 8:
+                out = out.replace(str(key), "[redacted]")
+    except Exception:
+        pass
+    out = re.sub(r"(?i)\b(api[_-]?key|access[_-]?token|authorization)\b\s*[:=]\s*\S+",
+                 r"\1=[redacted]", out)
+    out = re.sub(r"(?i)\bbearer\s+\S+", "Bearer [redacted]", out)
+    out = re.sub(r"\b(?:sk-ant-|sk-|AIza)[A-Za-z0-9_\-]{8,}", "[redacted]", out)
+    return out
+
+
+def _provider_error_status(e) -> int:
+    for obj in (e, getattr(e, "response", None)):
+        for attr in ("status_code", "status", "code"):
+            v = getattr(obj, attr, None)
+            if isinstance(v, int) and 100 <= v <= 599:
+                return v
+    m = re.search(r"\b(429|529|400|401|403)\b", str(e or ""))
+    return int(m.group(1)) if m else 0
+
+
+def _provider_retry_after(e, text: str) -> str:
+    """Retry-after guidance from headers or the provider message, or ''."""
+    try:
+        headers = getattr(getattr(e, "response", None), "headers", None) or {}
+        for name in ("retry-after", "Retry-After", "x-ratelimit-reset-requests",
+                     "x-ratelimit-reset-tokens"):
+            v = headers.get(name) if hasattr(headers, "get") else None
+            if v:
+                return f"Retry after {v}."
+    except Exception:
+        pass
+    m = re.search(r"retry(?:\s+in|Delay['\"]?\s*[:=]\s*['\"]?)\s*([0-9]+(?:\.[0-9]+)?)\s*s",
+                  text or "", re.I)
+    if m:
+        secs = float(m.group(1))
+        return f"Retry in about {int(secs) if secs == int(secs) else secs}s."
+    m = re.search(r"retry after\s+([0-9]+(?:\.[0-9]+)?)\s*(s|sec|seconds|m|min|minutes)",
+                  text or "", re.I)
+    if m:
+        return f"Retry after {m.group(1)} {m.group(2)}."
+    return ""
+
+
+def classify_provider_error(e):
+    """Return 'quota' | 'rate_limit' | 'context' | None for a provider
+    exception, from its status/code/message. Quota wins over a bare 429
+    (providers return 429 for both); context wins over generic token
+    wording when the prompt/input itself is too long."""
+    raw = str(e or "")
+    low = raw.lower()
+    # Error code/type attributes (OpenAI/Anthropic SDKs) and body dicts.
+    codes = []
+    for obj in (e, getattr(e, "error", None), getattr(e, "body", None)):
+        if isinstance(obj, dict):
+            codes += [str(obj.get(k) or "") for k in ("code", "type", "status")]
+            inner = obj.get("error")
+            if isinstance(inner, dict):
+                codes += [str(inner.get(k) or "") for k in ("code", "type", "status")]
+        else:
+            codes += [str(getattr(obj, k, "") or "") for k in ("code", "type", "status")]
+    blob = low + " " + " ".join(codes).lower()
+    status = _provider_error_status(e)
+
+    context_markers = (
+        "context_length_exceeded", "context length", "maximum context",
+        "context window", "prompt is too long", "prompt too long",
+        "input is too long", "input token count", "too many input tokens",
+        "exceeds the maximum number of tokens", "maximum number of tokens",
+        "request too large", "payload too large",
+    )
+    if any(m in blob for m in context_markers) or (
+            "token" in blob and ("too long" in blob or "exceeds the max" in blob)):
+        return "context"
+    quota_markers = (
+        "resource_exhausted", "resource exhausted", "insufficient_quota",
+        "insufficient quota", "exceeded your current quota", "quota exceeded",
+        "quota", "billing", "credit balance", "insufficient credit",
+        "usage limit", "spend limit", "spending limit", "out of credits",
+        "payment required",
+    )
+    if status == 402 or any(m in blob for m in quota_markers):
+        return "quota"
+    rate_markers = (
+        "rate_limit", "rate limit", "rate-limit", "too many requests",
+        "requests per minute", "tokens per minute", "overloaded",
+    )
+    if status in (429, 529) or any(m in blob for m in rate_markers):
+        return "rate_limit"
+    return None
+
+
+def format_provider_error(e, provider: str = "", model: str = ""):
+    """(kind, user_message) for a provider exception. kind is 'quota',
+    'rate_limit', 'context', or None for other API errors — the message
+    is always a clear chat-ready response naming provider/model, the
+    provider's own (redacted) message, and what to do next."""
+    kind = classify_provider_error(e)
+    label = PROVIDER_LABELS.get((provider or "").lower(), provider or "AI provider")
+    where = f"{label} ({model})" if model else label
+    detail = _redact_secrets(str(e or "")).strip()
+    detail = re.sub(r"\s+", " ", detail)[:500]
+    retry = _provider_retry_after(e, str(e or ""))
+    if kind == "quota":
+        msg = (f"⚠️ API quota/token limit exceeded for {where}: {detail} "
+               f"Check billing/quota or switch model/provider in Engine, then retry.")
+    elif kind == "rate_limit":
+        msg = (f"⚠️ API rate limit exceeded for {where}: {detail} "
+               + (retry + " Or switch model/provider in Engine." if retry
+                  else "Wait a moment, then retry, or switch model/provider in Engine."))
+    elif kind == "context":
+        msg = (f"⚠️ Token/context limit exceeded for {where}: {detail} "
+               f"Shorten the message, history, or attachments, or switch to a "
+               f"larger-context model/provider in Engine, then retry.")
+    else:
+        msg = (f"⚠️ {where} API error: {detail} "
+               f"Check Engine settings (provider/model/key), then retry.")
+    return kind, msg
+
+
+# ---------------------------------------------------------------------------
 # AGENT REGISTRY (backed by workspace/agents/*.json, hot-reloaded every turn)
 # ---------------------------------------------------------------------------
 DEFAULT_AGENTS = {
@@ -1343,9 +1490,15 @@ def _run_speech_job(job_id: str):
         record_outcome(job.get("agent_id", "tts"), "audio")
         log_console("AUDIO", f"Speech ready: {rel} ({job.get('voice_label', '')})")
     except Exception as e:
+        # Quota/token failures from the Gemini TTS call are named plainly
+        # in the job error the chat/audio UI shows; other local-provider
+        # failures keep their own message.
+        _kind, _msg = format_provider_error(
+            e, "genai", clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts"))
         with SPEECH_JOBS_LOCK:
-            job.update({"status": "failed", "error": str(e)})
-        log_console("AUDIO", f"Speech failed: {e}")
+            job.update({"status": "failed",
+                        "error": _msg if _kind else _redact_secrets(str(e))})
+        log_console("AUDIO", _redact_secrets(f"Speech failed: {e}"))
 
 
 
@@ -1972,9 +2125,12 @@ def _run_actual_video_job(job_id: str):
             job.update({"status": "ready", "video_path": rel, "error": None})
         log_console("VIDEO", f"Actual video ready: {rel} (from {job['preview_path']})")
     except Exception as e:
+        _kind, _msg = format_provider_error(e, "genai", VIDEO_MODEL)
         with VIDEO_JOBS_LOCK:
-            job.update({"status": "failed", "error": str(e)})
-        log_console("VIDEO", f"Actual video failed for {job.get('preview_path')}: {e}")
+            job.update({"status": "failed",
+                        "error": _msg if _kind else _redact_secrets(str(e))})
+        log_console("VIDEO", _redact_secrets(
+            f"Actual video failed for {job.get('preview_path')}: {e}"))
 
 
 def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
@@ -2027,10 +2183,13 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
         return {"refined": refined, "style": style_id, "label": label,
                 "category": category, "mode": mode, "used_llm": True}
     except Exception as e:
-        log_console("REFINE", f"LLM refine failed ({e}); using template fallback.")
+        _kind, _msg = format_provider_error(e, provider, model)
+        log_console("REFINE", _redact_secrets(
+            f"LLM refine failed ({e}); using template fallback."))
         return {"refined": fallback, "style": style_id, "label": label,
                 "category": category, "mode": mode, "used_llm": False,
-                "note": f"LLM refine failed ({e}); a style template was used instead."}
+                "error_kind": _kind,
+                "note": f"{_msg} A style template was used instead."}
 
 
 # ---------------------------------------------------------------------------
@@ -2629,7 +2788,10 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                         )
                         break
                     except Exception as e:
-                        if "429" in str(e) and attempt < 2:
+                        # Retry only a transient rate limit; quota/context
+                        # errors will fail identically, so surface them in
+                        # chat immediately instead of retrying pointlessly.
+                        if classify_provider_error(e) == "rate_limit" and attempt < 2:
                             wait_s = 5 * (attempt + 1)
                             yield f"*[Rate limited - retrying in {wait_s}s...]*\n\n"
                             time.sleep(wait_s)
@@ -2795,8 +2957,18 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 yield approval_marker(ap)
 
     except Exception as e:
-        err_msg = f"\n\n**Error calling {provider} API:** {e}"
-        log_console("ERROR", str(e))
+        # Quota/token/rate-limit failures are indicated IN CHAT as the
+        # assistant response (named plainly, with retry guidance), and
+        # saved with the turn so the session keeps it on reload — never
+        # a silent, empty, or vanishing error. Key never echoed.
+        _kind, _msg = format_provider_error(e, provider, model)
+        err_msg = ("\n\n" if full_reply.strip() else "") + _msg
+        full_reply += err_msg
+        log_console("ERROR", _redact_secrets(
+            f"{provider}/{model} API error"
+            + (f" ({_kind})" if _kind else "") + f": {e}"))
+        if save_to_chat:
+            CHAT_HISTORY.append({"role": "assistant", "content": full_reply})
         if approvals_out is not None:
             approvals_out.extend(staged)
         yield err_msg
@@ -5085,8 +5257,10 @@ def api_list_models(req: ModelsReq):
         log_console("ENGINE", f"Fetched {len(models)} model(s) for {p}")
         return {"models": models}
     except Exception as e:
-        log_console("ENGINE", f"Model fetch failed for {p}: {e}")
-        return {"models": [], "error": str(e)}
+        _kind, _msg = format_provider_error(e, p, ENGINE_CONFIG.get("model", ""))
+        log_console("ENGINE", _redact_secrets(f"Model fetch failed for {p}: {e}"))
+        return {"models": [], "error": _msg if _kind else _redact_secrets(str(e)),
+                "error_kind": _kind}
 
 
 # --- Twelfth batch registration -------------------------------------------
@@ -5102,6 +5276,9 @@ try:
         "create_chat_session": create_chat_session,
         "story_in_chat_sessions": True,
         "owner_token": OWNER_TOKEN,
+        # Quota/token errors in Story are named plainly in its notice.
+        "format_provider_error": lambda e: format_provider_error(
+            e, ENGINE_CONFIG.get("provider", ""), ENGINE_CONFIG.get("model", ""))[1],
     }
     _register_twelfth(app, _tw12_ctx)
     _register_voice_story(app, _tw12_ctx)
