@@ -17,11 +17,28 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# ffmpeg: movie join / audio-video mux. git: Apps Import + git_deployer clone.
-# curl + ca-certificates: provisioning downloads / HTTPS from terminal tools.
+# System packages the code actually probes for (shutil.which / subprocess):
+#   ffmpeg/ffprobe  movie join, clone mux, GUI x11grab screenshots
+#   git             Apps Import clone + git_deployer
+#   xvfb + xdotool  streamed GUI bridge (Mark-LVIII): display + click/type/scroll
+#   pulseaudio      GUI speaker/mic bridge (pactl/pacat null sink/source)
+#   espeak-ng       local TTS fallback
+#   nodejs + npm    Web IDE Node shell + Node app deploys
+#   Qt/EGL/PortAudio libs  imported GUI apps (PyQt, sounddevice) at runtime
+#   curl/ca-certificates/unzip  provisioning downloads, ZIP import tooling
+# PowerShell (pwsh) is NOT in Debian repos: the terminal provisions
+# pwsh 7.7.1 into its cache at runtime, or install it on the host.
+# Playwright browsers and ZipVoice/Maya1 models likewise provision at
+# runtime into the workspace/config volumes, never baked into the image.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ffmpeg git curl ca-certificates \
+      ffmpeg git curl ca-certificates unzip \
+      xvfb xdotool pulseaudio pulseaudio-utils espeak-ng \
+      nodejs npm \
+      libegl1 libgl1 libglib2.0-0 libdbus-1-3 libfontconfig1 \
+      libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+      libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+      libxcb-xinerama0 libportaudio2 \
  && rm -rf /var/lib/apt/lists/*
 
 # Dependencies first so this layer is cached unless requirements change.
