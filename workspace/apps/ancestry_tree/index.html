@@ -116,12 +116,10 @@
       overflow: hidden;
     }
 
-    /* Center-Aligned Scrollable Tree Viewport (drag to pan, Ctrl+wheel to zoom) */
+    /* Center-Aligned Scrollable Tree Viewport */
     #tree-viewport {
       flex: 1;
-      overflow: hidden;
-      cursor: grab;
-      touch-action: none;
+      overflow: auto;
       padding: 50px 70px;
       display: flex;
       justify-content: center;
@@ -136,8 +134,8 @@
       display: inline-flex;
       flex-direction: column;
       align-items: center;
-      transform-origin: 0 0;
-      will-change: transform;
+      transform-origin: top center;
+      transition: transform 0.15s ease-out;
       margin: 0 auto;
     }
 
@@ -527,15 +525,6 @@
       header, aside { display: none !important; }
       #tree-viewport, #timeline-viewport { overflow: visible; padding: 0; background: none; }
     }
-  
-    #tree-viewport.panning { cursor: grabbing; }
-    .person-unit { cursor: pointer; }
-    #saveStatus { font-size: 0.75rem; color: var(--muted); }
-    #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-      background: #14532d; color: #dcfce7; padding: 8px 16px; border-radius: 999px;
-      font-size: 0.85rem; display: none; z-index: 50; box-shadow: 0 4px 16px rgba(0,0,0,0.25); }
-    aside.folded { display: none; }
-    @media (max-width: 760px) { aside { display: none; } aside.open { display: block; } }
   </style>
 </head>
 <body>
@@ -543,7 +532,7 @@
 <header>
   <div class="brand">
     <h1>🌳 Family Ancestry Tree</h1>
-    <p>📸 Photos downscaled &amp; saved • 💾 Auto-saved to <code>data/ancestry_tree/app-data.json</code> • <span id="saveStatus">not saved yet</span></p>
+    <p>📸 Photos saved in browser • 💾 Auto-saved</p>
   </div>
   <div class="toolbar">
     <!-- Lineage Switcher -->
@@ -559,16 +548,13 @@
       <button id="viewTimeBtn" onclick="setView('timeline')">📅 Straight Time Chart</button>
     </div>
 
-    <button class="primary" id="addRootBtn" onclick="openModal('root')">＋ Add Root Person</button>
+    <button class="primary" onclick="openModal('root')">＋ Add Root Person</button>
     <button onclick="loadSampleFamily()">Sample Family</button>
     <button onclick="exportJSON()">⬇ Export</button>
     <button onclick="document.getElementById('importFile').click()">⬆ Import</button>
     <input type="file" id="importFile" accept=".json" style="display:none" onchange="importJSON(event)" />
-    <button onclick="changeZoom(-0.15)" title="Zoom out (-)">− Zoom</button>
-    <button onclick="changeZoom(0.15)" title="Zoom in (+)">＋ Zoom</button>
-    <button onclick="fitTree()" title="Fit whole tree in view">⛶ Fit tree</button>
-    <button onclick="resetView()" title="Reset pan and zoom">⌂ Reset view</button>
-    <button onclick="toggleSidebar()" title="Show/hide help sidebar">☰ Help</button>
+    <button onclick="changeZoom(-0.15)">− Zoom</button>
+    <button onclick="changeZoom(0.15)">＋ Zoom</button>
     <button onclick="window.print()">🖨 Print</button>
     <button class="danger" onclick="clearAll()">Clear</button>
     <input type="search" id="searchInput" placeholder="Search family..." oninput="renderActiveView()" />
@@ -598,7 +584,7 @@
       <li>Switch to <strong>📅 Straight Time Chart</strong> to view lifespans color-coded by Paternal (blue) and Maternal (purple) lines.</li>
     </ol>
     <div class="tip">
-      <strong>Tip:</strong> Drag the tree background to pan, <strong>Ctrl + Mouse Wheel</strong> (or +/-) to zoom, <strong>Fit tree</strong> to frame everything, click a person card to edit, <strong>Esc</strong> closes the editor. Edits autosave to <code>data/ancestry_tree/app-data.json</code>.
+      <strong>Tip:</strong> Hold <strong>Ctrl + Mouse Wheel</strong> on the Time Chart to zoom smoothly across centuries. Export JSON regularly as a backup.
     </div>
   </aside>
 </div>
@@ -707,101 +693,22 @@
   let currentView = 'tree'; // 'tree' | 'timeline'
   let sideFilter = 'both'; // 'both' | 'paternal' | 'maternal'
   let treeZoom = 1;
-  let panX = 0, panY = 0;
   let timelinePxPerYear = 8;
-  let dirtySinceLoad = false;
-  let saveTimer = null;
-  const APP = 'ancestry_tree';
-  const APP_DATA_PATH = 'data/ancestry_tree/app-data.json';
-
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
-      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
-  function toast(msg) {
-    const el = document.getElementById('toast');
-    el.textContent = msg; el.style.display = 'block';
-    setTimeout(() => { el.style.display = 'none'; }, 3200);
-  }
-  function stripCredentialKeys(obj) {
-    if (Array.isArray(obj)) return obj.map(stripCredentialKeys);
-    if (obj && typeof obj === 'object') {
-      const out = {};
-      for (const [k, v] of Object.entries(obj)) {
-        if (/token|secret|password|api[_-]?key|credential/i.test(k)) continue;
-        out[k] = stripCredentialKeys(v);
-      }
-      return out;
-    }
-    return obj;
-  }
-  function appData() {
-    return stripCredentialKeys({ app: APP, title: 'Family Ancestry Tree', version: 1,
-      updated_at: new Date().toISOString(), sideFilter, currentView, people });
-  }
-  /* App-data protocol (shared with media_studio / voice_studio): save via
-     parent postMessage {type:'agentbench:app-data:save', app, path, data}
-     plus PUT /api/apps/ancestry_tree/app-data when served by agent_web.py;
-     load via postMessage request/reply plus GET on the same endpoint.
-     localStorage is only an offline fallback. */
-  function saveAppData() {
-    const data = appData();
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(people)); } catch (e) {}
-    try { window.parent.postMessage({ type: 'agentbench:app-data:save', app: APP, path: APP_DATA_PATH, data }, '*'); } catch (e) {}
-    const stamp = new Date().toLocaleTimeString();
-    document.getElementById('saveStatus').textContent = 'saved ' + stamp;
-    if (window.fetch) {
-      fetch('/api/apps/' + APP + '/app-data', { method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ app: APP, path: APP_DATA_PATH, data }) })
-        .then(r => { if (r.ok) document.getElementById('saveStatus').textContent =
-          'saved to ' + APP_DATA_PATH + ' · ' + stamp; }).catch(() => {});
-    }
-  }
-  function applyAppData(data) {
-    if (!data || typeof data !== 'object') return false;
-    const incoming = data.people && typeof data.people === 'object' ? data.people : null;
-    if (!incoming || Object.keys(incoming).length === 0) return false;
-    people = incoming;
-    if (data.sideFilter) sideFilter = data.sideFilter;
-    renderActiveView();
-    document.getElementById('saveStatus').textContent = 'loaded from ' + APP_DATA_PATH;
-    return true;
-  }
-  function loadAppData() {
-    window.addEventListener('message', (ev) => {
-      const m = ev.data || {};
-      if ((m.type === 'agentbench:app-data' || m.type === 'agentbench:app-data:loaded') &&
-          (!m.app || m.app === APP) && m.data && !dirtySinceLoad) applyAppData(m.data);
-    });
-    try { window.parent.postMessage({ type: 'agentbench:app-data:load', app: APP, path: APP_DATA_PATH }, '*'); } catch (e) {}
-    if (window.fetch) {
-      fetch('/api/apps/' + APP + '/app-data').then(r => r.ok ? r.json() : null)
-        .then(j => { if (j && !dirtySinceLoad) applyAppData(j.data || j); }).catch(() => {});
-    }
-  }
 
   function init() {
-    // Add Root Person: inline onclick in the markup, rebound here so it
-    // works even if inline handlers were rewired by the app viewer.
-    document.getElementById('addRootBtn').onclick = () => openModal('root');
-    bindPanZoom();
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       try { people = JSON.parse(saved); } catch (e) { people = {}; }
     }
     if (Object.keys(people).length === 0) {
-      loadSampleFamily(false, false);
+      loadSampleFamily(false);
     } else {
       renderActiveView();
     }
-    loadAppData(); // server app-data wins over the local copy when untouched
   }
 
   function saveToStorage() {
-    dirtySinceLoad = true;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { saveAppData(); toast('Saved to ' + APP_DATA_PATH); }, 500);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(people));
   }
 
   function uid() {
@@ -835,26 +742,11 @@
   }
 
   function readFileAsDataURL(fileInput) {
-    // Downscale to max 512px JPEG so photos actually save in app-data.json.
     return new Promise((resolve) => {
       const file = fileInput.files && fileInput.files[0];
       if (!file) return resolve(null);
       const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          const scale = Math.min(1, 512 / Math.max(img.width, img.height, 1));
-          if (scale >= 1 && file.size < 300000) return resolve(reader.result);
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.85));
-        };
-        img.onerror = () => resolve(reader.result);
-        img.src = reader.result;
-      };
-      reader.onerror = () => resolve(null);
+      reader.onload = () => resolve(reader.result);
       reader.readAsDataURL(file);
     });
   }
@@ -1102,11 +994,11 @@
       .filter(Boolean).join(' • ');
 
     return `
-      <div class="person-unit" data-person-id="${esc(p.id)}" title="Click to edit ${esc(p.name)}">
-        <img class="avatar" src="${esc(p.photo || DEFAULT_AVATAR)}" alt="${esc(p.name)}" />
-        <div class="person-name">${esc(p.name)}</div>
-        ${dates ? `<div class="person-meta">${esc(dates)}</div>` : ''}
-        ${p.location ? `<div class="person-meta">📍 ${esc(p.location)}</div>` : ''}
+      <div class="person-unit">
+        <img class="avatar" src="${p.photo || DEFAULT_AVATAR}" alt="${p.name}" />
+        <div class="person-name">${p.name}</div>
+        ${dates ? `<div class="person-meta">${dates}</div>` : ''}
+        ${p.location ? `<div class="person-meta">📍 ${p.location}</div>` : ''}
         <div class="card-actions">
           <button onclick="openModal('child', '${p.id}')">+ Child</button>
           <button onclick="openModal('parent', '${p.id}')">+ Parent</button>
@@ -1371,75 +1263,12 @@
   /* =========================================================
      ZOOM CONTROLS
      ========================================================= */
-  function applyTransform() {
-    document.getElementById('tree-canvas').style.transform =
-      `translate(${panX}px, ${panY}px) scale(${treeZoom})`;
-    requestAnimationFrame(drawConnectorLines);
-  }
-  function fitTree() {
-    if (currentView !== 'tree') setView('tree');
-    const viewport = document.getElementById('tree-viewport');
-    const canvas = document.getElementById('tree-canvas');
-    const w = canvas.offsetWidth || 1, h = canvas.offsetHeight || 1;
-    treeZoom = Math.min(1.5, Math.max(0.15,
-      Math.min((viewport.clientWidth - 40) / w, (viewport.clientHeight - 40) / h)));
-    panX = Math.max(10, (viewport.clientWidth - w * treeZoom) / 2);
-    panY = 20;
-    applyTransform();
-    toast('Fit tree · ' + Math.round(treeZoom * 100) + '%');
-  }
-  function resetView() { treeZoom = 1; panX = 0; panY = 0; applyTransform(); }
-  function toggleSidebar() {
-    const aside = document.querySelector('aside');
-    aside.classList.toggle('folded');
-    aside.classList.toggle('open');
-    requestAnimationFrame(drawConnectorLines);
-  }
-  function bindPanZoom() {
-    const viewport = document.getElementById('tree-viewport');
-    let dragging = null, moved = false;
-    viewport.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('button, input, select, textarea, a')) return;
-      dragging = { x: e.clientX, y: e.clientY, panX, panY };
-      moved = false;
-      try { viewport.setPointerCapture(e.pointerId); } catch (err) {}
-    });
-    viewport.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
-      if (Math.abs(dx) + Math.abs(dy) > 4) { moved = true; viewport.classList.add('panning'); }
-      if (moved) { panX = dragging.panX + dx; panY = dragging.panY + dy; applyTransform(); }
-    });
-    viewport.addEventListener('pointerup', (e) => {
-      viewport.classList.remove('panning');
-      if (dragging && !moved) {
-        const unit = e.target.closest && e.target.closest('.person-unit');
-        if (unit && unit.dataset.personId) openModal('edit', unit.dataset.personId);
-      }
-      dragging = null;
-    });
-    viewport.addEventListener('pointercancel', () => {
-      dragging = null; viewport.classList.remove('panning');
-    });
-    viewport.addEventListener('wheel', (e) => {
-      if (e.ctrlKey || e.metaKey) { e.preventDefault(); changeZoom(e.deltaY < 0 ? 0.1 : -0.1); }
-    }, { passive: false });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { closeModal(); return; }
-      const tag = (document.activeElement || {}).tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === '+' || e.key === '=') changeZoom(0.15);
-      if (e.key === '-') changeZoom(-0.15);
-      if (e.key === '0') fitTree();
-    });
-    document.getElementById('personModal').addEventListener('click', (e) => {
-      if (e.target.id === 'personModal') closeModal();
-    });
-  }
   function changeZoom(delta) {
     if (currentView === 'tree') {
-      treeZoom = Math.min(2.5, Math.max(0.15, +(treeZoom + delta).toFixed(2)));
-      applyTransform();
+      treeZoom = Math.min(1.8, Math.max(0.4, +(treeZoom + delta).toFixed(2)));
+      const canvas = document.getElementById('tree-canvas');
+      canvas.style.transform = `scale(${treeZoom})`;
+      setTimeout(drawConnectorLines, 160);
     } else {
       const stepDelta = delta > 0 ? 3 : -3;
       timelinePxPerYear = Math.min(45, Math.max(3, timelinePxPerYear + stepDelta));
@@ -1458,7 +1287,7 @@
      EXPORT / IMPORT / CLEAR / SAMPLE
      ========================================================= */
   function exportJSON() {
-    const blob = new Blob([JSON.stringify(appData(), null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(people, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1473,25 +1302,9 @@
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(reader.result);
-        if (parsed && parsed.people && typeof parsed.people === 'object') {
-          people = parsed.people; // app-data.json / export format
-        } else if (parsed && Array.isArray(parsed.persons)) {
-          people = {}; // data/sample_family.json format
-          parsed.persons.forEach(p => {
-            people[p.id] = { id: p.id, side: 'paternal', name: p.name || '',
-              birthDate: p.birth || '', deathDate: p.death || '',
-              location: p.location || '', gender: p.gender || '',
-              maritalStatus: p.status ? p.status[0].toUpperCase() + p.status.slice(1) : 'Single',
-              marriageDate: p.marriedDate || '', notes: '', photo: '', jointPhoto: '',
-              spouseId: p.spouseId || null, parentIds: p.parents || [], childrenIds: p.children || [] };
-          });
-        } else if (parsed && typeof parsed === 'object') {
-          people = parsed; // legacy bare people map
-        } else { throw new Error('unrecognised format'); }
+        people = JSON.parse(reader.result);
         saveToStorage();
         renderActiveView();
-        toast('Imported family tree.');
       } catch (err) {
         alert('Invalid JSON file.');
       }
@@ -1506,7 +1319,7 @@
     renderActiveView();
   }
 
-  function loadSampleFamily(askConfirm = true, autosave = true) {
+  function loadSampleFamily(askConfirm = true) {
     if (askConfirm && Object.keys(people).length > 0 && !confirm('Replace current tree with sample family?')) return;
 
     people = {
@@ -1580,17 +1393,14 @@
       }
     };
 
-    if (autosave) saveToStorage();
+    saveToStorage();
     renderActiveView();
   }
 
   window.addEventListener('resize', () => {
     if (currentView === 'tree') drawConnectorLines();
   });
-  if (document.readyState === 'loading') {
-    window.addEventListener('DOMContentLoaded', init);
-  } else { init(); }
+  window.addEventListener('DOMContentLoaded', init);
 </script>
-<div id="toast" role="status"></div>
 </body>
 </html>

@@ -430,17 +430,24 @@
 .tw12-modal-box{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:18px;
   width:min(460px,94vw)}
 .tw12-modal-box h3{margin:0 0 8px}
-</style>
+        /* Thirteenth batch: animated generation hourglass (continuous
+           spin + pulse; intentionally not disabled by reduced-motion,
+           Hoang reported it static in his window). */
+        .hourglass-anim{display:inline-block;animation:hourglass-spin 1.1s linear infinite}
+        @keyframes hourglass-spin{0%{transform:rotate(0deg) scale(1)}50%{transform:rotate(180deg) scale(1.25)}100%{transform:rotate(360deg) scale(1)}}
+        .sheet-picker{margin-top:8px;border:1px solid #30363d;border-radius:8px;padding:10px}
+        .sheet-chip{display:inline-flex;gap:6px;align-items:center;border:1px solid #1f6feb;border-radius:14px;padding:2px 10px;margin:2px;font-size:12px}
+    </style>
 </head>
 <body>
     <header>
         <h1>Agent Bench</h1>
         <nav>
             <button type="button" class="active" onclick="showTab('chat', this)">Chat</button>
-            <button type="button" onclick="showTab('agents', this)">Agents</button>
+            <button type="button" onclick="showTab('media-studio', this)">Media Studio</button>
             <button type="button" onclick="showTab('files', this)">Files</button>
             <button type="button" onclick="showTab('apps', this)">Apps</button>
-            <button type="button" onclick="showTab('director', this)">Director <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
+            <button type="button" onclick="showTab('director-agents', this)">Director &amp; Agents <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
             <button type="button" onclick="showTab('engine', this)">Engine</button>
         <button type="button" id="tw12OwnerTokenBtn" onclick="tw12PromptOwnerToken(false)"
         title="Owner token for Import / Web IDE / app backends (kept only for this browser session)">🔑 Owner</button>
@@ -521,6 +528,8 @@
                     <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">Video</button>
                     <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
                     <button type="button" class="secondary mode-btn" data-mode="story" onclick="setMediaMode('story', this)">📖 Story</button>
+                    <span id="openMediaStudioPointer" style="font-size:13px; color:#8b949e;">Image, Video, Audio and Story live in
+                      <button type="button" class="secondary" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1])">Open 🎬 Media Studio</button></span>
                 </div>
                 <div id="videoOptionsPanel" class="video-opts" style="display:none;">
                     <span style="font-size:13px; font-weight:600;">🎬 Video options (Veo 3.1)</span>
@@ -542,6 +551,14 @@
                             <option value="portrait">Portrait 9:16</option>
                         </select></div>
                     <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9</span>
+                    <div class="sheet-picker" style="flex-basis:100%;">
+                      <div style="font-size:13px; font-weight:600;">📋 Image Profiles / Character Sheets (up to 6)</div>
+                      <div id="characterSheetList" style="font-size:13px; color:#8b949e;">Loading character sheets…</div>
+                      <div id="characterSheetPicked"></div>
+                      <div id="characterVoiceRow" style="margin-top:6px; font-size:13px; color:#8b949e;"></div>
+                      <div style="font-size:12px; color:#8b949e; margin-top:4px;">Attribute dialogue by voice name — Dudu: "…" Bubu: "…" — each line is cloned from that character's own profile sample. A sheet's voice is included automatically; no Character voice selection is needed when a sheet voice exists.</div>
+                      <button type="button" class="secondary" style="margin-top:6px;" onclick="createAnotherImageProfile()">＋ Create a new image profile</button>
+                    </div>
                 </div>
                 <div id="audioPanel" class="audio-panel" style="display:none;">
                     <h4>🎙️ Voice profiles &amp; text to speech</h4>
@@ -1421,14 +1438,47 @@
             ollama: 'http://host.docker.internal:11434'
         };
 
+        let currentSection = 'chat';
         function showTab(id, btn) {
+            // Thirteenth batch nav: Chat (Auto-detect/General only) ·
+            // Media Studio (Image/Video/Audio/Story) · Files · Apps ·
+            // Director & Agents (Director above Agents) · Engine.
+            currentSection = id;
             document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
             document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
-            document.getElementById(id).classList.add('active');
-            btn.classList.add('active');
-            if (id === 'agents') loadAgents();
-            if (id === 'chat') { loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility(); }
-            if (id === 'director') { renderFlow(); }
+            if (btn) btn.classList.add('active');
+            const panelId = (id === 'media-studio') ? 'chat' : id;
+            if (id === 'director-agents') {
+                document.getElementById('director').classList.add('active');
+                document.getElementById('agents').classList.add('active');
+                loadAgents(); renderFlow();
+            } else if (document.getElementById(panelId)) {
+                document.getElementById(panelId).classList.add('active');
+            }
+            // Mode buttons: Chat shows only Auto-detect · General;
+            // Media Studio shows Image/Video/Audio/Story (last mode kept).
+            document.querySelectorAll('.mode-btn').forEach(b => {
+                const m = b.getAttribute('data-mode');
+                b.style.display = (id === 'media-studio')
+                    ? (m === 'auto' ? 'none' : '')
+                    : (m === 'auto' ? '' : 'none');
+            });
+            const pointer = document.getElementById('openMediaStudioPointer');
+            if (pointer) pointer.style.display = (id === 'chat') ? '' : 'none';
+            if (id === 'chat') {
+                const autoBtn = document.querySelector('.mode-btn[data-mode="auto"]');
+                if (chatMediaMode !== 'auto' && autoBtn) setMediaMode('auto', autoBtn);
+                loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
+            }
+            if (id === 'media-studio') {
+                let last = 'image';
+                try { last = localStorage.getItem('agent-bench-media-mode') || 'image'; } catch (e) {}
+                if (!['image','video','audio','story'].includes(last)) last = 'image';
+                const mb = document.querySelector(`.mode-btn[data-mode="${last}"]`);
+                if (mb) setMediaMode(last, mb);
+                loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
+                loadCharacterSheets();
+            }
             if (id === 'files') showFilesView(currentFilesView || 'all');
             if (id === 'apps') loadApps();
             if (id === 'engine') loadEngine();
@@ -1550,7 +1600,22 @@
                 if (onComplete) onComplete(accumulated);
                 speakText(cleanFinal);
             } catch (err) {
-                targetEl.innerHTML = renderMarkdown('**Stream error:** ' + err.message);
+                // Lost response: check with the server automatically
+                // instead of telling the user to reload; if the creation
+                // never arrived, the draft is restored by sendChat.
+                targetEl.innerHTML = '<span class="hourglass-anim">⏳</span> Could not confirm the result — checking with the server…';
+                let landed = false;
+                for (let i = 0; i < 6 && !landed; i++) {
+                    await new Promise(r => setTimeout(r, 2000));
+                    try { await loadSessions(); landed = true; } catch (e) {}
+                }
+                targetEl.innerHTML = renderMarkdown(landed
+                    ? 'Checked with the server — your session above is up to date. If your message is not there, your draft was restored so you can send again.'
+                    : '**Stream error:** ' + err.message + ' — your draft was restored so you can send again.');
+                if (payload && payload.message) {
+                    const inp = modeInputEl(payload.media_mode || 'auto');
+                    if (inp && !inp.value) inp.value = payload.message;
+                }
             }
         }
 
@@ -1628,7 +1693,7 @@
                     <div class="img-actions"><span>${escapeHtml(path)}</span>
                         <span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>
                     <div class="img-actions"><a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download frame</a>
-                        ${actual ? '' : `<button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button>`}
+                        ${actual ? `<button type="button" class="secondary" onclick="regenerateAudioVoice(this, '${escapeHtml(path)}')">↻ Regenerate with audio + voice</button>` : `<button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button>`}
                         <button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(path)}')">🎬 Refine this clip</button>
                         <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
                         <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
@@ -1747,7 +1812,7 @@
             const video = card ? card.querySelector('.actual-video-player video, video') : null;
             if (!video) { alert('The actual video player could not be found — tap “View actual video” first.'); return; }
             btn.disabled = true;
-            btn.innerText = '⏳ Capturing last frame…';
+            btn.innerHTML = hourglassHtml() + ' Capturing last frame…';
             try {
                 const capture = () => new Promise((resolve, reject) => {
                     const onSeeked = () => {
@@ -2033,6 +2098,7 @@
         function modeFiles(mode) { return chatPendingFilesByMode[mode] || (chatPendingFilesByMode[mode] = []); }
         function setMediaMode(mode, btn) {
             chatMediaMode = mode;
+            if (['image','video','audio','story'].includes(mode)) { try { localStorage.setItem('agent-bench-media-mode', mode); } catch (e) {} }
             document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
             document.querySelectorAll('.composer-mode').forEach(c => c.classList.toggle('active', c.dataset.composer === mode));
             document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
@@ -2241,7 +2307,9 @@
                 video_view: videoOptions.view,
                 session_id: activeSessionByMode[sessionModeFor(mode)] || null,
                 profile_sheet: profileSheet,
-                profile_attrs: profileAttrs
+                profile_attrs: profileAttrs,
+                video_profile_sheet_ids: mode === 'video' ? pickedSheetIds : [],
+                lip_sync: true
             }, agentBubble, () => {
                 if (mode === 'video') {
                     const badge = document.createElement('div');
@@ -2266,14 +2334,84 @@
             loadSessions();
         }
 
+        // Thirteenth batch: character sheets in Video Creation.
+        let characterSheets = [];
+        let pickedSheetIds = [];
+        try { pickedSheetIds = JSON.parse(localStorage.getItem('agent-bench-video-sheets') || '[]'); } catch (e) {}
+        async function loadCharacterSheets() {
+            try {
+                const res = await fetch('/api/video/character-sheets');
+                const data = await res.json();
+                characterSheets = data.character_sheets || [];
+            } catch (e) { characterSheets = []; }
+            renderCharacterSheets();
+        }
+        function renderCharacterSheets() {
+            const host = document.getElementById('characterSheetList');
+            if (!host) return;
+            if (!characterSheets.length) { host.innerHTML = 'No finished profile sheets yet — create one in Media Studio → Image with 📋 Profile sheet on.'; }
+            else host.innerHTML = characterSheets.map(sh => {
+                const picked = pickedSheetIds.map(String).includes(String(sh.id));
+                return `<label style="display:block; margin:3px 0;"><input type="checkbox" style="width:auto;" ${picked ? 'checked' : ''} onchange="toggleCharacterSheet('${escapeHtml(String(sh.id))}', this.checked)"> ${escapeHtml(sh.name || sh.path || ('sheet ' + sh.id))}${sh.voice_name ? ' — 🎙️ ' + escapeHtml(sh.voice_name) : ' — no voice profile mapped'}</label>`;
+            }).join('');
+            const picked = characterSheets.filter(sh => pickedSheetIds.map(String).includes(String(sh.id)));
+            const chips = document.getElementById('characterSheetPicked');
+            if (chips) chips.innerHTML = picked.map((sh, i) =>
+              `<span class="sheet-chip">${i + 1}. ${escapeHtml(sh.name || '')}${sh.voice_name ? ' 🎙️ ' + escapeHtml(sh.voice_name) : ''} <button type="button" class="secondary" onclick="toggleCharacterSheet('${escapeHtml(String(sh.id))}', false)">✕</button></span>`).join('')
+              + (picked.length ? `<span style="font-size:12px; color:#8b949e;"> ${picked.length}/6 added</span>` : '');
+            const voiceRow = document.getElementById('characterVoiceRow');
+            if (voiceRow) {
+                const voices = picked.filter(sh => sh.voice_name).map(sh => sh.voice_name);
+                voiceRow.innerHTML = voices.length
+                  ? `🎙️ Voice profile${voices.length > 1 ? 's' : ''} ${voices.map(escapeHtml).join(', ')} came with the sheet${picked.length > 1 ? 's' : ''} and ${voices.length > 1 ? 'are' : 'is'} included automatically — no Character voice selection is needed.`
+                  : (picked.length ? 'Picked sheet has no voice profile mapped — map one from the sheet, or the clip has no character voice.' : '');
+            }
+        }
+        function toggleCharacterSheet(id, on) {
+            pickedSheetIds = pickedSheetIds.map(String).filter(x => x !== String(id));
+            if (on) {
+                if (pickedSheetIds.length >= 6) { alert('At most 6 Image Profiles / Character Sheets per video.'); renderCharacterSheets(); return; }
+                pickedSheetIds.push(String(id));
+            }
+            try { localStorage.setItem('agent-bench-video-sheets', JSON.stringify(pickedSheetIds)); } catch (e) {}
+            renderCharacterSheets();
+        }
+        function createAnotherImageProfile() {
+            showTab('media-studio', document.querySelectorAll('nav button')[1]);
+            const mb = document.querySelector('.mode-btn[data-mode="image"]');
+            if (mb) setMediaMode('image', mb);
+            const t = document.getElementById('profileSheetToggle');
+            if (t && !t.checked) { t.checked = true; t.dispatchEvent(new Event('change')); }
+            startNewChat();
+        }
+        function hourglassHtml() { return '<span class="hourglass-anim">⏳</span>'; }
+        async function regenerateAudioVoice(btn, previewPath) {
+            btn.disabled = true;
+            btn.innerHTML = hourglassHtml() + ' Regenerating with audio + voice…';
+            try {
+                let res = await fetch('/api/videos/regenerate-audio-voice', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ preview_path: previewPath }) });
+                if (res.status === 404 || res.status === 501) {
+                    res = await fetch('/api/videos/actual', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ preview_path: previewPath, regenerate: true }) });
+                }
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.error) throw new Error(data.error || 'Regeneration could not start.');
+                btn.innerText = '↻ Regenerate with audio + voice';
+            } catch (err) {
+                btn.innerText = '↻ Regenerate with audio + voice';
+                alert('Regenerate failed: ' + err.message);
+            } finally { btn.disabled = false; }
+        }
+
         async function loadAgents() {
             const res = await fetch('/api/agents');
             const agents = await res.json();
             const list = document.getElementById('agentList');
             list.innerHTML = '';
-            for (const [id, ag] of Object.entries(agents)) {
+            const REMOVED_AGENTS = ['text_to_image_agent','text_to_video_agent','text_to_speech_agent','tts','voice_profile_agent','voice_recorder_agent','voice_profile'];
+            list.innerHTML += '<div style="color:#8b949e; font-size:12px; padding:4px 0;">Media agents removed — Media Studio does image/video/audio/story.</div>';
+            for (const [id, ag] of Object.entries(agents).filter(([id]) => !REMOVED_AGENTS.includes(id))) {
                 const extra = `tools: ${(ag.tools && ag.tools.length) ? ag.tools.join(', ') : 'all'} · model: ${ag.model_profile || 'engine default'}`;
-                list.innerHTML += `<div style="padding:8px 0; border-bottom:1px solid #30363d;"><b>${escapeHtml(ag.name)}</b> <span class="badge">${escapeHtml(id)}</span><div style="color:#8b949e; font-size:13px;">${escapeHtml(ag.role)}</div><div style="color:#6e7681; font-size:12px;">${escapeHtml(extra)}</div></div>`;
+                list.innerHTML += `<div style="padding:8px 0; border-bottom:1px solid #30363d;"><b>${escapeHtml(ag.name)}</b> <span class="badge">${escapeHtml(id)}</span> <span class="badge">${escapeHtml(ag.label || (id === 'git_deployer_agent' ? '⚙ executes for real' : 'Chat auto-routed persona'))}</span><div style="color:#8b949e; font-size:13px;">${escapeHtml(ag.role)}</div><div style="color:#6e7681; font-size:12px;">${escapeHtml(extra)}</div></div>`;
             }
             try {
                 const mr = await fetch('/api/models');
@@ -2653,7 +2791,7 @@
                 const enc = mv.video_path ? encPath(mv.video_path) : '';
                 const player = mv.status === 'ready' && mv.video_path
                     ? `<video class="media-player" controls preload="metadata" src="/api/preview/${enc}"></video>`
-                    : `<div style="padding:12px; color:#8b949e; font-size:13px;">${mv.status === 'pending' ? '⏳ Generating movie…' : `⚠️ Movie failed: ${escapeHtml(mv.error || 'the join failed.')}`}</div>`;
+                    : `<div style="padding:12px; color:#8b949e; font-size:13px;">${mv.status === 'pending' ? hourglassHtml() + ' Generating movie…' : `⚠️ Movie failed: ${escapeHtml(mv.error || 'the join failed.')}`}</div>`;
                 const retry = mv.status === 'failed'
                     ? `<button type="button" class="secondary" onclick="retryMovie('${mv.id}')">↻ Retry movie</button>` : '';
                 const dl = mv.status === 'ready' && mv.video_path
@@ -4934,6 +5072,7 @@
                 <label>Style</label><input class="rc-style" placeholder="Visual style">
                 <label>Camera</label><input class="rc-camera" placeholder="Camera move / shot">
                 <label>Notes</label><input class="rc-notes" placeholder="Anything else">
+                <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" class="rc-lipsync" checked style="width:auto;"> Better lip sync (word-timed to the cloned voice)</label>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
                   <span><label>Length</label><select class="rc-length"><option value="">Keep (Veo-mapped)</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option></select></span>
                   <span><label>Quality</label><select class="rc-quality"><option value="">Keep</option><option value="standard">Standard 720p</option><option value="hd">HD 1080p</option><option value="ultra">Ultra 4K</option></select></span>
@@ -4954,7 +5093,7 @@
                 voice_id: val('.rc-voice'), voice_profile_id: val('.rc-profile'),
                 dialogue: val('.rc-dialogue'), look: val('.rc-look'), action: val('.rc-action'),
                 scene: val('.rc-scene'), style: val('.rc-style'), camera: val('.rc-camera'),
-                notes: val('.rc-notes'), length: val('.rc-length'), quality: val('.rc-quality'), view: val('.rc-view') };
+                notes: val('.rc-notes'), lip_sync: !!(panel.querySelector('.rc-lipsync')||{}).checked, video_profile_sheet_ids: pickedSheetIds, length: val('.rc-length'), quality: val('.rc-quality'), view: val('.rc-view') };
             const status = panel.querySelector('.rc-status');
             status.innerText = 'Refining… generating a new clip from the original preview frame.';
             btn.disabled = true;

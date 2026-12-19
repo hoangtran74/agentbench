@@ -1,389 +1,469 @@
-"""Git Deployer tool: assess / clone / install / run / status / stop / list.
+"""Git Deployer: clone, detect, install, run and Docker-deploy git repo apps.
 
-Owner/token-gated (twelfth-batch item 13): every action refuses unless the
-server operator has set AGENTBENCH_OWNER_TOKEN (or AGENTBENCH_WEB_IDE_TOKEN)
-in the server environment. The token value is never read into output, never
-stored, and is stripped from child-process environments. Deployments are
-recorded in data/git_deployer/deployments.json (no secrets).
-
-Running means verified: process alive AND port accepting connections.
-Stdlib only; subprocesses are argv lists, never a shell.
+Frameworks: Python (Django/Flask/FastAPI/plain), Node/React/Vite/Next,
+PowerShell, Go, Rust, PHP, .NET, Java/Maven, Dockerfile, docker-compose.
+Apps are cloned under ./deployments/<name>; PIDs/logs/containers are tracked
+in deployments/.registry.json. No shell=True: commands are argv lists.
 """
-
-import json
-import os
-import re
-import socket
-import subprocess
-import sys
-import time
-import urllib.parse
-
-_TOKEN_VARS = ("AGENTBENCH_OWNER_TOKEN", "AGENTBENCH_WEB_IDE_TOKEN")
-_ENTRY_CANDIDATES = ("main.py", "agent_web.py", "app.py", "server.py")
-_CLONE_TIMEOUT = 300
-_INSTALL_TIMEOUT = 600
+import json, os, re, shlex, shutil, signal, subprocess, sys, time
+from pathlib import Path
 
 
-def _workspace():
-    base = os.environ.get("WORKSPACE_DIR") or os.getcwd()
-    return os.path.abspath(base)
+def _base():
+    p = Path.cwd() / "deployments"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
-def _gate():
-    if any(os.environ.get(v) for v in _TOKEN_VARS):
-        return None
-    return {
-        "ok": False,
-        "error": (
-            "Git deployer is disabled: it is owner/token-gated and no owner "
-            "token is configured on the server (set AGENTBENCH_OWNER_TOKEN). "
-            "See data/git_deployer/README.md."
-        ),
-        "gated": True,
-    }
+def _slug(s):
+    s = re.sub(r"[^a-zA-Z0-9_.-]+", "-", str(s or "app").strip().lower()).strip("-. ")
+    return s or "app"
 
 
-def _slug(name):
-    s = re.sub(r"[^A-Za-z0-9._-]+", "-", str(name or "").strip()).strip("-.")
-    return s[:64]
-
-
-def _name_from_url(url):
-    path = urllib.parse.urlparse(url).path.rstrip("/")
-    base = path.rsplit("/", 1)[-1]
-    if base.endswith(".git"):
-        base = base[:-4]
-    return _slug(base)
-
-
-def _validate_url(url):
-    url = str(url or "").strip()
-    if not url:
-        return None, "repo_url is required"
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        return None, "repo_url must be an https:// URL"
-    if parsed.username or parsed.password:
-        return None, "repo_url must not contain credentials"
-    return url, None
-
-
-def _app_dir(name):
-    return os.path.join(_workspace(), "apps", name)
-
-
-def _registry_path():
-    return os.path.join(_workspace(), "data", "git_deployer", "deployments.json")
-
-
-def _load_registry():
+def _load():
+    f = _base() / ".registry.json"
     try:
-        with open(_registry_path(), encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
     except Exception:
-        return []
+        return {}
 
 
-def _save_registry(rows):
-    path = _registry_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(rows, f, indent=2, ensure_ascii=False)
+def _save(reg):
+    (_base() / ".registry.json").write_text(json.dumps(reg, indent=2), encoding="utf-8")
 
 
-def _record(row):
-    rows = [r for r in _load_registry() if r.get("name") != row.get("name")]
-    rows.append(row)
-    _save_registry(rows)
-    return row
+def _exe(name):
+    return shutil.which(name) or name
 
 
-def _find(name):
-    for row in _load_registry():
-        if row.get("name") == name:
-            return row
+def _cmd(cmd, cwd=None, timeout=120, env=None):
+    try:
+        r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, timeout=timeout,
+                           capture_output=True, text=True, env=env)
+        return {"ok": r.returncode == 0, "returncode": r.returncode,
+                "command": " ".join(str(c) for c in cmd),
+                "stdout": (r.stdout or "")[-8000:], "stderr": (r.stderr or "")[-8000:]}
+    except FileNotFoundError:
+        return {"ok": False, "returncode": None, "command": " ".join(map(str, cmd)),
+                "error": f"Executable not found: {cmd[0]}. Install it and retry check_env."}
+    except subprocess.TimeoutExpired as e:
+        return {"ok": False, "returncode": None, "command": " ".join(map(str, cmd)),
+                "error": f"Timed out after {timeout}s", "stdout": (e.stdout or b"").decode(errors="ignore")[-4000:] if isinstance(e.stdout, bytes) else (e.stdout or "")[-4000:]}
+
+
+def _version(name, args=("--version",)):
+    path = shutil.which(name)
+    if not path:
+        return {"installed": False}
+    r = _cmd([path, *args], timeout=10)
+    out = (r.get("stdout") or r.get("stderr") or "").strip().splitlines()
+    return {"installed": True, "path": path, "version": out[0] if out else ""}
+
+
+def _resolve(name=None, path=None):
+    if path:
+        p = Path(path).expanduser()
+        return (p if p.is_absolute() else Path.cwd() / p).resolve()
+    if name:
+        return _base() / _slug(name)
     return None
 
 
-def _child_env(port):
-    env = {k: v for k, v in os.environ.items() if k not in _TOKEN_VARS}
-    env["PORT"] = str(port)
-    env.setdefault("PYTHONUNBUFFERED", "1")
-    return env
+def _venv_python(p):
+    for cand in (p / ".venv" / "Scripts" / "python.exe", p / ".venv" / "bin" / "python"):
+        if cand.exists():
+            return str(cand)
+    return sys.executable
 
 
-def _port_free(port):
-    with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+def _detect(p):
+    p = Path(p)
+    d = {"path": str(p), "exists": p.exists(), "frameworks": [], "entry_points": [],
+         "docker": {}, "env_example_files": [], "suggested": {}}
+    if not p.exists():
+        return d
+    names = {x.name for x in p.iterdir()} if p.is_dir() else set()
+    d["top_level_files"] = sorted(names)[:60]
+    d["env_example_files"] = [n for n in sorted(names) if n.startswith(".env") and n != ".env"]
+    # Docker
+    for df in ("Dockerfile", "dockerfile"):
+        if df in names:
+            text = (p / df).read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"(?im)^\s*EXPOSE\s+(\d+)", text)
+            d["docker"]["dockerfile"] = df
+            d["docker"]["exposed_port"] = int(m.group(1)) if m else None
+            d["frameworks"].append("docker")
+    for cf in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+        if cf in names:
+            d["docker"]["compose_file"] = cf
+            if "docker-compose" not in d["frameworks"]:
+                d["frameworks"].append("docker-compose")
+    # Node / React
+    if "package.json" in names:
         try:
-            s.bind(("127.0.0.1", port))
-            return True
-        except OSError:
-            return False
+            pkg = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pkg = {}
+        deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+        kind = "nextjs" if "next" in deps else "react" if "react" in deps else "nodejs"
+        if "vite" in deps:
+            kind += "+vite"
+        d["frameworks"].append(kind)
+        d["node"] = {"scripts": pkg.get("scripts", {}), "dependencies": sorted(deps)[:40],
+                      "package_manager": "pnpm" if "pnpm-lock.yaml" in names else "yarn" if "yarn.lock" in names else "npm"}
+        d["suggested"]["install_node"] = d["node"]["package_manager"] + " install"
+        for s in ("dev", "start", "serve"):
+            if s in pkg.get("scripts", {}):
+                d["suggested"]["run_node"] = f"{d['node']['package_manager']} run {s}"
+                break
+    # Python
+    req = ""
+    if "requirements.txt" in names:
+        req = (p / "requirements.txt").read_text(encoding="utf-8", errors="ignore").lower()
+    py_entries = [n for n in ("manage.py", "app.py", "main.py", "run.py", "wsgi.py", "server.py") if n in names]
+    if req or "pyproject.toml" in names or "Pipfile" in names or py_entries:
+        kind = "django" if "manage.py" in names or "django" in req else "fastapi" if "fastapi" in req else "flask" if "flask" in req else "python"
+        d["frameworks"].append(kind)
+        d["entry_points"] += py_entries
+        d["suggested"]["install_python"] = "python -m venv .venv && .venv pip install -r requirements.txt" if req else "python -m venv .venv && .venv pip install -e ."
+    # PowerShell
+    ps1 = sorted(str(x.relative_to(p)) for x in list(p.glob("*.ps1")) + list(p.glob("scripts/*.ps1")))
+    if ps1:
+        d["frameworks"].append("powershell")
+        d["entry_points"] += ps1
+        d["suggested"]["run_powershell"] = f"pwsh -File {ps1[0]}"
+    for marker, kind, run_hint in (("go.mod", "go", "go run ."), ("Cargo.toml", "rust", "cargo run"),
+                                   ("composer.json", "php", "php -S localhost:8080"),
+                                   ("pom.xml", "java-maven", "mvn spring-boot:run"),
+                                   ("build.gradle", "java-gradle", "gradle bootRun")):
+        if marker in names:
+            d["frameworks"].append(kind)
+            d["suggested"][f"run_{kind}"] = run_hint
+    if any(n.endswith(".csproj") or n.endswith(".sln") for n in names):
+        d["frameworks"].append("dotnet")
+        d["suggested"]["run_dotnet"] = "dotnet run"
+    if d["docker"]:
+        d["suggested"]["docker"] = "docker build -t <name>:latest . && docker run -d -p <port>:<exposed> <name>:latest"
+    if not d["frameworks"]:
+        d["note"] = "No known framework markers at repo root; check subfolders/README and pass script= or command= explicitly."
+    return d
 
 
-def _port_answering(port):
-    try:
-        with socket.create_connection(("127.0.0.1", int(port)), timeout=1.5):
-            return True
-    except Exception:
-        return False
+def _default_command(p, det, port, script=None):
+    p = Path(p)
+    if script:
+        s = str(script)
+        if s.endswith(".ps1"):
+            exe = shutil.which("pwsh") or shutil.which("powershell") or "pwsh"
+            base = [exe, "-NoProfile"] + (["-ExecutionPolicy", "Bypass"] if os.name == "nt" else []) + ["-File", s]
+            return base
+        if s.endswith(".py"):
+            return [_venv_python(p), s]
+        if s.endswith((".js", ".mjs", ".cjs")):
+            return [_exe("node"), s]
+        if s.endswith(".sh"):
+            return [_exe("bash"), s]
+        return shlex.split(s, posix=(os.name != "nt"))
+    fw = det["frameworks"]
+    scripts = det.get("node", {}).get("scripts", {})
+    if scripts and "django" not in fw:
+        pm = _exe(det["node"]["package_manager"])
+        name = "dev" if "dev" in scripts else "start" if "start" in scripts else None
+        if name:
+            cmd = [pm, "run", name]
+            body = scripts[name].lower()
+            if "vite" in body:
+                cmd += ["--", "--host", "0.0.0.0", "--port", str(port)]
+            elif "next" in body:
+                cmd += ["--", "-p", str(port), "-H", "0.0.0.0"]
+            return cmd
+    if "django" in fw:
+        return [_venv_python(p), "manage.py", "runserver", f"0.0.0.0:{port}"]
+    if "fastapi" in fw:
+        entry = next((e for e in det["entry_points"] if e in ("main.py", "app.py")), "main.py")
+        return [_venv_python(p), "-m", "uvicorn", f"{Path(entry).stem}:app", "--host", "0.0.0.0", "--port", str(port)]
+    py = [e for e in det["entry_points"] if e.endswith(".py")]
+    if py:
+        return [_venv_python(p), py[0]]
+    ps1 = [e for e in det["entry_points"] if e.endswith(".ps1")]
+    if ps1:
+        return _default_command(p, det, port, script=ps1[0])
+    if "go" in fw:
+        return [_exe("go"), "run", "."]
+    if "rust" in fw:
+        return [_exe("cargo"), "run"]
+    if "php" in fw:
+        return [_exe("php"), "-S", f"0.0.0.0:{port}"]
+    if "dotnet" in fw:
+        return [_exe("dotnet"), "run"]
+    if "java-maven" in fw:
+        return [_exe("mvn"), "spring-boot:run"]
+    return None
 
 
 def _pid_alive(pid):
+    if not pid:
+        return False
     try:
-        os.kill(int(pid), 0)
+        pid = int(pid)
+    except Exception:
+        return False
+    if os.name == "nt":
+        r = _cmd(["tasklist", "/FI", f"PID eq {pid}", "/NH"], timeout=10)
+        return str(pid) in (r.get("stdout") or "")
+    try:
+        os.kill(pid, 0)
         return True
     except Exception:
         return False
 
 
-def _assess_dir(path):
-    """Inspect an app directory without executing anything."""
-    info = {"path": path, "exists": os.path.isdir(path)}
-    if not info["exists"]:
-        return info
-    files = sorted(os.listdir(path))
-    info["files"] = files[:100]
-    info["file_count"] = len(files)
-    for entry in _ENTRY_CANDIDATES:
-        if entry in files:
-            info["entry"] = entry
-            info["kind"] = "python-server"
-            break
-    if "requirements.txt" in files:
-        info["requirements"] = "requirements.txt"
-        try:
-            with open(os.path.join(path, "requirements.txt"), encoding="utf-8", errors="replace") as f:
-                info["requirements_lines"] = [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")][:50]
-        except Exception:
-            pass
-    if "package.json" in files:
-        try:
-            with open(os.path.join(path, "package.json"), encoding="utf-8") as f:
-                pkg = json.load(f)
-            info.setdefault("kind", "node")
-            info["package_name"] = pkg.get("name")
-            info["start_script"] = (pkg.get("scripts") or {}).get("start")
-        except Exception:
-            pass
-    if "Dockerfile" in files or "docker-compose.yml" in files or "compose.yml" in files:
-        info["docker"] = True
-    if "index.html" in files and "kind" not in info:
-        info["kind"] = "static"
-        info["entry"] = "index.html"
-    for readme in ("README.md", "readme.md", "README.rst", "README.txt"):
-        if readme in files:
-            try:
-                with open(os.path.join(path, readme), encoding="utf-8", errors="replace") as f:
-                    info["readme_excerpt"] = f.read(2000)
-            except Exception:
-                pass
-            break
-    info.setdefault("kind", "unknown")
-    return info
-
-
-def _clone(url, name):
-    dest = _app_dir(name)
-    if os.path.isdir(dest) and os.listdir(dest):
-        return {"ok": True, "already_present": True, "path": dest, "assess": _assess_dir(dest)}
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    proc = subprocess.run(
-        ["git", "clone", "--depth", "1", url, dest],
-        capture_output=True, text=True, timeout=_CLONE_TIMEOUT,
-    )
-    if proc.returncode != 0:
-        return {"ok": False, "error": "git clone failed", "log": (proc.stderr or proc.stdout)[-2000:]}
-    return {"ok": True, "path": dest, "assess": _assess_dir(dest)}
-
-
-def _install(name):
-    path = _app_dir(name)
-    info = _assess_dir(path)
-    if not info["exists"]:
-        return {"ok": False, "error": f"app not found: apps/{name} (clone first)"}
-    if info.get("requirements"):
-        venv = os.path.join(path, ".venv")
-        py = os.path.join(venv, "bin", "python")
-        if not os.path.exists(py):
-            proc = subprocess.run([sys.executable, "-m", "venv", venv],
-                                  capture_output=True, text=True, timeout=180)
-            if proc.returncode != 0:
-                return {"ok": False, "error": "venv creation failed", "log": proc.stderr[-2000:]}
-        proc = subprocess.run(
-            [py, "-m", "pip", "install", "-r", os.path.join(path, "requirements.txt")],
-            capture_output=True, text=True, timeout=_INSTALL_TIMEOUT, cwd=path,
-        )
-        return {"ok": proc.returncode == 0, "installed": "requirements.txt",
-                "log": (proc.stdout + proc.stderr)[-2000:]}
-    if info.get("kind") == "node":
-        proc = subprocess.run(["npm", "install"], capture_output=True, text=True,
-                              timeout=_INSTALL_TIMEOUT, cwd=path)
-        return {"ok": proc.returncode == 0, "installed": "npm", "log": (proc.stdout + proc.stderr)[-2000:]}
-    return {"ok": True, "installed": None, "note": "nothing to install", "assess": info}
-
-
-def _run(name, repo_url, port, notes):
-    path = _app_dir(name)
-    info = _assess_dir(path)
-    if not info["exists"]:
-        return {"ok": False, "error": f"app not found: apps/{name} (clone first)"}
-    existing = _find(name)
-    if existing and existing.get("pid") and _pid_alive(existing["pid"]):
-        return {"ok": True, "already_running": True, **_status(name)}
-    if not port:
-        port = next((p for p in range(8100, 8111) if _port_free(p)), None)
-        if not port:
-            return {"ok": False, "error": "no free port in 8100-8110"}
-    if info.get("kind") == "static":
-        row = _record({"name": name, "repo_url": repo_url or "", "path": path,
-                       "kind": "static", "entry": "index.html", "port": None,
-                       "pid": None, "status": "static", "notes": notes or "",
-                       "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        return {"ok": True, "deployment": row, "note": "static app — open it in Apps viewer"}
-    if info.get("kind") == "python-server":
-        venv_py = os.path.join(path, ".venv", "bin", "python")
-        argv = [venv_py if os.path.exists(venv_py) else sys.executable, info["entry"]]
-    elif info.get("kind") == "node" and info.get("start_script"):
-        argv = ["npm", "start"]
-    else:
-        return {"ok": False, "error": "no runnable entry point found", "assess": info}
-    log_dir = os.path.join(_workspace(), "data", "git_deployer", "logs")
-    os.makedirs(log_dir, exist_ok=True)
-    log_path = os.path.join(log_dir, f"{name}.log")
-    with open(log_path, "ab") as log:
-        proc = subprocess.Popen(argv, cwd=path, env=_child_env(port),
-                                stdout=log, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, start_new_session=True)
-    row = _record({"name": name, "repo_url": repo_url or "", "path": path,
-                   "kind": info["kind"], "entry": info.get("entry"), "port": port,
-                   "pid": proc.pid, "status": "starting", "log": log_path,
-                   "notes": notes or "",
-                   "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-    # Brief verification window: alive + port answering = running; alive but
-    # no port yet = starting/waiting (say so honestly, with the log tail).
-    for _ in range(20):
-        if proc.poll() is not None:
-            break
-        if _port_answering(port):
-            break
-        time.sleep(0.5)
-    status = _status(name)
-    return {"ok": status["process_alive"], "deployment": row, **status}
-
-
-def _log_tail(path, limit=2000):
+def _stop_pid(pid):
+    if not _pid_alive(pid):
+        return {"ok": True, "note": "process not running"}
+    if os.name == "nt":
+        return _cmd(["taskkill", "/PID", str(pid), "/T", "/F"], timeout=20)
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()[-limit:]
+        os.killpg(os.getpgid(int(pid)), signal.SIGTERM)
     except Exception:
-        return ""
-
-
-def _status(name):
-    row = _find(name)
-    if not row:
-        path = _app_dir(name)
-        return {"ok": False, "error": f"no deployment recorded for {name}",
-                "assess": _assess_dir(path)}
-    alive = bool(row.get("pid")) and _pid_alive(row["pid"])
-    answering = bool(row.get("port")) and _port_answering(row["port"])
-    if row.get("kind") == "static":
-        state = "static"
-    elif alive and answering:
-        state = "running"
-    elif alive:
-        state = "starting-or-waiting (process alive, port not answering yet)"
-    else:
-        state = "stopped-or-failed"
-    if row.get("status") != state:
-        row = dict(row, status=state,
-                   updated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-        _record(row)
-    return {"ok": True, "name": name, "state": state, "process_alive": alive,
-            "port_answering": answering, "deployment": row,
-            "log_tail": _log_tail(row.get("log") or "") if not answering else ""}
-
-
-def _stop(name):
-    row = _find(name)
-    if not row or not row.get("pid"):
-        return {"ok": False, "error": f"no running deployment recorded for {name}"}
-    pid = int(row["pid"])
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+    for _ in range(10):
+        if not _pid_alive(pid):
+            break
+        time.sleep(0.3)
     if _pid_alive(pid):
         try:
-            os.killpg(os.getpgid(pid), 15)
+            os.killpg(os.getpgid(int(pid)), signal.SIGKILL)
         except Exception:
-            try:
-                os.kill(pid, 15)
-            except Exception:
-                pass
-        for _ in range(10):
-            if not _pid_alive(pid):
-                break
-            time.sleep(0.5)
-    row = dict(row, status="stopped",
-               updated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    _record(row)
-    return {"ok": True, "name": name, "stopped_pid": pid, "deployment": row}
+            pass
+    return {"ok": not _pid_alive(pid), "pid": pid}
+
+
+def _tail(path, lines=100):
+    try:
+        return "\n".join(Path(path).read_text(encoding="utf-8", errors="ignore").splitlines()[-int(lines):])
+    except Exception as e:
+        return f"(no log readable: {e})"
 
 
 def run(**kwargs):
-    gated = _gate()
-    if gated:
-        return gated
-    action = str(kwargs.get("action") or "assess").lower()
-    repo_url = str(kwargs.get("repo_url") or kwargs.get("url") or "").strip()
-    name = _slug(kwargs.get("name") or (_name_from_url(repo_url) if repo_url else ""))
-    notes = str(kwargs.get("notes") or "")
+    action = str(kwargs.get("action") or "check_env").strip().lower()
+    action = {"env": "check_env", "detect": "inspect", "start": "run", "compose_up": "docker_compose_up"}.get(action, action)
+    name = _slug(kwargs["name"]) if kwargs.get("name") else None
+    timeout = int(kwargs.get("timeout") or 0) or None
+    reg = _load()
     try:
-        port = int(kwargs["port"]) if kwargs.get("port") else None
-    except Exception:
-        port = None
-    if action == "list":
-        return {"ok": True, "deployments": _load_registry()}
-    if not name:
-        return {"ok": False, "error": "name or repo_url is required"}
-    if action in ("assess", "clone", "deploy") and repo_url:
-        url, err = _validate_url(repo_url)
-        if err:
-            return {"ok": False, "error": err}
-        repo_url = url
-    try:
-        if action == "assess":
-            path = _app_dir(name)
-            if os.path.isdir(path) and os.listdir(path):
-                return {"ok": True, "name": name, "assess": _assess_dir(path)}
-            if not repo_url:
-                return {"ok": False, "error": "app not cloned yet; pass repo_url to assess by cloning"}
-            cloned = _clone(repo_url, name)
-            return {"ok": cloned["ok"], "name": name, **cloned}
+        if action == "check_env":
+            tools = {t: _version(t) for t in ("git", "node", "npm", "yarn", "pnpm", "pwsh", "powershell", "docker", "go", "cargo", "php", "dotnet", "java", "mvn")}
+            tools["python"] = {"installed": True, "path": sys.executable, "version": sys.version.split()[0]}
+            daemon = None
+            if tools["docker"]["installed"]:
+                r = _cmd([_exe("docker"), "info", "--format", "{{.ServerVersion}}"], timeout=10)
+                daemon = {"running": r["ok"], "server_version": (r.get("stdout") or "").strip(),
+                          "hint": None if r["ok"] else "Docker CLI found but daemon not reachable: start Docker Desktop / dockerd."}
+            return {"ok": True, "platform": sys.platform, "cwd": str(Path.cwd()),
+                    "deployments_dir": str(_base()), "tools": tools, "docker_daemon": daemon}
+
         if action == "clone":
-            if not repo_url:
-                return {"ok": False, "error": "repo_url is required to clone"}
-            return {"name": name, **_clone(repo_url, name)}
+            url = str(kwargs.get("repo_url") or "").strip()
+            if not re.match(r"^(https://[^\s]+|git@[^\s:]+:[^\s]+|ssh://[^\s]+)$", url):
+                return {"ok": False, "error": "repo_url must be an https://, git@host:owner/repo.git or ssh:// URL with no spaces."}
+            if not shutil.which("git"):
+                return {"ok": False, "error": "git is not installed / not on PATH."}
+            repo_name = name or _slug(url.rstrip("/").split("/")[-1].split(":")[-1].removesuffix(".git"))
+            dest = _base() / repo_name
+            if dest.exists() and any(dest.iterdir()) and not kwargs.get("force"):
+                return {"ok": False, "error": f"{dest} already exists. Use action=pull to update, run/inspect to use it, or force=true with a new name.",
+                        "name": repo_name, "path": str(dest), "detect": _detect(dest)}
+            cmd = [_exe("git"), "clone"]
+            if kwargs.get("branch"):
+                cmd += ["--branch", str(kwargs["branch"])]
+            if kwargs.get("depth"):
+                cmd += ["--depth", str(int(kwargs["depth"]))]
+            cmd += ["--", url, str(dest)]
+            r = _cmd(cmd, timeout=timeout or 300)
+            if r["ok"]:
+                reg[repo_name] = {**reg.get(repo_name, {}), "name": repo_name, "repo_url": url,
+                                  "path": str(dest), "branch": kwargs.get("branch"), "cloned_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+                _save(reg)
+            return {**r, "name": repo_name, "path": str(dest), "detect": _detect(dest) if r["ok"] else None}
+
+        if action in ("list", "status", "docker_ps"):
+            items = []
+            for key, e in sorted(reg.items()):
+                item = dict(e)
+                item["pid_alive"] = _pid_alive(e.get("pid"))
+                if e.get("path") and Path(e["path"]).exists():
+                    item["frameworks"] = _detect(Path(e["path"]))["frameworks"]
+                items.append(item)
+            out = {"ok": True, "deployments": items, "deployments_dir": str(_base())}
+            if shutil.which("docker"):
+                out["docker_ps"] = _cmd([_exe("docker"), "ps", "--format", "{{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}"], timeout=15)
+            return out
+
+        # All remaining actions need a target repo
+        target = _resolve(name, kwargs.get("path"))
+        if target is None:
+            return {"ok": False, "error": "Pass name= (a cloned deployment) or path= (local repo folder)."}
+        app_name = name or _slug(target.name)
+        if action != "docker_logs" and not target.exists():
+            return {"ok": False, "error": f"{target} does not exist. Clone first (action=clone) or check name/path."}
+        det = _detect(target) if target.exists() else {}
+
+        if action == "inspect":
+            return {"ok": True, "name": app_name, "detect": det}
+
+        if action == "pull":
+            r = _cmd([_exe("git"), "pull", "--ff-only"], cwd=target, timeout=timeout or 180)
+            return {**r, "name": app_name, "detect": _detect(target)}
+
         if action == "install":
-            return {"name": name, **_install(name)}
+            results = []
+            t = timeout or 600
+            if kwargs.get("command"):
+                results.append(_cmd(shlex.split(str(kwargs["command"]), posix=(os.name != "nt")), cwd=target, timeout=t))
+            else:
+                fw = det["frameworks"]
+                if any(f in fw for f in ("python", "django", "flask", "fastapi")):
+                    if not (target / ".venv").exists():
+                        results.append(_cmd([sys.executable, "-m", "venv", ".venv"], cwd=target, timeout=180))
+                    py = _venv_python(target)
+                    if (target / "requirements.txt").exists():
+                        results.append(_cmd([py, "-m", "pip", "install", "-r", "requirements.txt"], cwd=target, timeout=t))
+                    elif (target / "pyproject.toml").exists() or (target / "setup.py").exists():
+                        results.append(_cmd([py, "-m", "pip", "install", "-e", "."], cwd=target, timeout=t))
+                if det.get("node"):
+                    pm = det["node"]["package_manager"]
+                    results.append(_cmd([_exe(pm), "install"], cwd=target, timeout=t))
+                if "go" in fw:
+                    results.append(_cmd([_exe("go"), "mod", "download"], cwd=target, timeout=t))
+                if "rust" in fw:
+                    results.append(_cmd([_exe("cargo"), "fetch"], cwd=target, timeout=t))
+                if "php" in fw and (target / "composer.json").exists():
+                    results.append(_cmd([_exe("composer"), "install", "--no-interaction"], cwd=target, timeout=t))
+                if "dotnet" in fw:
+                    results.append(_cmd([_exe("dotnet"), "restore"], cwd=target, timeout=t))
+                if not results:
+                    return {"ok": False, "name": app_name, "detect": det,
+                            "error": "Nothing to install detected (e.g. pure PowerShell/Docker repo), or pass command= explicitly."}
+            ok = all(r["ok"] for r in results)
+            reg[app_name] = {**reg.get(app_name, {}), "name": app_name, "path": str(target), "installed": ok}
+            _save(reg)
+            return {"ok": ok, "name": app_name, "results": results, "detect": det,
+                    "env_hint": (f"Repo has {det['env_example_files']}: copy to .env and fill secrets before running." if det.get("env_example_files") else None)}
+
         if action == "run":
-            return {"name": name, **_run(name, repo_url, port, notes)}
-        if action == "deploy":
-            if repo_url:
-                cloned = _clone(repo_url, name)
-                if not cloned["ok"]:
-                    return {"name": name, **cloned}
-            installed = _install(name)
-            if not installed["ok"]:
-                return {"name": name, "stage": "install", **installed}
-            return {"name": name, "installed": installed.get("installed"),
-                    **_run(name, repo_url, port, notes)}
-        if action == "status":
-            return _status(name)
+            entry = reg.get(app_name, {})
+            if _pid_alive(entry.get("pid")) and not kwargs.get("force"):
+                return {"ok": False, "error": f"Already running (pid {entry.get('pid')}, port {entry.get('port')}). Use stop first or force=true.", "entry": entry}
+            if _pid_alive(entry.get("pid")):
+                _stop_pid(entry["pid"])
+            fw = det["frameworks"]
+            port = int(kwargs.get("port") or (3000 if det.get("node") else 8000 if any(f in fw for f in ("python", "django", "flask", "fastapi")) else 8080))
+            cmd = shlex.split(str(kwargs["command"]), posix=(os.name != "nt")) if kwargs.get("command") else _default_command(target, det, port, kwargs.get("script"))
+            if not cmd:
+                return {"ok": False, "name": app_name, "detect": det,
+                        "error": "Could not infer a run command. Pass script= (main.py/app.ps1/server.js) or command=, or use Docker if a Dockerfile exists."}
+            cmd[0] = _exe(cmd[0]) if os.sep not in str(cmd[0]) else cmd[0]
+            env = {**os.environ, "PORT": str(port), "HOST": "0.0.0.0", "PYTHONUNBUFFERED": "1"}
+            for k, v in (kwargs.get("env") or {}).items():
+                env[str(k)] = str(v)
+            log_path = _base() / f"{app_name}.log"
+            try:
+                with open(log_path, "a", encoding="utf-8") as log:
+                    log.write(f"\n--- start {time.strftime('%Y-%m-%d %H:%M:%S')} : {' '.join(map(str, cmd))} ---\n")
+                    log.flush()
+                    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+                    proc = subprocess.Popen(cmd, cwd=str(target), stdout=log, stderr=subprocess.STDOUT,
+                                            stdin=subprocess.DEVNULL, env=env, **kw)
+            except FileNotFoundError:
+                return {"ok": False, "error": f"Executable not found: {cmd[0]}. Run check_env / install first.", "command": cmd}
+            time.sleep(1.5)
+            alive = proc.poll() is None
+            reg[app_name] = {**entry, "name": app_name, "path": str(target), "pid": proc.pid,
+                             "port": port, "command": " ".join(map(str, cmd)), "log": str(log_path),
+                             "url": f"http://localhost:{port}", "started_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            _save(reg)
+            return {"ok": alive, "name": app_name, "pid": proc.pid, "port": port,
+                    "url": f"http://localhost:{port}", "command": reg[app_name]["command"],
+                    "log": str(log_path), "frameworks": fw, "recent_log": _tail(log_path, 30),
+                    "note": "Verify in recent_log that it is listening; PowerShell/CLI scripts may not serve HTTP." if alive else "Process exited immediately - see recent_log; usually missing install step, .env, or wrong entry point."}
+
         if action == "stop":
-            return _stop(name)
-        return {"ok": False, "error": f"unknown action: {action}"}
-    except subprocess.TimeoutExpired as exc:
-        return {"ok": False, "error": f"command timed out after {exc.timeout}s",
-                "name": name, "action": action}
+            entry = reg.get(app_name, {})
+            results = {}
+            if entry.get("pid"):
+                results["process"] = _stop_pid(entry["pid"])
+            if entry.get("container") and shutil.which("docker"):
+                results["docker"] = _cmd([_exe("docker"), "stop", entry["container"]], timeout=60)
+            if not results:
+                return {"ok": False, "error": f"No running pid/container recorded for '{app_name}'. Use list to see deployments."}
+            entry["pid"] = None
+            reg[app_name] = entry
+            _save(reg)
+            return {"ok": True, "name": app_name, "results": results}
+
+        if action in ("logs", "docker_logs"):
+            entry = reg.get(app_name, {})
+            tail = int(kwargs.get("tail") or 100)
+            if action == "docker_logs" or (entry.get("container") and not entry.get("pid")):
+                if not shutil.which("docker"):
+                    return {"ok": False, "error": "docker not installed."}
+                container = entry.get("container") or f"{app_name}-app"
+                return {**_cmd([_exe("docker"), "logs", "--tail", str(tail), container], timeout=30), "container": container}
+            log_path = entry.get("log") or str(_base() / f"{app_name}.log")
+            return {"ok": True, "name": app_name, "log": log_path, "logs": _tail(log_path, tail)}
+
+        if action in ("docker_build", "docker_run", "docker_compose_up", "docker_compose_down"):
+            if not shutil.which("docker"):
+                return {"ok": False, "error": "Docker CLI not found. Install Docker Desktop (Win/Mac) or Docker Engine (Linux), start it, then check_env."}
+            docker = _exe("docker")
+            if action in ("docker_compose_up", "docker_compose_down"):
+                compose_file = det.get("docker", {}).get("compose_file")
+                if not compose_file:
+                    return {"ok": False, "error": "No docker-compose.yml/compose.yaml at repo root.", "detect": det}
+                probe = _cmd([docker, "compose", "version"], timeout=15)
+                base_cmd = [docker, "compose", "-f", compose_file] if probe["ok"] else [_exe("docker-compose"), "-f", compose_file]
+                sub = ["up", "-d", "--build"] if action == "docker_compose_up" else ["down"]
+                r = _cmd(base_cmd + sub, cwd=target, timeout=timeout or 900)
+                if r["ok"] and action == "docker_compose_up":
+                    reg[app_name] = {**reg.get(app_name, {}), "name": app_name, "path": str(target), "compose_file": compose_file}
+                    _save(reg)
+                    r["ps"] = _cmd(base_cmd + ["ps"], cwd=target, timeout=30)
+                return {**r, "name": app_name, "compose_file": compose_file}
+            image = str(kwargs.get("image") or f"{app_name}:latest")
+            if not det.get("docker", {}).get("dockerfile"):
+                return {"ok": False, "error": "No Dockerfile at repo root. Use local run, or add a Dockerfile first.", "detect": det}
+            if action == "docker_build" or kwargs.get("force") or not _cmd([docker, "image", "inspect", image], timeout=15)["ok"]:
+                build = _cmd([docker, "build", "-t", image, "."], cwd=target, timeout=timeout or 900)
+                if action == "docker_build" or not build["ok"]:
+                    if build["ok"]:
+                        reg[app_name] = {**reg.get(app_name, {}), "name": app_name, "path": str(target), "image": image}
+                        _save(reg)
+                    return {**build, "name": app_name, "image": image}
+            port = int(kwargs.get("port") or 8080)
+            container_port = int(kwargs.get("container_port") or det["docker"].get("exposed_port") or port)
+            container = f"{app_name}-app"
+            if kwargs.get("force"):
+                _cmd([docker, "rm", "-f", container], timeout=30)
+            cmd = [docker, "run", "-d", "--name", container, "-p", f"{port}:{container_port}"]
+            for k, v in (kwargs.get("env") or {}).items():
+                cmd += ["-e", f"{k}={v}"]
+            cmd.append(image)
+            r = _cmd(cmd, timeout=120)
+            if r["ok"]:
+                reg[app_name] = {**reg.get(app_name, {}), "name": app_name, "path": str(target),
+                                 "image": image, "container": container, "port": port,
+                                 "container_port": container_port, "url": f"http://localhost:{port}"}
+                _save(reg)
+                r["logs"] = _cmd([docker, "logs", "--tail", "30", container], timeout=30)
+            return {**r, "name": app_name, "image": image, "container": container,
+                    "port": port, "container_port": container_port, "url": f"http://localhost:{port}",
+                    "hint": None if r["ok"] else "If name/port already in use, retry with force=true or a different port."}
+
+        return {"ok": False, "error": f"Unknown action '{action}'. Use check_env, clone, pull, inspect, install, run, stop, logs, list, docker_build, docker_run, docker_compose_up/down, docker_logs."}
+    except Exception as e:
+        return {"ok": False, "action": action, "error": f"{type(e).__name__}: {e}"}

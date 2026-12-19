@@ -965,7 +965,7 @@ def route_message(message: str, has_attachments: bool, media_mode: str):
     """Pick the agent for a message. Returns (agent_id, reason)."""
     text = message or ""
     if media_mode == "audio":
-        return "tts", "Text to speech, so the Text-to-Speech Agent handles it."
+        return "default", "Audio creation lives in Media Studio; General Assistant handles this."
     if has_attachments:
         return "analyst", "You attached a file, so the File Analyst handles it."
     if ROUTE_NEWS_RE.search(text):
@@ -2752,6 +2752,13 @@ class ChatReq(BaseModel):
     session_id: str = ""  # resolved server-side to a session of this mode
     profile_sheet: bool = False
     profile_attrs: dict = {}  # outer_wrap, tattoos, scars, other
+    # Thirteenth batch: Video Image Profiles / Character Sheets (up to 6).
+    # Each sheet's mapped voice profile is auto-included and wins
+    # server-side; no Character voice selection when a sheet voice exists.
+    video_profile_sheet_ids: list = []
+    video_profile_sheet_id: str = ""  # singular legacy alias
+    character_voice: str = ""
+    lip_sync: bool = True  # Better lip sync, word-timed to cloned voice
 
 
 class MediaRenameReq(BaseModel):
@@ -2920,6 +2927,19 @@ def api_chat(req: ChatReq):
     mode = _mode_for_media_mode(req.media_mode)
     sess = resolve_chat_session(mode, req.session_id)
     session_id = sess["id"]
+    # Thirteenth batch: character sheets (up to 6), sheet voice wins.
+    from thirteenth_video import (load_character_sheets,
+                                  validate_sheet_selection,
+                                  extract_dialogue_lines, sheet_direction,
+                                  is_refinement_prompt)
+    _sheet_ids = list(req.video_profile_sheet_ids or [])
+    if req.video_profile_sheet_id:
+        _sheet_ids.append(req.video_profile_sheet_id)
+    _sheets, _sheet_err = validate_sheet_selection(
+        _sheet_ids, load_character_sheets(WORKSPACE_DIR), req.media_mode)
+    if _sheet_err:
+        return JSONResponse({"error": _sheet_err}, status_code=400)
+    _sheet_dialogue = extract_dialogue_lines(message, _sheets) if _sheets else []
     # Multiple reference images (tenth batch): a creation stores ALL
     # attached reference images in attach order (ref_images), and the
     # generator is passed every one of them with its file name + the
@@ -3094,6 +3114,20 @@ def api_chat(req: ChatReq):
                              + (f"; profile attributes carried forward: {profile_attrs}" if profile_attrs else "")
                              + (f"; the previous creation used these reference images, keep matching all of them: {_prev_refs}" if _prev_refs else "")
                              + "). ")
+    if _sheets:
+        extra_system += sheet_direction(_sheets, _sheet_dialogue,
+                                        lip_sync=req.lip_sync) + " "
+        extra_system += ("Included voice profile(s): " + ", ".join(
+            str(x.get("voice_name") or x.get("audio_profile_name") or "unmapped")
+            for x in _sheets) + ". Sheet voice wins over any character "
+            "voice selection; clone each line from that profile's "
+            "original sample, never a default voice. ")
+    if req.media_mode == "video" and prev_media and is_refinement_prompt(message):
+        extra_system += ("Prompt continue refinement: this follow-up "
+                         "refines the latest clip in this session, carrying "
+                         "its frame, character sheet(s), original references, "
+                         "voice and dialogue forward; actual video "
+                         "regenerates automatically. ")
     if req.media_mode == "video" and video_opts:
         extra_system += (
             f"Video options: length {VIDEO_LENGTHS[video_opts['length']]}s, "
@@ -3117,7 +3151,11 @@ def api_chat(req: ChatReq):
                 # ALL attached reference images, in attach order (tenth batch).
                 # media_path above stays the first one for older readers.
                 "ref_images": ref_images, "ref_detection": ref_detection,
-                "attachments": [{"path": a.path, "name": a.name or a.path} for a in (req.attachments or [])]}
+                "attachments": [{"path": a.path, "name": a.name or a.path} for a in (req.attachments or [])],
+                "video_profile_sheet_ids": _sheet_ids,
+                "character_sheets": _sheets,
+                "dialogue_attribution": _sheet_dialogue,
+                "lip_sync": bool(req.lip_sync)}
     append_session_message(session_id, user_msg)
     CHAT_HISTORY.append({"role": "user", "content": display_message})
     sess_msgs = [m for m in sess.get("messages", []) if m.get("role") in ("user", "assistant")]
@@ -3585,6 +3623,8 @@ class RefineClipReq(BaseModel):
     length: str = ""    # empty = keep (legacy-mapped)
     quality: str = ""
     view: str = ""
+    lip_sync: bool = True  # Better lip sync (word-timed)
+    video_profile_sheet_ids: list = []
 
 
 @app.post("/api/videos/refine-clip")
@@ -3600,7 +3640,7 @@ def api_refine_video_clip(req: RefineClipReq):
         return JSONResponse({"error": "Generated movies can't be refined — refine one of its source clips instead, then generate the movie again."}, status_code=400)
     fields = {k: (getattr(req, k) or "").strip() for k in
               ("voice_id", "voice_profile_id", "dialogue", "look", "action", "scene", "style", "camera", "notes", "length", "quality", "view")}
-    if not any(fields.values()):
+    if not any(fields.values()) and not req.lip_sync:
         return JSONResponse({"error": "Nothing to refine — change at least one thing (character voice, dialogue, look, action, scene, style, camera, notes, or length/quality/view)."}, status_code=400)
     full = resolve_existing(preview_path)
     if not full or not os.path.isfile(full) or not preview_path.lower().endswith(IMAGE_EXTS):
@@ -4462,6 +4502,10 @@ def api_clear_director_output():
 
 @app.post("/api/director")
 def api_director(req: DirectorReq):
+    from thirteenth_video import director_goal_blocked, DIRECTOR_MEDIA_GUARD
+    _blocked = director_goal_blocked(req.goal)
+    if _blocked:
+        return JSONResponse({"error": _blocked}, status_code=400)
     global DIRECTOR_RUNS
     DIRECTOR_RUNS += 1
     log_console("DIRECTOR", f"New objective received (auto_approve={req.auto_approve}): {req.goal}")
@@ -4477,7 +4521,7 @@ def api_director(req: DirectorReq):
         mode = ("Writes are STAGED for user approval and do not exist until approved. Build everything needed, "
                 "then tell the user what to approve and how to try it afterwards (Chat tab, Apps tab). "
                 "Do not try to run or delegate against files that are still staged.")
-    system = DIRECTOR_GUIDE.format(agents=agent_summary) + "\n" + mode
+    system = DIRECTOR_GUIDE.format(agents=agent_summary) + "\n" + DIRECTOR_MEDIA_GUARD + "\n" + mode
     return StreamingResponse(
         stream_agent_turn("default", [{"role": "user", "content": f"Objective: {req.goal}"}],
                           save_to_chat=False, require_write_approval=not req.auto_approve,
@@ -4515,12 +4559,19 @@ def api_reject_file(approval_id: str):
 
 @app.get("/api/agents")
 def api_get_agents():
-    return list_agents()
+    # Thirteenth batch pruning: Media Studio does image/video/audio/story,
+    # so removed media agents never render even if stale files remain.
+    from thirteenth_video import REMOVED_AGENT_IDS, agent_label
+    return {k: {**v, "label": agent_label(k)}
+            for k, v in list_agents().items() if k not in REMOVED_AGENT_IDS}
 
 
 @app.post("/api/agents")
 def api_save_agent(req: AgentReq):
     aid = req.id.strip().lower()
+    from thirteenth_video import REMOVED_AGENT_IDS
+    if aid in REMOVED_AGENT_IDS:
+        return {"status": "error", "message": "That media agent was removed — Media Studio handles image/video/audio/story and voice profiles."}
     if not SLUG_RE.match(aid):
         return {"status": "error", "message": "Agent ID must be lowercase letters, digits, '-' or '_'."}
     data = {"name": req.name, "role": req.role, "tools": req.tools, "model_profile": req.model_profile.strip()}
@@ -4544,7 +4595,11 @@ def api_model_profiles():
 
 @app.get("/api/tools")
 def api_custom_tools():
-    return {"tools": [{"name": k, "description": v["description"]} for k, v in load_dynamic_tools().items()]}
+    from thirteenth_video import REMOVED_TOOL_NAMES, tool_label
+    return {"tools": [{"name": k, "description": v["description"],
+                       "label": tool_label(k)}
+                      for k, v in load_dynamic_tools().items()
+                      if k not in REMOVED_TOOL_NAMES]}
 
 
 @app.get("/api/files")
@@ -4985,6 +5040,15 @@ try:
 except Exception as _e:  # never block startup on twelfth modules
     log_console("TWELFTH", f"Twelfth-batch registration failed: {_e}")
 
+# --- Thirteenth batch registration ----------------------------------------
+try:
+    from thirteenth_video import register_thirteenth as _register_thirteenth
+    _register_thirteenth(app, {"WORKSPACE_DIR": WORKSPACE_DIR,
+                               "log_console": log_console})
+except Exception as _e:
+    log_console("THIRTEENTH", f"Thirteenth-batch registration failed: {_e}")
+
+
 @app.get("/api/story")
 def api_story_sources():
     """Story source inventory for the Story panel."""
@@ -4996,7 +5060,9 @@ def api_story_sources():
                 export = json.load(_f)
     except Exception:
         export = {}
-    return {"voice_profiles": load_voice_profiles(),
+    from thirteenth_video import load_character_sheets
+    return {"character_sheets": load_character_sheets(WORKSPACE_DIR),
+            "voice_profiles": load_voice_profiles(),
             "apps": [a.get("name") for a in export.get("apps", [])],
             "media_folders": export.get("media_folders", []),
             "note": "Story is text; no default voice is substituted for a profile."}

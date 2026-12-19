@@ -1,6 +1,5 @@
 {
-  "name": "Text-to-Speech Agent",
-  "role": "Turns text into spoken audio with the selected voice profile, and saves the clip to data/audio/.",
-  "tools": [],
-  "model_profile": ""
+  "removed": true,
+  "id": "tts",
+  "reason": "Superseded by Media Studio (2026-12-18); agent pruned. File retained as tombstone only because the GitHub snapshot route cannot delete files."
 }

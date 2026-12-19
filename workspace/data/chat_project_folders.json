@@ -1,12 +1,12 @@
 {
-  "folders": [
-    {
-      "created_at": "2026-12-08T01:17:14.400Z",
-      "id": "folder-1796692634398-bv0azi",
-      "mode": "video",
-      "name": "Race to Mars",
-      "session_count": 3,
-      "updated_at": "2026-12-08T01:17:46.197Z"
-    }
-  ]
+ "folders": [
+  {
+   "created_at": "2026-12-08T01:17:14.400Z",
+   "id": "folder-1796692634398-bv0azi",
+   "mode": "video",
+   "name": "Race to Mars",
+   "session_count": 3,
+   "updated_at": "2026-12-08T01:17:46.197Z"
+  }
+ ]
 }

@@ -59,3 +59,37 @@ videos, audio clips, and the voice-profile sample must be re-created or
 copied separately. Imported third-party apps (e.g. Mark-LVIII) are
 inventoried by path/size only and should be re-imported/cloned in Apps;
 their config secrets are never committed.
+
+
+## Thirteenth batch (2026-12-18)
+
+Navigation: **Chat** (Auto-detect · General only) · **Media Studio**
+(Image/Video/Audio/Story) · **Files** · **Apps** · **Director & Agents**
+(Director above Agents/Model Profiles/Custom Tools) · **Engine**.
+
+Video Creation takes up to 6 Image Profiles / Character Sheets; each
+sheet's mapped voice profile is included automatically (no Character
+voice selection when a sheet voice exists, sheet voice wins server-side).
+Dialogue is attributed subject-aware and cloned per character from that
+profile's original sample, mixed over audible scene audio in the actual
+video (verified audible; silent only with no dialogue; never a default
+voice). Better lip sync is word-timed; the speaker is identified
+visually and other mouths stay closed. Reference features stay locked
+(e.g. a car's dual cockpits/windshield). Prompt continue refinement
+refines the latest clip; ready clips offer "↻ Regenerate with audio +
+voice"; generation hourglasses spin continuously.
+
+Agents pruned to 7 (General, File Analyst, Python Developer, News
+Reporter, Internet Access, Git Deployer, Family Ancestry Helper) and
+tools to 2 (git_deployer, web_access) — Media Studio does
+image/video/audio/story. Removed agent/tool files remain as tombstones
+only because the GitHub snapshot route cannot delete files.
+
+Code-running/workspace-writing features remain token-gated: disabled
+unless `AGENTBENCH_OWNER_TOKEN` is set, then that token is required.
+
+Binary artifacts (uploads, preview frames, actual videos, last frames,
+movie, voice samples, sheet images) are inventoried in
+`workspace/data/preview_export.json` (`binary_artifacts_not_pushed`) and
+are **not in the repo** — the snapshot route is UTF-8 only. Mark-LVIII
+is inventoried by path/size, not vendored; re-import/clone it in Apps.

@@ -1,114 +1,56 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Git Deployer — assess, clone, run</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Git Deployer</title>
 <style>
-body{font-family:system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;background:#0f172a;color:#e2e8f0}
-h1{font-size:28px}.card{background:#1e293b;border-radius:12px;padding:18px;margin:14px 0}
-label{display:block;margin:10px 0 4px;font-weight:600}
-input,select,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;box-sizing:border-box}
-button{background:#2563eb;color:#fff;border:0;padding:10px 16px;border-radius:8px;cursor:pointer;margin:8px 6px 0 0;font-weight:700}
-button.secondary{background:#334155}.muted{color:#94a3b8;font-size:14px}
-code{background:#0f172a;padding:2px 6px;border-radius:4px}pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}
-#toast{position:sticky;top:8px;background:#14532d;color:#dcfce7;border-radius:8px;padding:8px 12px;display:none}
-</style>
-</head>
-<body>
-<h1>🚀 Git Deployer</h1>
-<div id="toast" role="status"></div>
-<p class="muted">Assess, clone, install and run a git repository through the <strong>Git Deployer Agent</strong>
-(<code>git_deployer</code> tool). This is <strong>owner / token-gated</strong>: the server only enables
-deploy/clone/run when an owner token is configured (see <code>data/git_deployer/README.md</code>);
-this page never asks for, stores, or sends a token or any secret. Never put credentials in a repo URL.</p>
-
+body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
+main{max-width:960px;margin:0 auto;padding:28px 20px 48px}h1{margin:0 0 6px;font-size:30px}.sub{color:#94a3b8;margin-bottom:22px}
+.card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:20px;margin-bottom:18px}
+label{display:block;font-size:13px;color:#94a3b8;margin:12px 0 4px}input,select{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#e2e8f0}
+.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}@media(max-width:700px){.row{grid-template-columns:1fr}}
+button{background:#38bdf8;color:#082f49;border:0;border-radius:8px;padding:11px 18px;font-weight:700;cursor:pointer;margin-top:16px}
+pre{background:#020617;border:1px solid #334155;border-radius:10px;padding:14px;white-space:pre-wrap;word-break:break-word}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid #334155;padding:8px;text-align:left}th{color:#7dd3fc}
+.badge{display:inline-block;background:#164e63;color:#a5f3fc;border-radius:999px;padding:2px 10px;font-size:12px;margin:2px}
+</style></head><body><main>
+<h1>🚀 Git Deployer</h1><p class="sub">Clone a git repo and run it — Python, React/Node, PowerShell, Go, Rust, PHP, .NET, Java, or Docker. Fill this in, copy the prompt, and paste it to the <b>Git Deployer Agent</b> in the Chat tab.</p>
 <div class="card">
-  <label for="repo">Repository URL (https, no credentials)</label>
-  <input id="repo" placeholder="https://github.com/owner/repo.git">
-  <label for="name">App name (folder under apps/)</label>
-  <input id="name" placeholder="my-app">
-  <label for="notes">Notes for the agent (entry point, setup steps, port…)</label>
-  <textarea id="notes" rows="3" placeholder="Follow the repo README/setup instructions; report the real running state and log, not just a badge."></textarea>
-  <p>
-    <button type="button" data-action="assess">Assess</button>
-    <button type="button" data-action="clone">Clone</button>
-    <button type="button" data-action="deploy">Deploy (clone + install + run)</button>
-    <button type="button" class="secondary" data-action="status">Status</button>
-    <button type="button" class="secondary" data-action="stop">Stop</button>
-    <button type="button" class="secondary" data-action="list">List deployments</button>
-  </p>
-  <p id="status" class="muted">Pick an action. In Chat you can also just ask: “deploy &lt;repo url&gt;”.</p>
-  <pre id="out" aria-live="polite"></pre>
+<label>Git repository URL</label><input id="url" placeholder="https://github.com/user/repo.git">
+<div class="row">
+<div><label>App name (optional)</label><input id="name" placeholder="my-app"></div>
+<div><label>Branch (optional)</label><input id="branch" placeholder="main"></div>
+<div><label>Port</label><input id="port" type="number" value="8080"></div>
 </div>
-
-<div class="card">
-  <h2>Supported</h2>
-  <p class="muted">Python apps (<code>main.py</code> / <code>agent_web.py</code> / <code>app.py</code>,
-  <code>requirements.txt</code>), Node apps (<code>package.json</code> start script), and static sites
-  (<code>index.html</code>). Assessment reads README/setup/requirements first and reports what it found
-  before running anything. Docker/compose deploys need a Docker CLI/daemon on the host and are reported
-  plainly when unavailable. A deployment counts as running only when its process is alive and its port
-  answers — the status check verifies both and shows the log tail on failure.</p>
+<div class="row">
+<div><label>Deploy mode</label><select id="mode"><option value="local">Run locally (auto-detect framework)</option><option value="docker">Docker container (Dockerfile)</option><option value="compose">Docker Compose</option></select></div>
+<div><label>Framework hint</label><select id="fw"><option>auto-detect</option><option>Python / Django / Flask / FastAPI</option><option>React / Node / Vite / Next</option><option>PowerShell (.ps1)</option><option>Go</option><option>Rust</option><option>PHP</option><option>.NET</option><option>Java</option></select></div>
+<div><label>Entry script (optional)</label><input id="script" placeholder="main.py / app.ps1 / server.js"></div>
 </div>
-
-<script>
-'use strict';
-/* Inline script. Actions go to the parent (which owns the token gate and the
-   git_deployer tool routing) via postMessage, and to POST /api/git-deployer
-   when served directly by agent_web.py. No token/secret is handled here. */
-var $ = function (id) { return document.getElementById(id); };
-function toast(msg){var t=$('toast');t.textContent=msg;t.style.display='block';setTimeout(function(){t.style.display='none';},3500);}
-function validRepo(url){
-  if(!url) return 'Enter a repository URL first.';
-  if(!/^https:\/\//i.test(url)) return 'Use an https:// repository URL.';
-  if(/^https:\/\/[^/]*@/i.test(url)) return 'Remove credentials from the URL — never paste tokens here.';
-  return '';
+<button onclick="build()">Build deploy prompt</button> <button onclick="copyPrompt()" style="background:#a5f3fc">Copy prompt</button>
+<pre id="out">Your prompt will appear here…</pre>
+</div>
+<div class="card"><h2>Supported frameworks</h2>
+<p><span class="badge">Python · Django · Flask · FastAPI</span><span class="badge">React · Vite · Next · Node</span><span class="badge">PowerShell</span><span class="badge">Go</span><span class="badge">Rust</span><span class="badge">PHP</span><span class="badge">.NET</span><span class="badge">Java</span><span class="badge">Dockerfile</span><span class="badge">docker-compose</span></p>
+<table><tr><th>Step</th><th>What the agent does</th></tr>
+<tr><td>1. check_env</td><td>Verifies git, node, python, pwsh, docker daemon…</td></tr>
+<tr><td>2. clone + inspect</td><td>Clones into deployments/&lt;name&gt;, detects framework, entry point, EXPOSE port, .env.example</td></tr>
+<tr><td>3. install</td><td>venv+pip, npm/yarn/pnpm install, go mod download, cargo fetch, dotnet restore…</td></tr>
+<tr><td>4. run / docker</td><td>Background process with PID + log file, or docker build/run, or compose up</td></tr>
+<tr><td>5. manage</td><td>list · logs · pull &amp; restart · stop</td></tr></table></div>
+<div class="card"><h2>⚠️ Safety</h2><p>Installing/running a repo executes its code on this machine. Only deploy repos you trust, review the detected plan the agent shows before first run, and never paste real secrets into prompts — set them in the app's <code>.env</code> file instead. Docker mode gives extra isolation.</p></div>
+</main><script>
+function build(){
+ const url=document.getElementById('url').value.trim()||'https://github.com/user/repo.git';
+ const name=document.getElementById('name').value.trim(), branch=document.getElementById('branch').value.trim();
+ const port=document.getElementById('port').value||'8080', mode=document.getElementById('mode').value;
+ const fw=document.getElementById('fw').value, script=document.getElementById('script').value.trim();
+ let p=`Check my environment, then clone ${url}`;
+ if(name)p+=` as "${name}"`; if(branch)p+=` (branch ${branch})`;
+ p+=`, inspect it and tell me the detected framework (${fw}). `;
+ if(mode==='docker')p+=`Then build its Docker image and run it as a container on host port ${port}, and show me the container logs and URL.`;
+ else if(mode==='compose')p+=`Then deploy it with docker compose, show me the running services/ports and logs.`;
+ else p+=`Then install dependencies and run it locally on port ${port}`+(script?` using entry script ${script}`:'')+`, and report the PID, URL and recent logs.`;
+ document.getElementById('out').textContent=p; return p;
 }
-function run(action){
-  var repo = $('repo').value.trim(), name = $('name').value.trim(), notes = $('notes').value.trim();
-  if(action !== 'list' && action !== 'status' && action !== 'stop'){
-    var err = validRepo(repo);
-    if(err){ $('status').textContent = err; toast(err); return; }
-  }
-  if((action === 'status' || action === 'stop') && !name && !repo){
-    $('status').textContent = 'Enter the app name (or repo URL) first.'; return;
-  }
-  var payload = { type:'agentbench:git-deployer', app:'git_deployer', action:action,
-                  repo_url:repo, name:name, notes:notes };
-  try{ window.parent.postMessage(payload,'*'); }catch(e){}
-  try{ localStorage.setItem('agentbench:git_deployer', JSON.stringify({repo:repo,name:name,notes:notes})); }catch(e){}
-  $('status').textContent = 'Sent “'+action+'” to the Git Deployer Agent — watch Chat / this panel for the real result (process + port + log).';
-  $('out').textContent = JSON.stringify({action:action,repo_url:repo,name:name,notes:notes},null,2);
-  toast('Git Deployer: '+action+' sent.');
-  if(window.fetch){
-    fetch('/api/git-deployer',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:action,repo_url:repo,name:name,notes:notes})})
-      .then(function(r){return r.text().then(function(t){return {ok:r.ok,status:r.status,text:t};});})
-      .then(function(res){
-        if(res.ok){ $('out').textContent = res.text; $('status').textContent='Done — see result below.'; }
-        else if(res.status===401||res.status===403){
-          $('status').textContent='Refused by the server gate ('+res.status+'): git deployer is owner/token-gated and disabled unless the owner token is configured. See data/git_deployer/README.md.';
-        } else if(res.status!==404){
-          $('status').textContent='Server replied '+res.status+' — see below.'; $('out').textContent=res.text;
-        } /* 404: parent postMessage path owns it */
-      }).catch(function(){ /* parent postMessage path owns it */ });
-  }
-}
-document.querySelectorAll('[data-action]').forEach(function(b){
-  b.addEventListener('click',function(){run(b.getAttribute('data-action'));});
-});
-window.addEventListener('message',function(ev){
-  var m=ev.data||{};
-  if(m.type==='agentbench:git-deployer:result'){
-    $('status').textContent=m.message||'Result received.';
-    $('out').textContent=typeof m.result==='string'?m.result:JSON.stringify(m.result,null,2);
-  }
-});
-try{
-  var saved=JSON.parse(localStorage.getItem('agentbench:git_deployer')||'null');
-  if(saved){$('repo').value=saved.repo||'';$('name').value=saved.name||'';$('notes').value=saved.notes||'';}
-}catch(e){}
-</script>
-</body>
-</html>
+function copyPrompt(){const t=document.getElementById('out').textContent; if(t.startsWith('Your prompt'))build(); navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('out').textContent);}
+build();
+</script></body></html>
