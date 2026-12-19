@@ -80,8 +80,18 @@ has no equivalent built-in account, so those features are **disabled unless
 AGENTBENCH_OWNER_TOKEN='choose-a-long-random-token' python3 agent_web.py
 ```
 
-Enter the same token in the UI when prompted; the browser sends it as the
-`X-AgentBench-Owner-Token` header (kept in sessionStorage only). Gated:
+Use at least 32 random characters (e.g. `openssl rand -hex 32`), no quotes
+or spaces around it in `.env`. Secrets are read from `.env` via compose
+`env_file` only — they are deliberately not re-listed under `environment:`,
+where an empty shell variable would override and wipe the `.env` value.
+**After editing `.env` you must recreate the container** —
+`docker compose up --force-recreate` (a plain restart does not reload
+`.env`). Then click **🔑 Owner** in the UI and enter that exact token
+once; it is verified against the server, kept in sessionStorage for that
+browser session, and reused by every gated feature. The button shows
+"Owner ✓ unlocked" when accepted, or "not set on server" when the server
+has no token. A rejected token means the entered value does not match
+`.env` exactly (check spaces/quotes and that the container was recreated). Gated:
 Web IDE terminal/editor writes/run-file, Apps Import (git clone/ZIP),
 server-app backend start/stop, GUI grab/click/key/scroll/hover, speaker/mic
 relay, app setup/pairing, git_deployer clone/run/assess, native/PowerShell

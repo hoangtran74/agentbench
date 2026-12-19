@@ -238,22 +238,24 @@ def register_twelfth(app, ctx):
             return _err(403, "Owner features are disabled: set "
                              "AGENTBENCH_OWNER_TOKEN on the server to enable "
                              "the Web IDE, import, terminal and GUI bridge.")
-        presented = request.headers.get("x-agentbench-owner-token") or ""
+        presented = (request.headers.get("x-agentbench-owner-token") or "").strip()
         if not presented:
             auth = request.headers.get("authorization") or ""
             if auth.lower().startswith("bearer "):
                 presented = auth[7:].strip()
         if not presented or not hmac.compare_digest(presented, expected):
-            return _err(403, "Forbidden: a valid owner token is required "
-                             "(X-AgentBench-Owner-Token or Authorization: Bearer).")
+            return _err(403, "Owner token rejected: entered token does not match "
+                             "AGENTBENCH_OWNER_TOKEN in the server .env exactly; "
+                             "recreate the container after editing .env, then enter "
+                             "the same token once via the Owner button.")
         return None
 
     def gate_ws(websocket):
         expected = owner_token()
         if not expected:
             return False
-        presented = (websocket.headers.get("x-agentbench-owner-token")
-                     or websocket.query_params.get("token") or "")
+        presented = ((websocket.headers.get("x-agentbench-owner-token")
+                     or websocket.query_params.get("token") or "")).strip()
         if not presented:
             auth = websocket.headers.get("authorization") or ""
             if auth.lower().startswith("bearer "):

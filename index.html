@@ -2067,7 +2067,7 @@
         async function handleApproval(id, action) {
             const card = document.getElementById('ap-card-' + id);
             const fname = card ? (card.querySelector('code') || {}).innerText || '' : '';
-            const res = await fetch(`/api/director/approvals/${id}/${action}`, { method: 'POST' });
+            const res = await ownerFetch(`/api/director/approvals/${id}/${action}`, { method: 'POST' });
             const data = await res.json();
             const badge = document.getElementById('ap-status-' + id);
             const actions = document.getElementById('ap-actions-' + id);
@@ -2105,7 +2105,7 @@
         }
         async function doClearDirectorOutput() {
             document.getElementById('directorClearConfirm').style.display = 'none';
-            try { await fetch('/api/director/output/clear', { method: 'POST' }); } catch (e) {}
+            try { await ownerFetch('/api/director/output/clear', { method: 'POST' }); } catch (e) {}
             document.getElementById('directorOut').innerText = 'Ready.';
         }
 
@@ -3108,7 +3108,7 @@
                 errEl.innerText = path ? 'A folder path should not end with “/”.' : 'Enter a folder path first.';
                 return;
             }
-            const res = await fetch('/api/files/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+            const res = await ownerFetch('/api/files/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
             const data = await res.json();
             if (!res.ok || data.error) {
                 errEl.style.display = 'block';
@@ -3139,7 +3139,7 @@
                 if (errEl) { errEl.style.display = 'block'; errEl.innerText = "'..' is not allowed in paths."; }
                 return;
             }
-            const res = await fetch('/api/files/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_path: renamingPath, new_path: next }) });
+            const res = await ownerFetch('/api/files/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_path: renamingPath, new_path: next }) });
             const data = await res.json();
             if (!res.ok || data.error) {
                 if (errEl) { errEl.style.display = 'block'; errEl.innerText = data.error || 'Could not rename.'; }
@@ -3175,7 +3175,7 @@
         async function submitMovePanel() {
             if (!movingItem) return;
             const target = document.getElementById('moveDestSelect').value || 'data';
-            const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: movingItem.path, target_folder: target }) });
+            const res = await ownerFetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: movingItem.path, target_folder: target }) });
             const data = await res.json();
             if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
             hideMovePanel();
@@ -3216,7 +3216,7 @@
             if (!deleteTarget) return;
             const { path, isFolder } = deleteTarget;
             closeDeleteModal();
-            const res = await fetch('/api/files/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, recursive: isFolder }) });
+            const res = await ownerFetch('/api/files/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, recursive: isFolder }) });
             const data = await res.json();
             if (!res.ok || data.error) { alert(data.error || 'Could not delete.'); return; }
             if (currentFolder === path || currentFolder.startsWith(path + '/')) currentFolder = '';
@@ -3266,7 +3266,7 @@
         async function moveDraggedItem(item, targetFolder) {
             const parent = item.path.includes('/') ? item.path.slice(0, item.path.lastIndexOf('/')) : '';
             if (targetFolder === item.path || targetFolder === parent) return;
-            const res = await fetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: item.path, target_folder: targetFolder }) });
+            const res = await ownerFetch('/api/files/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_path: item.path, target_folder: targetFolder }) });
             const data = await res.json();
             if (!res.ok || data.error) { alert(data.error || 'Could not move.'); return; }
             loadFiles();
@@ -3280,7 +3280,7 @@
                 try {
                     const text = await file.text();
                     const dest = (targetFolder || 'data') + '/' + file.name;
-                    const res = await fetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: dest, content: text }) });
+                    const res = await ownerFetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: dest, content: text }) });
                     if (res.ok) added++;
                 } catch (e) { /* unreadable files are skipped silently */ }
             }
@@ -3311,7 +3311,7 @@
             if (!file) return;
             const fd = new FormData();
             fd.append('file', file);
-            await fetch('/api/upload', { method: 'POST', body: fd });
+            await ownerFetch('/api/upload', { method: 'POST', body: fd });
             input.value = '';
             loadFiles();
         }
@@ -3358,7 +3358,7 @@
             const errEl = document.getElementById('editorError');
             errEl.style.display = 'none';
             if (!path) { errEl.style.display = 'block'; errEl.innerText = 'Enter a file path first.'; return; }
-            const res = await fetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content }) });
+            const res = await ownerFetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content }) });
             const data = await res.json();
             if (!res.ok || data.error) { errEl.style.display = 'block'; errEl.innerText = data.error || 'Could not save the file.'; return; }
             if (data.path) openFolder(data.path.includes('/') ? data.path.slice(0, data.path.lastIndexOf('/')) : '');
@@ -3948,7 +3948,7 @@
             const dest = document.getElementById('glCopyDest').value || 'data/uploads';
             const path = dest + '/' + gl.file.path.split('/').pop();
             status.innerText = 'Copying…';
-            const res = await fetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content: gl.fileText }) });
+            const res = await ownerFetch('/api/files/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content: gl.fileText }) });
             const data = await res.json();
             if (!res.ok || data.error) { status.innerText = data.error || 'Could not copy the file.'; return; }
             status.innerText = `Copied to the local workspace as ${path} — switch the Source back to “Local workspace” to see it.`;
@@ -3999,7 +3999,7 @@
         }
 
         async function clearConsoleLogs() {
-            try { await fetch('/api/console/clear', { method: 'POST' }); } catch (e) {}
+            try { await ownerFetch('/api/console/clear', { method: 'POST' }); } catch (e) {}
             loadConsole();
         }
 
@@ -4974,7 +4974,7 @@
         }
 
         async function appAction(name, action) {
-            const res = await fetch(`/api/apps/${encodeURIComponent(name)}/${action}`, { method: 'POST' });
+            const res = await ownerFetch(`/api/apps/${encodeURIComponent(name)}/${action}`, { method: 'POST' });
             const data = await res.json();
             if (action === 'run' && /^Error/.test(data.message)) alert(data.message);
             if (action === 'run' && !/^Error/.test(data.message || '')) openAppViewer(name);
@@ -5692,9 +5692,16 @@ function tw12Store(key, fallback) {
 }
 function tw12Save(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
 
-/* ---- Owner token: sessionStorage ONLY, header injection (gating B) ---- */
+/* ---- Owner token: sessionStorage ONLY, header injection (gating B) ----
+   Entered once, verified against /api/owner-gate on save, reused by every
+   ownerFetch call. Prompting is single-flight (concurrent 403s share one
+   modal) and background/polling calls never prompt. After a rejected
+   token, auto-prompting stops until the user clicks Owner again — no loop. */
 const TW12_OWNER_KEY = 'agent-bench-owner-token';
+let tw12OwnerPromptPromise = null;
 let tw12OwnerPromptResolve = null;
+let tw12OwnerRejected = false;
+let tw12OwnerServerEnabled = null; /* null unknown, true/false from server */
 function tw12OwnerToken() {
   try { return sessionStorage.getItem(TW12_OWNER_KEY) || ''; } catch (e) { return ''; }
 }
@@ -5705,47 +5712,104 @@ function tw12SetOwnerToken(token) {
   } catch (e) {}
   tw12RefreshOwnerBtn();
 }
-function tw12RefreshOwnerBtn() {
+function tw12RefreshOwnerBtn(authenticated) {
   const btn = tw12El('tw12OwnerTokenBtn');
-  if (btn) btn.textContent = tw12OwnerToken() ? '🔑 Owner ✓' : '🔑 Owner';
+  if (!btn) return;
+  if (authenticated === true) btn.textContent = '🔑 Owner ✓ unlocked';
+  else if (tw12OwnerServerEnabled === false) btn.textContent = '🔑 Owner (not set on server)';
+  else btn.textContent = tw12OwnerToken() ? '🔑 Owner ✓' : '🔑 Owner';
+  btn.title = tw12OwnerServerEnabled === false
+    ? 'AGENTBENCH_OWNER_TOKEN is not set on the server. Add it to .env beside docker-compose.yml, then: docker compose up --force-recreate'
+    : 'Owner token for code-running features. Enter the exact AGENTBENCH_OWNER_TOKEN from the server .env once per browser session.';
+}
+async function tw12CheckOwnerGate(token) {
+  try {
+    const headers = {};
+    const t = token == null ? tw12OwnerToken() : token;
+    if (t) headers['X-AgentBench-Owner-Token'] = t;
+    const res = await fetch('/api/owner-gate', { headers });
+    const data = await res.json();
+    tw12OwnerServerEnabled = !!data.enabled;
+    tw12RefreshOwnerBtn(!!data.authenticated);
+    return data;
+  } catch (e) { return null; }
 }
 function tw12PromptOwnerToken(from401) {
+  if (tw12OwnerPromptPromise) return tw12OwnerPromptPromise; /* single-flight */
   const modal = tw12El('tw12OwnerModal');
   if (!modal) return Promise.resolve(tw12OwnerToken());
+  tw12OwnerRejected = false; /* explicit/manual prompt re-arms */
   tw12El('tw12OwnerInput').value = tw12OwnerToken();
   tw12El('tw12OwnerState').textContent = from401
-    ? 'The server refused that token (or none was set). Paste the owner token and save.'
-    : (tw12OwnerToken() ? 'A token is set for this session.' : 'No token set yet.');
+    ? 'Token rejected or not entered yet. Paste the exact AGENTBENCH_OWNER_TOKEN from the server .env (no extra spaces/quotes). After editing .env, recreate: docker compose up --force-recreate'
+    : (tw12OwnerToken() ? 'A token is set for this session.' : 'No token set yet. Enter the exact token from the server .env once; it is reused for this session.');
   modal.classList.add('open');
   setTimeout(() => tw12El('tw12OwnerInput').focus(), 30);
-  return new Promise(resolve => { tw12OwnerPromptResolve = resolve; });
+  tw12OwnerPromptPromise = new Promise(resolve => { tw12OwnerPromptResolve = resolve; });
+  return tw12OwnerPromptPromise;
 }
 function tw12CloseOwnerModal() {
   const modal = tw12El('tw12OwnerModal');
   if (modal) modal.classList.remove('open');
   if (tw12OwnerPromptResolve) { tw12OwnerPromptResolve(tw12OwnerToken()); tw12OwnerPromptResolve = null; }
+  tw12OwnerPromptPromise = null;
 }
-function tw12SaveOwnerToken() {
-  tw12SetOwnerToken(tw12El('tw12OwnerInput').value.trim());
+async function tw12SaveOwnerToken() {
+  const entered = tw12El('tw12OwnerInput').value.trim();
+  if (!entered) { tw12SetOwnerToken(''); tw12CloseOwnerModal(); return; }
+  const state = tw12El('tw12OwnerState');
+  state.textContent = 'Checking token against the server…';
+  const data = await tw12CheckOwnerGate(entered);
+  if (data && data.enabled === false) {
+    state.textContent = '⚠️ No owner token is set on the server. Add AGENTBENCH_OWNER_TOKEN to .env beside docker-compose.yml, then run: docker compose up --force-recreate — restart alone does not reload .env.';
+    return; /* keep modal open, do not save a token the server cannot accept */
+  }
+  if (data && data.authenticated) {
+    tw12OwnerRejected = false;
+    tw12SetOwnerToken(entered);
+    tw12RefreshOwnerBtn(true);
+    tw12CloseOwnerModal();
+    return;
+  }
+  if (data) {
+    tw12OwnerRejected = true;
+    state.textContent = '⚠️ Token rejected: it does not match AGENTBENCH_OWNER_TOKEN in the server .env exactly. Check extra spaces/quotes, and recreate the container after editing .env (docker compose up --force-recreate), then paste the same token.';
+    return; /* stay open so it can be corrected, instead of looping later */
+  }
+  /* Server unreachable: save as before, verification happens on next call. */
+  tw12SetOwnerToken(entered);
   tw12CloseOwnerModal();
 }
-/* Every owner-gated call goes through here. On 401/403 it prompts once and
-   retries once with the fresh token; a second refusal is returned as-is so
-   callers can show the server's plain error (never a generic shrug). */
+/* Every owner-gated call goes through here. On an owner-gate 403 it prompts
+   once (shared across concurrent calls) and retries once. Background calls
+   pass __tw12NoPrompt and never open the modal. A second refusal stops
+   auto-prompting until the Owner button is clicked — never a prompt loop. */
 async function ownerFetch(url, opts) {
   opts = opts || {};
   const send = () => {
     const headers = Object.assign({}, opts.headers || {});
     const token = tw12OwnerToken();
     if (token) headers['X-AgentBench-Owner-Token'] = token;
-    return fetch(url, Object.assign({}, opts, { headers }));
+    const clean = Object.assign({}, opts, { headers });
+    delete clean.__tw12Retried; delete clean.__tw12NoPrompt;
+    return fetch(url, clean);
   };
   let res = await send();
-  if ((res.status === 401 || res.status === 403) && !opts.__tw12Retried) {
+  if ((res.status === 401 || res.status === 403) && !opts.__tw12Retried
+      && !opts.__tw12NoPrompt && !tw12OwnerRejected) {
+    let gate = '';
+    try { gate = (await res.clone().json()).owner_gate || ''; } catch (e) {}
+    /* Only prompt for owner-gate refusals (or unknown 403s from gated
+       twelfth endpoints, which carry no owner_gate field). */
     const before = tw12OwnerToken();
     const after = await tw12PromptOwnerToken(true);
     if (after && after !== before) {
       res = await ownerFetch(url, Object.assign({}, opts, { __tw12Retried: true }));
+      if (res.status === 401 || res.status === 403) tw12OwnerRejected = true;
+    } else if (after && after === before) {
+      /* Same token re-saved and verified in the modal: retry once. */
+      res = await ownerFetch(url, Object.assign({}, opts, { __tw12Retried: true }));
+      if (res.status === 401 || res.status === 403) tw12OwnerRejected = true;
     }
   }
   return res;
@@ -5771,11 +5835,11 @@ let tw12RestorePolling = false;
 let tw12Restoring = false; /* suppresses fresh-chat clearing during restore */
 async function tw12PinRestore(point) {
   try { sessionStorage.setItem('agent-bench-generation-restore', JSON.stringify(point)); } catch (e) {}
-  try { await ownerFetch('/api/generation-restore', tw12JsonOpts('POST', point)); } catch (e) {}
+  try { await ownerFetch('/api/generation-restore', Object.assign(tw12JsonOpts('POST', point), { __tw12NoPrompt: true })); } catch (e) {}
 }
 async function tw12ClearRestore() {
   try { sessionStorage.removeItem('agent-bench-generation-restore'); } catch (e) {}
-  try { await ownerFetch('/api/generation-restore', { method: 'DELETE' }); } catch (e) {}
+  try { await ownerFetch('/api/generation-restore', { method: 'DELETE', __tw12NoPrompt: true }); } catch (e) {}
 }
 async function tw12FetchRestore() {
   try {
@@ -7192,7 +7256,7 @@ async function tw12GuiFetchFrame() {
   if (!tw12Gui.app || tw12Gui.inFlight) return;
   tw12Gui.inFlight = true;
   try {
-    const res = await ownerFetch(tw12GuiUrl('/frame'));
+    const res = await ownerFetch(tw12GuiUrl('/frame'), { __tw12NoPrompt: true });
     if (!res.ok) throw new Error('GUI stream HTTP ' + res.status);
     const blob = await res.blob();
     const img = tw12El('tw12GuiImg');
@@ -7513,6 +7577,7 @@ function tw12OnModeChange(mode) {
 }
 function tw12Init() {
   tw12RefreshOwnerBtn();
+  tw12CheckOwnerGate();
   const vol = tw12El('tw12GuiVolume');
   if (vol) vol.value = tw12Store('agent-bench-gui-volume', 80);
   /* Wrap setMediaMode once: Story panel + auto-assigned fresh session

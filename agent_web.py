@@ -74,7 +74,15 @@ import hmac as _hmac
 from fastapi import Request as _Request
 from fastapi.responses import JSONResponse as _JSONResponse
 
-OWNER_TOKEN = os.environ.get("AGENTBENCH_OWNER_TOKEN", "").strip()
+def _owner_token_value() -> str:
+    """Owner token from env, read per-request; trim whitespace/CRLF/BOM
+    and one pair of surrounding quotes .env files often carry."""
+    value = (os.environ.get("AGENTBENCH_OWNER_TOKEN") or "").strip().strip("\ufeff").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("\"", "'"):
+        value = value[1:-1].strip()
+    return value
+
+OWNER_TOKEN = _owner_token_value()  # startup snapshot only
 _OWNER_GATED_PREFIXES = (
     "/api/ide", "/api/apps/import", "/api/git-deployer", "/api/terminal",
     "/api/provision", "/api/app-data",
@@ -86,21 +94,22 @@ _OWNER_GATED_EXACT = {
 }
 
 def owner_token_ok(request) -> bool:
-    if not OWNER_TOKEN:
+    expected = _owner_token_value()
+    if not expected:
         return False
-    supplied = request.headers.get("x-agentbench-owner-token", "")
+    supplied = (request.headers.get("x-agentbench-owner-token", "") or "").strip()
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         supplied = auth[7:].strip()
-    return bool(supplied) and _hmac.compare_digest(supplied, OWNER_TOKEN)
+    return bool(supplied) and _hmac.compare_digest(supplied, expected)
 
 def owner_gate_response():
-    if not OWNER_TOKEN:
+    if not _owner_token_value():
         return _JSONResponse(status_code=403, content={
             "error": "Owner features are disabled: set AGENTBENCH_OWNER_TOKEN in the server environment to enable code-running/workspace-writing features, then enter that token in the UI.",
             "owner_gate": "disabled"})
     return _JSONResponse(status_code=403, content={
-        "error": "Owner token required or incorrect (X-AgentBench-Owner-Token).",
+        "error": "Owner token rejected: the token entered in the UI does not match AGENTBENCH_OWNER_TOKEN in the server .env exactly. Check extra spaces/quotes, recreate the container after editing .env (docker compose up --force-recreate), then enter the same token once via the Owner button.",
         "owner_gate": "token_required"})
 
 @app.middleware("http")
@@ -113,7 +122,7 @@ async def _owner_gate_middleware(request: _Request, call_next):
     # POST /api/engine was unconditionally gated while the UI sent no token
     # and ignored the 403, so Apply silently did nothing.
     if path in ("/api/engine", "/api/engine/models") and request.method == "POST":
-        gated = bool(OWNER_TOKEN)
+        gated = bool(_owner_token_value())
     elif not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
         if path in _OWNER_GATED_EXACT:
             gated = True
@@ -131,7 +140,7 @@ async def _owner_gate_middleware(request: _Request, call_next):
 
 @app.get("/api/owner-gate")
 def api_owner_gate(request: _Request):
-    return {"enabled": bool(OWNER_TOKEN), "authenticated": owner_token_ok(request),
+    return {"enabled": bool(_owner_token_value()), "authenticated": owner_token_ok(request),
             "env_var": "AGENTBENCH_OWNER_TOKEN",
             "note": "Code-running features are disabled unless AGENTBENCH_OWNER_TOKEN is set; then the UI must send it as X-AgentBench-Owner-Token."}
 
@@ -297,7 +306,10 @@ VIDEO_JOBS_LOCK = threading.Lock()
 
 
 def clean_env(key: str, default: str = "") -> str:
-    return (os.environ.get(key) or default).strip().strip('"').strip("'")
+    value = (os.environ.get(key) or default).strip().strip("\ufeff").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+        value = value[1:-1].strip()
+    return value
 
 
 VIDEO_PROVIDER = clean_env("VIDEO_PROVIDER", "genai")
@@ -5513,7 +5525,7 @@ try:
         "save_voice_profiles": save_voice_profiles,
         "create_chat_session": create_chat_session,
         "story_in_chat_sessions": True,
-        "owner_token": OWNER_TOKEN,
+        "owner_token": _owner_token_value(),
         # Quota/token errors in Story are named plainly in its notice.
         "format_provider_error": lambda e: format_provider_error(
             e, ENGINE_CONFIG.get("provider", ""), ENGINE_CONFIG.get("model", ""))[1],

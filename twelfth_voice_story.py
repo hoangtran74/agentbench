@@ -332,7 +332,7 @@ def register_voice_story(app, ctx):
                            "AGENTBENCH_OWNER_TOKEN). Cloning/running repos "
                            "and provisioning model binaries are never "
                            "exposed unauthenticated.", 503)
-            presented = request.headers.get("x-agentbench-owner-token") or ""
+            presented = (request.headers.get("x-agentbench-owner-token") or "").strip()
             if not presented:
                 auth = request.headers.get("authorization") or ""
                 if auth.lower().startswith("bearer "):
