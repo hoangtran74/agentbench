@@ -234,25 +234,19 @@
         .flow-dash .card { margin-bottom: 12px; }
         .sankey-wrap { width: 100%; overflow: hidden; }
         .sankey-wrap svg { display: block; width: 100%; height: auto; }
-        /* Agent avatars above the Sankey: click to select a few agents
-           (selected stay full-strength in the diagram, others dim);
-           ✎ changes that agent's icon/colour. */
-        .agent-avatar-bar { margin: 0 0 10px; }
-        .agent-avatar-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+        /* Agent icon is part of its Sankey node: click a node to select
+           a few agents (selected stay full-strength, others dim);
+           the ✎ badge on the node changes that agent's icon/colour. */
+        .agent-avatar-bar { margin: 0 0 6px; }
+        .agent-avatar-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
         .agent-avatar-head span { color: #8b949e; font-size: 12px; }
         .agent-avatar-head button { font-size: 12px; padding: 3px 9px; }
-        .agent-avatar-strip { display: flex; flex-wrap: wrap; gap: 6px; }
-        .agent-avatar-item { display: flex; align-items: stretch; border: 1px solid #30363d; border-radius: 10px; background: #0d1117; overflow: hidden; }
-        .agent-avatar-item.selected { border-color: #58a6ff; box-shadow: 0 0 0 1px #58a6ff inset; background: #1f6feb1f; }
-        .agent-avatar-item.dimmed { opacity: .45; }
-        .agent-avatar-main { display: flex; align-items: center; gap: 7px; background: transparent; border: 0; color: #e6edf3; cursor: pointer; padding: 5px 4px 5px 6px; font: inherit; text-align: left; }
         .agent-avatar-circle { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px; border: 2px solid #30363d; }
-        .agent-avatar-item.selected .agent-avatar-circle { border-color: #e6edf3; }
-        .agent-avatar-meta { min-width: 0; }
-        .agent-avatar-name { display: block; font-size: 12px; font-weight: 600; line-height: 1.25; }
-        .agent-avatar-status { display: block; font-size: 11px; color: #8b949e; line-height: 1.25; white-space: nowrap; }
-        .agent-avatar-edit { background: transparent; border: 0; border-left: 1px solid #21262d; color: #8b949e; cursor: pointer; padding: 0 7px; font-size: 13px; }
-        .agent-avatar-edit:hover { color: #58a6ff; }
+        .sankey-agent-node { cursor: pointer; outline: none; }
+        .sankey-agent-node:focus-visible .sankey-node-bar { stroke: #58a6ff; stroke-width: 2; }
+        .sankey-agent-node:hover .sankey-node-bar { stroke: #e6edf3; stroke-width: 1.5; }
+        .sankey-avatar-edit { cursor: pointer; }
+        .sankey-avatar-edit:hover circle { stroke: #58a6ff; }
         .agent-avatar-picker { display: none; border: 1px solid #30363d; border-radius: 8px; background: #0d1117; padding: 9px 10px; margin-top: 8px; }
         .agent-avatar-picker.open { display: block; }
         .agent-avatar-picker h4 { margin: 0 0 6px; font-size: 13px; }
@@ -791,16 +785,15 @@
                 <aside class="flow-dash" aria-label="Agent flow dashboard">
                     <div class="card">
                         <h3 style="margin:0 0 4px;">Agent flow — Sankey diagram</h3>
-                        <p style="color:#8b949e; font-size:12px; margin:0 0 10px;">Flow runs left to right: You → Auto Router → agents → outcomes. Drag the divider on the left edge to resize this panel.</p>
-                        <div class="agent-avatar-bar" aria-label="Agent avatars">
+                        <p style="color:#8b949e; font-size:12px; margin:0 0 6px;">Flow runs left to right: You → Auto Router → agents → outcomes. Each agent's icon is part of its node — click a node to select a few agents (others dim), ✎ on the node changes its icon/colour. Drag the divider on the left edge to resize this panel.</p>
+                        <div class="agent-avatar-bar">
                             <div class="agent-avatar-head">
-                                <span id="agentAvatarHint">Agents — click avatars to select a few; ✎ changes an avatar.</span>
+                                <span id="agentAvatarHint">Click agent nodes to select a few; ✎ on a node changes its avatar.</span>
                                 <button type="button" class="secondary" id="agentAvatarClear" onclick="clearFlowAgentSelection()" hidden>Clear selection</button>
                             </div>
-                            <div class="agent-avatar-strip" id="agentAvatarStrip"><span style="color:#8b949e; font-size:12px;">Loading agents…</span></div>
-                            <div class="agent-avatar-picker" id="agentAvatarPicker"></div>
                         </div>
-                        <div class="sankey-wrap" id="sankeyWrap"><div style="color:#8b949e; font-size:13px;">No flow yet — send a message and the flow will appear here.</div></div>
+                        <div class="sankey-wrap" id="sankeyWrap"><div style="color:#8b949e; font-size:13px;">Loading agent flow…</div></div>
+                        <div class="agent-avatar-picker" id="agentAvatarPicker"></div>
                     </div>
                     <div class="card console-card">
                         <div class="console-head">
@@ -4989,7 +4982,7 @@
             for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
             return FLOW_COLORS[h % FLOW_COLORS.length];
         }
-        // --- Agent avatars above the Sankey: select a few, change icon/colour ---
+        // --- Agent icon as part of its Sankey node: select a few, change icon/colour ---
         const AVATAR_ICON_CHOICES = ['🤖','🔎','📰','🐍','🚀','🌐','🌳','🧠','🛠️','🎨','📊','🧭','🦉','🐙','⭐','💡'];
         const AVATAR_DEFAULTS = {
             default: ['🤖', '#1f6feb'], analyst: ['🔎', '#8957e5'],
@@ -5034,10 +5027,9 @@
             if (lastFlowData) drawFlow(lastFlowData);
         }
         function renderAgentAvatars(data) {
-            const strip = document.getElementById('agentAvatarStrip');
-            if (!strip) return;
+            // The avatar itself lives in the Sankey node (drawFlow); this
+            // only prunes stale selections and updates hint/clear/picker.
             const agents = flowAgentNodes(data);
-            // Drop selections for agents that no longer exist.
             const live = new Set(agents.map(n => agentAvatarOf(n).id));
             let pruned = false;
             for (const aid of [...selectedFlowAgents]) {
@@ -5048,28 +5040,9 @@
             const hint = document.getElementById('agentAvatarHint');
             if (hint) hint.textContent = hasSel
                 ? `${selectedFlowAgents.size} agent${selectedFlowAgents.size === 1 ? '' : 's'} selected — others dimmed in the diagram.`
-                : 'Agents — click avatars to select a few; ✎ changes an avatar.';
+                : 'Click agent nodes to select a few; ✎ on a node changes its avatar.';
             const clearBtn = document.getElementById('agentAvatarClear');
             if (clearBtn) clearBtn.hidden = !hasSel;
-            strip.innerHTML = agents.map(n => {
-                const av = agentAvatarOf(n);
-                const sel = selectedFlowAgents.has(av.id);
-                const dot = n.status === 'Active' ? '🟢' : n.status === 'Working' ? '🔴' : '⚪';
-                return `<div class="agent-avatar-item${sel ? ' selected' : ''}${hasSel && !sel ? ' dimmed' : ''}">
-                    <button type="button" class="agent-avatar-main" aria-pressed="${sel}"
-                        title="${sel ? 'Deselect' : 'Select'} ${escapeHtml(n.label)}"
-                        onclick="toggleFlowAgent('${escapeHtml(av.id)}')">
-                        <span class="agent-avatar-circle" style="background:${av.color}33; border-color:${av.color};">${av.icon}</span>
-                        <span class="agent-avatar-meta">
-                            <span class="agent-avatar-name">${escapeHtml(n.label)}</span>
-                            <span class="agent-avatar-status">${dot} ${escapeHtml(n.status)} · ${n.count}</span>
-                        </span>
-                    </button>
-                    <button type="button" class="agent-avatar-edit" title="Change ${escapeHtml(n.label)} avatar"
-                        aria-label="Change ${escapeHtml(n.label)} avatar"
-                        onclick="openAgentAvatarPicker('${escapeHtml(av.id)}')">✎</button>
-                </div>`;
-            }).join('') || '<span style="color:#8b949e; font-size:12px;">No agents yet.</span>';
             if (avatarEditAgentId && live.has(avatarEditAgentId)) {
                 renderAgentAvatarPicker();
             }
@@ -5182,10 +5155,8 @@
             renderAgentAvatars(data);
             const nodes = data.nodes || [];
             const links = data.links || [];
-            if (!links.length) {
-                wrap.innerHTML = '<div style="color:#8b949e; font-size:13px;">No flow yet — send a message and the flow will appear here.</div>';
-                return;
-            }
+            // Nodes (with agent icons) render even before any flow exists,
+            // so agents can be selected/customised straight away.
             const byId = {};
             nodes.forEach(n => byId[n.id] = n);
             // Horizontal Sankey: You → Auto Router → agents → outcomes, left to right.
@@ -5197,7 +5168,7 @@
                 nodes.filter(n => n.id.startsWith('agent:')),
                 nodes.filter(n => n.id.startsWith('out:'))
             ].filter(l => l.length);
-            const colW = 96, colGap = 56, labelW = 150;
+            const colW = 96, colGap = 64, labelW = 150;
             const totalW = layers.length * colW + (layers.length - 1) * colGap + labelW;
             const { geom, H } = flowNodeGeometry(layers, colW, colGap);
             const ns = 'http://www.w3.org/2000/svg';
@@ -5233,7 +5204,11 @@
                 path.appendChild(title);
                 svg.appendChild(path);
             });
-            // Nodes: coloured bar + name + status dot/word + count (no descriptions).
+            // Nodes: coloured bar + name + status dot/word + count (no
+            // descriptions). An agent's icon is part of its node: the bar
+            // widens into an avatar badge with the icon centred in it, the
+            // whole node click toggles selection, and its ✎ badge opens
+            // the avatar picker.
             Object.entries(geom).forEach(([id, g]) => {
                 const n = byId[id];
                 const isAgent = id.startsWith('agent:');
@@ -5242,36 +5217,91 @@
                 const isDimmed = selectedFlowAgents.size > 0 && isAgent && !isSelected;
                 const group = document.createElementNS(ns, 'g');
                 group.setAttribute('opacity', isDimmed ? '0.22' : '1');
+                if (isAgent) {
+                    group.setAttribute('class', 'sankey-agent-node');
+                    group.setAttribute('tabindex', '0');
+                    group.setAttribute('role', 'button');
+                    group.setAttribute('aria-pressed', String(isSelected));
+                    group.setAttribute('aria-label',
+                        `${isSelected ? 'Deselect' : 'Select'} ${n.label} (${n.status} · ${n.count})`);
+                    group.addEventListener('click', () => toggleFlowAgent(av.id));
+                    group.addEventListener('keydown', e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault(); toggleFlowAgent(av.id);
+                        } else if (e.key.toLowerCase() === 'e') {
+                            e.preventDefault(); openAgentAvatarPicker(av.id);
+                        }
+                    });
+                }
+                const barW = isAgent ? 28 : (isSelected ? 14 : 10);
                 const bar = document.createElementNS(ns, 'rect');
+                bar.setAttribute('class', 'sankey-node-bar');
                 bar.setAttribute('x', g.x); bar.setAttribute('y', g.y);
-                bar.setAttribute('width', isSelected ? 14 : 10);
+                bar.setAttribute('width', barW);
                 bar.setAttribute('height', Math.max(2, g.h));
-                bar.setAttribute('rx', 3);
+                bar.setAttribute('rx', isAgent ? 8 : 3);
                 bar.setAttribute('fill', av ? av.color : flowColor(id));
                 if (isSelected) {
                     bar.setAttribute('stroke', '#e6edf3');
-                    bar.setAttribute('stroke-width', '1.5');
+                    bar.setAttribute('stroke-width', '2');
                 }
                 group.appendChild(bar);
+                const labelX = g.x + barW + 8;
+                if (isAgent) {
+                    const iconEl = document.createElementNS(ns, 'text');
+                    iconEl.setAttribute('x', g.x + barW / 2);
+                    iconEl.setAttribute('y', g.y + g.h / 2);
+                    iconEl.setAttribute('text-anchor', 'middle');
+                    iconEl.setAttribute('dominant-baseline', 'central');
+                    iconEl.setAttribute('font-size', '15');
+                    iconEl.setAttribute('class', 'sankey-node-icon');
+                    iconEl.textContent = av.icon;
+                    group.appendChild(iconEl);
+                    // ✎ badge on the node's top-right corner.
+                    const edit = document.createElementNS(ns, 'g');
+                    edit.setAttribute('class', 'sankey-avatar-edit');
+                    edit.setAttribute('role', 'button');
+                    edit.setAttribute('aria-label', `Change ${n.label} avatar`);
+                    const editBg = document.createElementNS(ns, 'circle');
+                    editBg.setAttribute('cx', g.x + barW); editBg.setAttribute('cy', g.y + 1);
+                    editBg.setAttribute('r', 7.5);
+                    editBg.setAttribute('fill', '#161b22');
+                    editBg.setAttribute('stroke', '#30363d');
+                    edit.appendChild(editBg);
+                    const editTxt = document.createElementNS(ns, 'text');
+                    editTxt.setAttribute('x', g.x + barW); editTxt.setAttribute('y', g.y + 1);
+                    editTxt.setAttribute('text-anchor', 'middle');
+                    editTxt.setAttribute('dominant-baseline', 'central');
+                    editTxt.setAttribute('font-size', '9');
+                    editTxt.setAttribute('fill', '#8b949e');
+                    editTxt.textContent = '✎';
+                    edit.appendChild(editTxt);
+                    edit.addEventListener('click', e => {
+                        e.stopPropagation(); openAgentAvatarPicker(av.id);
+                    });
+                    group.appendChild(edit);
+                }
                 const nameEl = document.createElementNS(ns, 'text');
-                nameEl.setAttribute('x', g.x + 18); nameEl.setAttribute('y', g.nameY);
+                nameEl.setAttribute('x', labelX); nameEl.setAttribute('y', g.nameY);
                 nameEl.setAttribute('fill', '#e6edf3'); nameEl.setAttribute('font-size', '11');
                 if (isSelected) nameEl.setAttribute('font-weight', '700');
-                nameEl.textContent = (av ? av.icon + ' ' : '') + String(n.label);
+                nameEl.textContent = String(n.label);
                 group.appendChild(nameEl);
                 const dot = document.createElementNS(ns, 'circle');
-                dot.setAttribute('cx', g.x + 21); dot.setAttribute('cy', g.statusY - 4); dot.setAttribute('r', 3.5);
+                dot.setAttribute('cx', labelX + 3); dot.setAttribute('cy', g.statusY - 4); dot.setAttribute('r', 3.5);
                 dot.setAttribute('fill', n.status === 'Working' ? '#f85149' : n.status === 'Active' ? '#3fb950' : n.status === 'Failed' ? '#f85149' : '#8b949e');
                 group.appendChild(dot);
                 const st = document.createElementNS(ns, 'text');
-                st.setAttribute('x', g.x + 28); st.setAttribute('y', g.statusY);
+                st.setAttribute('x', labelX + 10); st.setAttribute('y', g.statusY);
                 st.setAttribute('fill', '#8b949e'); st.setAttribute('font-size', '11');
                 st.textContent = `${n.status} · ${n.count}`;
                 group.appendChild(st);
-                svg.appendChild(group);
                 const title = document.createElementNS(ns, 'title');
-                title.textContent = `${n.label} — ${n.status} · ${n.count}`;
-                svg.appendChild(title);
+                title.textContent = isAgent
+                    ? `${n.label} — ${n.status} · ${n.count}. Click node to ${isSelected ? 'deselect' : 'select'}; ✎ changes avatar.`
+                    : `${n.label} — ${n.status} · ${n.count}`;
+                group.appendChild(title);
+                svg.appendChild(group);
             });
             wrap.innerHTML = '';
             wrap.appendChild(svg);
