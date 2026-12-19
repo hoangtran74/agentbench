@@ -2812,6 +2812,7 @@ class ChatReq(BaseModel):
     video_quality: str = "standard"
     video_view: str = "landscape"
     session_id: str = ""  # resolved server-side to a session of this mode
+    fresh_session: bool = False  # first message of a fresh chat: assign a new session
     profile_sheet: bool = False
     profile_attrs: dict = {}  # outer_wrap, tattoos, scars, other
     # Thirteenth batch: Video Image Profiles / Character Sheets (up to 6).
@@ -2988,7 +2989,11 @@ def api_chat(req: ChatReq):
     # session of the message's own mode; a session_id from another mode is
     # never written into. Auto-detect is the general mode.
     mode = _mode_for_media_mode(req.media_mode)
-    sess = resolve_chat_session(mode, req.session_id)
+    # A fresh chat's first message gets its own new session (reusing an
+    # empty one), never appended to the most recent old session.
+    sess = (create_chat_session(mode)
+            if getattr(req, "fresh_session", False) and not req.session_id
+            else resolve_chat_session(mode, req.session_id))
     session_id = sess["id"]
     # Thirteenth batch: character sheets (up to 6), sheet voice wins.
     from thirteenth_video import (load_character_sheets,

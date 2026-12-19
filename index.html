@@ -1580,6 +1580,15 @@
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify(payload)
                 });
+                // Adopt the session the server assigned this send to, so
+                // the post-response loadSessions() reopens THIS session
+                // (with its output) instead of guessing chatSessions[0].
+                const assignedSession = res.headers.get('X-Chat-Session');
+                if (assignedSession && payload && payload.media_mode) {
+                    activeSessionByMode[sessionModeFor(payload.media_mode)] = assignedSession;
+                    try { localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode)); } catch (e) {}
+                    if (typeof tw12NoteFirstMessage === 'function') tw12NoteFirstMessage(payload.media_mode, assignedSession);
+                }
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
                 while (true) {
@@ -2304,6 +2313,7 @@
                 video_quality: videoOptions.quality,
                 video_view: videoOptions.view,
                 session_id: activeSessionByMode[sessionModeFor(mode)] || null,
+                fresh_session: !activeSessionByMode[sessionModeFor(mode)],
                 profile_sheet: profileSheet,
                 profile_attrs: profileAttrs,
                 video_profile_sheet_ids: mode === 'video' ? pickedSheetIds : [],
@@ -4254,7 +4264,11 @@
             activeSessionByMode[mode] = id;
             localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
             const sess = data.session || {};
-            const messages = sess.messages || [];
+            // The session endpoint returns messages at the top level
+            // ({session, messages}); reading sess.messages always gave []
+            // and the post-response reload emptied + collapsed the chat
+            // box right after the output showed (news on localhost).
+            const messages = data.messages || sess.messages || [];
             // Rebuild the last-frame / actual-video maps from this session's
             // messages, so reopened video previews show their player and
             // saved last frame without regenerating anything.
