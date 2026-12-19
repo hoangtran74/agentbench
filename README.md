@@ -14,8 +14,17 @@ python3 agent_web.py        # http://localhost:8000
 
 Workspace defaults to `/app/workspace` (Docker layout); set
 `AGENTBENCH_WORKSPACE=/path/to/workspace` to use the repo `workspace/`
-folder locally. LLM/video/TTS keys come from environment variables only
-(`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`); never commit keys.
+folder locally. LLM/video/TTS keys come from environment variables
+(`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or from the
+Engine tab: paste a key and Apply — it takes effect immediately and is
+saved (mode 0600) outside the workspace at
+`~/.agentbench/engine_config.json` (override with
+`AGENTBENCH_ENGINE_CONFIG`, e.g. a mounted volume path in Docker) so it
+survives restart; environment variables win over the saved file. Never
+commit keys. If `AGENTBENCH_OWNER_TOKEN` is set, applying Engine settings
+requires that owner token (the UI prompts for it); with no token set,
+Engine Apply works for local first-run setup while code-running features
+stay disabled.
 
 ## Owner token gate (required for code-running features)
 

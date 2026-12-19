@@ -15,6 +15,8 @@ services:
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - MODEL_NAME=${MODEL_NAME:-gpt-4o-mini}
       - APP_PORT_RANGE=8100-8110
+      - AGENTBENCH_OWNER_TOKEN=${AGENTBENCH_OWNER_TOKEN:-}
+      - AGENTBENCH_ENGINE_CONFIG=${AGENTBENCH_ENGINE_CONFIG:-}
       # Generated code runs WITHOUT your API keys. List variable names here to pass specific ones through.
       - SANDBOX_PASSTHROUGH_ENV=${SANDBOX_PASSTHROUGH_ENV:-}
       # Seconds a custom tool may run before it is cut off (image generation etc. can be slow)

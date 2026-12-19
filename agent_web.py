@@ -43,7 +43,7 @@ _OWNER_GATED_PREFIXES = (
 _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
     "/api/files/delete", "/api/files/folders", "/api/upload",
-    "/api/agents", "/api/engine", "/api/console/clear",
+    "/api/agents", "/api/console/clear",
 }
 
 def owner_token_ok(request) -> bool:
@@ -68,7 +68,14 @@ def owner_gate_response():
 async def _owner_gate_middleware(request: _Request, call_next):
     path = request.url.path
     gated = path.startswith(_OWNER_GATED_PREFIXES)
-    if not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+    # Engine settings: applying an API key must work on a local first run
+    # (no owner token configured yet), but once AGENTBENCH_OWNER_TOKEN is
+    # set, changing provider/base-url/key requires that token. Previously
+    # POST /api/engine was unconditionally gated while the UI sent no token
+    # and ignored the 403, so Apply silently did nothing.
+    if path in ("/api/engine", "/api/engine/models") and request.method == "POST":
+        gated = bool(OWNER_TOKEN)
+    elif not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
         if path in _OWNER_GATED_EXACT:
             gated = True
         elif path.startswith("/api/apps/") and any(x in path for x in ("/run", "/stop", "/backend", "/gui", "/audio", "/mic", "/setup", "/pairing")):
@@ -233,7 +240,7 @@ ENGINE_CONFIG = {
     "model": clean_env("MODEL_NAME", "gemini-3.5-flash-lite"),
     "temperature": 0.3,
     "keys": {
-        "genai": clean_env("GEMINI_API_KEY") or clean_env("OPENAI_API_KEY"),
+        "genai": clean_env("GEMINI_API_KEY"),
         "openai": clean_env("OPENAI_API_KEY"),
         "claude": clean_env("ANTHROPIC_API_KEY"),
         "ollama": "ollama"
@@ -245,6 +252,61 @@ ENGINE_CONFIG = {
         "ollama": clean_env("OLLAMA_BASE_URL", "http://host.docker.internal:11434")
     }
 }
+
+
+# Engine settings applied in the UI persist outside the workspace (the Files
+# API serves workspace files, so a key must never live there), mode 0600.
+# Env vars still win over the saved file. Override the location with
+# AGENTBENCH_ENGINE_CONFIG (e.g. a mounted volume path in Docker).
+ENGINE_CONFIG_PATH = clean_env("AGENTBENCH_ENGINE_CONFIG") or os.path.join(
+    os.path.expanduser("~"), ".agentbench", "engine_config.json")
+
+def _load_saved_engine_config():
+    try:
+        with open(ENGINE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(saved, dict):
+        return
+    if saved.get("provider") in VALID_PROVIDERS and not clean_env("ENGINE_PROVIDER"):
+        ENGINE_CONFIG["provider"] = saved["provider"]
+    if saved.get("model") and not clean_env("MODEL_NAME"):
+        ENGINE_CONFIG["model"] = str(saved["model"])
+    if isinstance(saved.get("temperature"), (int, float)):
+        ENGINE_CONFIG["temperature"] = float(saved["temperature"])
+    for prov, url in (saved.get("urls") or {}).items():
+        if prov in VALID_PROVIDERS and url:
+            ENGINE_CONFIG["urls"][prov] = str(url)
+    env_keys = {"genai": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY",
+                "claude": "ANTHROPIC_API_KEY"}
+    for prov, key in (saved.get("keys") or {}).items():
+        if prov in env_keys and key and not clean_env(env_keys[prov]):
+            ENGINE_CONFIG["keys"][prov] = str(key)
+
+def _save_engine_config_file() -> bool:
+    try:
+        os.makedirs(os.path.dirname(ENGINE_CONFIG_PATH) or ".", exist_ok=True)
+        tmp = ENGINE_CONFIG_PATH + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"provider": ENGINE_CONFIG["provider"],
+                       "model": ENGINE_CONFIG["model"],
+                       "temperature": ENGINE_CONFIG["temperature"],
+                       "urls": ENGINE_CONFIG["urls"],
+                       "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
+                                if k != "ollama" and v}}, f)
+        os.replace(tmp, ENGINE_CONFIG_PATH)
+        try:
+            os.chmod(ENGINE_CONFIG_PATH, 0o600)
+        except OSError:
+            pass
+        return True
+    except OSError as e:
+        log_console("ENGINE", f"Could not persist engine settings: {e}")
+        return False
+
+_load_saved_engine_config()
 
 CONSOLE_LOGS = []
 CHAT_HISTORY = []
@@ -2868,10 +2930,11 @@ class AgentReq(BaseModel):
 
 class EngineReq(BaseModel):
     provider: str
-    base_url: str
-    model: str
-    temperature: float
+    base_url: str = ""
+    model: str = ""
+    temperature: float = 0.3
     api_key: str = ""
+    clear_key: bool = False
 
 class ModelsReq(BaseModel):
     provider: str
@@ -4934,14 +4997,37 @@ def api_get_engine():
 @app.post("/api/engine")
 def api_set_engine(req: EngineReq):
     p = req.provider.strip().lower()
+    if p not in VALID_PROVIDERS:
+        return JSONResponse(status_code=400, content={
+            "error": f"Unknown provider '{req.provider}'. Choose one of: "
+                     + ", ".join(VALID_PROVIDERS) + "."})
+    if req.base_url.strip():
+        ENGINE_CONFIG["urls"][p] = req.base_url.strip()
     ENGINE_CONFIG["provider"] = p
-    ENGINE_CONFIG["urls"][p] = req.base_url.strip()
-    ENGINE_CONFIG["model"] = req.model.strip()
-    ENGINE_CONFIG["temperature"] = req.temperature
-    if req.api_key.strip():
+    if req.model.strip():
+        ENGINE_CONFIG["model"] = req.model.strip()
+    ENGINE_CONFIG["temperature"] = max(0.0, min(2.0, float(req.temperature)))
+    if req.clear_key:
+        ENGINE_CONFIG["keys"][p] = ""
+    elif req.api_key.strip():
         ENGINE_CONFIG["keys"][p] = req.api_key.strip()
-    log_console("ENGINE", f"Applied provider={p}, model={ENGINE_CONFIG['model']}")
-    return {"status": "updated"}
+    persisted = _save_engine_config_file()
+    has_key = bool(ENGINE_CONFIG["keys"].get(p))
+    warning = None
+    if p != "ollama" and not has_key:
+        warning = (f"Settings applied, but no API key is set for {p} yet — "
+                   "paste a key above and Apply again.")
+    elif not persisted:
+        warning = ("Settings applied for this server run, but could not be "
+                   "saved to disk; they will reset on restart. Set "
+                   "AGENTBENCH_ENGINE_CONFIG to a writable path to persist.")
+    log_console("ENGINE", f"Applied provider={p}, model={ENGINE_CONFIG['model']}, "
+                          f"has_key={has_key}, persisted={persisted}")
+    return {"status": "updated", "provider": p, "model": ENGINE_CONFIG["model"],
+            "temperature": ENGINE_CONFIG["temperature"],
+            "base_url": ENGINE_CONFIG["urls"].get(p, ""), "has_key": has_key,
+            "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()},
+            "persisted": persisted, "warning": warning}
 
 
 @app.post("/api/engine/models")

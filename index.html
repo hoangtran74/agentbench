@@ -1359,7 +1359,11 @@
                 <label>API Key (leave blank to keep saved key)</label>
                 <input id="engKey" type="password" placeholder="Paste API key...">
 
-                <button type="button" class="primary" onclick="saveEngine()">Apply Engine Settings</button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="primary" onclick="saveEngine()">Apply Engine Settings</button>
+                    <button type="button" class="secondary" onclick="saveEngine(true)">Clear saved key for this provider</button>
+                </div>
+                <p id="engStatus" style="min-height:1.2em; margin:8px 0 0; font-size:13px;"></p>
             </div>
         </div>
     <div class="tw12-modal" id="tw12OwnerModal" role="dialog" aria-modal="true" aria-labelledby="tw12OwnerTitle">
@@ -4552,7 +4556,7 @@
             const sel = document.getElementById('engModelSelect');
             sel.innerHTML = '<option value="">Loading models...</option>';
 
-            const res = await fetch('/api/engine/models', {
+            const res = await ownerFetch('/api/engine/models', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ provider, base_url, api_key })
@@ -4574,22 +4578,48 @@
             }
         }
 
-        async function saveEngine() {
+        async function saveEngine(clearKey) {
             const provider = document.getElementById('engProvider').value;
-            await fetch('/api/engine', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    provider,
-                    base_url: document.getElementById('engUrl').value,
-                    model: document.getElementById('engModel').value,
-                    temperature: parseFloat(document.getElementById('engTemp').value || 0.3),
-                    api_key: document.getElementById('engKey').value
-                })
-            });
-            document.getElementById('engKey').value = '';
+            const status = document.getElementById('engStatus');
+            const keyInput = document.getElementById('engKey');
+            status.style.color = '';
+            status.innerText = clearKey ? 'Clearing saved key...' : 'Applying engine settings...';
+            let res, data = {};
+            try {
+                res = await ownerFetch('/api/engine', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        provider,
+                        base_url: document.getElementById('engUrl').value,
+                        model: document.getElementById('engModel').value,
+                        temperature: parseFloat(document.getElementById('engTemp').value || 0.3),
+                        api_key: clearKey ? '' : keyInput.value,
+                        clear_key: !!clearKey
+                    })
+                });
+                try { data = await res.json(); } catch (e) {}
+            } catch (e) {
+                status.style.color = '#f85149';
+                status.innerText = 'Could not reach the server: ' + e.message;
+                return;
+            }
+            if (!res.ok || data.error) {
+                // Never claim success on a refusal, and keep the typed key
+                // so it is not lost (the old code cleared it and alerted
+                // "applied" even on the owner-gate 403).
+                status.style.color = '#f85149';
+                status.innerText = 'Not applied: ' + (data.error || data.detail ||
+                    ('server returned ' + res.status)) +
+                    (data.owner_gate ? ' Enter the owner token (🔑 Owner, top) and Apply again.' : '');
+                return;
+            }
+            keyInput.value = '';
             await loadEngine();
-            alert('Engine settings applied.');
+            status.style.color = data.warning ? '#d29922' : '#3fb950';
+            status.innerText = data.warning || ('✓ Applied: ' + data.provider +
+                ' / ' + data.model + (data.has_key ? ' — API key active' : '') +
+                (data.persisted ? ', saved for restart.' : '.'));
         }
 
         let imageItems = [];
