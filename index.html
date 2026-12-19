@@ -4962,6 +4962,39 @@
                 if (el) el.innerText = line;
             }).catch(() => {});
         }
+        // Node geometry for the horizontal Sankey. Every node reserves a
+        // minimum-height slot (28px bar + 8px gap) so its two label lines
+        // (name + status, 11px each) never collide with the next node's,
+        // even when the node is idle (count 0). Height beyond the minimum
+        // is shared out in proportion to routed count (evenly when a whole
+        // column is idle), so active nodes still read as bigger. Diagram
+        // height grows with the tallest column instead of squeezing labels.
+        function flowNodeGeometry(layers, colW, colGap) {
+            const rowH = 36, pad = 6, minH = 28, gap = 8;
+            const maxRows = Math.max(...layers.map(l => l.length));
+            const H = Math.max(120, maxRows * rowH + pad * 2);
+            const avail = H - pad * 2;
+            const geom = {}; // id -> {x, y, h, nameY, statusY}
+            layers.forEach((layer, li) => {
+                const x = li * (colW + colGap);
+                if (layer.length === 1) {
+                    const h = Math.max(minH, avail * 0.8);
+                    const y = pad + (avail - h) / 2;
+                    geom[layer[0].id] = { x, y, h, nameY: y + h / 2 - 2, statusY: y + h / 2 + 11 };
+                    return;
+                }
+                const total = layer.reduce((s, n) => s + (n.count || 0), 0);
+                const extra = Math.max(0, avail - (layer.length * minH + (layer.length - 1) * gap));
+                let y = pad;
+                layer.forEach(n => {
+                    const share = total > 0 ? (n.count || 0) / total : 1 / layer.length;
+                    const h = minH + extra * share;
+                    geom[n.id] = { x, y, h, nameY: y + h / 2 - 2, statusY: y + h / 2 + 11 };
+                    y += h + gap;
+                });
+            });
+            return { geom, H };
+        }
         async function renderFlow() {
             const wrap = document.getElementById('sankeyWrap');
             if (!wrap) return;
@@ -4987,28 +5020,14 @@
                 nodes.filter(n => n.id.startsWith('agent:')),
                 nodes.filter(n => n.id.startsWith('out:'))
             ].filter(l => l.length);
-            const W = Math.max(240, (document.querySelector('.flow-dash') || wrap).clientWidth - 32);
             const colW = 96, colGap = 56, labelW = 150;
             const totalW = layers.length * colW + (layers.length - 1) * colGap + labelW;
-            const rowH = 34, pad = 6;
-            const maxRows = Math.max(...layers.map(l => l.length));
-            const H = Math.max(120, maxRows * rowH + pad * 2);
+            const { geom, H } = flowNodeGeometry(layers, colW, colGap);
             const ns = 'http://www.w3.org/2000/svg';
             const svg = document.createElementNS(ns, 'svg');
             svg.setAttribute('viewBox', `0 0 ${totalW} ${H}`);
             svg.setAttribute('role', 'img');
             svg.setAttribute('aria-label', 'Agent flow Sankey diagram');
-            const geom = {}; // id -> {x, y, h}
-            layers.forEach((layer, li) => {
-                const total = layer.reduce((s, n) => s + (n.count || 0), 0) || 1;
-                const x = li * (colW + colGap);
-                let y = pad;
-                layer.forEach(n => {
-                    const h = Math.max(14, ((n.count || 0) / total) * (H - pad * 2) * (layer.length === 1 ? 0.8 : 1));
-                    geom[n.id] = { x, y, h: Math.min(h, H - pad * 2 - (y - pad)) };
-                    y += geom[n.id].h + 6;
-                });
-            });
             // Ribbons (links) first, so nodes draw on top. Ribbon height is
             // proportional to the real routed count at each end.
             links.forEach(l => {
@@ -5039,16 +5058,16 @@
                 bar.setAttribute('rx', 3); bar.setAttribute('fill', flowColor(id));
                 svg.appendChild(bar);
                 const nameEl = document.createElementNS(ns, 'text');
-                nameEl.setAttribute('x', g.x + 14); nameEl.setAttribute('y', g.y + Math.max(11, g.h / 2 - 2));
+                nameEl.setAttribute('x', g.x + 14); nameEl.setAttribute('y', g.nameY);
                 nameEl.setAttribute('fill', '#e6edf3'); nameEl.setAttribute('font-size', '11');
                 nameEl.textContent = String(n.label);
                 svg.appendChild(nameEl);
                 const dot = document.createElementNS(ns, 'circle');
-                dot.setAttribute('cx', g.x + 17); dot.setAttribute('cy', g.y + Math.max(20, g.h / 2 + 7)); dot.setAttribute('r', 3.5);
+                dot.setAttribute('cx', g.x + 17); dot.setAttribute('cy', g.statusY - 4); dot.setAttribute('r', 3.5);
                 dot.setAttribute('fill', n.status === 'Working' ? '#f85149' : n.status === 'Active' ? '#3fb950' : n.status === 'Failed' ? '#f85149' : '#8b949e');
                 svg.appendChild(dot);
                 const st = document.createElementNS(ns, 'text');
-                st.setAttribute('x', g.x + 24); st.setAttribute('y', g.y + Math.max(24, g.h / 2 + 11));
+                st.setAttribute('x', g.x + 24); st.setAttribute('y', g.statusY);
                 st.setAttribute('fill', '#8b949e'); st.setAttribute('font-size', '11');
                 st.textContent = `${n.status} · ${n.count}`;
                 svg.appendChild(st);

@@ -988,6 +988,8 @@ def refresh_agents():
         try:
             with open(p, "r", encoding="utf-8") as f:
                 d = json.load(f)
+            if d.get("removed"):
+                continue  # tombstone for a pruned agent; never render/route
             found[aid] = {
                 "name": str(d.get("name") or aid),
                 "role": str(d.get("role") or ""),
