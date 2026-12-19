@@ -247,6 +247,8 @@
         .sankey-agent-node:hover .sankey-node-bar { stroke: #e6edf3; stroke-width: 1.5; }
         .sankey-avatar-edit { cursor: pointer; }
         .sankey-avatar-edit:hover circle { stroke: #58a6ff; }
+        .quota-badge { display:inline-block; background:#9e6a03; color:#fff; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:700; letter-spacing:.04em; margin-bottom:6px; }
+        .bubble.quota { border:1px solid #d29922; background:#2d2006; }
         .agent-avatar-picker { display: none; border: 1px solid #30363d; border-radius: 8px; background: #0d1117; padding: 9px 10px; margin-top: 8px; }
         .agent-avatar-picker.open { display: block; }
         .agent-avatar-picker h4 { margin: 0 0 6px; font-size: 13px; }
@@ -4288,6 +4290,10 @@
             }
             return '';
         }
+        function quotaBadgeHtml(content) {
+            return /^⚠️ (API quota|AI API quota)/.test(content || '')
+                ? '<div class="quota-badge">⚠️ QUOTA / TOKEN LIMIT EXCEEDED</div><br>' : '';
+        }
         async function openSession(id, silent) {
             const mode = sessionModeFor(chatMediaMode);
             let data;
@@ -4327,8 +4333,9 @@
                 // Assistant replies carry [[IMAGE:]] / [[VIDEO:]] markers for
                 // created media: strip them from the text (cleanStream) and
                 // render them as cards below, exactly like the live stream.
+                if (/^⚠️ (API quota|AI API quota)/.test(m.content || '')) bubble.classList.add('quota');
                 bubble.innerHTML = m.content ? (m.role === 'assistant'
-                    ? renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content)
+                    ? quotaBadgeHtml(m.content) + renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content)
                     : renderMarkdown(m.content)) : '';
                 if (m.role === 'assistant') {
                     const media = sessionMessageHtml(m);
@@ -4983,7 +4990,11 @@
             return FLOW_COLORS[h % FLOW_COLORS.length];
         }
         // --- Agent icon as part of its Sankey node: select a few, change icon/colour ---
-        const AVATAR_ICON_CHOICES = ['🤖','🔎','📰','🐍','🚀','🌐','🌳','🧠','🛠️','🎨','📊','🧭','🦉','🐙','⭐','💡'];
+        const AVATAR_ICON_CHOICES = ['🤖','🔎','📰','🐍','🚀','🌐','🌳','🧠','🛠️','🎨','📊','🧭','🦉','🐙','⭐','💡','🦊','🐱','🧑‍🚀','🧙'];
+        const AVATAR_CHARACTERS = {bot:'🤖', owl:'🦉', fox:'🦊', cat:'🐱', astronaut:'🧑‍🚀', wizard:'🧙'};
+        const AVATAR_ACCESSORIES = {none:'', sunglasses:'🕶️', headset:'🎧', cap:'🧢', star:'⭐'};
+        const AVATAR_COLOR_NAMES = {blue:'#1f6feb', purple:'#8957e5', orange:'#bc4c00', green:'#238636', pink:'#a40e4c', teal:'#0a7ea4'};
+        const AVATAR_CHARACTER_DEFAULTS = {analyst:['bot','blue'], ancestry_helper:['owl','purple'], coder:['fox','green'], default:['cat','orange'], git_deployer_agent:['astronaut','teal'], internet_access_agent:['wizard','pink'], reporter:['bot','blue']};
         const AVATAR_DEFAULTS = {
             default: ['🤖', '#1f6feb'], analyst: ['🔎', '#8957e5'],
             reporter: ['📰', '#238636'], coder: ['🐍', '#d29922'],
@@ -5001,9 +5012,15 @@
         function agentAvatarOf(node) {
             const aid = node.agent_id || String(node.id || '').replace(/^agent:/, '');
             const d = AVATAR_DEFAULTS[aid] || ['🤖', flowColor(node.id || aid)];
+            const cd = AVATAR_CHARACTER_DEFAULTS[aid] || ['bot','blue'];
+            const character = AVATAR_CHARACTERS[node.avatar_character] ? node.avatar_character : cd[0];
+            const accessory = AVATAR_ACCESSORIES[node.avatar_accessory] !== undefined ? node.avatar_accessory : 'none';
+            const colorName = AVATAR_COLOR_NAMES[node.avatar_color_name] ? node.avatar_color_name : cd[1];
             return {
-                id: aid,
-                icon: AVATAR_ICON_CHOICES.includes(node.avatar_icon) ? node.avatar_icon : d[0],
+                id: aid, character, accessory, colorName,
+                accessoryIcon: AVATAR_ACCESSORIES[accessory],
+                icon: node.avatar_character ? AVATAR_CHARACTERS[character]
+                    : (AVATAR_ICON_CHOICES.includes(node.avatar_icon) ? node.avatar_icon : d[0]),
                 color: FLOW_COLORS.includes(String(node.avatar_color || '').toLowerCase())
                     ? String(node.avatar_color).toLowerCase() : d[1]
             };
@@ -5061,25 +5078,30 @@
             const av = agentAvatarOf(node);
             picker.className = 'agent-avatar-picker open';
             picker.innerHTML = `<h4>Change avatar — ${escapeHtml(node.label)}</h4>
-                <div class="picker-label">Icon</div>
-                <div class="avatar-choice-row">${AVATAR_ICON_CHOICES.map(icon =>
-                    `<button type="button" class="avatar-icon-choice${icon === av.icon ? ' current' : ''}"
-                        title="Use ${icon}" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '${icon}', '')">${icon}</button>`).join('')}
+                <div class="picker-label">Character</div>
+                <div class="avatar-choice-row">${Object.entries(AVATAR_CHARACTERS).map(([name, icon]) =>
+                    `<button type="button" class="avatar-icon-choice${name === av.character ? ' current' : ''}"
+                        title="${name}" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_character:'${name}'})">${icon}</button>`).join('')}
                 </div>
-                <div class="picker-label">Colour (Sankey bar follows)</div>
-                <div class="avatar-choice-row">${FLOW_COLORS.map(color =>
-                    `<button type="button" class="avatar-color-choice${color === av.color ? ' current' : ''}"
-                        title="Use ${color}" style="background:${color};"
-                        onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '${color}')"></button>`).join('')}
+                <div class="picker-label">Colour &amp; accessory</div>
+                <div class="avatar-choice-row">${Object.entries(AVATAR_COLOR_NAMES).map(([name, color]) =>
+                    `<button type="button" class="avatar-color-choice${name === av.colorName ? ' current' : ''}"
+                        title="${name}" style="background:${color};"
+                        onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_color_name:'${name}'})"></button>`).join('')}
                 </div>
-                <div class="picker-status${isError ? ' error' : ''}">${escapeHtml(statusText || 'Pick an icon or colour — it saves immediately.')}</div>`;
+                <div class="avatar-choice-row" style="margin-top:5px;">${Object.entries(AVATAR_ACCESSORIES).map(([name, icon]) =>
+                    `<button type="button" class="avatar-icon-choice${name === av.accessory ? ' current' : ''}"
+                        title="${name}" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_accessory:'${name}'})">${icon || '∅'}</button>`).join('')}
+                    <button type="button" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {reset_avatar:true})">Reset to default</button>
+                </div>
+                <div class="picker-status${isError ? ' error' : ''}">${escapeHtml(statusText || `${av.colorName} ${av.character}${av.accessory !== 'none' ? ' with ' + av.accessory : ''} — pick to save immediately.`)}</div>`;
         }
-        async function saveAgentAvatar(aid, icon, color) {
+        async function saveAgentAvatar(aid, icon, color, extra) {
             renderAgentAvatarPicker('Saving avatar…');
             try {
                 const res = await ownerFetch(`/api/agents/${encodeURIComponent(aid)}/avatar`, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ avatar_icon: icon, avatar_color: color })
+                    body: JSON.stringify({ avatar_icon: icon, avatar_color: color, ...(extra || {}) })
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || data.error) {
@@ -5257,6 +5279,16 @@
                     iconEl.setAttribute('class', 'sankey-node-icon');
                     iconEl.textContent = av.icon;
                     group.appendChild(iconEl);
+                    if (av.accessoryIcon) {
+                        const accEl = document.createElementNS(ns, 'text');
+                        accEl.setAttribute('x', g.x + barW - 4);
+                        accEl.setAttribute('y', g.y + g.h - 5);
+                        accEl.setAttribute('text-anchor', 'middle');
+                        accEl.setAttribute('font-size', '9');
+                        accEl.setAttribute('class', 'sankey-node-accessory');
+                        accEl.textContent = av.accessoryIcon;
+                        group.appendChild(accEl);
+                    }
                     // ✎ badge on the node's top-right corner.
                     const edit = document.createElementNS(ns, 'g');
                     edit.setAttribute('class', 'sankey-avatar-edit');

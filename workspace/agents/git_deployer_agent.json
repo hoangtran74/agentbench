@@ -5,6 +5,9 @@
     "git_deployer"
   ],
   "model_profile": "",
-  "avatar_icon": "🚀",
-  "avatar_color": "#da3633"
+  "avatar_icon": "🧑‍🚀",
+  "avatar_color": "#0a7ea4",
+  "avatar_character": "astronaut",
+  "avatar_color_name": "teal",
+  "avatar_accessory": "none"
 }

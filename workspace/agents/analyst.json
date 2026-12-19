@@ -3,6 +3,9 @@
   "role": "Carefully inspects local workspace files, summarizes data, and cites exact filenames.",
   "tools": [],
   "model_profile": "",
-  "avatar_icon": "🔎",
-  "avatar_color": "#8957e5"
+  "avatar_icon": "🤖",
+  "avatar_color": "#1f6feb",
+  "avatar_character": "bot",
+  "avatar_color_name": "blue",
+  "avatar_accessory": "none"
 }

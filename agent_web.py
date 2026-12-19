@@ -1126,7 +1126,22 @@ AGENTS_LOCK = threading.Lock()
 # persists across restarts; these defaults give every kept agent a distinct
 # avatar before any customisation, and the Sankey bar uses the same colour.
 AGENT_AVATAR_ICONS = ["🤖", "🔎", "📰", "🐍", "🚀", "🌐", "🌳", "🧠",
-                      "🛠️", "🎨", "📊", "🧭", "🦉", "🐙", "⭐", "💡"]
+                      "🛠️", "🎨", "📊", "🧭", "🦉", "🐙", "⭐", "💡",
+                      "🦊", "🐱", "🧑\u200d🚀", "🧙"]
+# Preview avatar editor: character + colour + accessory per agent.
+AGENT_AVATAR_CHARACTERS = {"bot": "🤖", "owl": "🦉", "fox": "🦊",
+                           "cat": "🐱", "astronaut": "🧑\u200d🚀", "wizard": "🧙"}
+AGENT_AVATAR_ACCESSORIES = {"none": "", "sunglasses": "🕶️", "headset": "🎧",
+                            "cap": "🧢", "star": "⭐"}
+AGENT_AVATAR_COLOR_NAMES = {"blue": "#1f6feb", "purple": "#8957e5",
+                            "orange": "#bc4c00", "green": "#238636",
+                            "pink": "#a40e4c", "teal": "#0a7ea4"}
+AGENT_AVATAR_CHARACTER_DEFAULTS = {
+    "analyst": ("bot", "blue"), "ancestry_helper": ("owl", "purple"),
+    "coder": ("fox", "green"), "default": ("cat", "orange"),
+    "git_deployer_agent": ("astronaut", "teal"),
+    "internet_access_agent": ("wizard", "pink"), "reporter": ("bot", "blue"),
+}
 AGENT_AVATAR_COLORS = ["#1f6feb", "#8957e5", "#d29922", "#238636", "#da3633",
                        "#2da44e", "#bc4c00", "#8250df", "#0a7ea4", "#a40e4c",
                        "#57606a", "#1a7f37"]
@@ -1154,6 +1169,29 @@ def agent_avatar(aid: str, data: dict = None) -> tuple:
     return icon, color
 
 
+def agent_avatar_full(aid: str, data: dict = None) -> dict:
+    """Character/colour/accessory avatar (preview editor), validated."""
+    data = data or {}
+    d_char, d_color_name = AGENT_AVATAR_CHARACTER_DEFAULTS.get(aid, ("bot", "blue"))
+    character = str(data.get("avatar_character") or "")
+    if character not in AGENT_AVATAR_CHARACTERS:
+        character = d_char
+    accessory = str(data.get("avatar_accessory") or "none")
+    if accessory not in AGENT_AVATAR_ACCESSORIES:
+        accessory = "none"
+    color_name = str(data.get("avatar_color_name") or "")
+    if color_name not in AGENT_AVATAR_COLOR_NAMES:
+        # derive name from stored hex when possible
+        hexv = str(data.get("avatar_color") or "").lower()
+        color_name = next((k for k, v in AGENT_AVATAR_COLOR_NAMES.items()
+                           if v == hexv), d_color_name)
+    return {"character": character, "color_name": color_name,
+            "accessory": accessory,
+            "icon": AGENT_AVATAR_CHARACTERS[character],
+            "accessory_icon": AGENT_AVATAR_ACCESSORIES[accessory],
+            "color": AGENT_AVATAR_COLOR_NAMES[color_name]}
+
+
 def seed_default_agents():
     for aid, a in DEFAULT_AGENTS.items():
         p = os.path.join(AGENTS_DIR, f"{aid}.json")
@@ -1174,6 +1212,7 @@ def refresh_agents():
             if d.get("removed"):
                 continue  # tombstone for a pruned agent; never render/route
             icon, color = agent_avatar(aid, d)
+            full = agent_avatar_full(aid, d)
             found[aid] = {
                 "name": str(d.get("name") or aid),
                 "role": str(d.get("role") or ""),
@@ -1181,6 +1220,10 @@ def refresh_agents():
                 "model_profile": str(d.get("model_profile") or ""),
                 "avatar_icon": icon,
                 "avatar_color": color,
+                "avatar_character": full["character"],
+                "avatar_color_name": full["color_name"],
+                "avatar_accessory": full["accessory"],
+                "avatar_accessory_icon": full["accessory_icon"],
             }
         except Exception as e:
             log_console("AGENTS", f"Skipped invalid agent file {aid}.json: {e}")
@@ -1316,6 +1359,10 @@ def flow_snapshot() -> dict:
         nodes.append({"id": f"agent:{aid}", "agent_id": aid, "label": ag["name"],
                       "avatar_icon": ag.get("avatar_icon") or agent_avatar(aid)[0],
                       "avatar_color": ag.get("avatar_color") or agent_avatar(aid)[1],
+                      "avatar_character": ag.get("avatar_character") or agent_avatar_full(aid)["character"],
+                      "avatar_color_name": ag.get("avatar_color_name") or agent_avatar_full(aid)["color_name"],
+                      "avatar_accessory": ag.get("avatar_accessory") or "none",
+                      "avatar_accessory_icon": ag.get("avatar_accessory_icon") or "",
                       "status": "Active" if last_route.get("agent_id") == aid else "Idle",
                       "count": agent_counts.get(aid, 0)})
     for outcome, label in FLOW_OUTCOME_LABELS.items():
@@ -3160,6 +3207,10 @@ class AgentReq(BaseModel):
 class AgentAvatarReq(BaseModel):
     avatar_icon: str = ""
     avatar_color: str = ""
+    avatar_character: str = ""
+    avatar_color_name: str = ""
+    avatar_accessory: str = ""
+    reset_avatar: bool = False
 
 class EngineReq(BaseModel):
     provider: str
@@ -4887,7 +4938,9 @@ def api_save_agent(req: AgentReq):
     })
     data = {"name": req.name, "role": req.role, "tools": req.tools,
             "model_profile": req.model_profile.strip(),
-            "avatar_icon": icon, "avatar_color": color}
+            "avatar_icon": icon, "avatar_color": color,
+            **{k: existing[k] for k in ("avatar_character", "avatar_color_name",
+                                         "avatar_accessory") if k in existing}}
     write_workspace_file(f"agents/{aid}.json", json.dumps(data, indent=2))
     log_console("AGENTS", f"Saved agent profile: {req.name} ({aid})")
     return {"status": "saved", "agents": list_agents()}
@@ -4918,14 +4971,35 @@ def api_save_agent_avatar(aid: str, req: AgentAvatarReq):
     if color and color not in AGENT_AVATAR_COLORS:
         return JSONResponse({"error": "Pick an avatar colour from the choices shown."},
                             status_code=400)
+    if req.avatar_character and req.avatar_character not in AGENT_AVATAR_CHARACTERS:
+        return JSONResponse({"error": "Pick a character: bot, owl, fox, cat, astronaut or wizard."}, status_code=400)
+    if req.avatar_accessory and req.avatar_accessory not in AGENT_AVATAR_ACCESSORIES:
+        return JSONResponse({"error": "Pick an accessory: none, sunglasses, headset, cap or star."}, status_code=400)
+    if req.avatar_color_name and req.avatar_color_name not in AGENT_AVATAR_COLOR_NAMES:
+        return JSONResponse({"error": "Pick a colour from the choices shown."}, status_code=400)
     cur_icon, cur_color = agent_avatar(aid, data)
-    data["avatar_icon"] = icon or cur_icon
-    data["avatar_color"] = color or cur_color
+    if req.reset_avatar:
+        for k in ("avatar_character", "avatar_color_name", "avatar_accessory"):
+            data.pop(k, None)
+        full = agent_avatar_full(aid, {})
+        data["avatar_icon"] = full["icon"]; data["avatar_color"] = full["color"]
+    else:
+        if req.avatar_character:
+            data["avatar_character"] = req.avatar_character
+            icon = AGENT_AVATAR_CHARACTERS[req.avatar_character]
+        if req.avatar_accessory:
+            data["avatar_accessory"] = req.avatar_accessory
+        if req.avatar_color_name:
+            data["avatar_color_name"] = req.avatar_color_name
+            color = AGENT_AVATAR_COLOR_NAMES[req.avatar_color_name]
+        data["avatar_icon"] = icon or cur_icon
+        data["avatar_color"] = color or cur_color
     write_workspace_file(f"agents/{aid}.json", json.dumps(data, indent=2))
     refresh_agents()
     log_console("AGENTS", f"Avatar updated: {aid} {data['avatar_icon']} {data['avatar_color']}")
     return {"status": "saved", "agent_id": aid,
             "avatar_icon": data["avatar_icon"], "avatar_color": data["avatar_color"],
+            "avatar": agent_avatar_full(aid, data),
             "agents": list_agents()}
 
 

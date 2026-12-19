@@ -3,6 +3,9 @@
   "role": "Writes clean, well-structured Python code and inspects scripts in the workspace.",
   "tools": [],
   "model_profile": "",
-  "avatar_icon": "🐍",
-  "avatar_color": "#d29922"
+  "avatar_icon": "🦊",
+  "avatar_color": "#238636",
+  "avatar_character": "fox",
+  "avatar_color_name": "green",
+  "avatar_accessory": "none"
 }
