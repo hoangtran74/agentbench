@@ -1359,44 +1359,104 @@
 
         <div id="engine" class="panel">
             <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-                    <h3 style="margin:0;">Engine Configuration</h3>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+                    <h3 style="margin:0;">Engine Configuration — AI Provider Slots</h3>
                     <span id="keyStatusBadge" class="badge-warn">Checking key...</span>
                 </div>
+                <p style="margin:0 0 12px; font-size:13px; opacity:.85;">
+                    One slot per AI provider, each with its own API key, model and base URL.
+                    <b>Apply &amp; make active</b> on a slot saves it and makes it the provider
+                    Chat/Director use. Keys are masked, never shown again, and saved outside
+                    the workspace in <code>engine_config.json</code> (mode 0600).
+                    Environment variables from <code>.env</code> win over saved values on restart.
+                </p>
+                <label>Temperature (0.0 - 1.0, applies to the active slot)</label>
+                <input id="engTemp" type="number" step="0.1" min="0" max="1" style="max-width:160px;">
+                <div id="engSlots" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; margin-top:14px;"></div>
+                <p id="engStatus" style="min-height:1.2em; margin:10px 0 0; font-size:13px;"></p>
+                <details style="margin-top:14px;">
+                    <summary style="cursor:pointer; font-size:13px;">Config files: what <code>.env</code> and <code>engine_config.json</code> look like</summary>
+                    <p style="font-size:13px; opacity:.85;">
+                        Two ways to configure, same slots. <b>1) <code>.env</code></b> beside
+                        <code>docker-compose.yml</code> (never commit it; after editing run
+                        <code>docker compose up --build --force-recreate</code>).
+                        <b>2) Apply in a slot above</b> — saved to
+                        <code id="engConfigPath">~/.agentbench/engine_config.json</code>
+                        (in Docker: <code>/app/.agentbench/engine_config.json</code> in the
+                        <code>agentbench-config</code> volume; override with
+                        <code>AGENTBENCH_ENGINE_CONFIG</code>). You do not need to create
+                        <code>engine_config.json</code> yourself; the first Apply creates it.
+                        Precedence: <b>.env / environment &gt; saved engine_config.json &gt; defaults</b>.
+                    </p>
+                    <label>.env template (fill only the providers you use)</label>
+                    <pre id="engEnvTemplate" style="overflow:auto; font-size:12px; padding:10px; border:1px solid #30363d; border-radius:8px;"># --- Active provider (optional; Engine UI Apply also sets this) ---
+ENGINE_PROVIDER=genai
+MODEL_NAME=gemini-3.5-flash-lite
 
-                <label>AI Engine Provider</label>
-                <select id="engProvider" onchange="onProviderChange()">
-                    <option value="genai">Google GenAI (Gemini)</option>
-                    <option value="openai">OpenAI</option>
-                    <option value="claude">Anthropic Claude</option>
-                    <option value="ollama">Ollama (Local)</option>
-                </select>
+# --- Provider API keys (one slot each; leave unused ones blank) ---
+GEMINI_API_KEY=
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+OPENROUTER_API_KEY=
+GROQ_API_KEY=
+DEEPSEEK_API_KEY=
+XAI_API_KEY=
+MISTRAL_API_KEY=
+AZURE_OPENAI_API_KEY=
+AZURE_OPENAI_ENDPOINT=https://YOUR-RESOURCE.openai.azure.com
+# AZURE_OPENAI_API_VERSION=2024-10-21
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+CUSTOM_AI_BASE_URL=https://your-endpoint.example/v1
+CUSTOM_AI_API_KEY=
+CUSTOM_AI_MODEL=your-model-name
 
-                <label>API Base URL</label>
-                <input id="engUrl" placeholder="https://generativelanguage.googleapis.com">
+# --- Optional base-URL overrides ---
+# OPENAI_BASE_URL=https://api.openai.com/v1
+# OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+# GROQ_BASE_URL=https://api.groq.com/openai/v1
+# DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+# XAI_BASE_URL=https://api.x.ai/v1
+# MISTRAL_BASE_URL=https://api.mistral.ai/v1
 
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <label>Available Models</label>
-                    <button type="button" class="secondary" style="padding:3px 10px; font-size:12px;" onclick="fetchModels()">↻ Fetch Live Models</button>
-                </div>
-                <select id="engModelSelect" onchange="document.getElementById('engModel').value = this.value">
-                    <option value="">-- Click "Fetch Live Models" or type below --</option>
-                </select>
-
-                <label>Selected Model Name</label>
-                <input id="engModel" placeholder="gemini-3.5-flash-lite">
-
-                <label>Temperature (0.0 - 1.0)</label>
-                <input id="engTemp" type="number" step="0.1" min="0" max="1">
-
-                <label>API Key (leave blank to keep saved key)</label>
-                <input id="engKey" type="password" placeholder="Paste API key...">
-
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                    <button type="button" class="primary" onclick="saveEngine()">Apply Engine Settings</button>
-                    <button type="button" class="secondary" onclick="saveEngine(true)">Clear saved key for this provider</button>
-                </div>
-                <p id="engStatus" style="min-height:1.2em; margin:8px 0 0; font-size:13px;"></p>
+# --- Owner token gate for code-running features (32+ random chars) ---
+AGENTBENCH_OWNER_TOKEN=</pre>
+                    <label>engine_config.json structure (created by Apply; placeholders only — never commit real keys)</label>
+                    <pre style="overflow:auto; font-size:12px; padding:10px; border:1px solid #30363d; border-radius:8px;">{
+  "provider": "genai",
+  "model": "gemini-3.5-flash-lite",
+  "models": {
+    "genai": "gemini-3.5-flash-lite",
+    "openai": "gpt-4o-mini",
+    "claude": "claude-sonnet-4-5",
+    "openrouter": "openai/gpt-4o-mini",
+    "groq": "llama-3.3-70b-versatile",
+    "deepseek": "deepseek-chat",
+    "xai": "grok-4",
+    "mistral": "mistral-large-latest",
+    "azure": "your-deployment-name",
+    "ollama": "llama3.1",
+    "custom": "your-model-name"
+  },
+  "temperature": 0.3,
+  "urls": {
+    "genai": "https://generativelanguage.googleapis.com",
+    "openai": "https://api.openai.com/v1",
+    "claude": "https://api.anthropic.com",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "groq": "https://api.groq.com/openai/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "xai": "https://api.x.ai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "azure": "https://YOUR-RESOURCE.openai.azure.com",
+    "ollama": "http://host.docker.internal:11434",
+    "custom": "https://your-endpoint.example/v1"
+  },
+  "keys": {
+    "genai": "YOUR_GEMINI_API_KEY",
+    "openrouter": "YOUR_OPENROUTER_API_KEY"
+  }
+}</pre>
+                </details>
             </div>
         </div>
     <div class="tw12-modal" id="tw12OwnerModal" role="dialog" aria-modal="true" aria-labelledby="tw12OwnerTitle">
@@ -1466,7 +1526,14 @@
             genai: 'https://generativelanguage.googleapis.com',
             openai: 'https://api.openai.com/v1',
             claude: 'https://api.anthropic.com',
-            ollama: 'http://host.docker.internal:11434'
+            openrouter: 'https://openrouter.ai/api/v1',
+            groq: 'https://api.groq.com/openai/v1',
+            deepseek: 'https://api.deepseek.com/v1',
+            xai: 'https://api.x.ai/v1',
+            mistral: 'https://api.mistral.ai/v1',
+            azure: '',
+            ollama: 'http://host.docker.internal:11434',
+            custom: ''
         };
 
         let currentSection = 'chat';
@@ -4574,48 +4641,79 @@
         }
 
 
-        function updateKeyBadge(provider) {
-            const badge = document.getElementById('keyStatusBadge');
-            if (provider === 'ollama') {
-                badge.className = 'badge-ok';
-                badge.innerText = '✓ Local Ollama (No Key Needed)';
-            } else if (engineState.keys_status && engineState.keys_status[provider]) {
-                badge.className = 'badge-ok';
-                badge.innerText = '✓ API Key Active';
-            } else {
-                badge.className = 'badge-warn';
-                badge.innerText = '⚠ No API Key Set';
-            }
+        function engineSlotBadge(slot) {
+            if (slot.id === 'ollama') return '<span class="badge-ok">✓ Local (no key)</span>';
+            if (slot.has_key) return '<span class="badge-ok">✓ Key active (' +
+                (slot.key_source === 'env' ? '.env' : 'saved') + ')</span>';
+            return slot.key_required
+                ? '<span class="badge-warn">⚠ No key set</span>'
+                : '<span class="badge-warn">No key (optional)</span>';
         }
 
-        function onProviderChange() {
-            const p = document.getElementById('engProvider').value;
-            document.getElementById('engUrl').value = (engineState.urls && engineState.urls[p]) || DEFAULT_URLS[p] || '';
-            document.getElementById('engModelSelect').innerHTML = '<option value="">-- Click "Fetch Live Models" --</option>';
-            updateKeyBadge(p);
+        function renderEngineSlots() {
+            const wrap = document.getElementById('engSlots');
+            const slots = engineState.providers || [];
+            wrap.innerHTML = slots.map(slot => `
+                <div style="border:1px solid ${slot.active ? '#3fb950' : '#30363d'}; border-radius:10px; padding:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <b>${escapeHtml(slot.label)}</b>
+                        ${slot.active ? '<span class="badge-ok">● Active</span>' : ''}
+                    </div>
+                    <div style="margin:6px 0;">${engineSlotBadge(slot)}
+                        ${slot.env_key ? `<span style="font-size:12px; opacity:.75;">.env: <code>${escapeHtml(slot.env_key)}</code></span>` : ''}
+                    </div>
+                    <label>Model ${slot.id === 'azure' ? '(deployment name)' : ''}</label>
+                    <input id="engModel-${slot.id}" value="${escapeHtml(slot.model || '')}"
+                           placeholder="${escapeHtml(slot.default_model || 'model name')}">
+                    <select id="engModelSelect-${slot.id}" style="margin-top:6px;"
+                            onchange="document.getElementById('engModel-${slot.id}').value = this.value">
+                        <option value="">-- Fetch live models or type above --</option>
+                    </select>
+                    <label>API Base URL${slot.id === 'azure' ? ' / Azure endpoint' : ''}</label>
+                    <input id="engUrl-${slot.id}" value="${escapeHtml(slot.base_url || '')}"
+                           placeholder="${escapeHtml(slot.default_url || 'https://your-endpoint.example/v1')}">
+                    ${slot.id === 'ollama' ? '' : `
+                    <label>API Key (leave blank to keep saved/.env key)</label>
+                    <input id="engKey-${slot.id}" type="password" autocomplete="off"
+                           placeholder="${slot.has_key ? '•••••••• (key set — paste to replace)' : 'Paste API key...'}">`}
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
+                        <button type="button" class="primary" onclick="saveEngineSlot('${slot.id}')">Apply &amp; make active</button>
+                        <button type="button" class="secondary" onclick="fetchEngineModels('${slot.id}')">↻ Models</button>
+                        ${slot.id === 'ollama' ? '' :
+                        `<button type="button" class="secondary" onclick="saveEngineSlot('${slot.id}', true)">Clear key</button>`}
+                    </div>
+                </div>`).join('');
+            const active = slots.find(x => x.active);
+            const badge = document.getElementById('keyStatusBadge');
+            if (active) {
+                badge.className = active.has_key ? 'badge-ok' : 'badge-warn';
+                badge.innerText = (active.has_key ? '✓ ' : '⚠ ') + active.label +
+                    ' / ' + (active.model || 'no model') +
+                    (active.has_key ? ' — key active' : ' — no key set');
+            }
+            const cp = document.getElementById('engConfigPath');
+            if (cp && engineState.config_path) cp.innerText = engineState.config_path;
         }
 
         async function loadEngine() {
             const res = await fetch('/api/engine');
             engineState = await res.json();
-            document.getElementById('engProvider').value = engineState.provider || 'genai';
-            document.getElementById('engUrl').value = engineState.base_url || DEFAULT_URLS[engineState.provider];
-            document.getElementById('engModel').value = engineState.model || '';
             document.getElementById('engTemp').value = engineState.temperature;
-            updateKeyBadge(engineState.provider || 'genai');
+            renderEngineSlots();
         }
 
-        async function fetchModels() {
-            const provider = document.getElementById('engProvider').value;
-            const base_url = document.getElementById('engUrl').value;
-            const api_key = document.getElementById('engKey').value;
-            const sel = document.getElementById('engModelSelect');
+        async function fetchEngineModels(provider) {
+            const sel = document.getElementById('engModelSelect-' + provider);
+            const keyEl = document.getElementById('engKey-' + provider);
             sel.innerHTML = '<option value="">Loading models...</option>';
-
             const res = await ownerFetch('/api/engine/models', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ provider, base_url, api_key })
+                body: JSON.stringify({
+                    provider,
+                    base_url: document.getElementById('engUrl-' + provider).value,
+                    api_key: keyEl ? keyEl.value : ''
+                })
             });
             const data = await res.json();
             if (data.error) {
@@ -4628,18 +4726,15 @@
             }
             sel.innerHTML = '<option value="">-- Select an available model --</option>' +
                 data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-            const current = document.getElementById('engModel').value;
-            if (current && data.models.includes(current)) {
-                sel.value = current;
-            }
+            const current = document.getElementById('engModel-' + provider).value;
+            if (current && data.models.includes(current)) sel.value = current;
         }
 
-        async function saveEngine(clearKey) {
-            const provider = document.getElementById('engProvider').value;
+        async function saveEngineSlot(provider, clearKey) {
             const status = document.getElementById('engStatus');
-            const keyInput = document.getElementById('engKey');
+            const keyEl = document.getElementById('engKey-' + provider);
             status.style.color = '';
-            status.innerText = clearKey ? 'Clearing saved key...' : 'Applying engine settings...';
+            status.innerText = clearKey ? 'Clearing saved key...' : 'Applying ' + provider + ' slot...';
             let res, data = {};
             try {
                 res = await ownerFetch('/api/engine', {
@@ -4647,10 +4742,10 @@
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
                         provider,
-                        base_url: document.getElementById('engUrl').value,
-                        model: document.getElementById('engModel').value,
+                        base_url: document.getElementById('engUrl-' + provider).value,
+                        model: document.getElementById('engModel-' + provider).value,
                         temperature: parseFloat(document.getElementById('engTemp').value || 0.3),
-                        api_key: clearKey ? '' : keyInput.value,
+                        api_key: clearKey || !keyEl ? '' : keyEl.value,
                         clear_key: !!clearKey
                     })
                 });
@@ -4661,19 +4756,16 @@
                 return;
             }
             if (!res.ok || data.error) {
-                // Never claim success on a refusal, and keep the typed key
-                // so it is not lost (the old code cleared it and alerted
-                // "applied" even on the owner-gate 403).
+                // Never claim success on a refusal; typed key stays in place.
                 status.style.color = '#f85149';
                 status.innerText = 'Not applied: ' + (data.error || data.detail ||
                     ('server returned ' + res.status)) +
                     (data.owner_gate ? ' Enter the owner token (🔑 Owner, top) and Apply again.' : '');
                 return;
             }
-            keyInput.value = '';
             await loadEngine();
             status.style.color = data.warning ? '#d29922' : '#3fb950';
-            status.innerText = data.warning || ('✓ Applied: ' + data.provider +
+            status.innerText = data.warning || ('✓ Applied & active: ' + data.provider +
                 ' / ' + data.model + (data.has_key ? ' — API key active' : '') +
                 (data.persisted ? ', saved for restart.' : '.'));
         }

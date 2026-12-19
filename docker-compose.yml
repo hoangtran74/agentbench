@@ -16,10 +16,14 @@ services:
     # environment: ${VAR:-} there overrides env_file (an empty shell
     # variable wipes the .env value, so the owner token never arrives).
     environment:
-      ENGINE_PROVIDER: ${ENGINE_PROVIDER:-genai}
-      MODEL_NAME: ${MODEL_NAME:-gemini-3.5-flash-lite}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      # Empty default on purpose: a hard default here would override the
+      # provider/model/base-URL saved from the Engine UI on every restart.
+      # The app supplies its own defaults when these are empty; values in
+      # .env still pass through via compose interpolation.
+      ENGINE_PROVIDER: ${ENGINE_PROVIDER:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
       APP_PORT_RANGE: ${APP_PORT_RANGE:-8100-8110}
       # Code-running features stay disabled unless this is set (see README).
       # Engine-applied keys persist in the config volume below.

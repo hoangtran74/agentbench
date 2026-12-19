@@ -14,17 +14,122 @@ python3 agent_web.py        # http://localhost:8000
 
 Workspace defaults to `/app/workspace` (Docker layout); set
 `AGENTBENCH_WORKSPACE=/path/to/workspace` to use the repo `workspace/`
-folder locally. LLM/video/TTS keys come from environment variables
-(`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or from the
-Engine tab: paste a key and Apply — it takes effect immediately and is
-saved (mode 0600) outside the workspace at
-`~/.agentbench/engine_config.json` (override with
-`AGENTBENCH_ENGINE_CONFIG`, e.g. a mounted volume path in Docker) so it
-survives restart; environment variables win over the saved file. Never
-commit keys. If `AGENTBENCH_OWNER_TOKEN` is set, applying Engine settings
-requires that owner token (the UI prompts for it); with no token set,
-Engine Apply works for local first-run setup while code-running features
-stay disabled.
+folder locally.
+
+## Engine provider slots and config files
+
+The Engine tab has one **slot per AI provider**, each with its own API
+key (masked, never shown again), model, and base URL. **Apply & make
+active** on a slot saves it and makes it the provider Chat/Director use;
+**↻ Models** fetches that provider's live model list; **Clear key**
+removes its saved key. Slots: Google GenAI (Gemini), OpenAI, Anthropic
+Claude, OpenRouter, Groq, DeepSeek, xAI (Grok), Mistral AI, Azure OpenAI
+(model = deployment name, base URL = Azure endpoint), Ollama (local, no
+key), and Custom (any OpenAI-compatible endpoint: base URL + key +
+model). OpenRouter/Groq/DeepSeek/xAI/Mistral/Custom route through the
+OpenAI-compatible client with that slot's base URL; Azure uses the
+AzureOpenAI client; GenAI/Claude use their native SDKs.
+
+There are two config files for the same slots. Precedence:
+**environment / `.env` > saved `engine_config.json` > defaults**.
+
+### 1) `.env` (beside `docker-compose.yml`, never commit it)
+
+Fill only the providers you use; leave the rest blank. After editing,
+recreate the container (`docker compose up --build --force-recreate`) —
+a plain restart does not reload `.env`.
+
+```env
+# --- Active provider (optional; Engine UI Apply also sets this) ---
+ENGINE_PROVIDER=genai
+MODEL_NAME=gemini-3.5-flash-lite
+
+# --- Provider API keys (one slot each) ---
+GEMINI_API_KEY=
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+OPENROUTER_API_KEY=
+GROQ_API_KEY=
+DEEPSEEK_API_KEY=
+XAI_API_KEY=
+MISTRAL_API_KEY=
+AZURE_OPENAI_API_KEY=
+AZURE_OPENAI_ENDPOINT=https://YOUR-RESOURCE.openai.azure.com
+# AZURE_OPENAI_API_VERSION=2024-10-21
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+CUSTOM_AI_BASE_URL=https://your-endpoint.example/v1
+CUSTOM_AI_API_KEY=
+CUSTOM_AI_MODEL=your-model-name
+
+# --- Optional base-URL overrides ---
+# OPENAI_BASE_URL=https://api.openai.com/v1
+# OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+# GROQ_BASE_URL=https://api.groq.com/openai/v1
+# DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+# XAI_BASE_URL=https://api.x.ai/v1
+# MISTRAL_BASE_URL=https://api.mistral.ai/v1
+# GEMINI_BASE_URL=https://generativelanguage.googleapis.com
+# ANTHROPIC_BASE_URL=https://api.anthropic.com
+
+# --- Owner token gate for code-running features (32+ random chars) ---
+AGENTBENCH_OWNER_TOKEN=
+```
+
+### 2) `engine_config.json` (created by Engine Apply — you don't create it)
+
+Applying a slot in Engine saves outside the workspace (the Files API
+serves workspace files, so a key must never live there), mode 0600, at
+`~/.agentbench/engine_config.json` locally, or
+`/app/.agentbench/engine_config.json` in Docker (the `agentbench-config`
+volume, so it survives container recreation). Override the location
+with `AGENTBENCH_ENGINE_CONFIG`. Its structure (placeholders only —
+never commit real keys):
+
+```json
+{
+  "provider": "genai",
+  "model": "gemini-3.5-flash-lite",
+  "models": {
+    "genai": "gemini-3.5-flash-lite",
+    "openai": "gpt-4o-mini",
+    "claude": "claude-sonnet-4-5",
+    "openrouter": "openai/gpt-4o-mini",
+    "groq": "llama-3.3-70b-versatile",
+    "deepseek": "deepseek-chat",
+    "xai": "grok-4",
+    "mistral": "mistral-large-latest",
+    "azure": "your-deployment-name",
+    "ollama": "llama3.1",
+    "custom": "your-model-name"
+  },
+  "temperature": 0.3,
+  "urls": {
+    "genai": "https://generativelanguage.googleapis.com",
+    "openai": "https://api.openai.com/v1",
+    "claude": "https://api.anthropic.com",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "groq": "https://api.groq.com/openai/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "xai": "https://api.x.ai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "azure": "https://YOUR-RESOURCE.openai.azure.com",
+    "ollama": "http://host.docker.internal:11434",
+    "custom": "https://your-endpoint.example/v1"
+  },
+  "keys": {
+    "genai": "YOUR_GEMINI_API_KEY",
+    "openrouter": "YOUR_OPENROUTER_API_KEY"
+  }
+}
+```
+
+Only slots with a saved key appear under `keys`. A key set in `.env`
+wins over the saved one on restart, so to permanently change an
+env-provided key, edit `.env` (the Engine UI warns when this applies).
+If `AGENTBENCH_OWNER_TOKEN` is set, applying Engine settings requires
+that owner token (the UI prompts for it); with no token set, Engine
+Apply works for local first-run setup while code-running features stay
+disabled.
 
 ## Docker
 

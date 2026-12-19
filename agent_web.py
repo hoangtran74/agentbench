@@ -51,7 +51,7 @@ from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse,
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
-from openai import OpenAI
+from openai import OpenAI, AzureOpenAI
 import anthropic
 from ddgs import DDGS
 import uvicorn
@@ -202,7 +202,61 @@ LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-VALID_PROVIDERS = ("genai", "openai", "claude", "ollama")
+# Engine provider slots. Every slot has its own API key / model / base URL
+# in Engine; one slot is the active provider. "openai_compat" slots route
+# through the OpenAI client with that slot's base URL (OpenRouter, Groq,
+# DeepSeek, xAI, Mistral and any custom OpenAI-compatible endpoint are all
+# served that way); Azure uses the AzureOpenAI client; GenAI/Claude use
+# their native SDKs; Ollama is local and needs no key.
+PROVIDER_SLOTS = {
+    "genai":      {"label": "Google GenAI (Gemini)", "kind": "genai",
+                   "env_key": "GEMINI_API_KEY", "env_url": "GEMINI_BASE_URL",
+                   "default_url": "https://generativelanguage.googleapis.com",
+                   "default_model": "gemini-3.5-flash-lite", "key_required": True},
+    "openai":     {"label": "OpenAI", "kind": "openai_compat",
+                   "env_key": "OPENAI_API_KEY", "env_url": "OPENAI_BASE_URL",
+                   "default_url": "https://api.openai.com/v1",
+                   "default_model": "gpt-4o-mini", "key_required": True},
+    "claude":     {"label": "Anthropic Claude", "kind": "claude",
+                   "env_key": "ANTHROPIC_API_KEY", "env_url": "ANTHROPIC_BASE_URL",
+                   "default_url": "https://api.anthropic.com",
+                   "default_model": "claude-sonnet-4-5", "key_required": True},
+    "openrouter": {"label": "OpenRouter", "kind": "openai_compat",
+                   "env_key": "OPENROUTER_API_KEY", "env_url": "OPENROUTER_BASE_URL",
+                   "default_url": "https://openrouter.ai/api/v1",
+                   "default_model": "openai/gpt-4o-mini", "key_required": True},
+    "groq":       {"label": "Groq", "kind": "openai_compat",
+                   "env_key": "GROQ_API_KEY", "env_url": "GROQ_BASE_URL",
+                   "default_url": "https://api.groq.com/openai/v1",
+                   "default_model": "llama-3.3-70b-versatile", "key_required": True},
+    "deepseek":   {"label": "DeepSeek", "kind": "openai_compat",
+                   "env_key": "DEEPSEEK_API_KEY", "env_url": "DEEPSEEK_BASE_URL",
+                   "default_url": "https://api.deepseek.com/v1",
+                   "default_model": "deepseek-chat", "key_required": True},
+    "xai":        {"label": "xAI (Grok)", "kind": "openai_compat",
+                   "env_key": "XAI_API_KEY", "env_url": "XAI_BASE_URL",
+                   "default_url": "https://api.x.ai/v1",
+                   "default_model": "grok-4", "key_required": True},
+    "mistral":    {"label": "Mistral AI", "kind": "openai_compat",
+                   "env_key": "MISTRAL_API_KEY", "env_url": "MISTRAL_BASE_URL",
+                   "default_url": "https://api.mistral.ai/v1",
+                   "default_model": "mistral-large-latest", "key_required": True},
+    "azure":      {"label": "Azure OpenAI", "kind": "azure",
+                   "env_key": "AZURE_OPENAI_API_KEY", "env_url": "AZURE_OPENAI_ENDPOINT",
+                   "default_url": "",
+                   "default_model": "", "key_required": True},
+    "ollama":     {"label": "Ollama (Local)", "kind": "ollama",
+                   "env_key": "", "env_url": "OLLAMA_BASE_URL",
+                   "default_url": "http://host.docker.internal:11434",
+                   "default_model": "llama3.1", "key_required": False},
+    "custom":     {"label": "Custom (OpenAI-compatible)", "kind": "openai_compat",
+                   "env_key": "CUSTOM_AI_API_KEY", "env_url": "CUSTOM_AI_BASE_URL",
+                   "default_url": "",
+                   "default_model": "", "key_required": False},
+}
+VALID_PROVIDERS = tuple(PROVIDER_SLOTS)
+OPENAI_COMPAT_PROVIDERS = tuple(
+    k for k, v in PROVIDER_SLOTS.items() if v["kind"] in ("openai_compat", "ollama"))
 MAX_TOOL_ROUNDS = 20
 TOOL_TIMEOUT = int(os.environ.get("TOOL_TIMEOUT", "120") or 120)  # seconds for custom tools
 MODEL_TIMEOUT = 120  # seconds per LLM API call
@@ -326,19 +380,21 @@ ENGINE_CONFIG = {
     "provider": clean_env("ENGINE_PROVIDER", "genai"),
     "model": clean_env("MODEL_NAME", "gemini-3.5-flash-lite"),
     "temperature": 0.3,
-    "keys": {
-        "genai": clean_env("GEMINI_API_KEY"),
-        "openai": clean_env("OPENAI_API_KEY"),
-        "claude": clean_env("ANTHROPIC_API_KEY"),
-        "ollama": "ollama"
-    },
-    "urls": {
-        "genai": "https://generativelanguage.googleapis.com",
-        "openai": clean_env("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-        "claude": "https://api.anthropic.com",
-        "ollama": clean_env("OLLAMA_BASE_URL", "http://host.docker.internal:11434")
-    }
+    # Per-slot key / base URL / model. Env vars seed each slot and win
+    # over the saved engine_config.json on restart.
+    "keys": {prov: (clean_env(slot["env_key"]) if slot["env_key"] else "")
+             for prov, slot in PROVIDER_SLOTS.items()},
+    "urls": {prov: clean_env(slot["env_url"], slot["default_url"])
+             for prov, slot in PROVIDER_SLOTS.items()},
+    "models": {prov: slot["default_model"]
+               for prov, slot in PROVIDER_SLOTS.items()},
 }
+ENGINE_CONFIG["keys"]["ollama"] = "ollama"  # local, no real key needed
+if clean_env("CUSTOM_AI_MODEL"):
+    ENGINE_CONFIG["models"]["custom"] = clean_env("CUSTOM_AI_MODEL")
+if ENGINE_CONFIG["provider"] not in VALID_PROVIDERS:
+    ENGINE_CONFIG["provider"] = "genai"
+ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
 
 
 # Engine settings applied in the UI persist outside the workspace (the Files
@@ -356,20 +412,30 @@ def _load_saved_engine_config():
         return
     if not isinstance(saved, dict):
         return
+    # Precedence: environment variables win over this saved file.
     if saved.get("provider") in VALID_PROVIDERS and not clean_env("ENGINE_PROVIDER"):
         ENGINE_CONFIG["provider"] = saved["provider"]
-    if saved.get("model") and not clean_env("MODEL_NAME"):
-        ENGINE_CONFIG["model"] = str(saved["model"])
     if isinstance(saved.get("temperature"), (int, float)):
         ENGINE_CONFIG["temperature"] = float(saved["temperature"])
     for prov, url in (saved.get("urls") or {}).items():
-        if prov in VALID_PROVIDERS and url:
+        slot = PROVIDER_SLOTS.get(prov)
+        if slot and url and not clean_env(slot["env_url"]):
             ENGINE_CONFIG["urls"][prov] = str(url)
-    env_keys = {"genai": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY",
-                "claude": "ANTHROPIC_API_KEY"}
+    for prov, mdl in (saved.get("models") or {}).items():
+        if prov in VALID_PROVIDERS and mdl:
+            ENGINE_CONFIG["models"][prov] = str(mdl)
+    if clean_env("CUSTOM_AI_MODEL"):
+        ENGINE_CONFIG["models"]["custom"] = clean_env("CUSTOM_AI_MODEL")
+    # Legacy single-model files: "model" was the active provider's model.
+    if saved.get("model"):
+        ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = str(saved["model"])
     for prov, key in (saved.get("keys") or {}).items():
-        if prov in env_keys and key and not clean_env(env_keys[prov]):
+        slot = PROVIDER_SLOTS.get(prov)
+        if slot and slot["env_key"] and key and not clean_env(slot["env_key"]):
             ENGINE_CONFIG["keys"][prov] = str(key)
+    ENGINE_CONFIG["model"] = (clean_env("MODEL_NAME")
+                              or ENGINE_CONFIG["models"].get(ENGINE_CONFIG["provider"], ""))
+    ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
 
 def _save_engine_config_file() -> bool:
     try:
@@ -379,6 +445,7 @@ def _save_engine_config_file() -> bool:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"provider": ENGINE_CONFIG["provider"],
                        "model": ENGINE_CONFIG["model"],
+                       "models": ENGINE_CONFIG["models"],
                        "temperature": ENGINE_CONFIG["temperature"],
                        "urls": ENGINE_CONFIG["urls"],
                        "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
@@ -1030,12 +1097,7 @@ def log_console(source: str, message: str):
 # the user-facing response. Used by every agent-API surface: chat turns
 # (general/news/media/Director/delegation/clip refine), prompt refine,
 # speech, actual video, Engine model fetch, and Story (via ctx hook).
-PROVIDER_LABELS = {
-    "genai": "Google GenAI",
-    "openai": "OpenAI",
-    "claude": "Anthropic Claude",
-    "ollama": "Ollama (local)",
-}
+PROVIDER_LABELS = {k: v["label"] for k, v in PROVIDER_SLOTS.items()}
 
 
 def _redact_secrets(text: str) -> str:
@@ -2300,6 +2362,50 @@ def _run_actual_video_job(job_id: str):
             f"Actual video failed for {job.get('preview_path')}: {e}"))
 
 
+def _openai_compat_client(provider, api_key, base_url):
+    """OpenAI / OpenAI-compatible / Ollama / Azure chat client for a slot."""
+    url = (base_url or "").rstrip("/")
+    if provider == "azure":
+        # base_url is the Azure endpoint, e.g.
+        # https://<resource>.openai.azure.com (deployment name = model).
+        return AzureOpenAI(
+            api_key=api_key or "",
+            azure_endpoint=url,
+            api_version=clean_env("AZURE_OPENAI_API_VERSION", "2024-10-21"),
+            timeout=MODEL_TIMEOUT)
+    if provider == "ollama" and url and not url.endswith("/v1"):
+        url = f"{url}/v1"
+    return OpenAI(api_key=api_key or "ollama", base_url=url or None,
+                  timeout=MODEL_TIMEOUT)
+
+
+def _engine_slots_status():
+    """Per-slot Engine status for the UI. Never includes key values."""
+    slots = []
+    for prov, slot in PROVIDER_SLOTS.items():
+        env_key = slot["env_key"]
+        if prov == "ollama":
+            has_key, source = True, "local"
+        elif env_key and clean_env(env_key):
+            has_key, source = True, "env"
+        elif ENGINE_CONFIG["keys"].get(prov):
+            has_key, source = True, "saved"
+        else:
+            has_key, source = False, "none"
+        slots.append({
+            "id": prov, "label": slot["label"], "kind": slot["kind"],
+            "base_url": ENGINE_CONFIG["urls"].get(prov, ""),
+            "default_url": slot["default_url"],
+            "model": ENGINE_CONFIG["models"].get(prov, ""),
+            "default_model": slot["default_model"],
+            "has_key": has_key, "key_source": source,
+            "key_required": slot["key_required"],
+            "env_key": env_key, "env_url": slot["env_url"],
+            "active": prov == ENGINE_CONFIG["provider"],
+        })
+    return slots
+
+
 def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
     """Rewrite a draft in a professional style.
 
@@ -2331,9 +2437,8 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                 model=model, contents=[types.Content(role="user", parts=[types.Part.from_text(text=draft)])],
                 config=types.GenerateContentConfig(system_instruction=system, temperature=temp))
             refined = (resp.text or "").strip()
-        elif provider in ("openai", "ollama"):
-            url = f"{base_url.rstrip('/')}/v1" if provider == "ollama" and not base_url.rstrip("/").endswith("/v1") else base_url
-            client = OpenAI(api_key=api_key or "ollama", base_url=url, timeout=MODEL_TIMEOUT)
+        elif provider in OPENAI_COMPAT_PROVIDERS or provider == "azure":
+            client = _openai_compat_client(provider, api_key, base_url)
             resp = client.chat.completions.create(
                 model=model, temperature=temp,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
@@ -2829,7 +2934,7 @@ def run_tool_dispatch(fn: str, args: dict, require_write_approval: bool = False,
 # ---------------------------------------------------------------------------
 def resolve_engine(agent: dict):
     provider = ENGINE_CONFIG["provider"]
-    model = ENGINE_CONFIG["model"]
+    model = ENGINE_CONFIG["models"].get(provider) or ENGINE_CONFIG["model"]
     temp = float(ENGINE_CONFIG["temperature"])
     base_url = ENGINE_CONFIG["urls"].get(provider, "")
     prof_name = agent.get("model_profile")
@@ -2997,9 +3102,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 contents.append(types.Content(role="user", parts=resp_parts))
 
         # 2. OPENAI & OLLAMA (OpenAI-compatible)
-        elif provider in ("openai", "ollama"):
-            url = f"{base_url.rstrip('/')}/v1" if provider == "ollama" and not base_url.rstrip("/").endswith("/v1") else base_url
-            client = OpenAI(api_key=api_key or "ollama", base_url=url, timeout=MODEL_TIMEOUT)
+        elif provider in OPENAI_COMPAT_PROVIDERS or provider == "azure":
+            client = _openai_compat_client(provider, api_key, base_url)
             msgs = [{"role": "system", "content": sys_prompt}] + [{"role": m["role"], "content": m["content"]} for m in history]
             if media_attachments and msgs:
                 last = msgs[-1]
@@ -5423,11 +5527,15 @@ def api_get_engine():
     return {
         "provider": p,
         "base_url": ENGINE_CONFIG["urls"].get(p, ""),
-        "model": ENGINE_CONFIG["model"],
+        "model": ENGINE_CONFIG["models"].get(p) or ENGINE_CONFIG["model"],
         "temperature": ENGINE_CONFIG["temperature"],
         "has_key": bool(ENGINE_CONFIG["keys"].get(p)),
         "urls": ENGINE_CONFIG["urls"],
-        "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()}
+        "models": ENGINE_CONFIG["models"],
+        "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()},
+        # One slot per provider, each with its own key/model/base URL.
+        "providers": _engine_slots_status(),
+        "config_path": ENGINE_CONFIG_PATH,
     }
 
 
@@ -5438,22 +5546,32 @@ def api_set_engine(req: EngineReq):
         return JSONResponse(status_code=400, content={
             "error": f"Unknown provider '{req.provider}'. Choose one of: "
                      + ", ".join(VALID_PROVIDERS) + "."})
+    slot = PROVIDER_SLOTS[p]
     if req.base_url.strip():
         ENGINE_CONFIG["urls"][p] = req.base_url.strip()
+    elif p in ("azure", "custom") and not ENGINE_CONFIG["urls"].get(p):
+        return JSONResponse(status_code=400, content={
+            "error": f"{slot['label']} needs a base URL / endpoint "
+                     f"({'AZURE_OPENAI_ENDPOINT' if p == 'azure' else 'CUSTOM_AI_BASE_URL'} "
+                     "in .env, or type it in this slot) before it can be applied."})
     ENGINE_CONFIG["provider"] = p
     if req.model.strip():
-        ENGINE_CONFIG["model"] = req.model.strip()
+        ENGINE_CONFIG["models"][p] = req.model.strip()
+    ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(p, "")
     ENGINE_CONFIG["temperature"] = max(0.0, min(2.0, float(req.temperature)))
     if req.clear_key:
-        ENGINE_CONFIG["keys"][p] = ""
+        ENGINE_CONFIG["keys"][p] = "ollama" if p == "ollama" else ""
     elif req.api_key.strip():
         ENGINE_CONFIG["keys"][p] = req.api_key.strip()
     persisted = _save_engine_config_file()
     has_key = bool(ENGINE_CONFIG["keys"].get(p))
     warning = None
-    if p != "ollama" and not has_key:
-        warning = (f"Settings applied, but no API key is set for {p} yet — "
-                   "paste a key above and Apply again.")
+    if slot["key_required"] and not has_key:
+        warning = (f"Settings applied, but no API key is set for {slot['label']} yet — "
+                   "paste a key in its slot and Apply again.")
+    elif slot["env_key"] and clean_env(slot["env_key"]) and (req.api_key.strip() or req.clear_key):
+        warning = (f"Applied for this run and saved, but {slot['env_key']} is set in the "
+                   "environment (.env) and wins on restart — update .env to change it permanently.")
     elif not persisted:
         warning = ("Settings applied for this server run, but could not be "
                    "saved to disk; they will reset on restart. Set "
@@ -5464,17 +5582,23 @@ def api_set_engine(req: EngineReq):
             "temperature": ENGINE_CONFIG["temperature"],
             "base_url": ENGINE_CONFIG["urls"].get(p, ""), "has_key": has_key,
             "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()},
+            "providers": _engine_slots_status(),
             "persisted": persisted, "warning": warning}
 
 
 @app.post("/api/engine/models")
 def api_list_models(req: ModelsReq):
     p = req.provider.strip().lower()
+    if p not in VALID_PROVIDERS:
+        return JSONResponse(status_code=400, content={
+            "error": f"Unknown provider '{req.provider}'. Choose one of: "
+                     + ", ".join(VALID_PROVIDERS) + "."})
+    slot = PROVIDER_SLOTS[p]
     key = req.api_key.strip() or ENGINE_CONFIG["keys"].get(p, "")
     url = req.base_url.strip() or ENGINE_CONFIG["urls"].get(p, "")
     models = []
     try:
-        if p == "genai":
+        if slot["kind"] == "genai":
             if not key:
                 return {"models": [], "error": "Enter a Gemini API key first."}
             client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
@@ -5485,13 +5609,7 @@ def api_list_models(req: ModelsReq):
                 actions = getattr(m, "supported_actions", []) or []
                 if not actions or "generateContent" in actions:
                     models.append(name)
-        elif p == "openai":
-            if not key:
-                return {"models": [], "error": "Enter an OpenAI API key first."}
-            client = OpenAI(api_key=key, base_url=url or "https://api.openai.com/v1")
-            resp = client.models.list()
-            models = sorted([m.id for m in resp.data if any(x in m.id for x in ("gpt", "o1", "o3", "o4"))])
-        elif p == "claude":
+        elif slot["kind"] == "claude":
             if not key:
                 return {"models": [], "error": "Enter an Anthropic API key first."}
             client = anthropic.Anthropic(api_key=key, base_url=url or "https://api.anthropic.com")
@@ -5504,14 +5622,25 @@ def api_list_models(req: ModelsReq):
             r = httpx.get(f"{target}/api/tags", timeout=5.0)
             r.raise_for_status()
             models = [m["name"] for m in r.json().get("models", [])]
+        else:
+            # OpenAI + every OpenAI-compatible slot + Azure.
+            if slot["key_required"] and not key:
+                return {"models": [], "error": f"Enter a {slot['label']} API key first."}
+            if p in ("azure", "custom") and not url:
+                return {"models": [], "error": f"Enter the {slot['label']} base URL / endpoint first."}
+            client = _openai_compat_client(p, key, url)
+            resp = client.models.list()
+            ids = [m.id for m in resp.data]
+            if p == "openai":
+                ids = [i for i in ids if any(x in i for x in ("gpt", "o1", "o3", "o4"))]
+            models = sorted(ids)
         log_console("ENGINE", f"Fetched {len(models)} model(s) for {p}")
         return {"models": models}
     except Exception as e:
-        _kind, _msg = format_provider_error(e, p, ENGINE_CONFIG.get("model", ""))
+        _kind, _msg = format_provider_error(e, p, ENGINE_CONFIG["models"].get(p, ""))
         log_console("ENGINE", _redact_secrets(f"Model fetch failed for {p}: {e}"))
         return {"models": [], "error": _msg if _kind else _redact_secrets(str(e)),
                 "error_kind": _kind}
-
 
 # --- Twelfth batch registration -------------------------------------------
 try:
