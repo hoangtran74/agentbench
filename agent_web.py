@@ -25,6 +25,14 @@ import anthropic
 from ddgs import DDGS
 import uvicorn
 
+# Local modules (twelfth_backend, twelfth_voice_story, thirteenth_video)
+# live beside this file. Put that directory on sys.path explicitly so
+# registration works regardless of the current working directory
+# (repo root, Docker WORKDIR, or an IDE launching from elsewhere).
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
 app = FastAPI()
 
 # --- Owner token gate (twelfth batch, Hoang decision B) ---------------------
@@ -2968,7 +2976,7 @@ _load_movies()
 # ---------------------------------------------------------------------------
 @app.get("/")
 def index():
-    return FileResponse("index.html")
+    return FileResponse(os.path.join(BASE_DIR, "index.html"))
 
 
 @app.post("/api/chat")

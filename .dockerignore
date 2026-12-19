@@ -1,0 +1,12 @@
+# Keep secrets and local build junk out of the Docker build context/image.
+.env
+.env.*
+!.env.example
+.git
+.venv
+__pycache__
+*.pyc
+*.muse-github-snapshot-sync.json
+workspace/.logs
+workspace/.twelfth
+workspace/**/__pycache__

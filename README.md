@@ -26,6 +26,37 @@ requires that owner token (the UI prompts for it); with no token set,
 Engine Apply works for local first-run setup while code-running features
 stay disabled.
 
+## Docker
+
+```bash
+# Optional .env beside docker-compose.yml (never commit it):
+#   GEMINI_API_KEY=
+#   OPENAI_API_KEY=
+#   ANTHROPIC_API_KEY=
+#   AGENTBENCH_OWNER_TOKEN=
+docker compose up --build        # http://localhost:8000
+```
+
+Compose publishes 8000 (Agent Bench) and 8100-8110 (server apps it
+runs), bind-mounts `./workspace` to `/app/workspace`, and stores
+Engine-applied keys in the `agentbench-config` volume
+(`/app/.agentbench/engine_config.json`) so they survive container
+recreation. Without Compose:
+
+```bash
+docker build -t agent-bench .
+docker run --rm -p 8000:8000 -p 8100-8110:8100-8110 --env-file .env \
+  -v agentbench-workspace:/app/workspace \
+  -v agentbench-config:/app/.agentbench agent-bench
+```
+
+The image copies **all** root Python modules (`agent_web.py`,
+`twelfth_backend.py`, `twelfth_voice_story.py`, `thirteenth_video.py`)
+plus `index.html` and the `workspace/` seed; copying only
+`agent_web.py`/`index.html` caused startup errors
+`No module named 'twelfth_backend' / 'thirteenth_video'`.
+`.dockerignore` keeps `.env`, `.venv`, and caches out of the image.
+
 ## Owner token gate (required for code-running features)
 
 The hosted preview gates code-running features to the owner. This repo app

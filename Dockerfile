@@ -1,25 +1,54 @@
-FROM cgr.dev/chainguard/python:latest-dev AS builder
+# Agent Bench — FastAPI app (agent_web.py) + index.html + local modules.
+# Build:  docker build -t agent-bench .
+# Run:    docker run --rm -p 8000:8000 -p 8100-8110:8100-8110 \
+#           --env-file .env \
+#           -v agentbench-workspace:/app/workspace \
+#           -v agentbench-config:/app/.agentbench \
+#           agent-bench
+# Or simply: docker compose up --build
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    AGENTBENCH_WORKSPACE=/app/workspace \
+    AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
+    APP_PORT_RANGE=8100-8110
 
 WORKDIR /app
-RUN python -m venv /app/venv
-ENV PATH="/app/venv/bin:$PATH"
 
-COPY requirements.txt .
+# ffmpeg: movie join / audio-video mux. git: Apps Import + git_deployer clone.
+# curl + ca-certificates: provisioning downloads / HTTPS from terminal tools.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ffmpeg git curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# Dependencies first so this layer is cached unless requirements change.
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Use -dev so apk and a shell are available
-FROM cgr.dev/chainguard/python:latest-dev
+# Application code: agent_web.py imports/registers the twelfth- and
+# thirteenth-batch modules beside it — ALL root Python modules must be
+# copied, not just agent_web.py, or registration fails at startup with
+# "No module named 'twelfth_backend' / 'thirteenth_video'".
+COPY *.py index.html ./
+# Workspace seed (agents, tools, apps, data). A compose/bind/named volume
+# mounted at /app/workspace replaces this on first use with your own files.
+COPY workspace ./workspace
 
-# Switch to root to install system packages, then switch back
-USER root
-RUN apk add --no-cache ffmpeg
-USER nonroot
+# Non-root runtime. /app/workspace and /app/.agentbench must stay writable:
+# workspace files/apps and Engine-applied keys (engine_config.json, 0600)
+# persist there via volumes so they survive container recreation.
+RUN useradd --create-home --uid 10001 agentbench \
+ && mkdir -p /app/workspace /app/.agentbench \
+ && chown -R agentbench:agentbench /app
+USER agentbench
 
-WORKDIR /app
-COPY --from=builder /app/venv /app/venv
-COPY agent_web.py index.html ./
+# 8000 = Agent Bench. 8100-8110 = server apps it creates/runs.
+EXPOSE 8000 8100-8110
 
-ENV PATH="/app/venv/bin:$PATH"
-EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/engine', timeout=4)" || exit 1
 
-ENTRYPOINT ["python", "agent_web.py"]
+CMD ["python", "agent_web.py"]
