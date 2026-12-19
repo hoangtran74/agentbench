@@ -1,6 +1,37 @@
 import os
-import re
 import sys
+
+# --- Import-path hygiene (must run before any third-party import) -------
+# The workspace holds user files/apps, NOT importable app code. If it is
+# on sys.path (old docker-compose set PYTHONPATH=/app:/app/workspace),
+# Python lists that directory while resolving every import; a stale or
+# unreadable bind mount then kills startup inside fastapi/pydantic with
+# "OSError: [Errno 5] Input/output error: '/app/workspace'". Strip the
+# workspace (and any unreadable path entry) before importing anything
+# else. Only the app code directory belongs on sys.path (added below).
+def _sanitize_sys_path():
+    ws = os.path.realpath(os.environ.get("AGENTBENCH_WORKSPACE", "/app/workspace"))
+    kept = []
+    for entry in sys.path:
+        if entry:
+            try:
+                real = os.path.realpath(entry)
+            except OSError:
+                continue
+            if real == ws or real.startswith(ws + os.sep):
+                continue  # workspace is data, never an import directory
+            # Drop entries Python cannot list: import machinery would
+            # raise OSError scanning them mid-import (stale bind mount).
+            if os.path.isdir(entry):
+                try:
+                    os.listdir(entry)
+                except OSError:
+                    continue
+        kept.append(entry)
+    sys.path[:] = kept
+_sanitize_sys_path()
+
+import re
 import json
 import glob
 import time
@@ -116,15 +147,49 @@ CATEGORIES = {
     "apps":   "Applications. One folder per app: apps/<app>/ (main.py = server on $PORT, or index.html = static page).",
     "data":   "Everything else: notes, reports, datasets, uploads.",
 }
-for _c in CATEGORIES:
-    os.makedirs(os.path.join(WORKSPACE_DIR, _c), exist_ok=True)
+def _ensure_workspace():
+    """Create workspace category dirs, or fail plainly (no traceback).
+
+    An unreadable workspace almost always means the Docker bind mount
+    (./workspace -> /app/workspace) is stale or not writable by the
+    container user. Name the fix instead of dying in a stack trace.
+    """
+    try:
+        for _c in CATEGORIES:
+            os.makedirs(os.path.join(WORKSPACE_DIR, _c), exist_ok=True)
+        os.makedirs(os.path.join(WORKSPACE_DIR, ".logs"), exist_ok=True)
+        # Probe writability: makedirs(exist_ok) succeeds on a read-only
+        # existing tree, which would fail later, less clearly.
+        probe = os.path.join(WORKSPACE_DIR, ".logs", ".write-probe")
+        with open(probe, "w") as fh:
+            fh.write("ok")
+        os.unlink(probe)
+    except OSError as exc:
+        print(
+            "\nERROR: Agent Bench cannot read/write its workspace:\n"
+            f"  {WORKSPACE_DIR}  ({exc})\n\n"
+            "This is usually a stale Docker bind mount or ownership problem,\n"
+            "not an app bug. To recover without deleting your files:\n"
+            "  1. Make sure the host ./workspace folder exists beside\n"
+            "     docker-compose.yml and is readable/writable.\n"
+            "  2. Recreate the container (keeps workspace + config volume):\n"
+            "       docker compose down\n"
+            "       docker compose up --build\n"
+            "  3. On Docker Desktop, if it persists, restart Docker Desktop\n"
+            "     (stale file-sharing mount), then repeat step 2.\n"
+            "  4. Linux ownership: sudo chown -R 10001:10001 ./workspace\n"
+            "Do NOT run 'docker compose down -v' unless you intend to delete\n"
+            "the Engine config volume (saved API keys).\n",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+_ensure_workspace()
 
 AGENTS_DIR = os.path.join(WORKSPACE_DIR, "agents")
 MODELS_DIR = os.path.join(WORKSPACE_DIR, "models")
 TOOLS_DIR = os.path.join(WORKSPACE_DIR, "tools")
 APPS_DIR = os.path.join(WORKSPACE_DIR, "apps")
 LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
-os.makedirs(LOG_DIR, exist_ok=True)
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")

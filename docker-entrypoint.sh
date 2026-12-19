@@ -1,0 +1,60 @@
+#!/bin/sh
+# Agent Bench container entrypoint.
+#
+# Starts as root ONLY to fix ownership of the workspace/config volumes,
+# then drops to the unprivileged `agentbench` user (uid 10001) for the
+# app itself. This matters because docker-compose bind-mounts the host
+# ./workspace folder: its files are owned by the host user, so the
+# container user often cannot write them (and a stale Docker Desktop
+# bind mount can fail even to list, which used to crash Python imports
+# when /app/workspace was also on PYTHONPATH — it no longer is).
+set -u
+
+WS="${AGENTBENCH_WORKSPACE:-/app/workspace}"
+CFG_FILE="${AGENTBENCH_ENGINE_CONFIG:-/app/.agentbench/engine_config.json}"
+CFG_DIR=$(dirname "$CFG_FILE")
+
+fail_plain() {
+  echo "" >&2
+  echo "ERROR: Agent Bench cannot read/write its workspace:" >&2
+  echo "  $WS" >&2
+  echo "" >&2
+  echo "This is usually a stale Docker bind mount or ownership problem," >&2
+  echo "not an app bug. To recover without deleting your files:" >&2
+  echo "  1. Make sure the host ./workspace folder exists beside" >&2
+  echo "     docker-compose.yml and is readable/writable." >&2
+  echo "  2. Recreate the container (keeps workspace + config volume):" >&2
+  echo "       docker compose down" >&2
+  echo "       docker compose up --build" >&2
+  echo "  3. On Docker Desktop, if it persists, restart Docker Desktop" >&2
+  echo "     (stale file-sharing mount), then repeat step 2." >&2
+  echo "  4. Linux ownership: sudo chown -R 10001:10001 ./workspace" >&2
+  echo "Do NOT run 'docker compose down -v' unless you intend to delete" >&2
+  echo "the Engine config volume (saved API keys)." >&2
+  exit 1
+}
+
+# A stale bind mount fails here, plainly, instead of mid-import.
+mkdir -p "$WS" "$CFG_DIR" 2>/dev/null || fail_plain
+ls "$WS" >/dev/null 2>&1 || fail_plain
+
+if [ "$(id -u)" = "0" ]; then
+  # Top-level ownership first; recursive only if the app user still
+  # cannot write (bind-mounted host files). Best-effort: Docker Desktop
+  # virtualises ownership, where chown may be a no-op or fail harmlessly.
+  chown agentbench:agentbench "$WS" "$CFG_DIR" 2>/dev/null || true
+  # Recursive chown if ANY subdir/file is unwritable by the app user
+  # (bind-mounted host tree: top level may pass while agents/ etc. fail).
+  for dir in "$WS" "$CFG_DIR"; do
+    if [ -n "$(runuser -u agentbench -- sh -c 'find "$1" \( -type d -o -type f \) ! -writable -print -quit 2>/dev/null' _ "$dir")" ]; then
+      chown -R agentbench:agentbench "$dir" 2>/dev/null || true
+    fi
+  done
+  runuser -u agentbench -- test -r "$WS" 2>/dev/null || fail_plain
+  runuser -u agentbench -- test -w "$WS" 2>/dev/null || fail_plain
+  exec runuser -u agentbench -- "$@"
+fi
+
+# Already unprivileged (e.g. docker run --user): just check and go.
+test -r "$WS" && test -w "$WS" || fail_plain
+exec "$@"

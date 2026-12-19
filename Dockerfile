@@ -13,7 +13,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     AGENTBENCH_WORKSPACE=/app/workspace \
     AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
-    APP_PORT_RANGE=8100-8110
+    APP_PORT_RANGE=8100-8110 \
+    PYTHONPATH=/app
 
 WORKDIR /app
 
@@ -49,7 +50,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # thirteenth-batch modules beside it — ALL root Python modules must be
 # copied, not just agent_web.py, or registration fails at startup with
 # "No module named 'twelfth_backend' / 'thirteenth_video'".
-COPY *.py index.html ./
+COPY *.py index.html docker-entrypoint.sh ./
 # Workspace seed (agents, tools, apps, data). A compose/bind/named volume
 # mounted at /app/workspace replaces this on first use with your own files.
 COPY workspace ./workspace
@@ -59,8 +60,12 @@ COPY workspace ./workspace
 # persist there via volumes so they survive container recreation.
 RUN useradd --create-home --uid 10001 agentbench \
  && mkdir -p /app/workspace /app/.agentbench \
- && chown -R agentbench:agentbench /app
-USER agentbench
+ && chown -R agentbench:agentbench /app \
+ && chmod +x /app/docker-entrypoint.sh
+# No USER here: the entrypoint starts as root only to fix ownership of
+# the bind-mounted workspace / config volume, then drops to the
+# unprivileged agentbench user before exec'ing the app.
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
 
 # 8000 = Agent Bench. 8100-8110 = server apps it creates/runs.
 EXPOSE 8000 8100-8110

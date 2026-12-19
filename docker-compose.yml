@@ -31,7 +31,10 @@ services:
       SANDBOX_PASSTHROUGH_ENV: ${SANDBOX_PASSTHROUGH_ENV:-}
       # Seconds a custom tool may run before it is cut off.
       TOOL_TIMEOUT: ${TOOL_TIMEOUT:-120}
-      PYTHONPATH: /app:/app/workspace
+      # ONLY the app code dir. Never add /app/workspace: Python lists
+      # sys.path dirs during imports, so a stale bind mount there
+      # crashes startup inside fastapi (OSError Errno 5).
+      PYTHONPATH: /app
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

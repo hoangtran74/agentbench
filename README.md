@@ -57,6 +57,19 @@ plus `index.html` and the `workspace/` seed; copying only
 `No module named 'twelfth_backend' / 'thirteenth_video'`.
 `.dockerignore` keeps `.env`, `.venv`, and caches out of the image.
 
+`PYTHONPATH` must contain only `/app` (the code dir) — never
+`/app/workspace`. Python lists `sys.path` directories during imports,
+so a stale/unreadable workspace bind mount there crashed startup inside
+FastAPI with `OSError: [Errno 5] Input/output error: '/app/workspace'`.
+The entrypoint fixes workspace/config ownership, then drops to the
+unprivileged `agentbench` user (uid 10001). If the workspace mount is
+stale, startup now fails with plain recovery steps instead of a
+traceback: check the host `./workspace` folder exists, then
+`docker compose down` + `docker compose up --build` (keeps your files
+and the config volume; on Docker Desktop also try restarting Docker
+Desktop). Avoid `docker compose down -v` unless you intend to delete
+the Engine config volume (saved API keys).
+
 ## Owner token gate (required for code-running features)
 
 The hosted preview gates code-running features to the owner. This repo app
