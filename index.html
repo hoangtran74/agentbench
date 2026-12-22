@@ -1378,7 +1378,7 @@
                         <b>🔀 Auto-switch provider on usage limit</b>
                     </label>
                     <p style="margin:6px 0; font-size:13px; opacity:.85;">
-                        If the active provider hits its quota / usage / rate limit, the same
+                        If the active provider hits its quota / usage / rate limit or is unavailable (503/high demand), the same
                         request retries on the next configured provider below, and the switch
                         is logged in Console and noted in chat. Auth or context errors do not switch.
                     </p>
@@ -1587,6 +1587,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (id === 'chat') {
                 const autoBtn = document.querySelector('.mode-btn[data-mode="auto"]');
                 if (chatMediaMode !== 'auto' && autoBtn) setMediaMode('auto', autoBtn);
+                if (typeof tw12StartFreshChat === 'function') tw12StartFreshChat('auto');
                 loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
             }
             if (id === 'media-studio') {
@@ -1595,6 +1596,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (!['image','video','audio','story'].includes(last)) last = 'image';
                 const mb = document.querySelector(`.mode-btn[data-mode="${last}"]`);
                 if (mb) setMediaMode(last, mb);
+                if (typeof tw12StartFreshChat === 'function') tw12StartFreshChat(last);
                 loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
                 loadCharacterSheets();
             }
@@ -2434,7 +2436,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 video_length: videoOptions.length,
                 video_quality: videoOptions.quality,
                 video_view: videoOptions.view,
-                session_id: activeSessionByMode[sessionModeFor(mode)] || null,
+                session_id: activeSessionByMode[sessionModeFor(mode)] || '',
                 fresh_session: !activeSessionByMode[sessionModeFor(mode)],
                 profile_sheet: profileSheet,
                 profile_attrs: profileAttrs,
@@ -4146,6 +4148,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             } catch (e) { return; }
             chatSessions = data.sessions || [];
             chatFolders = data.folders || [];
+            // Fresh chat (opening Chat/Media or switching mode): list the
+            // sessions but do NOT auto-open/assign the most recent one —
+            // that defeated auto-initiation, appending the first message
+            // to an old session. First send creates its own session.
+            if (typeof tw12FreshModes !== 'undefined' && tw12FreshModes[mode]) {
+                renderSessionList();
+                return;
+            }
             const remembered = activeSessionByMode[mode];
             if (remembered && chatSessions.some(s => s.id === remembered)) {
                 renderSessionList();
@@ -4354,6 +4364,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (data.error) { alert(data.error); return; }
             if (data.session && data.session.folder_id) collapsedChatFolders[data.session.folder_id] = false;
             activeSessionByMode[mode] = data.session.id;
+            if (typeof tw12FreshModes !== 'undefined') delete tw12FreshModes[mode];
             localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
             loadSessions();
         }
@@ -4384,6 +4395,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         async function openSession(id, silent) {
             const mode = sessionModeFor(chatMediaMode);
+            if (!silent && typeof tw12FreshModes !== 'undefined') delete tw12FreshModes[mode];
             let data;
             try {
                 const res = await fetch(`/api/chat/sessions/${encodeURIComponent(id)}`);
@@ -6405,7 +6417,7 @@ async function tw12SendStory() {
     profile_sheet_ids: tw12StoryChecked('storySheets'),
     video_clip_ids: tw12StoryChecked('storyClips'),
     video_project_ids: tw12StoryChecked('storyProjects'),
-    session_id: (typeof activeSessionByMode !== 'undefined' && activeSessionByMode.story) || null
+    session_id: (typeof activeSessionByMode !== 'undefined' && activeSessionByMode.story) || ''
   };
   input.value = '';
   const box = tw12El('chatBox');
@@ -7723,6 +7735,7 @@ function tw12Init() {
   tw12LoadVoiceProfiles();
   tw12LoadApps();
   tw12IdeLoadScopes();
+  tw12StartFreshChat(typeof chatMediaMode !== 'undefined' ? chatMediaMode : 'auto');
   tw12RestoreGeneration();
   /* Keep the inline directory honest after Files reloads. */
   setInterval(() => {

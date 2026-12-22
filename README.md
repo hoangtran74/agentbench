@@ -30,8 +30,9 @@ model). OpenRouter/Groq/DeepSeek/xAI/Mistral/Custom route through the
 OpenAI-compatible client with that slot's base URL; Azure uses the
 AzureOpenAI client; GenAI/Claude use their native SDKs.
 
-**Auto-switch on usage limit:** with multiple providers configured, if
-the active provider hits its quota / usage / rate limit, the same chat
+**Auto-switch on usage limit / unavailability:** with multiple providers configured, if
+the active provider hits its quota / usage / rate limit or is temporarily
+unavailable (503 UNAVAILABLE / high demand / overloaded), the same chat
 (or prompt-refine) request automatically retries on the next configured
 provider — active first, then your failover order (Engine tab, default
 slot order) — until one succeeds. Each switch is logged in Console

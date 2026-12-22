@@ -197,7 +197,7 @@ def score_take(take, requested_text=""):
 class StoryReq(BaseModel):
     prompt: str = ""
     message: str = ""                 # alias for prompt
-    session_id: str = ""              # follow-up: same story session
+    session_id: str | None = ""       # null/empty = fresh story session
     length: str = "short"             # short|medium|long
     scenes: int = 0                   # explicit scene count (1-12)
     voice_profile_id: str = ""        # narration/dialogue voice; ""=None

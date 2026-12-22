@@ -1147,7 +1147,7 @@ def _provider_error_status(e) -> int:
             v = getattr(obj, attr, None)
             if isinstance(v, int) and 100 <= v <= 599:
                 return v
-    m = re.search(r"\b(429|529|400|401|403)\b", str(e or ""))
+    m = re.search(r"\b(429|529|502|503|504|400|401|403)\b", str(e or ""))
     return int(m.group(1)) if m else 0
 
 
@@ -1175,7 +1175,7 @@ def _provider_retry_after(e, text: str) -> str:
 
 
 def classify_provider_error(e):
-    """Return 'quota' | 'rate_limit' | 'context' | None for a provider
+    """Return 'quota' | 'rate_limit' | 'unavailable' | 'context' | None
     exception, from its status/code/message. Quota wins over a bare 429
     (providers return 429 for both); context wins over generic token
     wording when the prompt/input itself is too long."""
@@ -1213,9 +1213,18 @@ def classify_provider_error(e):
     )
     if status == 402 or any(m in blob for m in quota_markers):
         return "quota"
+    if status in (400, 401, 403, 404):
+        return None  # auth / invalid model / bad request: never switch
+    unavailable_markers = (
+        "unavailable", "high demand", "overloaded", "service unavailable",
+        "temporarily unavailable", "server busy", "capacity",
+        "try again later", "bad gateway", "gateway timeout",
+    )
+    if status in (502, 503, 504) or any(m in blob for m in unavailable_markers):
+        return "unavailable"
     rate_markers = (
         "rate_limit", "rate limit", "rate-limit", "too many requests",
-        "requests per minute", "tokens per minute", "overloaded",
+        "requests per minute", "tokens per minute",
     )
     if status in (429, 529) or any(m in blob for m in rate_markers):
         return "rate_limit"
@@ -1238,6 +1247,10 @@ def format_provider_error(e, provider: str = "", model: str = ""):
                f"Check billing/quota or switch model/provider in Engine, then retry.")
     elif kind == "rate_limit":
         msg = (f"⚠️ API rate limit exceeded for {where}: {detail} "
+               + (retry + " Or switch model/provider in Engine." if retry
+                  else "Wait a moment, then retry, or switch model/provider in Engine."))
+    elif kind == "unavailable":
+        msg = (f"⚠️ {where} is temporarily unavailable (high demand/overloaded): {detail} "
                + (retry + " Or switch model/provider in Engine." if retry
                   else "Wait a moment, then retry, or switch model/provider in Engine."))
     elif kind == "context":
@@ -1263,6 +1276,7 @@ def format_provider_error(e, provider: str = "", model: str = ""):
 # the next request starts past them. Keys are never logged or echoed.
 _PROVIDER_COOLDOWN_UNTIL = {}
 _LAST_PROVIDER_SWITCH = None
+FAILOVER_KINDS = ("quota", "rate_limit", "unavailable")
 
 
 def _provider_configured(prov: str) -> bool:
@@ -1330,8 +1344,10 @@ def _failover_candidates(primary_provider, primary_model, primary_temp,
     return ready + cooling if ready else candidates
 
 
-def _mark_provider_cooldown(prov: str):
+def _mark_provider_cooldown(prov: str, kind: str = ""):
     secs = int(ENGINE_CONFIG.get("failover_cooldown_seconds", 300) or 0)
+    if kind == "unavailable":
+        secs = min(secs, 60)  # transient overload: retry sooner
     if secs > 0:
         _PROVIDER_COOLDOWN_UNTIL[prov] = time.time() + secs
 
@@ -1341,6 +1357,7 @@ def _record_provider_switch(from_prov, from_model, to_prov, to_model, kind):
     the chat-visible note. kind: quota | rate_limit | cooldown."""
     global _LAST_PROVIDER_SWITCH
     reason = {"quota": "usage/quota limit", "rate_limit": "rate limit",
+              "unavailable": "temporary unavailability (503/high demand)",
               "cooldown": "still cooling down after its usage limit"}.get(
                   kind, kind or "limit")
     from_label = PROVIDER_LABELS.get(from_prov, from_prov)
@@ -2621,16 +2638,16 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
             return result
         except Exception as e:
             kind = classify_provider_error(e)
-            if kind in ("quota", "rate_limit") and idx < len(candidates) - 1:
-                _mark_provider_cooldown(provider)
+            if kind in FAILOVER_KINDS and idx < len(candidates) - 1:
+                _mark_provider_cooldown(provider, kind)
                 nxt = candidates[idx + 1]
                 switch_notes.append(_record_provider_switch(
                     provider, model, nxt["provider"], nxt["model"], kind))
                 continue
             _kind, _msg = format_provider_error(e, provider, model)
-            if len(tried) > 1 and _kind in ("quota", "rate_limit"):
+            if len(tried) > 1 and _kind in FAILOVER_KINDS:
                 _msg += (" Auto-switch tried, in order: " + " \u2192 ".join(tried) +
-                         ". All configured providers are at their limit.")
+                         ". All configured providers are at their limit or unavailable.")
             log_console("REFINE", _redact_secrets(
                 f"LLM refine failed ({e}); using template fallback."))
             return {"refined": fallback, "style": style_id, "label": label,
@@ -3392,12 +3409,14 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
     tried = []
     last_error = None
+    _switch_notes = []
     for idx, cand in enumerate(candidates):
         c_provider, c_model = cand["provider"], cand["model"]
         if idx == 0 and c_provider != provider:
             # Active provider is cooling down after its usage limit:
             # start on the next available provider and say so.
             note = _record_provider_switch(provider, model, c_provider, c_model, "cooldown")
+            _switch_notes.append(note)
             full_reply += f"*[{note}]*\n\n"
             yield f"*[{note}]*\n\n"
         elif idx > 0:
@@ -3416,12 +3435,16 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             # Auto-switch only on usage/quota/rate limit, only when the
             # next provider exists, and only before any reply/tool side
             # effect — retrying after partial output would duplicate it.
-            if kind in ("quota", "rate_limit") and idx < len(candidates) - 1 \
-                    and not full_reply.strip() and not staged:
-                _mark_provider_cooldown(c_provider)
+            _real_output = full_reply.replace(
+                "".join(f"*[{n}]*\n\n" for n in _switch_notes), "").strip() \
+                if _switch_notes else full_reply.strip()
+            if kind in FAILOVER_KINDS and idx < len(candidates) - 1 \
+                    and not _real_output and not staged:
+                _mark_provider_cooldown(c_provider, kind)
                 nxt = candidates[idx + 1]
                 note = _record_provider_switch(c_provider, c_model,
                                                nxt["provider"], nxt["model"], kind)
+                _switch_notes.append(note)
                 full_reply += f"*[{note}]*\n\n"
                 yield f"*[{note}]*\n\n"
                 continue
@@ -3433,9 +3456,9 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         # saved with the turn so the session keeps it on reload — never
         # a silent, empty, or vanishing error. Key never echoed.
         _kind, _msg = format_provider_error(last_error, provider, model)
-        if len(tried) > 1 and _kind in ("quota", "rate_limit"):
+        if len(tried) > 1 and _kind in FAILOVER_KINDS:
             _msg += (" Auto-switch tried, in order: " + " → ".join(tried) +
-                     ". All configured providers are at their limit; "
+                     ". All configured providers are at their limit or unavailable; "
                      "wait for a quota reset or add another provider in Engine.")
         err_msg = ("\n\n" if full_reply.strip() else "") + _msg
         full_reply += err_msg
@@ -3477,7 +3500,7 @@ class ChatReq(BaseModel):
     video_length: str = "short"
     video_quality: str = "standard"
     video_view: str = "landscape"
-    session_id: str = ""  # resolved server-side to a session of this mode
+    session_id: str | None = ""  # null/empty = fresh: auto-assign a new session
     fresh_session: bool = False  # first message of a fresh chat: assign a new session
     profile_sheet: bool = False
     profile_attrs: dict = {}  # outer_wrap, tattoos, scars, other
