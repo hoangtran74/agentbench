@@ -310,8 +310,14 @@ no convert button. Owner-token gated like other workspace writes.
 
 ## Upload to YouTube (2026-12-22)
 
-Files → Videos: every actual video (clips, portrait copies, folder
-movies) has **▶️ Upload to YouTube**. The source is converted to an
+Files → Videos: only **portrait** actual videos (height > width,
+e.g. portrait copies) have **▶️ Upload to YouTube** — landscape and
+square videos show no button and the API refuses them ("convert to
+portrait first"). The upload form's title defaults to the file name
+(extension and `-portrait`/`-youtube` suffixes stripped, separators
+become spaces) and its tags/description hashtags are generated from
+the file-name words plus `#Shorts`; all editable before upload.
+The source is converted to an
 **actual MP4 (H.264 video + AAC audio, faststart)** with ffmpeg first
 when it is not already one (a `<name>-youtube.mp4` copy is kept beside
 the original); conversion and upload progress show on the card. The

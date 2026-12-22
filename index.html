@@ -2921,7 +2921,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const orientBadge = kind !== 'video' ? '' : (ts.orientation === 'portrait'
                     ? `<span class="portrait-badge">PORTRAIT 9:16</span> ${dims} · already portrait`
                     : (dims ? ` ${dims} ${escapeHtml(ts.orientation || '')}` : ''));
-                const ytBtn = kind === 'video'
+                const ytBtn = (kind === 'video' && ts.orientation === 'portrait')
                     ? `<button type="button" class="secondary" onclick="openYouTubeUpload(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">▶️ Upload to YouTube</button>` : '';
                 const ytLink = (kind === 'video' && ts.youtube && ts.youtube.url)
                     ? `<br>▶️ <a href="${escapeHtml(ts.youtube.url)}" target="_blank" rel="noopener">${escapeHtml(ts.youtube.url)}</a> (${escapeHtml(ts.youtube.privacy || '')})` : '';
@@ -2948,7 +2948,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     ? `<a class="secondary" href="/api/download/${enc}" download="${escapeHtml(mv.title)}.mp4">⬇ Download</a>` : '';
                 return `<div class="thumb"><div style="padding:12px;">${player}</div>
                     <div class="meta"><b>${escapeHtml(mv.title)}<span class="movie-badge">MOVIE</span></b>${mv.clips.map((c, i) => `${i + 1}. ${escapeHtml(c.name)} — from ${c.start_sec || 0}s, ${c.duration_sec}s`).join(' · ')}<br>${mv.total_sec}s total · ${escapeHtml(mv.status)}</div>
-                    <div class="row">${dl}${retry}${mv.status === 'ready' && mv.video_path ? `<button type="button" class="secondary" onclick="openYouTubeUpload(this, '${escapeHtml(mv.video_path)}', '${escapeHtml(enc)}')">▶️ Upload to YouTube</button>` : ''}</div>
+                    <div class="row">${dl}${retry}${mv.status === 'ready' && mv.video_path && mv.orientation === 'portrait' ? `<button type="button" class="secondary" onclick="openYouTubeUpload(this, '${escapeHtml(mv.video_path)}', '${escapeHtml(enc)}')">▶️ Upload to YouTube</button>` : ''}</div>
                     <div class="media-file-actions" id="mfa-${escapeHtml(enc)}"></div></div>`;
             };
             // Group workspace files per project folder + "No folder".
@@ -3051,7 +3051,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         async function openYouTubeUpload(btn, path, enc) {
             const el = document.getElementById('mfa-' + enc);
             if (!el) return;
-            const name = path.split('/').pop().replace(/\.[^.]+$/, '');
+            // Title + hashtags from the file name (strip extension and
+            // -portrait/-youtube suffixes, separators -> spaces); editable.
+            let stem = path.split('/').pop().replace(/\.[^.]+$/, '');
+            while (true) { const c = stem.replace(/[-_ ]+(portrait|youtube)([-_ ]?\d+)?$/i, ''); if (c === stem) break; stem = c; }
+            const words = stem.split(/[^0-9A-Za-z]+/).filter(Boolean);
+            const ytTitle = words.join(' ') || 'Untitled video';
+            const seenTags = new Set(); const ytTags = [];
+            for (const w of [...words, 'Shorts']) { if (!seenTags.has(w.toLowerCase())) { seenTags.add(w.toLowerCase()); ytTags.push(w); } }
+            const ytHashtags = ytTags.map(t => '#' + t).join(' ');
             let status = {};
             try { status = await (await fetch('/api/youtube/status')).json(); } catch (e) {}
             const setup = status.configured ? '' : `
@@ -3062,9 +3070,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             el.innerHTML = `<div style="padding:8px 0; font-size:13px;">
                 <b>▶️ Upload to YouTube</b> <span style="color:#8b949e;">channel ${escapeHtml(status.channel_id || 'UC31NPJPYJQ4_X7FtQB9aVog')} · converted to actual MP4 (H.264/AAC) first if needed</span>
                 ${setup}
-                <input id="yt-title-${enc}" value="${escapeHtml(name)}" placeholder="Title" style="width:100%; margin:2px 0;">
-                <textarea id="yt-desc-${enc}" placeholder="Description" rows="2" style="width:100%; margin:2px 0;"></textarea>
-                <input id="yt-tags-${enc}" placeholder="Tags, comma separated" style="width:100%; margin:2px 0;">
+                <input id="yt-title-${enc}" value="${escapeHtml(ytTitle)}" placeholder="Title (from file name)" style="width:100%; margin:2px 0;">
+                <textarea id="yt-desc-${enc}" placeholder="Description" rows="2" style="width:100%; margin:2px 0;">${escapeHtml(ytHashtags)}</textarea>
+                <input id="yt-tags-${enc}" value="${escapeHtml(ytTags.join(', '))}" placeholder="Tags, comma separated" style="width:100%; margin:2px 0;">
                 <div class="row"><label>Privacy <select id="yt-priv-${enc}"><option value="private" selected>Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select></label>
                 <label>Category <select id="yt-cat-${enc}"><option value="22" selected>People &amp; Blogs</option><option value="24">Entertainment</option><option value="27">Education</option><option value="28">Science &amp; Technology</option><option value="20">Gaming</option><option value="10">Music</option></select></label>
                 <button type="button" onclick="submitYouTubeUpload(this, '${escapeHtml(path)}', '${escapeHtml(enc)}')">Upload to YouTube</button></div>

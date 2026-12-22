@@ -5244,10 +5244,17 @@ class MovieReq(BaseModel):
 
 
 def _movie_public(movie: dict) -> dict:
+    dims = {}
+    if movie.get("video_path"):
+        full = resolve_existing(movie["video_path"])
+        if full and os.path.isfile(full):
+            dims = _ffprobe_dimensions(full) or {}
     return {"id": movie["id"], "folder_id": movie.get("folder_id"),
             "folder_name": movie.get("folder_name", ""), "title": movie.get("title", "Movie"),
             "clips": movie.get("clips", []), "status": movie.get("status", "pending"),
             "video_path": movie.get("video_path"), "error": movie.get("error"),
+            "width": dims.get("width"), "height": dims.get("height"),
+            "orientation": dims.get("orientation"),
             "total_sec": movie.get("total_sec", 0),
             "created_at": movie.get("created_at", ""), "updated_at": movie.get("updated_at", "")}
 
@@ -5686,9 +5693,31 @@ class YouTubeUploadReq(BaseModel):
     privacy: str = "private"  # private (default, safe) | unlisted | public
     category_id: str = "22"   # People & Blogs
 
+def _youtube_filename_defaults(path: str) -> dict:
+    """Title/hashtags/tags derived from the file name: strip extension and
+    -portrait/-youtube suffixes, separators become spaces. E.g.
+    'race-to-mars_portrait.mp4' -> title 'race to mars',
+    hashtags '#race #to #mars #Shorts', tags ['race','to','mars','Shorts']."""
+    stem = os.path.splitext(os.path.basename(path or ""))[0]
+    while True:
+        cleaned = re.sub(r"[-_ ]+(portrait|youtube)([-_ ]?\d+)?$", "", stem, flags=re.I)
+        if cleaned == stem:
+            break
+        stem = cleaned
+    words = [w for w in re.split(r"[^0-9A-Za-z]+", stem) if w]
+    title = " ".join(words) or "Untitled video"
+    seen, tags = set(), []
+    for w in words + ["Shorts"]:
+        if w.lower() not in seen:
+            seen.add(w.lower()); tags.append(w)
+    hashtags = " ".join("#" + t for t in tags)
+    return {"title": title, "tags": tags, "hashtags": hashtags,
+            "description": hashtags}
+
 def _yt_job_public(job: dict) -> dict:
     return {k: job.get(k) for k in ("id", "status", "stage", "progress",
-            "source_path", "mp4_path", "title", "privacy", "youtube_id",
+            "source_path", "mp4_path", "title", "description", "tags",
+            "hashtags", "privacy", "youtube_id",
             "youtube_url", "channel_id", "error")}
 
 def _ffprobe_codecs(full: str) -> dict:
@@ -5925,12 +5954,27 @@ def api_youtube_upload(req: YouTubeUploadReq):
     full = resolve_existing(path)
     if not full or not os.path.isfile(full):
         return JSONResponse({"error": f"'{os.path.basename(path)}' no longer exists — refresh Files and pick the video again."}, status_code=404)
-    title = (req.title or "").strip() or os.path.splitext(os.path.basename(path))[0]
-    tags = [str(t).strip() for t in (req.tags or []) if str(t).strip()]
+    dims = _ffprobe_dimensions(full)
+    if not dims:
+        return JSONResponse({"error": f"Could not read the dimensions of '{os.path.basename(path)}', so it was not uploaded. Only portrait videos can be uploaded to YouTube — convert to portrait first."}, status_code=400)
+    if dims["orientation"] != "portrait":
+        return JSONResponse({"error": f"'{os.path.basename(path)}' is {dims['orientation']} ({dims['width']}x{dims['height']}) — only portrait videos can be uploaded to YouTube. Convert to portrait first.",
+                             "status": "not_portrait", **dims}, status_code=400)
+    defaults = _youtube_filename_defaults(path)
+    title = (req.title or "").strip() or defaults["title"]
+    tags = [str(t).strip().lstrip("#") for t in (req.tags or []) if str(t).strip().lstrip("#")]
+    if not tags:
+        tags = defaults["tags"]
+    hashtags = " ".join("#" + t for t in tags)
+    description = (req.description or "").strip()
+    if not description:
+        description = hashtags
+    elif "#" not in description:
+        description = description + "\n\n" + hashtags
     job = {"id": f"youtube-{uuid.uuid4().hex[:12]}", "status": "pending",
            "stage": "converting", "progress": 0, "source_path": path,
            "mp4_path": None, "title": title,
-           "description": (req.description or "").strip(), "tags": tags,
+           "description": description, "tags": tags, "hashtags": hashtags,
            "privacy": privacy,
            "category_id": str(req.category_id or "22").strip() or "22",
            "youtube_id": None, "youtube_url": None, "channel_id": None,
