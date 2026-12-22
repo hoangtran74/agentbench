@@ -290,3 +290,13 @@ movie, voice samples, sheet images) are inventoried in
 `workspace/data/preview_export.json` (`binary_artifacts_not_pushed`) and
 are **not in the repo** — the snapshot route is UTF-8 only. Mark-LVIII
 is inventoried by path/size, not vendored; re-import/clone it in Apps.
+
+## Convert video to portrait (2026-12-22)
+
+Files → Videos: a landscape video shows its dimensions and a
+"📱 Convert to portrait (9:16)" button (Center-crop by default, or
+Fit + blur pad). Conversion runs server-side with ffmpeg as a background
+job with progress, preserves audio, and creates a new
+`<name>-portrait.mp4` (720x1280) in the same project folder — the
+original is unchanged. Portrait videos show a PORTRAIT 9:16 badge and
+no convert button. Owner-token gated like other workspace writes.

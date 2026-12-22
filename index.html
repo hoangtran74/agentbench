@@ -207,6 +207,7 @@
         .last-frame-block { margin-top: 8px; border: 1px solid #23863666; background: #23863614; border-radius: 8px; padding: 8px 10px; }
         .last-frame-block .lf-name { font-family: monospace; font-size: 11px; color: #8b949e; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .last-frame-block img { display: block; width: 100%; height: auto; border-radius: 6px; cursor: pointer; }
+        .portrait-badge { background: #1f6feb; color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
         .movie-badge { background: #8957e5; color: #fff; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
         .movie-builder { border: 1px solid #30363d; border-radius: 8px; padding: 12px; margin: 10px 0; background: #0d1117; }
         .movie-clip-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #21262d; }
@@ -2916,9 +2917,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const openBtn = kind === 'audio'
                     ? `<button type="button" class="secondary" onclick="openMediaViewer('audio', '/api/preview/${enc}', '${escapeHtml(name)}')">Open</button>`
                     : `<button type="button" class="secondary" onclick="openMediaViewer('video', '/api/preview/${enc}', '${escapeHtml(name)}')">Open</button>`;
+                const dims = (kind === 'video' && ts.width && ts.height) ? `${ts.width}x${ts.height}` : '';
+                const orientBadge = kind !== 'video' ? '' : (ts.orientation === 'portrait'
+                    ? `<span class="portrait-badge">PORTRAIT 9:16</span> ${dims} · already portrait`
+                    : (dims ? ` ${dims} ${escapeHtml(ts.orientation || '')}` : ''));
+                const portraitBtn = (kind === 'video' && ts.orientation !== 'portrait')
+                    ? `<select id="portrait-mode-${escapeHtml(enc)}" title="Portrait conversion style"><option value="crop">Center-crop</option><option value="blur">Fit + blur pad</option></select><button type="button" class="secondary" onclick="convertToPortrait(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">📱 Convert to portrait (9:16)</button>` : '';
                 return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, '${kind}', 'workspace', '${escapeHtml(f)}')" ondragend="mediaDragEnd(event)"><div style="padding:12px;">${player}</div>
-                    <div class="meta"><b>${escapeHtml(name)}</b>${escapeHtml(f)}<br>${fmtFileMeta(f)}</div>
+                    <div class="meta"><b>${escapeHtml(name)}</b>${orientBadge}<br>${escapeHtml(f)}<br>${fmtFileMeta(f)}</div>
                     <div class="row">${openBtn}<a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
+                    ${portraitBtn}
                     ${kind === 'video' ? `<button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(f)}')">🎬 Refine this clip</button>` : ''}
                     <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
                     <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
@@ -3000,6 +3008,38 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 } catch (e) { /* recordings stay in the Audio tab */ }
             }
             if (kind === 'video') renderMovieBuilder(movieBuilderFolderId);
+        }
+
+
+        async function convertToPortrait(btn, path, enc) {
+            const sel = document.getElementById('portrait-mode-' + enc);
+            const mode = sel ? sel.value : 'crop';
+            const statusEl = document.getElementById('mfa-' + enc);
+            const setStatus = (t) => { if (statusEl) statusEl.innerHTML = `<div style="padding:6px 0; color:#8b949e; font-size:13px;">${escapeHtml(t)}</div>`; };
+            btn.disabled = true;
+            setStatus('📱 Converting to portrait (9:16)…');
+            try {
+                const res = await ownerFetch('/api/videos/convert-portrait', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, mode }) });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.job) throw new Error(data.error || 'Portrait conversion could not be started.');
+                const jobId = data.job.id;
+                for (;;) {
+                    await new Promise(r => setTimeout(r, 1000));
+                    const sres = await fetch('/api/videos/convert-portrait/' + encodeURIComponent(jobId));
+                    const sdata = await sres.json().catch(() => ({}));
+                    const job = sdata.job || {};
+                    if (job.status === 'ready') {
+                        setStatus(`✅ Portrait ready: ${job.video_path} (${job.width}x${job.height})`);
+                        await loadFiles();
+                        return;
+                    }
+                    if (job.status === 'failed') throw new Error(job.error || 'Portrait conversion failed.');
+                    setStatus(`📱 Converting to portrait (9:16)… ${job.progress || 0}%`);
+                }
+            } catch (e) {
+                setStatus('⚠️ ' + (e.message || e));
+                btn.disabled = false;
+            }
         }
 
         // --- "Generate movie" per Files → Videos project folder (tenth batch) ---

@@ -90,7 +90,7 @@ _OWNER_GATED_PREFIXES = (
 _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
     "/api/files/delete", "/api/files/folders", "/api/upload",
-    "/api/agents", "/api/console/clear",
+    "/api/agents", "/api/console/clear", "/api/videos/convert-portrait",
 }
 
 def owner_token_ok(request) -> bool:
@@ -4343,7 +4343,9 @@ def api_videos():
         except Exception:
             pass
         ts = file_timestamp_info(p)
-        items.append({"path": rel, "name": os.path.basename(p), "size": info[1],
+        dims = _ffprobe_dimensions(p) or {}
+        items.append({"path": rel, "width": dims.get("width"), "height": dims.get("height"),
+                      "orientation": dims.get("orientation"), "name": os.path.basename(p), "size": info[1],
                       "mtime": info[0] // 1_000_000_000, "v": info[0],
                       "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
                       "created_at": ts["created_at"],
@@ -5433,6 +5435,176 @@ def api_retry_movie(movie_id: str):
     return {"movie": _movie_public(movie), "status": "pending"}
 
 
+
+# --- Convert landscape video to portrait 9:16 (Files -> Videos) -------------
+_VIDEO_DIMS_CACHE = {}
+PORTRAIT_JOBS = {}
+PORTRAIT_JOBS_LOCK = threading.Lock()
+
+def _ffprobe_dimensions(full: str):
+    """{width,height,orientation} via ffprobe (cached by path+mtime+size),
+    honouring rotation metadata, or None when unprobeable."""
+    try:
+        st = os.stat(full)
+        key = (full, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    if key in _VIDEO_DIMS_CACHE:
+        return _VIDEO_DIMS_CACHE[key]
+    dims = None
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                            "-show_entries", "stream=width,height:stream_tags=rotate:stream_side_data=rotation",
+                            "-of", "json", full], capture_output=True, text=True, timeout=30)
+        stream = (json.loads(r.stdout or "{}").get("streams") or [{}])[0]
+        w, h = int(stream.get("width") or 0), int(stream.get("height") or 0)
+        rot = 0
+        try:
+            rot = abs(int((stream.get("tags") or {}).get("rotate") or 0))
+        except Exception:
+            pass
+        for sd in stream.get("side_data_list") or []:
+            try:
+                rot = max(rot, abs(int(sd.get("rotation") or 0)))
+            except Exception:
+                pass
+        if rot in (90, 270):
+            w, h = h, w
+        if w and h:
+            dims = {"width": w, "height": h,
+                    "orientation": "portrait" if h > w else ("landscape" if w > h else "square")}
+    except Exception:
+        dims = None
+    _VIDEO_DIMS_CACHE[key] = dims
+    return dims
+
+class ConvertPortraitReq(BaseModel):
+    path: str
+    mode: str = "crop"  # crop (center-crop, default) | blur (fit + blurred pad)
+
+def _portrait_job_public(job: dict) -> dict:
+    return {k: job.get(k) for k in ("id", "status", "progress", "source_path",
+            "video_path", "mode", "width", "height", "error")}
+
+def _run_portrait_job(job_id: str):
+    with PORTRAIT_JOBS_LOCK:
+        job = PORTRAIT_JOBS.get(job_id)
+        if not job:
+            return
+        job["status"] = "running"
+    try:
+        full = resolve_existing(job["source_path"])
+        if not full or not os.path.isfile(full):
+            raise RuntimeError("The source video no longer exists, so it could not be converted.")
+        if shutil.which("ffmpeg") is None:
+            raise RuntimeError("ffmpeg is not installed on this server, so the video could not be converted to portrait.")
+        if job["mode"] == "blur":
+            vf = ("split[a][b];[a]scale=720:1280:force_original_aspect_ratio=increase,"
+                  "crop=720:1280,boxblur=20:5[bg];"
+                  "[b]scale=720:1280:force_original_aspect_ratio=decrease[fg];"
+                  "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]")
+            fc = True
+        else:
+            vf = ("crop=w='trunc(ih*9/32)*2':h=ih,scale=720:1280,setsar=1")
+            fc = False
+        out_full = safe_path(job["video_path"])
+        os.makedirs(os.path.dirname(out_full), exist_ok=True)
+        cmd = ["ffmpeg", "-y", "-i", full]
+        if fc:
+            cmd += ["-filter_complex", vf, "-map", "[v]"]
+        else:
+            cmd += ["-vf", vf, "-map", "0:v:0"]
+        cmd += ["-map", "0:a?", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+                "-progress", "pipe:1", "-nostats", out_full]
+        duration = _ffprobe_duration(full) or 0
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        err_lines = []
+        def _drain_err():
+            for line in proc.stderr:
+                err_lines.append(line)
+        t = threading.Thread(target=_drain_err, daemon=True); t.start()
+        for line in proc.stdout:
+            if line.startswith("out_time_ms=") and duration:
+                try:
+                    pct = min(99, int(int(line.split("=", 1)[1]) / 1_000_000 / duration * 100))
+                    with PORTRAIT_JOBS_LOCK:
+                        if job_id in PORTRAIT_JOBS:
+                            PORTRAIT_JOBS[job_id]["progress"] = pct
+                except Exception:
+                    pass
+        proc.wait(timeout=1800)
+        if proc.returncode != 0 or not os.path.isfile(out_full):
+            raise RuntimeError("Portrait conversion failed: " + "".join(err_lines).strip()[-300:])
+        dims = _ffprobe_dimensions(out_full) or {}
+        if dims.get("orientation") != "portrait":
+            raise RuntimeError("Portrait conversion did not produce a portrait video.")
+        # Same Files -> Videos project folder as the source; original untouched.
+        fid = _media_folder_id_for("video", "workspace", job["source_path"])
+        if fid:
+            with MEDIA_FOLDERS_LOCK:
+                MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", job["video_path"])] = fid
+                _save_media_folders_locked()
+        try:
+            with open(out_full + ".meta.json", "w", encoding="utf-8") as f:
+                json.dump({"options": {"view": "Portrait 9:16"}, "label": "Portrait 9:16",
+                           "length_label": "Portrait 9:16", "source_path": job["source_path"],
+                           "portrait_mode": job["mode"]}, f, indent=2)
+        except Exception:
+            pass
+        with PORTRAIT_JOBS_LOCK:
+            j = PORTRAIT_JOBS[job_id]
+            j.update(status="ready", progress=100, width=dims.get("width"), height=dims.get("height"))
+        log_console("MEDIA", f"Converted to portrait ({job['mode']}): {job['source_path']} -> {job['video_path']} ({dims.get('width')}x{dims.get('height')}).")
+    except Exception as e:
+        with PORTRAIT_JOBS_LOCK:
+            if job_id in PORTRAIT_JOBS:
+                PORTRAIT_JOBS[job_id].update(status="failed", error=str(e)[:500])
+        log_console("MEDIA", f"Portrait conversion {job_id} failed: {e}")
+
+@app.post("/api/videos/convert-portrait")
+def api_convert_portrait(req: ConvertPortraitReq):
+    """Convert a landscape workspace video to portrait 9:16 (new file,
+    original unchanged). Owner-gated in middleware (workspace-writing)."""
+    path = (req.path or "").strip()
+    mode = (req.mode or "crop").strip().lower()
+    if mode not in ("crop", "blur"):
+        return JSONResponse({"error": "Portrait mode must be 'crop' (center-crop) or 'blur' (fit with blurred padding)."}, status_code=400)
+    if not path.lower().endswith(VIDEO_EXTS):
+        return JSONResponse({"error": f"'{os.path.basename(path)}' is not a playable video file."}, status_code=400)
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": f"'{os.path.basename(path)}' no longer exists — refresh Files and pick the video again."}, status_code=404)
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        return JSONResponse({"error": "ffmpeg/ffprobe is not installed on this server, so the video could not be converted to portrait."}, status_code=400)
+    dims = _ffprobe_dimensions(full)
+    if not dims:
+        return JSONResponse({"error": f"Could not read the dimensions of '{os.path.basename(path)}', so it was not converted."}, status_code=400)
+    if dims["orientation"] == "portrait":
+        return JSONResponse({"error": f"'{os.path.basename(path)}' is already portrait ({dims['width']}x{dims['height']}) — no conversion needed.",
+                             "status": "already_portrait", **dims}, status_code=400)
+    stem, _ext = os.path.splitext(path)
+    rel = f"{stem}-portrait.mp4"
+    n = 2
+    while os.path.exists(safe_path(rel)):
+        rel = f"{stem}-portrait-{n}.mp4"; n += 1
+    job = {"id": f"portrait-{uuid.uuid4().hex[:12]}", "status": "pending", "progress": 0,
+           "source_path": path, "video_path": rel, "mode": mode,
+           "width": None, "height": None, "error": None}
+    with PORTRAIT_JOBS_LOCK:
+        PORTRAIT_JOBS[job["id"]] = job
+    log_console("MEDIA", f"Portrait conversion requested: {path} ({dims['width']}x{dims['height']}, {mode}) -> {rel}")
+    threading.Thread(target=_run_portrait_job, args=(job["id"],), daemon=True).start()
+    return {"job": _portrait_job_public(job), "status": "pending"}
+
+@app.get("/api/videos/convert-portrait/{job_id}")
+def api_convert_portrait_status(job_id: str):
+    with PORTRAIT_JOBS_LOCK:
+        job = PORTRAIT_JOBS.get(job_id)
+        if not job:
+            return JSONResponse({"error": "That portrait conversion job no longer exists."}, status_code=404)
+        return {"job": _portrait_job_public(job)}
+
 # --- Director output clear (fifth batch) --------------------------------------
 @app.post("/api/director/output/clear")
 def api_clear_director_output():
@@ -5644,6 +5816,8 @@ def api_get_files():
                              "created_at": ts["created_at"],
                              "folder_id": _media_folder_id_for(
                                  media_kind_for_path(rel) or "", "workspace", rel)}
+                if media_kind_for_path(rel) == "video":
+                    meta[rel].update(_ffprobe_dimensions(full) or {})
             except OSError:
                 pass
     with MEDIA_FOLDERS_LOCK:
@@ -5781,7 +5955,9 @@ def api_images():
             size = 0
         rel = rel_of(p)
         ts = file_timestamp_info(p)
-        items.append({"path": rel, "name": os.path.basename(p), "size": size,
+        dims = _ffprobe_dimensions(p) or {}
+        items.append({"path": rel, "width": dims.get("width"), "height": dims.get("height"),
+                      "orientation": dims.get("orientation"), "name": os.path.basename(p), "size": size,
                       "mtime": mt // 1_000_000_000, "v": mt,
                       "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
                       "created_at": ts["created_at"],
