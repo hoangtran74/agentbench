@@ -90,6 +90,12 @@ CUSTOM_AI_MODEL=your-model-name
 # GEMINI_BASE_URL=https://generativelanguage.googleapis.com
 # ANTHROPIC_BASE_URL=https://api.anthropic.com
 
+# --- YouTube upload (your own Google OAuth client; see below) ---
+YOUTUBE_CLIENT_ID=
+YOUTUBE_CLIENT_SECRET=
+YOUTUBE_REFRESH_TOKEN=
+YOUTUBE_CHANNEL_ID=UC31NPJPYJQ4_X7FtQB9aVog
+
 # --- Owner token gate for code-running features (32+ random chars) ---
 AGENTBENCH_OWNER_TOKEN=
 ```
@@ -300,3 +306,62 @@ job with progress, preserves audio, and creates a new
 `<name>-portrait.mp4` (720x1280) in the same project folder — the
 original is unchanged. Portrait videos show a PORTRAIT 9:16 badge and
 no convert button. Owner-token gated like other workspace writes.
+
+
+## Upload to YouTube (2026-12-22)
+
+Files → Videos: every actual video (clips, portrait copies, folder
+movies) has **▶️ Upload to YouTube**. The source is converted to an
+**actual MP4 (H.264 video + AAC audio, faststart)** with ffmpeg first
+when it is not already one (a `<name>-youtube.mp4` copy is kept beside
+the original); conversion and upload progress show on the card. The
+form takes title, description, tags, privacy (**Private by default**),
+and category. Before uploading, the authorized channel is verified to
+be `UC31NPJPYJQ4_X7FtQB9aVog` (`YOUTUBE_CHANNEL_ID`); a mismatch is
+refused plainly. The resulting `https://www.youtube.com/watch?v=…`
+link is saved on the video card. Owner-token gated.
+
+### One-time Google setup (you do this; no key is built in)
+
+1. Go to <https://console.cloud.google.com/> and create (or pick) a
+   project.
+2. **APIs & Services → Library**: enable **YouTube Data API v3**.
+3. **APIs & Services → OAuth consent screen**: choose **External**,
+   fill app name/support email, add scopes
+   `https://www.googleapis.com/auth/youtube.upload` and
+   `https://www.googleapis.com/auth/youtube.readonly`, and add your
+   own Google account (the one that owns channel
+   `UC31NPJPYJQ4_X7FtQB9aVog`) under **Test users**. (While the app is
+   in Testing, refresh tokens expire after 7 days — publish the app
+   or re-issue the token when uploads start failing sign-in.)
+4. **APIs & Services → Credentials → Create credentials → OAuth
+   client ID**: type **Web application**, add authorized redirect URI
+   `https://developers.google.com/oauthplayground`. Copy the
+   **Client ID** and **Client secret**.
+5. Get a refresh token: open
+   <https://developers.google.com/oauthplayground>, click the gear
+   (⚙) → tick **Use your own OAuth credentials** → paste Client ID and
+   secret. In the left list select **YouTube Data API v3** scopes
+   `youtube.upload` and `youtube.readonly`, click **Authorize APIs**,
+   sign in with the channel-owning account, then **Exchange
+   authorization code for tokens** and copy the **Refresh token**.
+6. Put them in `.env` beside `docker-compose.yml` (never commit it):
+
+   ```env
+   YOUTUBE_CLIENT_ID=your-client-id
+   YOUTUBE_CLIENT_SECRET=your-client-secret
+   YOUTUBE_REFRESH_TOKEN=your-refresh-token
+   YOUTUBE_CHANNEL_ID=UC31NPJPYJQ4_X7FtQB9aVog
+   ```
+
+   Then `docker compose up --build --force-recreate` (never
+   `down -v`). Alternatively paste the three values into the Upload
+   to YouTube form once — they are saved server-side in
+   `engine_config.json` (0600, outside the workspace) and never shown
+   again. `.env` values win over saved ones.
+
+Note: uploads made through an unverified/testing OAuth app may be
+locked to **private** by YouTube until the API project passes
+YouTube's audit; the link still works for you signed in. Daily API
+quota also applies (an upload costs ~1600 units of the default
+10,000/day).

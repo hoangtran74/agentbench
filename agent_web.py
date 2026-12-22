@@ -91,6 +91,7 @@ _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
     "/api/files/delete", "/api/files/folders", "/api/upload",
     "/api/agents", "/api/console/clear", "/api/videos/convert-portrait",
+    "/api/videos/youtube-upload", "/api/youtube/config",
 }
 
 def owner_token_ok(request) -> bool:
@@ -403,6 +404,14 @@ ENGINE_CONFIG = {
         else 300,
 }
 ENGINE_CONFIG["keys"]["ollama"] = "ollama"  # local, no real key needed
+# YouTube upload credentials: user's own Google OAuth client + refresh
+# token, from .env or saved (0600) in engine_config.json. Never logged.
+ENGINE_CONFIG["youtube"] = {
+    "client_id": clean_env("YOUTUBE_CLIENT_ID"),
+    "client_secret": clean_env("YOUTUBE_CLIENT_SECRET"),
+    "refresh_token": clean_env("YOUTUBE_REFRESH_TOKEN"),
+    "channel_id": clean_env("YOUTUBE_CHANNEL_ID", "UC31NPJPYJQ4_X7FtQB9aVog"),
+}
 if clean_env("CUSTOM_AI_MODEL"):
     ENGINE_CONFIG["models"]["custom"] = clean_env("CUSTOM_AI_MODEL")
 if ENGINE_CONFIG["provider"] not in VALID_PROVIDERS:
@@ -454,6 +463,14 @@ def _load_saved_engine_config():
         slot = PROVIDER_SLOTS.get(prov)
         if slot and slot["env_key"] and key and not clean_env(slot["env_key"]):
             ENGINE_CONFIG["keys"][prov] = str(key)
+    _yt = saved.get("youtube") or {}
+    if isinstance(_yt, dict):
+        for _k, _env in (("client_id", "YOUTUBE_CLIENT_ID"),
+                         ("client_secret", "YOUTUBE_CLIENT_SECRET"),
+                         ("refresh_token", "YOUTUBE_REFRESH_TOKEN"),
+                         ("channel_id", "YOUTUBE_CHANNEL_ID")):
+            if _yt.get(_k) and not clean_env(_env):
+                ENGINE_CONFIG["youtube"][_k] = str(_yt[_k])
     ENGINE_CONFIG["model"] = (clean_env("MODEL_NAME")
                               or ENGINE_CONFIG["models"].get(ENGINE_CONFIG["provider"], ""))
     ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
@@ -472,7 +489,9 @@ def _save_engine_config_file() -> bool:
                        "failover_order": ENGINE_CONFIG["failover_order"],
                        "urls": ENGINE_CONFIG["urls"],
                        "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
-                                if k != "ollama" and v}}, f)
+                                if k != "ollama" and v},
+                       "youtube": {k: v for k, v in
+                                   ENGINE_CONFIG.get("youtube", {}).items() if v}}, f)
         os.replace(tmp, ENGINE_CONFIG_PATH)
         try:
             os.chmod(ENGINE_CONFIG_PATH, 0o600)
@@ -4351,7 +4370,8 @@ def api_videos():
                       "created_at": ts["created_at"],
                       "folder_id": _media_folder_id_for("video", "workspace", rel),
                       "options": meta.get("options") or {}, "label": meta.get("length_label") or "",
-                      "preview_path": meta.get("preview_path") or ""})
+                      "preview_path": meta.get("preview_path") or "",
+                      "youtube": meta.get("youtube") or None})
     items.sort(key=lambda i: i["v"], reverse=True)
     with MEDIA_FOLDERS_LOCK:
         folders = [dict(f) for f in MEDIA_FOLDERS if f.get("kind") == "video"]
@@ -5605,6 +5625,330 @@ def api_convert_portrait_status(job_id: str):
             return JSONResponse({"error": "That portrait conversion job no longer exists."}, status_code=404)
         return {"job": _portrait_job_public(job)}
 
+# --- Upload video to YouTube (Files -> Videos) ------------------------------
+# Converts the source to an actual MP4 (H.264 + AAC, faststart) first when
+# it is not already a compliant MP4, verifies the OAuth-authorized channel
+# is the configured channel, then resumable-uploads via YouTube Data API v3.
+# Credentials are the user's own Google OAuth client id/secret + refresh
+# token (.env YOUTUBE_* or saved 0600 in engine_config.json); never logged,
+# echoed, or committed. Owner-gated in middleware.
+YOUTUBE_JOBS = {}
+YOUTUBE_JOBS_LOCK = threading.Lock()
+_YT_ENV = {"client_id": "YOUTUBE_CLIENT_ID", "client_secret": "YOUTUBE_CLIENT_SECRET",
+           "refresh_token": "YOUTUBE_REFRESH_TOKEN", "channel_id": "YOUTUBE_CHANNEL_ID"}
+
+def _youtube_creds() -> dict:
+    saved = ENGINE_CONFIG.get("youtube") or {}
+    out = {}
+    for k, env in _YT_ENV.items():
+        out[k] = clean_env(env) or str(saved.get(k) or "")
+    if not out["channel_id"]:
+        out["channel_id"] = "UC31NPJPYJQ4_X7FtQB9aVog"
+    return out
+
+def _youtube_status() -> dict:
+    c = _youtube_creds()
+    return {"configured": bool(c["client_id"] and c["client_secret"] and c["refresh_token"]),
+            "has_client_id": bool(c["client_id"]),
+            "has_client_secret": bool(c["client_secret"]),
+            "has_refresh_token": bool(c["refresh_token"]),
+            "channel_id": c["channel_id"],
+            "env_vars": list(_YT_ENV.values())}
+
+class YouTubeConfigReq(BaseModel):
+    client_id: str = ""
+    client_secret: str = ""
+    refresh_token: str = ""
+    channel_id: str = ""
+
+@app.get("/api/youtube/status")
+def api_youtube_status():
+    return _youtube_status()
+
+@app.post("/api/youtube/config")
+def api_youtube_config(req: YouTubeConfigReq):
+    """Save YouTube OAuth credentials (owner-gated). Blank fields keep the
+    saved value; secrets are never echoed back."""
+    yt = ENGINE_CONFIG.setdefault("youtube", {})
+    for k in ("client_id", "client_secret", "refresh_token", "channel_id"):
+        v = (getattr(req, k) or "").strip()
+        if v:
+            yt[k] = v
+    persisted = _save_engine_config_file()
+    log_console("MEDIA", "YouTube upload credentials saved (values not logged).")
+    return {**_youtube_status(), "persisted": persisted}
+
+class YouTubeUploadReq(BaseModel):
+    path: str
+    title: str = ""
+    description: str = ""
+    tags: list = []
+    privacy: str = "private"  # private (default, safe) | unlisted | public
+    category_id: str = "22"   # People & Blogs
+
+def _yt_job_public(job: dict) -> dict:
+    return {k: job.get(k) for k in ("id", "status", "stage", "progress",
+            "source_path", "mp4_path", "title", "privacy", "youtube_id",
+            "youtube_url", "channel_id", "error")}
+
+def _ffprobe_codecs(full: str) -> dict:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                            "stream=codec_type,codec_name", "-of", "json", full],
+                           capture_output=True, text=True, timeout=30)
+        streams = json.loads(r.stdout or "{}").get("streams") or []
+    except Exception:
+        streams = []
+    return {"video": next((s.get("codec_name") for s in streams
+                           if s.get("codec_type") == "video"), None),
+            "audio": next((s.get("codec_name") for s in streams
+                           if s.get("codec_type") == "audio"), None)}
+
+def _mp4_is_compliant(full: str) -> bool:
+    """Actual MP4: .mp4 container, H.264 video, AAC (or no) audio, moov
+    before mdat (faststart)."""
+    if not full.lower().endswith(".mp4"):
+        return False
+    codecs = _ffprobe_codecs(full)
+    if codecs["video"] != "h264" or codecs["audio"] not in (None, "aac"):
+        return False
+    try:
+        with open(full, "rb") as f:
+            head = f.read(2_000_000)
+        moov, mdat = head.find(b"moov"), head.find(b"mdat")
+        return moov != -1 and (mdat == -1 or moov < mdat)
+    except OSError:
+        return False
+
+def _yt_set(job_id: str, **kw):
+    with YOUTUBE_JOBS_LOCK:
+        if job_id in YOUTUBE_JOBS:
+            YOUTUBE_JOBS[job_id].update(kw)
+
+def _yt_convert_to_mp4(job_id: str, job: dict, full: str) -> str:
+    """Return workspace-relative path of a compliant MP4, converting with
+    ffmpeg (H.264+AAC, faststart) when the source is not one already."""
+    if _mp4_is_compliant(full):
+        _yt_set(job_id, mp4_path=job["source_path"], stage="uploading", progress=0)
+        log_console("MEDIA", f"YouTube upload: {job['source_path']} is already an actual MP4 (H.264/AAC, faststart); no conversion needed.")
+        return job["source_path"]
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("ffmpeg is not installed on this server, so the video could not be converted to MP4 for YouTube.")
+    stem, _ext = os.path.splitext(job["source_path"])
+    rel = f"{stem}-youtube.mp4"
+    n = 2
+    while os.path.exists(safe_path(rel)):
+        rel = f"{stem}-youtube-{n}.mp4"; n += 1
+    out_full = safe_path(rel)
+    os.makedirs(os.path.dirname(out_full), exist_ok=True)
+    _yt_set(job_id, stage="converting", progress=0, mp4_path=rel)
+    log_console("MEDIA", f"YouTube upload: converting {job['source_path']} to actual MP4 (H.264/AAC, faststart) -> {rel}")
+    cmd = ["ffmpeg", "-y", "-i", full, "-map", "0:v:0", "-map", "0:a?",
+           "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+           "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", out_full]
+    duration = _ffprobe_duration(full) or 0
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    err_lines = []
+    def _drain():
+        for line in proc.stderr:
+            err_lines.append(line)
+    threading.Thread(target=_drain, daemon=True).start()
+    for line in proc.stdout:
+        if line.startswith("out_time_ms=") and duration:
+            try:
+                _yt_set(job_id, progress=min(99, int(
+                    int(line.split("=", 1)[1]) / 1_000_000 / duration * 100)))
+            except Exception:
+                pass
+    proc.wait(timeout=3600)
+    if proc.returncode != 0 or not os.path.isfile(out_full) or not _mp4_is_compliant(out_full):
+        raise RuntimeError("MP4 conversion for YouTube failed: " +
+                           "".join(err_lines).strip()[-300:])
+    # Converted copy joins the same Files -> Videos project folder.
+    fid = _media_folder_id_for("video", "workspace", job["source_path"])
+    if fid:
+        with MEDIA_FOLDERS_LOCK:
+            MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", rel)] = fid
+            _save_media_folders_locked()
+    _yt_set(job_id, stage="uploading", progress=0)
+    return rel
+
+def _yt_google_error(resp) -> str:
+    try:
+        err = (resp.json() or {}).get("error") or {}
+        if isinstance(err, dict):
+            msg = err.get("message") or ""
+            reasons = [e.get("reason", "") for e in err.get("errors") or []]
+            if any("quota" in r for r in reasons):
+                return ("YouTube API quota exceeded for today — try again "
+                        "after the quota resets (midnight Pacific). " + msg)
+            return msg or str(err)[:300]
+        return str(err)[:300]
+    except Exception:
+        return (resp.text or "")[:300]
+
+def _yt_access_token(creds: dict) -> str:
+    token_url = clean_env("YOUTUBE_TOKEN_URL", "https://oauth2.googleapis.com/token")
+    r = httpx.post(token_url, data={
+        "client_id": creds["client_id"], "client_secret": creds["client_secret"],
+        "refresh_token": creds["refresh_token"], "grant_type": "refresh_token"},
+        timeout=60)
+    if r.status_code != 200:
+        raise RuntimeError("YouTube sign-in failed (OAuth token refresh): " +
+                           _yt_google_error(r) +
+                           " Check YOUTUBE_CLIENT_ID/SECRET/REFRESH_TOKEN in .env.")
+    token = (r.json() or {}).get("access_token")
+    if not token:
+        raise RuntimeError("YouTube sign-in returned no access token.")
+    return token
+
+def _yt_verify_channel(creds: dict, token: str):
+    base = clean_env("YOUTUBE_API_BASE", "https://www.googleapis.com/youtube/v3")
+    r = httpx.get(base + "/channels", params={"part": "id,snippet", "mine": "true"},
+                  headers={"Authorization": f"Bearer {token}"}, timeout=60)
+    if r.status_code != 200:
+        raise RuntimeError("Could not verify your YouTube channel: " + _yt_google_error(r))
+    ids = [it.get("id") for it in (r.json() or {}).get("items") or []]
+    if creds["channel_id"] not in ids:
+        raise RuntimeError(
+            f"The authorized Google account's channel ({', '.join(ids) or 'none found'}) "
+            f"does not match your channel {creds['channel_id']} — upload refused. "
+            "Sign in with the account that owns that channel and get a fresh refresh token.")
+
+def _yt_resumable_upload(job_id: str, job: dict, mp4_full: str, token: str) -> str:
+    base = clean_env("YOUTUBE_UPLOAD_BASE", "https://www.googleapis.com/upload/youtube/v3")
+    size = os.path.getsize(mp4_full)
+    meta = {"snippet": {"title": job["title"][:100],
+                        "description": job["description"][:5000],
+                        "tags": job["tags"][:30],
+                        "categoryId": job["category_id"]},
+            "status": {"privacyStatus": job["privacy"],
+                       "selfDeclaredMadeForKids": False}}
+    r = httpx.post(base + "/videos",
+                   params={"uploadType": "resumable", "part": "snippet,status"},
+                   headers={"Authorization": f"Bearer {token}",
+                            "Content-Type": "application/json; charset=UTF-8",
+                            "X-Upload-Content-Length": str(size),
+                            "X-Upload-Content-Type": "video/mp4"},
+                   json=meta, timeout=120)
+    if r.status_code not in (200, 201):
+        raise RuntimeError("YouTube upload could not be started: " + _yt_google_error(r))
+    session_url = r.headers.get("location") or r.headers.get("Location")
+    if not session_url:
+        raise RuntimeError("YouTube upload session returned no upload URL.")
+    chunk = 8 * 1024 * 1024
+    sent = 0
+    with open(mp4_full, "rb") as f:
+        while sent < size:
+            data = f.read(min(chunk, size - sent))
+            end = sent + len(data) - 1
+            r = httpx.put(session_url, content=data, headers={
+                "Content-Length": str(len(data)),
+                "Content-Type": "video/mp4",
+                "Content-Range": f"bytes {sent}-{end}/{size}"}, timeout=600)
+            if r.status_code in (200, 201):
+                vid = (r.json() or {}).get("id")
+                if not vid:
+                    raise RuntimeError("YouTube upload finished but returned no video ID.")
+                _yt_set(job_id, progress=100)
+                return vid
+            if r.status_code == 308:  # resume incomplete; honour Range
+                rng = r.headers.get("range") or r.headers.get("Range") or ""
+                m = re.search(r"bytes=0-(\d+)", rng)
+                sent = (int(m.group(1)) + 1) if m else end + 1
+                f.seek(sent)
+                _yt_set(job_id, progress=min(99, int(sent / size * 100)) if size else 0)
+                continue
+            raise RuntimeError("YouTube upload failed: " + _yt_google_error(r))
+    raise RuntimeError("YouTube upload ended without a video ID.")
+
+def _run_youtube_job(job_id: str):
+    with YOUTUBE_JOBS_LOCK:
+        job = YOUTUBE_JOBS.get(job_id)
+        if not job:
+            return
+        job["status"] = "running"
+        job = dict(job)
+    try:
+        creds = _youtube_creds()
+        if not (creds["client_id"] and creds["client_secret"] and creds["refresh_token"]):
+            raise RuntimeError(
+                "YouTube is not set up yet: add YOUTUBE_CLIENT_ID, "
+                "YOUTUBE_CLIENT_SECRET and YOUTUBE_REFRESH_TOKEN to .env "
+                "(see README 'Upload to YouTube'), recreate the container, "
+                "then upload again.")
+        full = resolve_existing(job["source_path"])
+        if not full or not os.path.isfile(full):
+            raise RuntimeError("The source video no longer exists, so it could not be uploaded.")
+        mp4_rel = _yt_convert_to_mp4(job_id, job, full)
+        token = _yt_access_token(creds)
+        _yt_verify_channel(creds, token)
+        log_console("MEDIA", f"YouTube upload: channel {creds['channel_id']} verified; uploading {mp4_rel} as '{job['title']}' ({job['privacy']}).")
+        vid = _yt_resumable_upload(job_id, job, safe_path(mp4_rel), token)
+        url = f"https://www.youtube.com/watch?v={vid}"
+        record = {"id": vid, "url": url, "title": job["title"],
+                  "privacy": job["privacy"], "channel_id": creds["channel_id"],
+                  "mp4_path": mp4_rel,
+                  "uploaded_at": datetime.utcnow().isoformat() + "Z"}
+        for rel in {job["source_path"], mp4_rel}:
+            try:
+                meta_path = safe_path(rel) + ".meta.json"
+                meta = {}
+                try:
+                    with open(meta_path, encoding="utf-8") as f:
+                        meta = json.load(f) or {}
+                except Exception:
+                    meta = {}
+                meta["youtube"] = record
+                with open(meta_path, "w", encoding="utf-8") as f:
+                    json.dump(meta, f, indent=2)
+            except Exception:
+                pass
+        _yt_set(job_id, status="ready", stage="done", progress=100,
+                youtube_id=vid, youtube_url=url, channel_id=creds["channel_id"])
+        log_console("MEDIA", f"YouTube upload complete: {job['source_path']} -> {url} ({job['privacy']})")
+    except Exception as e:
+        _yt_set(job_id, status="failed", error=str(e)[:600])
+        log_console("MEDIA", f"YouTube upload {job_id} failed: {e}")
+
+@app.post("/api/videos/youtube-upload")
+def api_youtube_upload(req: YouTubeUploadReq):
+    """Convert to actual MP4 if needed, verify channel, upload to YouTube.
+    Owner-gated in middleware."""
+    path = (req.path or "").strip()
+    privacy = (req.privacy or "private").strip().lower()
+    if privacy not in ("private", "unlisted", "public"):
+        return JSONResponse({"error": "Privacy must be private, unlisted, or public."}, status_code=400)
+    if not path.lower().endswith(VIDEO_EXTS):
+        return JSONResponse({"error": f"'{os.path.basename(path)}' is not a playable video file."}, status_code=400)
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": f"'{os.path.basename(path)}' no longer exists — refresh Files and pick the video again."}, status_code=404)
+    title = (req.title or "").strip() or os.path.splitext(os.path.basename(path))[0]
+    tags = [str(t).strip() for t in (req.tags or []) if str(t).strip()]
+    job = {"id": f"youtube-{uuid.uuid4().hex[:12]}", "status": "pending",
+           "stage": "converting", "progress": 0, "source_path": path,
+           "mp4_path": None, "title": title,
+           "description": (req.description or "").strip(), "tags": tags,
+           "privacy": privacy,
+           "category_id": str(req.category_id or "22").strip() or "22",
+           "youtube_id": None, "youtube_url": None, "channel_id": None,
+           "error": None}
+    with YOUTUBE_JOBS_LOCK:
+        YOUTUBE_JOBS[job["id"]] = job
+    log_console("MEDIA", f"YouTube upload requested: {path} as '{title}' ({privacy})")
+    threading.Thread(target=_run_youtube_job, args=(job["id"],), daemon=True).start()
+    return {"job": _yt_job_public(job), "status": "pending"}
+
+@app.get("/api/videos/youtube-upload/{job_id}")
+def api_youtube_upload_status(job_id: str):
+    with YOUTUBE_JOBS_LOCK:
+        job = YOUTUBE_JOBS.get(job_id)
+        if not job:
+            return JSONResponse({"error": "That YouTube upload job no longer exists."}, status_code=404)
+        return {"job": _yt_job_public(job)}
+
 # --- Director output clear (fifth batch) --------------------------------------
 @app.post("/api/director/output/clear")
 def api_clear_director_output():
@@ -5818,6 +6162,13 @@ def api_get_files():
                                  media_kind_for_path(rel) or "", "workspace", rel)}
                 if media_kind_for_path(rel) == "video":
                     meta[rel].update(_ffprobe_dimensions(full) or {})
+                    try:
+                        with open(full + ".meta.json", encoding="utf-8") as _mf:
+                            _ytm = (json.load(_mf) or {}).get("youtube")
+                        if _ytm:
+                            meta[rel]["youtube"] = _ytm
+                    except Exception:
+                        pass
             except OSError:
                 pass
     with MEDIA_FOLDERS_LOCK:
