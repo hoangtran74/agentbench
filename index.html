@@ -1528,6 +1528,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         let lastChatMessage = '';
         let chatPendingFilesByMode = { auto: [], image: [], video: [], audio: [] };  // per-mode files, never mixed
         let chatSessions = [];  // sessions of the current mode
+        let pendingFolderByMode = {};  // folder chosen via New chat; session created only on first submit
         let activeSessionByMode = {};  // mode -> session id, remembered across visits
         try { activeSessionByMode = JSON.parse(localStorage.getItem('agent-bench-active-sessions') || '{}'); } catch (e) {}
         let hostMicStream = null, hostMicCtx = null, hostMicAnalyser = null, hostMicLevelTimer = null, hostMicClipRecorder = null, hostMicClipChunks = [];
@@ -1709,6 +1710,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const assignedSession = res.headers.get('X-Chat-Session');
                 if (assignedSession && payload && payload.media_mode) {
                     activeSessionByMode[sessionModeFor(payload.media_mode)] = assignedSession;
+                    delete pendingFolderByMode[sessionModeFor(payload.media_mode)];
                     try { localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode)); } catch (e) {}
                     if (typeof tw12NoteFirstMessage === 'function') tw12NoteFirstMessage(payload.media_mode, assignedSession);
                 }
@@ -2438,6 +2440,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 video_view: videoOptions.view,
                 session_id: activeSessionByMode[sessionModeFor(mode)] || '',
                 fresh_session: !activeSessionByMode[sessionModeFor(mode)],
+                folder_id: pendingFolderByMode[sessionModeFor(mode)] || '',
                 profile_sheet: profileSheet,
                 profile_attrs: profileAttrs,
                 video_profile_sheet_ids: mode === 'video' ? pickedSheetIds : [],
@@ -4348,25 +4351,33 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             closeSessionDeleteModal();
             const mode = sessionModeFor(chatMediaMode);
             await fetch(`/api/chat/sessions/${encodeURIComponent(id)}?save_artifacts=${saveArtifacts ? 'true' : 'false'}`, { method: 'DELETE' });
-            if (activeSessionByMode[mode] === id) delete activeSessionByMode[mode];
+            const wasActive = activeSessionByMode[mode] === id;
+            if (wasActive) delete activeSessionByMode[mode];
             localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
+            // Deleting the open session lands on a fresh empty state; no
+            // replacement session is created until a prompt is submitted.
+            if (wasActive && typeof tw12StartFreshChat === 'function') tw12StartFreshChat(chatMediaMode);
             loadSessions();
             if (typeof loadFiles === 'function') loadFiles();
         }
-        async function startNewChat(folderId) {
-            // The server reuses an existing empty session in this mode +
-            // folder instead of duplicating it, so there is never more than
-            // one empty session per mode per folder. A new chat stays in its
-            // own section (Video stays Video, etc.).
+        function startNewChat(folderId) {
+            // No session is created or listed here. New chat only enters a
+            // fresh empty state (remembering the chosen folder); the
+            // session is created server-side when the first prompt is
+            // submitted, then appears selected in the list.
             const mode = sessionModeFor(chatMediaMode);
-            const res = await fetch('/api/chat/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, folder_id: folderId === undefined ? null : (folderId || null) }) });
-            const data = await res.json();
-            if (data.error) { alert(data.error); return; }
-            if (data.session && data.session.folder_id) collapsedChatFolders[data.session.folder_id] = false;
-            activeSessionByMode[mode] = data.session.id;
-            if (typeof tw12FreshModes !== 'undefined') delete tw12FreshModes[mode];
-            localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
-            loadSessions();
+            pendingFolderByMode[mode] = folderId || '';
+            if (folderId) collapsedChatFolders[folderId] = false;
+            if (typeof tw12StartFreshChat === 'function') tw12StartFreshChat(chatMediaMode);
+            else {
+                delete activeSessionByMode[mode];
+                localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode));
+                document.getElementById('chatBox').innerHTML = '';
+                updateChatVisibility();
+                renderSessionList();
+            }
+            const inp = modeInputEl(chatMediaMode);
+            if (inp) inp.focus();
         }
         function sessionMessageHtml(m) {
             if (m.media_deleted) return `<div style="color:#8b949e; font-size:13px;">🗑️ This file was deleted.</div>`;
@@ -6018,8 +6029,8 @@ async function tw12RestoreGeneration() {
 }
 
 /* ---- Auto-assigned chat sessions (item 14) ----
-   Opening Chat or switching category starts a fresh empty chat; the first
-   message assigns a brand-new session server-side (active id cleared here
+   Opening Chat or switching category starts a fresh empty chat with NO
+   session created/listed; submitting the first prompt creates it server-side (active id cleared here
    so /api/chat creates one). Clicking a listed session still continues it;
    ➕ New chat still works. */
 const tw12FreshModes = {};
@@ -6036,7 +6047,7 @@ function tw12StartFreshChat(mode) {
   const banner = tw12El('tw12AutoSessionBanner');
   if (banner) {
     const label = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio', story: 'Story' }[sessionMode] || sessionMode;
-    banner.textContent = '✨ Fresh ' + label + ' chat — your first message starts a new session automatically.';
+    banner.textContent = '✨ Fresh ' + label + ' chat — a session is created when you submit your first prompt.';
     banner.classList.add('show');
   }
   if (typeof renderSessionList === 'function') renderSessionList();

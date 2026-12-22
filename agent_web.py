@@ -3594,7 +3594,8 @@ class ChatReq(BaseModel):
     video_quality: str = "standard"
     video_view: str = "landscape"
     session_id: str | None = ""  # null/empty = fresh: auto-assign a new session
-    fresh_session: bool = False  # first message of a fresh chat: assign a new session
+    fresh_session: bool = False  # first submitted prompt of a fresh chat: create its session now
+    folder_id: str = ""  # folder chosen via New chat, applied when that first prompt creates the session
     profile_sheet: bool = False
     profile_attrs: dict = {}  # outer_wrap, tattoos, scars, other
     # Thirteenth batch: Video Image Profiles / Character Sheets (up to 6).
@@ -3791,9 +3792,12 @@ def api_chat(req: ChatReq):
     mode = _mode_for_media_mode(req.media_mode)
     # A fresh chat's first message gets its own new session (reusing an
     # empty one), never appended to the most recent old session.
-    sess = (create_chat_session(mode)
-            if getattr(req, "fresh_session", False) and not req.session_id
-            else resolve_chat_session(mode, req.session_id))
+    try:
+        sess = (create_chat_session(mode, getattr(req, "folder_id", "") or None)
+                if getattr(req, "fresh_session", False) and not req.session_id
+                else resolve_chat_session(mode, req.session_id))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
     session_id = sess["id"]
     # Thirteenth batch: character sheets (up to 6), sheet voice wins.
     from thirteenth_video import (load_character_sheets,
@@ -4770,8 +4774,10 @@ def api_chat_clear():
 def api_list_chat_sessions(mode: str = ""):
     mode = (mode or "").lower()
     with CHAT_SESSIONS_LOCK:
+        # Sessions exist only once a prompt has been submitted: empty
+        # legacy auto-created sessions are never listed.
         sessions = [session_public(x) for x in CHAT_SESSIONS.values()
-                    if not mode or x.get("mode") == mode]
+                    if (not mode or x.get("mode") == mode) and x.get("messages")]
     sessions.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
     with CHAT_SESSIONS_LOCK:
         folders = [_chat_folder_public(f, sum(1 for s in CHAT_SESSIONS.values()
