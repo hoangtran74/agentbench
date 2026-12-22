@@ -300,11 +300,12 @@ is inventoried by path/size, not vendored; re-import/clone it in Apps.
 ## Convert video to portrait (2026-12-22)
 
 Files → Videos: a landscape video shows its dimensions and a
-"📱 Convert to portrait (9:16)" button (Center-crop by default, or
-Fit + blur pad). Conversion runs server-side with ffmpeg as a background
-job with progress, preserves audio, and creates a new
+"📱 Convert to portrait (9:16 MP4)" button (Center-crop by default, or
+Fit + blur pad). One combined ffmpeg pass makes it portrait **and** an
+actual MP4 (H.264/yuv420p + AAC, faststart) at the same time, as a
+background job with progress, preserving audio, creating a single new
 `<name>-portrait.mp4` (720x1280) in the same project folder — the
-original is unchanged. Portrait videos show a PORTRAIT 9:16 badge and
+original is unchanged, and YouTube upload needs no second conversion. Portrait videos show a PORTRAIT 9:16 badge and
 no convert button. Owner-token gated like other workspace writes.
 
 
@@ -317,10 +318,12 @@ portrait first"). The upload form's title defaults to the file name
 (extension and `-portrait`/`-youtube` suffixes stripped, separators
 become spaces) and its tags/description hashtags are generated from
 the file-name words plus `#Shorts`; all editable before upload.
-The source is converted to an
-**actual MP4 (H.264 video + AAC audio, faststart)** with ffmpeg first
-when it is not already one (a `<name>-youtube.mp4` copy is kept beside
-the original); conversion and upload progress show on the card. The
+A portrait MP4 from Convert-to-portrait is already an **actual MP4
+(H.264/yuv420p + AAC, faststart)** and uploads as-is — no duplicate
+`-youtube.mp4` copy. A legacy portrait file that is not a compliant MP4
+is converted once in place to the same portrait file name with `.mp4`
+(the old non-MP4 file is removed), so only one portrait file remains;
+upload progress shows on the card. The
 form takes title, description, tags, privacy (**Private by default**),
 and category. Before uploading, the authorized channel is verified to
 be `UC31NPJPYJQ4_X7FtQB9aVog` (`YOUTUBE_CHANNEL_ID`); a mismatch is

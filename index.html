@@ -2926,7 +2926,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const ytLink = (kind === 'video' && ts.youtube && ts.youtube.url)
                     ? `<br>▶️ <a href="${escapeHtml(ts.youtube.url)}" target="_blank" rel="noopener">${escapeHtml(ts.youtube.url)}</a> (${escapeHtml(ts.youtube.privacy || '')})` : '';
                 const portraitBtn = (kind === 'video' && ts.orientation !== 'portrait')
-                    ? `<select id="portrait-mode-${escapeHtml(enc)}" title="Portrait conversion style"><option value="crop">Center-crop</option><option value="blur">Fit + blur pad</option></select><button type="button" class="secondary" onclick="convertToPortrait(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">📱 Convert to portrait (9:16)</button>` : '';
+                    ? `<select id="portrait-mode-${escapeHtml(enc)}" title="Portrait conversion style"><option value="crop">Center-crop</option><option value="blur">Fit + blur pad</option></select><button type="button" class="secondary" onclick="convertToPortrait(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">📱 Convert to portrait (9:16 MP4)</button>` : '';
                 return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, '${kind}', 'workspace', '${escapeHtml(f)}')" ondragend="mediaDragEnd(event)"><div style="padding:12px;">${player}</div>
                     <div class="meta"><b>${escapeHtml(name)}</b>${orientBadge}<br>${escapeHtml(f)}<br>${fmtFileMeta(f)}${ytLink}</div>
                     <div class="row">${openBtn}<a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
@@ -3022,7 +3022,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const statusEl = document.getElementById('mfa-' + enc);
             const setStatus = (t) => { if (statusEl) statusEl.innerHTML = `<div style="padding:6px 0; color:#8b949e; font-size:13px;">${escapeHtml(t)}</div>`; };
             btn.disabled = true;
-            setStatus('📱 Converting to portrait (9:16)…');
+            setStatus('📱 Converting to portrait MP4 (9:16, H.264/AAC)…');
             try {
                 const res = await ownerFetch('/api/videos/convert-portrait', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, mode }) });
                 const data = await res.json().catch(() => ({}));
@@ -3039,7 +3039,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         return;
                     }
                     if (job.status === 'failed') throw new Error(job.error || 'Portrait conversion failed.');
-                    setStatus(`📱 Converting to portrait (9:16)… ${job.progress || 0}%`);
+                    setStatus(`📱 Converting to portrait MP4 (9:16)… ${job.progress || 0}%`);
                 }
             } catch (e) {
                 setStatus('⚠️ ' + (e.message || e));
@@ -3068,7 +3068,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <input id="yt-csec-${enc}" type="password" placeholder="OAuth client secret" style="width:100%; margin:2px 0;">
                 <input id="yt-rtok-${enc}" type="password" placeholder="Refresh token" style="width:100%; margin:2px 0;">`;
             el.innerHTML = `<div style="padding:8px 0; font-size:13px;">
-                <b>▶️ Upload to YouTube</b> <span style="color:#8b949e;">channel ${escapeHtml(status.channel_id || 'UC31NPJPYJQ4_X7FtQB9aVog')} · converted to actual MP4 (H.264/AAC) first if needed</span>
+                <b>▶️ Upload to YouTube</b> <span style="color:#8b949e;">channel ${escapeHtml(status.channel_id || 'UC31NPJPYJQ4_X7FtQB9aVog')} · portrait MP4 uploads as-is, no duplicate copy</span>
                 ${setup}
                 <input id="yt-title-${enc}" value="${escapeHtml(ytTitle)}" placeholder="Title (from file name)" style="width:100%; margin:2px 0;">
                 <textarea id="yt-desc-${enc}" placeholder="Description" rows="2" style="width:100%; margin:2px 0;">${escapeHtml(ytHashtags)}</textarea>
@@ -3099,7 +3099,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     tags: (((document.getElementById('yt-tags-' + enc) || {}).value || '').split(',').map(t => t.trim()).filter(Boolean)),
                     privacy: (document.getElementById('yt-priv-' + enc) || {}).value || 'private',
                     category_id: (document.getElementById('yt-cat-' + enc) || {}).value || '22' };
-                setStatus('▶️ Preparing MP4…');
+                setStatus('▶️ Preparing upload…');
                 const res = await ownerFetch('/api/videos/youtube-upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || !data.job) throw new Error(data.error || 'YouTube upload could not be started.');

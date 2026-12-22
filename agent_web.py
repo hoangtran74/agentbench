@@ -5541,8 +5541,10 @@ def _run_portrait_job(job_id: str):
             cmd += ["-filter_complex", vf, "-map", "[v]"]
         else:
             cmd += ["-vf", vf, "-map", "0:v:0"]
+        # One combined pass: portrait 9:16 AND actual MP4 (H.264/yuv420p +
+        # AAC, faststart), so YouTube upload needs no second conversion/copy.
         cmd += ["-map", "0:a?", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
                 "-progress", "pipe:1", "-nostats", out_full]
         duration = _ffprobe_duration(full) or 0
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -5566,6 +5568,8 @@ def _run_portrait_job(job_id: str):
         dims = _ffprobe_dimensions(out_full) or {}
         if dims.get("orientation") != "portrait":
             raise RuntimeError("Portrait conversion did not produce a portrait video.")
+        if not _mp4_is_compliant(out_full):
+            raise RuntimeError("Portrait conversion did not produce an actual MP4 (H.264/AAC, faststart).")
         # Same Files -> Videos project folder as the source; original untouched.
         fid = _media_folder_id_for("video", "workspace", job["source_path"])
         if fid:
@@ -5576,7 +5580,8 @@ def _run_portrait_job(job_id: str):
             with open(out_full + ".meta.json", "w", encoding="utf-8") as f:
                 json.dump({"options": {"view": "Portrait 9:16"}, "label": "Portrait 9:16",
                            "length_label": "Portrait 9:16", "source_path": job["source_path"],
-                           "portrait_mode": job["mode"]}, f, indent=2)
+                           "portrait_mode": job["mode"], "format": "mp4",
+                           "codecs": "h264/aac"}, f, indent=2)
         except Exception:
             pass
         with PORTRAIT_JOBS_LOCK:
@@ -5755,27 +5760,35 @@ def _yt_set(job_id: str, **kw):
             YOUTUBE_JOBS[job_id].update(kw)
 
 def _yt_convert_to_mp4(job_id: str, job: dict, full: str) -> str:
-    """Return workspace-relative path of a compliant MP4, converting with
-    ffmpeg (H.264+AAC, faststart) when the source is not one already."""
+    """Return workspace-relative path of a compliant MP4, with no duplicate
+    copy: a compliant portrait MP4 (what Convert-to-portrait now produces in
+    one pass) uploads as-is; a legacy non-compliant portrait file is
+    converted once and replaces/reuses that same portrait file (same stem,
+    .mp4), removing the old non-MP4 original."""
     if _mp4_is_compliant(full):
         _yt_set(job_id, mp4_path=job["source_path"], stage="uploading", progress=0)
-        log_console("MEDIA", f"YouTube upload: {job['source_path']} is already an actual MP4 (H.264/AAC, faststart); no conversion needed.")
+        log_console("MEDIA", f"YouTube upload: {job['source_path']} is already an actual MP4 (H.264/AAC, faststart); uploading as-is, no duplicate copy.")
         return job["source_path"]
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("ffmpeg is not installed on this server, so the video could not be converted to MP4 for YouTube.")
     stem, _ext = os.path.splitext(job["source_path"])
-    rel = f"{stem}-youtube.mp4"
-    n = 2
-    while os.path.exists(safe_path(rel)):
-        rel = f"{stem}-youtube-{n}.mp4"; n += 1
+    rel = f"{stem}.mp4"  # same portrait file, actual MP4 — never -youtube.mp4
     out_full = safe_path(rel)
+    if os.path.exists(out_full) and os.path.abspath(out_full) != os.path.abspath(full) and _mp4_is_compliant(out_full):
+        # A compliant MP4 of this same portrait already exists: reuse it and
+        # drop the legacy non-MP4 duplicate instead of making another copy.
+        log_console("MEDIA", f"YouTube upload: reusing existing actual MP4 {rel}; removing legacy duplicate {job['source_path']}.")
+        _yt_replace_legacy(job, rel)
+        _yt_set(job_id, mp4_path=rel, stage="uploading", progress=0)
+        return rel
     os.makedirs(os.path.dirname(out_full), exist_ok=True)
+    tmp_full = out_full + f".tmp-{uuid.uuid4().hex[:8]}.mp4"
     _yt_set(job_id, stage="converting", progress=0, mp4_path=rel)
-    log_console("MEDIA", f"YouTube upload: converting {job['source_path']} to actual MP4 (H.264/AAC, faststart) -> {rel}")
+    log_console("MEDIA", f"YouTube upload: converting legacy portrait {job['source_path']} to actual MP4 (H.264/AAC, faststart) in place -> {rel} (no duplicate copy)")
     cmd = ["ffmpeg", "-y", "-i", full, "-map", "0:v:0", "-map", "0:a?",
            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
-           "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", out_full]
+           "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", tmp_full]
     duration = _ffprobe_duration(full) or 0
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     err_lines = []
@@ -5791,17 +5804,42 @@ def _yt_convert_to_mp4(job_id: str, job: dict, full: str) -> str:
             except Exception:
                 pass
     proc.wait(timeout=3600)
-    if proc.returncode != 0 or not os.path.isfile(out_full) or not _mp4_is_compliant(out_full):
+    if proc.returncode != 0 or not os.path.isfile(tmp_full) or not _mp4_is_compliant(tmp_full):
+        try: os.remove(tmp_full)
+        except OSError: pass
         raise RuntimeError("MP4 conversion for YouTube failed: " +
                            "".join(err_lines).strip()[-300:])
-    # Converted copy joins the same Files -> Videos project folder.
-    fid = _media_folder_id_for("video", "workspace", job["source_path"])
-    if fid:
-        with MEDIA_FOLDERS_LOCK:
-            MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", rel)] = fid
-            _save_media_folders_locked()
+    os.replace(tmp_full, out_full)  # same portrait file, now actual MP4
+    if os.path.abspath(out_full) != os.path.abspath(full):
+        _yt_replace_legacy(job, rel)
     _yt_set(job_id, stage="uploading", progress=0)
     return rel
+
+def _yt_replace_legacy(job: dict, rel: str):
+    """After a legacy portrait file becomes/reuses the MP4 at rel: move its
+    Files folder assignment + meta to rel and remove the old non-MP4 file,
+    so only one portrait file remains."""
+    src = job["source_path"]
+    fid = _media_folder_id_for("video", "workspace", src)
+    with MEDIA_FOLDERS_LOCK:
+        MEDIA_ASSIGNMENTS.pop(_media_folder_key("video", "workspace", src), None)
+        if fid:
+            MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", rel)] = fid
+        _save_media_folders_locked()
+    try:
+        src_meta, dst_meta = safe_path(src) + ".meta.json", safe_path(rel) + ".meta.json"
+        if os.path.isfile(src_meta) and not os.path.isfile(dst_meta):
+            os.replace(src_meta, dst_meta)
+        elif os.path.isfile(src_meta):
+            os.remove(src_meta)
+    except OSError:
+        pass
+    try:
+        old = resolve_existing(src)
+        if old and os.path.abspath(old) != os.path.abspath(safe_path(rel)):
+            os.remove(old)
+    except OSError:
+        pass
 
 def _yt_google_error(resp) -> str:
     try:
@@ -5920,7 +5958,9 @@ def _run_youtube_job(job_id: str):
                   "privacy": job["privacy"], "channel_id": creds["channel_id"],
                   "mp4_path": mp4_rel,
                   "uploaded_at": datetime.utcnow().isoformat() + "Z"}
-        for rel in {job["source_path"], mp4_rel}:
+        # Only the surviving MP4 (plus the source if it still exists as a
+        # separate file) — never recreate meta for a removed legacy file.
+        for rel in {mp4_rel} | ({job["source_path"]} if os.path.isfile(safe_path(job["source_path"])) else set()):
             try:
                 meta_path = safe_path(rel) + ".meta.json"
                 meta = {}
