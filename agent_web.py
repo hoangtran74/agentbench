@@ -388,6 +388,19 @@ ENGINE_CONFIG = {
              for prov, slot in PROVIDER_SLOTS.items()},
     "models": {prov: slot["default_model"]
                for prov, slot in PROVIDER_SLOTS.items()},
+    # Provider auto-failover: on a quota / usage-limit / rate-limit error,
+    # retry the same request on the next configured provider slot.
+    # ENGINE_FAILOVER=false disables; ENGINE_FAILOVER_ORDER is an optional
+    # comma-separated priority list (default: slot order above).
+    "failover_enabled": clean_env("ENGINE_FAILOVER", "true").lower()
+                        not in ("0", "false", "no", "off"),
+    "failover_order": [p.strip().lower() for p in
+                       clean_env("ENGINE_FAILOVER_ORDER").split(",")
+                       if p.strip().lower() in PROVIDER_SLOTS],
+    "failover_cooldown_seconds": max(0, int(
+        clean_env("ENGINE_FAILOVER_COOLDOWN_SECONDS", "300") or 300))
+        if clean_env("ENGINE_FAILOVER_COOLDOWN_SECONDS", "300").isdigit()
+        else 300,
 }
 ENGINE_CONFIG["keys"]["ollama"] = "ollama"  # local, no real key needed
 if clean_env("CUSTOM_AI_MODEL"):
@@ -417,6 +430,14 @@ def _load_saved_engine_config():
         ENGINE_CONFIG["provider"] = saved["provider"]
     if isinstance(saved.get("temperature"), (int, float)):
         ENGINE_CONFIG["temperature"] = float(saved["temperature"])
+    if isinstance(saved.get("failover_enabled"), bool) \
+            and not clean_env("ENGINE_FAILOVER"):
+        ENGINE_CONFIG["failover_enabled"] = saved["failover_enabled"]
+    if isinstance(saved.get("failover_order"), list) \
+            and not clean_env("ENGINE_FAILOVER_ORDER"):
+        ENGINE_CONFIG["failover_order"] = [
+            str(p).strip().lower() for p in saved["failover_order"]
+            if str(p).strip().lower() in VALID_PROVIDERS]
     for prov, url in (saved.get("urls") or {}).items():
         slot = PROVIDER_SLOTS.get(prov)
         if slot and url and not clean_env(slot["env_url"]):
@@ -447,6 +468,8 @@ def _save_engine_config_file() -> bool:
                        "model": ENGINE_CONFIG["model"],
                        "models": ENGINE_CONFIG["models"],
                        "temperature": ENGINE_CONFIG["temperature"],
+                       "failover_enabled": ENGINE_CONFIG["failover_enabled"],
+                       "failover_order": ENGINE_CONFIG["failover_order"],
                        "urls": ENGINE_CONFIG["urls"],
                        "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
                                 if k != "ollama" and v}}, f)
@@ -1225,6 +1248,124 @@ def format_provider_error(e, provider: str = "", model: str = ""):
         msg = (f"⚠️ {where} API error: {detail} "
                f"Check Engine settings (provider/model/key), then retry.")
     return kind, msg
+
+
+# ---------------------------------------------------------------------------
+# PROVIDER AUTO-FAILOVER (usage limit -> next configured provider)
+# ---------------------------------------------------------------------------
+# When the active provider hits its usage/quota/rate limit, the same
+# request is retried on the next configured slot (active first, then the
+# user's failover order, default slot order), continuing until one
+# succeeds or all are exhausted. Only quota/rate-limit errors switch —
+# auth, invalid-model and context-too-long errors are shown plainly.
+# Every switch is logged to the Console, noted in the chat response, and
+# shown as the last switch in Engine. Exhausted providers cool down so
+# the next request starts past them. Keys are never logged or echoed.
+_PROVIDER_COOLDOWN_UNTIL = {}
+_LAST_PROVIDER_SWITCH = None
+
+
+def _provider_configured(prov: str) -> bool:
+    """True when a slot can actually be called: model set, plus key /
+    endpoint as that slot requires (Ollama local, Custom key optional)."""
+    slot = PROVIDER_SLOTS.get(prov)
+    if not slot or not (ENGINE_CONFIG["models"].get(prov) or "").strip():
+        return False
+    if prov == "ollama":
+        return bool(ENGINE_CONFIG["urls"].get(prov))
+    if prov == "custom":
+        return bool(ENGINE_CONFIG["urls"].get(prov))
+    if prov == "azure":
+        return bool(ENGINE_CONFIG["keys"].get(prov)
+                    and ENGINE_CONFIG["urls"].get(prov))
+    return bool(ENGINE_CONFIG["keys"].get(prov))
+
+
+def _failover_configured(prov: str) -> bool:
+    """Configured for failover. Ollama is opt-in (named in the failover
+    order or the active provider): its default local URL exists whether
+    or not the user actually runs Ollama, and failing over to a dead
+    local server would mask the real quota error."""
+    if not _provider_configured(prov):
+        return False
+    if prov == "ollama":
+        return (prov in ENGINE_CONFIG.get("failover_order", [])
+                or prov == ENGINE_CONFIG.get("provider"))
+    return True
+
+
+def _failover_order() -> list:
+    """User priority first, then remaining slots in slot order."""
+    order = [p for p in ENGINE_CONFIG.get("failover_order", [])
+             if p in VALID_PROVIDERS]
+    return order + [p for p in VALID_PROVIDERS if p not in order]
+
+
+def _provider_cooling_down(prov: str) -> bool:
+    return _PROVIDER_COOLDOWN_UNTIL.get(prov, 0) > time.time()
+
+
+def _failover_candidates(primary_provider, primary_model, primary_temp,
+                         primary_url, primary_key) -> list:
+    """Ordered call candidates: primary first, then configured slots.
+    Providers in cooldown move to the end (last resort, never a loop:
+    each candidate is tried at most once per request)."""
+    primary = {"provider": primary_provider, "model": primary_model,
+               "temperature": primary_temp, "base_url": primary_url,
+               "api_key": primary_key}
+    if not ENGINE_CONFIG.get("failover_enabled", True):
+        return [primary]
+    candidates = [primary]
+    for prov in _failover_order():
+        if prov == primary_provider or not _failover_configured(prov):
+            continue
+        candidates.append({
+            "provider": prov,
+            "model": ENGINE_CONFIG["models"].get(prov, ""),
+            "temperature": primary_temp,
+            "base_url": ENGINE_CONFIG["urls"].get(prov, ""),
+            "api_key": ENGINE_CONFIG["keys"].get(prov, "")})
+    ready = [c for c in candidates if not _provider_cooling_down(c["provider"])]
+    cooling = [c for c in candidates if _provider_cooling_down(c["provider"])]
+    return ready + cooling if ready else candidates
+
+
+def _mark_provider_cooldown(prov: str):
+    secs = int(ENGINE_CONFIG.get("failover_cooldown_seconds", 300) or 0)
+    if secs > 0:
+        _PROVIDER_COOLDOWN_UNTIL[prov] = time.time() + secs
+
+
+def _record_provider_switch(from_prov, from_model, to_prov, to_model, kind):
+    """Log a provider switch (Console + Engine last-switch) and return
+    the chat-visible note. kind: quota | rate_limit | cooldown."""
+    global _LAST_PROVIDER_SWITCH
+    reason = {"quota": "usage/quota limit", "rate_limit": "rate limit",
+              "cooldown": "still cooling down after its usage limit"}.get(
+                  kind, kind or "limit")
+    from_label = PROVIDER_LABELS.get(from_prov, from_prov)
+    to_label = PROVIDER_LABELS.get(to_prov, to_prov)
+    note = (f"🔀 Switched provider: {from_label} ({from_model}) "
+            f"hit its {reason} → {to_label} ({to_model})")
+    _LAST_PROVIDER_SWITCH = {
+        "from_provider": from_prov, "from_model": from_model,
+        "to_provider": to_prov, "to_model": to_model,
+        "reason": kind, "at": int(time.time()), "note": note}
+    log_console("ENGINE", note)
+    return note
+
+
+def _failover_status() -> dict:
+    return {
+        "enabled": bool(ENGINE_CONFIG.get("failover_enabled", True)),
+        "order": _failover_order(),
+        "configured": [p for p in _failover_order() if _failover_configured(p)],
+        "cooldown_seconds": int(
+            ENGINE_CONFIG.get("failover_cooldown_seconds", 300) or 0),
+        "cooling_down": [p for p in VALID_PROVIDERS
+                         if _provider_cooling_down(p)],
+        "last_switch": _LAST_PROVIDER_SWITCH,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2402,6 +2543,10 @@ def _engine_slots_status():
             "key_required": slot["key_required"],
             "env_key": env_key, "env_url": slot["env_url"],
             "active": prov == ENGINE_CONFIG["provider"],
+            "configured": _provider_configured(prov),
+            "cooling_down": _provider_cooling_down(prov),
+            "cooldown_until": int(_PROVIDER_COOLDOWN_UNTIL.get(prov, 0))
+                              if _provider_cooling_down(prov) else 0,
         })
     return slots
 
@@ -2420,7 +2565,11 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
     label, category, mode, template = style
     fallback = template.format(draft=draft.strip())
     provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
-    if not api_key:
+    candidates = _failover_candidates(provider, model, temp, base_url, api_key)
+    # A primary with no key cannot succeed; start on a configured slot.
+    if len(candidates) > 1 and not api_key and provider != "ollama":
+        candidates = candidates[1:]
+    if not candidates or not candidates[0]["api_key"]:
         return {"refined": fallback, "style": style_id, "label": label,
                 "category": category, "mode": mode, "used_llm": False,
                 "note": "No LLM key is configured, so a style template was used."}
@@ -2430,39 +2579,64 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
         f"do not invent new subjects, objects, people or settings. Add only "
         f"professional conventions for this style (composition, lighting, camera, "
         f"structure, tone). Return only the refined prompt, no explanation.")
-    try:
-        if provider == "genai":
-            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
-            resp = client.models.generate_content(
-                model=model, contents=[types.Content(role="user", parts=[types.Part.from_text(text=draft)])],
-                config=types.GenerateContentConfig(system_instruction=system, temperature=temp))
-            refined = (resp.text or "").strip()
-        elif provider in OPENAI_COMPAT_PROVIDERS or provider == "azure":
-            client = _openai_compat_client(provider, api_key, base_url)
-            resp = client.chat.completions.create(
-                model=model, temperature=temp,
-                messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
-            refined = (resp.choices[0].message.content or "").strip()
-        elif provider == "claude":
-            client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
-            resp = client.messages.create(model=model, max_tokens=2048, system=system,
-                                          messages=[{"role": "user", "content": draft}], temperature=temp)
-            refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
-        else:
-            refined = ""
-        if not refined:
-            raise RuntimeError("Empty response from engine.")
-        return {"refined": refined, "style": style_id, "label": label,
-                "category": category, "mode": mode, "used_llm": True}
-    except Exception as e:
-        _kind, _msg = format_provider_error(e, provider, model)
-        log_console("REFINE", _redact_secrets(
-            f"LLM refine failed ({e}); using template fallback."))
-        return {"refined": fallback, "style": style_id, "label": label,
-                "category": category, "mode": mode, "used_llm": False,
-                "error_kind": _kind,
-                "note": f"{_msg} A style template was used instead."}
-
+    switch_notes = []
+    tried = []
+    for idx, cand in enumerate(candidates):
+        provider, model = cand["provider"], cand["model"]
+        base_url, api_key, temp = cand["base_url"], cand["api_key"], cand["temperature"]
+        if idx == 0 and provider != ENGINE_CONFIG["provider"]:
+            switch_notes.append(_record_provider_switch(
+                ENGINE_CONFIG["provider"],
+                ENGINE_CONFIG["models"].get(ENGINE_CONFIG["provider"], ""),
+                provider, model, "cooldown"))
+        tried.append(f"{PROVIDER_LABELS.get(provider, provider)} ({model})")
+        try:
+            if provider == "genai":
+                client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+                resp = client.models.generate_content(
+                    model=model, contents=[types.Content(role="user", parts=[types.Part.from_text(text=draft)])],
+                    config=types.GenerateContentConfig(system_instruction=system, temperature=temp))
+                refined = (resp.text or "").strip()
+            elif provider in OPENAI_COMPAT_PROVIDERS or provider == "azure":
+                client = _openai_compat_client(provider, api_key, base_url)
+                resp = client.chat.completions.create(
+                    model=model, temperature=temp,
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
+                refined = (resp.choices[0].message.content or "").strip()
+            elif provider == "claude":
+                client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
+                resp = client.messages.create(model=model, max_tokens=2048, system=system,
+                                              messages=[{"role": "user", "content": draft}], temperature=temp)
+                refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+            else:
+                refined = ""
+            if not refined:
+                raise RuntimeError("Empty response from engine.")
+            result = {"refined": refined, "style": style_id, "label": label,
+                    "category": category, "mode": mode, "used_llm": True,
+                    "provider": provider, "model": model}
+            if switch_notes:
+                result["note"] = " ".join(switch_notes)
+                result["provider_switch"] = switch_notes[-1]
+            return result
+        except Exception as e:
+            kind = classify_provider_error(e)
+            if kind in ("quota", "rate_limit") and idx < len(candidates) - 1:
+                _mark_provider_cooldown(provider)
+                nxt = candidates[idx + 1]
+                switch_notes.append(_record_provider_switch(
+                    provider, model, nxt["provider"], nxt["model"], kind))
+                continue
+            _kind, _msg = format_provider_error(e, provider, model)
+            if len(tried) > 1 and _kind in ("quota", "rate_limit"):
+                _msg += (" Auto-switch tried, in order: " + " \u2192 ".join(tried) +
+                         ". All configured providers are at their limit.")
+            log_console("REFINE", _redact_secrets(
+                f"LLM refine failed ({e}); using template fallback."))
+            return {"refined": fallback, "style": style_id, "label": label,
+                    "category": category, "mode": mode, "used_llm": False,
+                    "error_kind": _kind,
+                    "note": f"{_msg} A style template was used instead."}
 
 # ---------------------------------------------------------------------------
 # BASIC WORKSPACE TOOLS
@@ -3019,7 +3193,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             return res, " ✗ " + res[:160].replace("\n", " ") + media
         return res, " ✓" + media
 
-    try:
+    def attempt(provider, model, base_url, api_key, has_failover_alternative=False):
+        nonlocal full_reply, hit_limit
         # 1. GOOGLE GENAI SDK
         if provider == "genai":
             client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
@@ -3063,7 +3238,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                         # Retry only a transient rate limit; quota/context
                         # errors will fail identically, so surface them in
                         # chat immediately instead of retrying pointlessly.
-                        if classify_provider_error(e) == "rate_limit" and attempt < 2:
+                        if classify_provider_error(e) == "rate_limit" and attempt < 2 \
+                                and not has_failover_alternative:
                             wait_s = 5 * (attempt + 1)
                             yield f"*[Rate limited - retrying in {wait_s}s...]*\n\n"
                             time.sleep(wait_s)
@@ -3213,36 +3389,73 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 yield "\n\n"
                 msgs.append({"role": "user", "content": tool_results})
 
+    candidates = _failover_candidates(provider, model, temp, base_url, api_key)
+    tried = []
+    last_error = None
+    for idx, cand in enumerate(candidates):
+        c_provider, c_model = cand["provider"], cand["model"]
+        if idx == 0 and c_provider != provider:
+            # Active provider is cooling down after its usage limit:
+            # start on the next available provider and say so.
+            note = _record_provider_switch(provider, model, c_provider, c_model, "cooldown")
+            full_reply += f"*[{note}]*\n\n"
+            yield f"*[{note}]*\n\n"
+        elif idx > 0:
+            log_console("ENGINE", f"{indent}Retrying via [{c_provider}] model={c_model} as [{agent['name']}]")
+        tried.append(f"{PROVIDER_LABELS.get(c_provider, c_provider)} ({c_model})")
+        try:
+            yield from attempt(c_provider, c_model, cand["base_url"], cand["api_key"],
+                               has_failover_alternative=idx < len(candidates) - 1)
+            provider, model = c_provider, c_model
+            last_error = None
+            break
+        except Exception as e:
+            last_error = e
+            provider, model = c_provider, c_model
+            kind = classify_provider_error(e)
+            # Auto-switch only on usage/quota/rate limit, only when the
+            # next provider exists, and only before any reply/tool side
+            # effect — retrying after partial output would duplicate it.
+            if kind in ("quota", "rate_limit") and idx < len(candidates) - 1 \
+                    and not full_reply.strip() and not staged:
+                _mark_provider_cooldown(c_provider)
+                nxt = candidates[idx + 1]
+                note = _record_provider_switch(c_provider, c_model,
+                                               nxt["provider"], nxt["model"], kind)
+                full_reply += f"*[{note}]*\n\n"
+                yield f"*[{note}]*\n\n"
+                continue
+            break
+
+    if last_error is not None:
+        # Quota/token/rate-limit failures are indicated IN CHAT as the
+        # assistant response (named plainly, with retry guidance), and
+        # saved with the turn so the session keeps it on reload — never
+        # a silent, empty, or vanishing error. Key never echoed.
+        _kind, _msg = format_provider_error(last_error, provider, model)
+        if len(tried) > 1 and _kind in ("quota", "rate_limit"):
+            _msg += (" Auto-switch tried, in order: " + " → ".join(tried) +
+                     ". All configured providers are at their limit; "
+                     "wait for a quota reset or add another provider in Engine.")
+        err_msg = ("\n\n" if full_reply.strip() else "") + _msg
+        full_reply += err_msg
+        log_console("ERROR", _redact_secrets(
+            f"{provider}/{model} API error"
+            + (f" ({_kind})" if _kind else "") + f": {last_error}"))
+        yield err_msg
+    else:
         if hit_limit:
             note = f"\n\n*[Stopped after {MAX_TOOL_ROUNDS} tool rounds.]*"
             full_reply += note
             yield note
 
-        if save_to_chat and full_reply.strip():
-            CHAT_HISTORY.append({"role": "assistant", "content": full_reply})
-
-        if approvals_out is not None:
-            approvals_out.extend(staged)
-        else:
-            for ap in staged:
-                yield approval_marker(ap)
-
-    except Exception as e:
-        # Quota/token/rate-limit failures are indicated IN CHAT as the
-        # assistant response (named plainly, with retry guidance), and
-        # saved with the turn so the session keeps it on reload — never
-        # a silent, empty, or vanishing error. Key never echoed.
-        _kind, _msg = format_provider_error(e, provider, model)
-        err_msg = ("\n\n" if full_reply.strip() else "") + _msg
-        full_reply += err_msg
-        log_console("ERROR", _redact_secrets(
-            f"{provider}/{model} API error"
-            + (f" ({_kind})" if _kind else "") + f": {e}"))
-        if save_to_chat:
-            CHAT_HISTORY.append({"role": "assistant", "content": full_reply})
-        if approvals_out is not None:
-            approvals_out.extend(staged)
-        yield err_msg
+    if save_to_chat and full_reply.strip():
+        CHAT_HISTORY.append({"role": "assistant", "content": full_reply})
+    if approvals_out is not None:
+        approvals_out.extend(staged)
+    else:
+        for ap in staged:
+            yield approval_marker(ap)
 
 
 # ---------------------------------------------------------------------------
@@ -3400,6 +3613,8 @@ class EngineReq(BaseModel):
     temperature: float = 0.3
     api_key: str = ""
     clear_key: bool = False
+    failover_enabled: bool | None = None
+    failover_order: str | None = None  # comma-separated provider ids
 
 class ModelsReq(BaseModel):
     provider: str
@@ -5540,6 +5755,7 @@ def api_get_engine():
         "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()},
         # One slot per provider, each with its own key/model/base URL.
         "providers": _engine_slots_status(),
+        "failover": _failover_status(),
         "config_path": ENGINE_CONFIG_PATH,
     }
 
@@ -5552,6 +5768,18 @@ def api_set_engine(req: EngineReq):
             "error": f"Unknown provider '{req.provider}'. Choose one of: "
                      + ", ".join(VALID_PROVIDERS) + "."})
     slot = PROVIDER_SLOTS[p]
+    if req.failover_order is not None:
+        order = [x.strip().lower() for x in req.failover_order.split(",")
+                 if x.strip()]
+        unknown = [x for x in order if x not in VALID_PROVIDERS]
+        if unknown:
+            return JSONResponse(status_code=400, content={
+                "error": "Unknown provider(s) in failover order: "
+                         + ", ".join(unknown) + ". Choose from: "
+                         + ", ".join(VALID_PROVIDERS) + "."})
+        ENGINE_CONFIG["failover_order"] = list(dict.fromkeys(order))
+    if req.failover_enabled is not None:
+        ENGINE_CONFIG["failover_enabled"] = bool(req.failover_enabled)
     if req.base_url.strip():
         ENGINE_CONFIG["urls"][p] = req.base_url.strip()
     elif p in ("azure", "custom") and not ENGINE_CONFIG["urls"].get(p):
@@ -5588,6 +5816,7 @@ def api_set_engine(req: EngineReq):
             "base_url": ENGINE_CONFIG["urls"].get(p, ""), "has_key": has_key,
             "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()},
             "providers": _engine_slots_status(),
+            "failover": _failover_status(),
             "persisted": persisted, "warning": warning}
 
 

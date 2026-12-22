@@ -1372,6 +1372,20 @@
                 </p>
                 <label>Temperature (0.0 - 1.0, applies to the active slot)</label>
                 <input id="engTemp" type="number" step="0.1" min="0" max="1" style="max-width:160px;">
+                <div style="margin-top:14px; border:1px solid #30363d; border-radius:10px; padding:12px;">
+                    <label style="display:flex; gap:8px; align-items:center; cursor:pointer;">
+                        <input id="engFailover" type="checkbox" checked style="width:auto;">
+                        <b>🔀 Auto-switch provider on usage limit</b>
+                    </label>
+                    <p style="margin:6px 0; font-size:13px; opacity:.85;">
+                        If the active provider hits its quota / usage / rate limit, the same
+                        request retries on the next configured provider below, and the switch
+                        is logged in Console and noted in chat. Auth or context errors do not switch.
+                    </p>
+                    <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
+                    <input id="engFailoverOrder" placeholder="genai, openai, claude, openrouter, groq, deepseek, xai, mistral, azure, ollama, custom">
+                    <p id="engFailoverStatus" style="margin:8px 0 0; font-size:13px;"></p>
+                </div>
                 <div id="engSlots" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; margin-top:14px;"></div>
                 <p id="engStatus" style="min-height:1.2em; margin:10px 0 0; font-size:13px;"></p>
                 <details style="margin-top:14px;">
@@ -1392,6 +1406,11 @@
                     <pre id="engEnvTemplate" style="overflow:auto; font-size:12px; padding:10px; border:1px solid #30363d; border-radius:8px;"># --- Active provider (optional; Engine UI Apply also sets this) ---
 ENGINE_PROVIDER=genai
 MODEL_NAME=gemini-3.5-flash-lite
+
+# --- Provider auto-failover on usage limit (default on) ---
+ENGINE_FAILOVER=true
+# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,groq,deepseek,xai,mistral,azure,ollama,custom
+# ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
 # --- Provider API keys (one slot each; leave unused ones blank) ---
 GEMINI_API_KEY=
@@ -1438,6 +1457,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
     "custom": "your-model-name"
   },
   "temperature": 0.3,
+  "failover_enabled": true,
+  "failover_order": ["genai", "openai", "claude"],
   "urls": {
     "genai": "https://generativelanguage.googleapis.com",
     "openai": "https://api.openai.com/v1",
@@ -4660,6 +4681,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         ${slot.active ? '<span class="badge-ok">● Active</span>' : ''}
                     </div>
                     <div style="margin:6px 0;">${engineSlotBadge(slot)}
+                        ${slot.cooling_down ? '<span class="badge-warn">⏳ Cooling down (usage limit)</span>' : ''}
                         ${slot.env_key ? `<span style="font-size:12px; opacity:.75;">.env: <code>${escapeHtml(slot.env_key)}</code></span>` : ''}
                     </div>
                     <label>Model ${slot.id === 'azure' ? '(deployment name)' : ''}</label>
@@ -4693,6 +4715,20 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             const cp = document.getElementById('engConfigPath');
             if (cp && engineState.config_path) cp.innerText = engineState.config_path;
+            const fo = engineState.failover || {};
+            const foEl = document.getElementById('engFailover');
+            if (foEl) foEl.checked = fo.enabled !== false;
+            const orderEl = document.getElementById('engFailoverOrder');
+            if (orderEl && document.activeElement !== orderEl)
+                orderEl.value = (fo.order || []).join(', ');
+            const foStatus = document.getElementById('engFailoverStatus');
+            if (foStatus) {
+                const configured = (fo.configured || []).join(' → ') || 'none configured yet';
+                foStatus.innerText = (fo.enabled === false ? 'Auto-switch OFF. ' : 'Auto-switch ON. ') +
+                    'Configured failover chain: ' + configured + '.' +
+                    ((fo.cooling_down || []).length ? ' Cooling down: ' + fo.cooling_down.join(', ') + '.' : '') +
+                    (fo.last_switch ? ' Last switch: ' + fo.last_switch.note + '.' : ' No provider switch yet.');
+            }
         }
 
         async function loadEngine() {
@@ -4746,7 +4782,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         model: document.getElementById('engModel-' + provider).value,
                         temperature: parseFloat(document.getElementById('engTemp').value || 0.3),
                         api_key: clearKey || !keyEl ? '' : keyEl.value,
-                        clear_key: !!clearKey
+                        clear_key: !!clearKey,
+                        failover_enabled: document.getElementById('engFailover').checked,
+                        failover_order: document.getElementById('engFailoverOrder').value
                     })
                 });
                 try { data = await res.json(); } catch (e) {}

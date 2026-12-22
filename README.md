@@ -30,6 +30,19 @@ model). OpenRouter/Groq/DeepSeek/xAI/Mistral/Custom route through the
 OpenAI-compatible client with that slot's base URL; Azure uses the
 AzureOpenAI client; GenAI/Claude use their native SDKs.
 
+**Auto-switch on usage limit:** with multiple providers configured, if
+the active provider hits its quota / usage / rate limit, the same chat
+(or prompt-refine) request automatically retries on the next configured
+provider — active first, then your failover order (Engine tab, default
+slot order) — until one succeeds. Each switch is logged in Console
+(`🔀 Switched provider: … hit its usage/quota limit → …`), noted in the
+chat response, and shown as the last switch in Engine; the exhausted
+provider cools down (default 300s) so the next request starts past it.
+Auth, invalid-model, and context-too-long errors do not switch. Toggle
+or reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER`
+in `.env`. If every configured provider is at its limit, chat shows the
+quota response listing the providers tried, in order.
+
 There are two config files for the same slots. Precedence:
 **environment / `.env` > saved `engine_config.json` > defaults**.
 
@@ -43,6 +56,11 @@ a plain restart does not reload `.env`.
 # --- Active provider (optional; Engine UI Apply also sets this) ---
 ENGINE_PROVIDER=genai
 MODEL_NAME=gemini-3.5-flash-lite
+
+# --- Provider auto-failover on usage limit (default on) ---
+ENGINE_FAILOVER=true
+# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,groq,deepseek,xai,mistral,azure,ollama,custom
+# ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
 # --- Provider API keys (one slot each) ---
 GEMINI_API_KEY=
@@ -103,6 +121,8 @@ never commit real keys):
     "custom": "your-model-name"
   },
   "temperature": 0.3,
+  "failover_enabled": true,
+  "failover_order": ["genai", "openai", "claude"],
   "urls": {
     "genai": "https://generativelanguage.googleapis.com",
     "openai": "https://api.openai.com/v1",
