@@ -517,6 +517,7 @@ CONSOLE_LOGS = []
 CHAT_HISTORY = []
 PENDING_APPROVALS = {}
 RUNNING_APPS = {}
+BACKEND_STATES = {}  # app name -> {phase, port, exit_code, ...} per app
 
 # ---------------------------------------------------------------------------
 # CHAT SESSIONS (fifth batch, ported from the hosted preview)
@@ -3183,6 +3184,7 @@ def app_start(name: str) -> str:
             stdout=logf, stderr=subprocess.STDOUT
         )
         RUNNING_APPS[name] = {"proc": proc, "port": port, "started": time.time()}
+        BACKEND_STATES[name] = {"phase": "running", "port": port, "exit_code": None, "proc": proc}
         time.sleep(1.5)
         if proc.poll() is not None:
             RUNNING_APPS.pop(name, None)
@@ -3198,12 +3200,15 @@ def app_stop(name: str) -> str:
     _app_dir(name)
     info = RUNNING_APPS.pop(name, None)
     if not info or info["proc"].poll() is not None:
+        BACKEND_STATES[name] = {"phase": "stopped", "exit_code": None}
         return f"'{name}' is not running."
+    BACKEND_STATES[name] = {"phase": "stopping", "exit_code": None, "proc": info["proc"]}
     info["proc"].terminate()
     try:
         info["proc"].wait(timeout=5)
     except subprocess.TimeoutExpired:
         info["proc"].kill()
+    BACKEND_STATES[name] = {"phase": "stopped", "exit_code": None}
     log_console("APPS", f"Stopped {name}")
     return f"Stopped '{name}'."
 
@@ -3241,11 +3246,25 @@ def list_apps_info() -> list:
         kind = "server" if os.path.exists(os.path.join(d, "main.py")) else (
             "static" if os.path.exists(os.path.join(d, "index.html")) else "empty")
         running = _is_running(name)
+        _state = BACKEND_STATES.get(name) or {}
+        _phase = _state.get("phase")
+        if kind != "server":
+            backend_status = "static"
+        elif _phase in ("starting", "installing", "waiting", "stopping"):
+            backend_status = _phase
+        elif running:
+            backend_status = "running"
+        elif _phase == "failed" or _state.get("exit_code") is not None:
+            backend_status = "failed"
+        else:
+            backend_status = "stopped"
         out.append({
             "name": name,
             "description": manifest.get("description", ""),
             "type": kind,
             "running": running,
+            "backend_status": backend_status,
+            "backend_alive": running,
             "port": RUNNING_APPS[name]["port"] if running else None,
             # Front-end the viewer can run live in the browser: a static
             # index.html, or (for server apps) a stored front-end page.
@@ -6852,7 +6871,8 @@ try:
     _tw12_ctx = {
         "WORKSPACE_DIR": WORKSPACE_DIR, "APPS_DIR": APPS_DIR,
         "safe_path": safe_path, "rel_of": rel_of, "log_console": log_console,
-        "RUNNING_APPS": RUNNING_APPS, "APP_PORTS": APP_PORTS,
+        "RUNNING_APPS": RUNNING_APPS, "BACKEND_STATES": BACKEND_STATES,
+        "APP_PORTS": APP_PORTS,
         "clean_env": clean_env, "load_voice_profiles": load_voice_profiles,
         "save_voice_profiles": save_voice_profiles,
         "create_chat_session": create_chat_session,

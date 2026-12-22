@@ -6748,7 +6748,29 @@ function tw12OpenChatGeneration(mode, prompt, style, size) {
 /* ---- Apps resizable split + list + backends (items 8,9,16,17,30) ---- */
 let tw12Apps = [];
 let tw12ViewedApp = null;
-let tw12BackendPoll = null;
+let tw12BackendPolls = {};  // app name -> interval, one poller per app
+let tw12AppOps = {};        // app name -> 'starting' | 'stopping' (that row only)
+let tw12ViewedIsServer = false;
+function tw12AppStatus(a) {
+  if (!a) return 'stopped';
+  return tw12AppOps[a.name] || a.backend_status ||
+    (a.running ? 'running' : 'stopped');
+}
+function tw12SyncBackendButtons() {
+  const runBtn = tw12El('tw12BackendRunBtn');
+  const stopBtn = tw12El('tw12BackendStopBtn');
+  if (!runBtn || !stopBtn) return;
+  const app = tw12Apps.find(a => a.name === tw12ViewedApp) || { name: tw12ViewedApp };
+  const st = tw12AppStatus(app);
+  const starting = ['starting', 'installing', 'waiting'].includes(st);
+  runBtn.style.display = tw12ViewedIsServer && st !== 'running' && st !== 'stopping' ? '' : 'none';
+  runBtn.disabled = starting;
+  runBtn.textContent = starting ? '◐ Starting…' : '▶ Run backend';
+  stopBtn.style.display = tw12ViewedIsServer &&
+    (st === 'running' || starting || st === 'stopping') ? '' : 'none';
+  stopBtn.disabled = st === 'stopping';
+  stopBtn.textContent = st === 'stopping' ? '◐ Stopping…' : '■ Stop backend';
+}
 let tw12AppsWidth = Math.min(720, Math.max(260,
   parseInt(localStorage.getItem('agent-bench-apps-width') || '420', 10) || 420));
 function tw12ApplyAppsWidth() {
@@ -6787,13 +6809,14 @@ function tw12InitAppsSplit() {
   });
 }
 function tw12BackendBadgeHtml(app) {
-  const st = app.backend_status || (app.running ? 'running' : 'stopped');
+  const st = tw12AppStatus(app);
   const label = { running: '● running' + (app.port ? ' :' + app.port : ''),
     starting: '◐ starting…', installing: '◐ installing requirements…',
+    stopping: '◐ stopping…',
     waiting: '◐ waiting for setup', failed: '● backend failed',
     stopped: '○ stopped', static: 'static' }[st] || st;
   const cls = st === 'running' ? 'running' : st === 'failed' ? 'failed'
-    : (st === 'starting' || st === 'installing' || st === 'waiting') ? st : '';
+    : (st === 'starting' || st === 'installing' || st === 'waiting' || st === 'stopping') ? 'starting' : '';
   return '<span class="tw12-badge ' + cls + '">' + tw12Esc(label) + '</span>';
 }
 async function tw12LoadApps() {
@@ -6815,6 +6838,16 @@ async function tw12LoadApps() {
     seen[key] = true;
     return true;
   });
+  tw12Apps.forEach(a => {
+    const op = tw12AppOps[a.name];
+    if ((op === 'starting' && a.backend_status === 'running') ||
+        (op === 'stopping' && ['stopped', 'failed'].includes(a.backend_status))) {
+      delete tw12AppOps[a.name];
+    }
+  });
+  tw12RenderApps();
+}
+function tw12RenderApps() {
   const count = tw12El('tw12AppsCount');
   if (count) count.textContent = tw12Apps.length ? '(' + tw12Apps.length + ')' : '';
   const el = tw12El('appList');
@@ -6822,15 +6855,21 @@ async function tw12LoadApps() {
     el.innerHTML = tw12Apps.length ? tw12Apps.map(a => {
       const viewed = tw12ViewedApp === a.name;
       const isServer = a.type === 'server' || a.kind === 'server' || a.has_main_py;
+      const st = tw12AppStatus(a);
+      const starting = ['starting', 'installing', 'waiting'].includes(st);
       return '<div class="tw12-app-row' + (viewed ? ' viewed' : '') + '">' +
         '<div><b>' + tw12Esc(a.name) + '</b> ' + tw12BackendBadgeHtml(a) +
         '<div class="dim">' + tw12Esc(a.description || a.type || '') +
         (viewed ? ' · ▲ In viewer — same app' : '') + '</div></div>' +
         '<div class="actions">' +
         '<button type="button" class="secondary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\')">View</button>' +
-        (isServer && !a.running
+        (isServer && !starting && st !== 'running' && st !== 'stopping'
           ? '<button type="button" class="primary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\', true)">Run</button>' : '') +
-        (isServer && a.running
+        (isServer && starting
+          ? '<button type="button" class="primary" disabled>◐ Starting…</button>' : '') +
+        (isServer && st === 'stopping'
+          ? '<button type="button" class="danger" disabled>◐ Stopping…</button>' : '') +
+        (isServer && (st === 'running' || starting)
           ? '<button type="button" class="danger" onclick="tw12BackendStop(\'' + tw12Esc(a.name) + '\')">Stop</button>' : '') +
         '<button type="button" class="secondary" onclick="tw12IdeOpenScope(\'' + tw12Esc(a.name) + '\')">IDE</button>' +
         '<button type="button" class="danger" onclick="tw12DeleteApp(\'' + tw12Esc(a.name) + '\')">Delete</button>' +
@@ -6839,12 +6878,13 @@ async function tw12LoadApps() {
   }
   const picker = tw12El('tw12RunningPicker');
   if (picker) {
-    const running = tw12Apps.filter(a => a.running);
+    const running = tw12Apps.filter(a => tw12AppStatus(a) === 'running');
     picker.innerHTML = running.length ? running.map(a =>
       '<button type="button" class="secondary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\')">▶ ' +
       tw12Esc(a.name) + '</button>').join('')
       : '<span class="tw12-note">Nothing is running yet.</span>';
   }
+  tw12SyncBackendButtons();
 }
 async function tw12DeleteApp(name) {
   if (!confirm('Delete app "' + name + '"? An auto-registered app will not resurrect.')) return;
@@ -6862,11 +6902,11 @@ async function tw12ViewApp(name, runBackend) {
   if (empty) empty.style.display = 'none';
   if (card) card.style.display = 'block';
   tw12El('appViewerTitle').textContent = '▶ ' + name;
-  tw12LoadApps();
+  await tw12LoadApps();
   const app = tw12Apps.find(a => a.name === name) || {};
   const isServer = app.type === 'server' || app.kind === 'server' || app.has_main_py;
-  tw12El('tw12BackendRunBtn').style.display = isServer ? '' : 'none';
-  tw12El('tw12BackendStopBtn').style.display = isServer ? '' : 'none';
+  tw12ViewedIsServer = !!isServer;
+  tw12SyncBackendButtons();
   tw12El('tw12BackendBadge').style.display = isServer ? '' : 'none';
   let info = {};
   try {
@@ -6913,7 +6953,7 @@ async function tw12ViewApp(name, runBackend) {
 function tw12ClosePreview() {
   tw12ViewedApp = null;
   tw12GuiStop();
-  if (tw12BackendPoll) { clearInterval(tw12BackendPoll); tw12BackendPoll = null; }
+  tw12ViewedIsServer = false;  // per-app pollers keep running for their own app
   const card = tw12El('appViewerCard');
   if (card) card.style.display = 'none';
   const empty = tw12El('tw12PreviewEmpty');
@@ -6943,12 +6983,14 @@ function tw12TogglePreviewFull() {
    Badge is green only when alive AND its port accepts. */
 async function tw12BackendRun(name) {
   name = name || tw12ViewedApp;
-  if (!name) return;
+  if (!name || tw12AppOps[name]) return;
+  tw12AppOps[name] = 'starting';  // only this app's row/viewer changes
+  tw12RenderApps();
   tw12ShowBackendState(name, { status: 'starting', message: 'starting backend…' });
   try {
     const data = await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/backend/run',
       tw12JsonOpts('POST', {}));
-    tw12ShowBackendState(name, data);
+    tw12ShowBackendState(name, data.backend || data);
   } catch (e) {
     tw12ShowBackendState(name, { status: 'starting',
       message: 'Start response lost — checking the real backend state…' });
@@ -6957,15 +6999,26 @@ async function tw12BackendRun(name) {
 }
 async function tw12BackendStop(name) {
   name = name || tw12ViewedApp;
-  if (!name) return;
+  if (!name || tw12AppOps[name] === 'stopping') return;
+  tw12AppOps[name] = 'stopping';  // only this app's row/viewer changes
+  tw12RenderApps();
   try {
     await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/backend/stop',
       tw12JsonOpts('POST', {}));
-  } catch (e) { alert(e.message); }
+  } catch (e) { delete tw12AppOps[name]; alert(e.message); }
   tw12PollBackend(name);
   tw12LoadApps();
 }
 function tw12ShowBackendState(name, st) {
+  const entry = tw12Apps.find(a => a.name === name);
+  const status0 = st.status || (st.running ? 'running' : 'stopped');
+  if (entry) {
+    entry.backend_status = status0;
+    entry.running = !!st.alive || status0 === 'running';
+    if (st.port) entry.port = st.port;
+  }
+  if (['running', 'failed', 'stopped'].includes(status0)) delete tw12AppOps[name];
+  tw12RenderApps();
   if (tw12ViewedApp !== name) return;
   const badge = tw12El('tw12BackendBadge');
   const banner = tw12El('tw12BackendBanner');
@@ -6977,7 +7030,8 @@ function tw12ShowBackendState(name, st) {
       : status === 'failed' ? 'failed' : status);
     badge.textContent = { running: '● running' + (st.port ? ' :' + st.port : ''),
       starting: '◐ starting backend…', installing: '◐ installing requirements…',
-      waiting: '◐ waiting for first-run setup', failed: '● backend failed',
+      waiting: '◐ waiting for first-run setup', stopping: '◐ stopping…',
+      failed: '● backend failed',
       stopped: '○ stopped' }[status] || status;
   }
   const note = st.message || st.error ||
@@ -6996,26 +7050,29 @@ function tw12ShowBackendState(name, st) {
   }
 }
 function tw12PollBackend(name) {
-  if (tw12BackendPoll) clearInterval(tw12BackendPoll);
+  if (!name || tw12BackendPolls[name]) return;  // one poller per app
   let inFlight = false;
   const tick = async () => {
-    if (inFlight || tw12ViewedApp !== name) return;
+    if (inFlight) return;
     inFlight = true;
     try {
-      const st = await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/backend/status');
+      const data = await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/backend/status');
+      const st = data.backend || data;
       tw12ShowBackendState(name, st);
-      if (st.status === 'running' || st.status === 'failed' || st.status === 'stopped') {
-        clearInterval(tw12BackendPoll); tw12BackendPoll = null;
+      if (['running', 'failed', 'stopped'].includes(st.status)) {
+        clearInterval(tw12BackendPolls[name]);
+        delete tw12BackendPolls[name];
         tw12LoadApps();
-        if (st.status === 'running' && tw12El('tw12GuiPanel').style.display !== 'none') {
+        if (st.status === 'running' && tw12ViewedApp === name &&
+            tw12El('tw12GuiPanel').style.display !== 'none') {
           tw12GuiStart(name);
         }
       }
-    } catch (e) { /* keep polling through transient failures */ }
+    } catch (e) { /* keep polling this app through transient failures */ }
     inFlight = false;
   };
   tick();
-  tw12BackendPoll = setInterval(tick, 2000);
+  tw12BackendPolls[name] = setInterval(tick, 2000);
 }
 /* Import (item 2) + Create App */
 async function tw12ImportApp() {

@@ -219,7 +219,7 @@ def register_twelfth(app, ctx):
     jobs = {}            # job_id -> dict
     jobs_lock = threading.Lock()
     sessions = {}        # (session_id, shell, scope) -> {"cwd": abs path}
-    backends = {}        # app name -> backend state dict
+    backends = ctx.setdefault("BACKEND_STATES", {})  # app name -> state, shared with /api/apps
     backends_lock = threading.Lock()
     audio = {}           # app name -> {"speaker": bytearray, "speaker_seq": int,
     #                                     "mic": bytearray, "mic_seq": int, ...}
@@ -1382,11 +1382,13 @@ def register_twelfth(app, ctx):
         accepting = bool(alive and effective and port_accepts(effective))
         if accepting:
             status = "running"
+        elif state.get("phase") == "stopping":
+            status = "stopping"
         elif alive and state.get("phase") == "installing":
             status = "installing"
         elif alive:
             status = "waiting" if _now() - (state.get("started") or _now()) > 8 else "starting"
-        elif state.get("phase") in ("installing", "starting"):
+        elif state.get("phase") in ("installing", "starting", "stopping"):
             status = state["phase"]
         elif state.get("exit_code") is not None:
             status = "failed"
@@ -1531,15 +1533,21 @@ def register_twelfth(app, ctx):
             state = backends.get(exact) or {}
             proc = (info or {}).get("proc") or state.get("proc")
             if state:
-                state.update(phase="stopped", adopted_port=None)
+                state.update(phase="stopping", adopted_port=None, exit_code=None)
         job = jobs.get(state.get("job_id") or "")
         if job and job["status"] == "running":
             job["status"] = "cancelled"
         if proc and proc.poll() is None:
             _kill_tree(proc)
             log_console("APPS", f"Stopped backend {exact}")
-            return True
-        return False
+            stopped = True
+        else:
+            stopped = False
+        with backends_lock:
+            state = backends.get(exact) or {}
+            state.update(phase="stopped", adopted_port=None, exit_code=None)
+            backends[exact] = state
+        return stopped
 
     @app.post("/api/twelfth/apps/{name}/backend/start")
     def backend_start(request: Request, name: str, install: bool = True):
