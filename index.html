@@ -1386,6 +1386,17 @@
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
                     <input id="engFailoverOrder" placeholder="genai, openai, claude, openrouter, groq, deepseek, xai, mistral, azure, ollama, custom">
                     <p id="engFailoverStatus" style="margin:8px 0 0; font-size:13px;"></p>
+                    <label style="display:flex; gap:8px; align-items:center; cursor:pointer; margin-top:12px;">
+                        <input id="engLocalFallback" type="checkbox" checked style="width:auto;">
+                        <b>🔀 Switch to local apps on usage limit</b>
+                    </label>
+                    <p style="margin:6px 0; font-size:13px; opacity:.85;">
+                        If every provider hits its usage limit during image/video creation, switch to the
+                        local <b>media_studio</b> app; for audio, switch to the local <b>voice_studio</b> app.
+                        Prompt/text is carried into that app, the switch is logged in Console and noted in chat,
+                        and the local result is saved back to the session/Files.
+                    </p>
+                    <p id="engLocalFallbackStatus" style="margin:8px 0 0; font-size:13px;"></p>
                 </div>
                 <div id="engSlots" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; margin-top:14px;"></div>
                 <p id="engStatus" style="min-height:1.2em; margin:10px 0 0; font-size:13px;"></p>
@@ -1410,6 +1421,7 @@ MODEL_NAME=gemini-3.5-flash-lite
 
 # --- Provider auto-failover on usage limit (default on) ---
 ENGINE_FAILOVER=true
+LOCAL_MEDIA_FALLBACK=true
 # ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,groq,deepseek,xai,mistral,azure,ollama,custom
 # ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
@@ -4866,6 +4878,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const orderEl = document.getElementById('engFailoverOrder');
             if (orderEl && document.activeElement !== orderEl)
                 orderEl.value = (fo.order || []).join(', ');
+            const lf = engineState.local_fallback || {};
+            const lfEl = document.getElementById('engLocalFallback');
+            if (lfEl) lfEl.checked = lf.enabled !== false;
+            const lfStatus = document.getElementById('engLocalFallbackStatus');
+            if (lfStatus) lfStatus.innerText = (lf.enabled === false ? 'Local fallback OFF. ' : 'Local fallback ON. ') +
+                'media_studio ' + (lf.media_studio_present ? 'present' : 'MISSING') +
+                ', voice_studio ' + (lf.voice_studio_present ? 'present' : 'MISSING') + '.';
             const foStatus = document.getElementById('engFailoverStatus');
             if (foStatus) {
                 const configured = (fo.configured || []).join(' → ') || 'none configured yet';
@@ -4929,7 +4948,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         api_key: clearKey || !keyEl ? '' : keyEl.value,
                         clear_key: !!clearKey,
                         failover_enabled: document.getElementById('engFailover').checked,
-                        failover_order: document.getElementById('engFailoverOrder').value
+                        failover_order: document.getElementById('engFailoverOrder').value,
+                        local_fallback_enabled: document.getElementById('engLocalFallback').checked
                     })
                 });
                 try { data = await res.json(); } catch (e) {}

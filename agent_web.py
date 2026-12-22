@@ -398,6 +398,11 @@ ENGINE_CONFIG = {
     "failover_order": [p.strip().lower() for p in
                        clean_env("ENGINE_FAILOVER_ORDER").split(",")
                        if p.strip().lower() in PROVIDER_SLOTS],
+    # Local-app fallback: when every provider hits its usage limit during
+    # image/video creation, switch to the local media_studio app; audio
+    # switches to voice_studio. LOCAL_MEDIA_FALLBACK=false disables.
+    "local_fallback_enabled": clean_env("LOCAL_MEDIA_FALLBACK", "true").lower()
+                        not in ("0", "false", "no", "off"),
     "failover_cooldown_seconds": max(0, int(
         clean_env("ENGINE_FAILOVER_COOLDOWN_SECONDS", "300") or 300))
         if clean_env("ENGINE_FAILOVER_COOLDOWN_SECONDS", "300").isdigit()
@@ -442,6 +447,9 @@ def _load_saved_engine_config():
     if isinstance(saved.get("failover_enabled"), bool) \
             and not clean_env("ENGINE_FAILOVER"):
         ENGINE_CONFIG["failover_enabled"] = saved["failover_enabled"]
+    if isinstance(saved.get("local_fallback_enabled"), bool) \
+            and not clean_env("LOCAL_MEDIA_FALLBACK"):
+        ENGINE_CONFIG["local_fallback_enabled"] = saved["local_fallback_enabled"]
     if isinstance(saved.get("failover_order"), list) \
             and not clean_env("ENGINE_FAILOVER_ORDER"):
         ENGINE_CONFIG["failover_order"] = [
@@ -486,6 +494,7 @@ def _save_engine_config_file() -> bool:
                        "models": ENGINE_CONFIG["models"],
                        "temperature": ENGINE_CONFIG["temperature"],
                        "failover_enabled": ENGINE_CONFIG["failover_enabled"],
+                       "local_fallback_enabled": ENGINE_CONFIG.get("local_fallback_enabled", True),
                        "failover_order": ENGINE_CONFIG["failover_order"],
                        "urls": ENGINE_CONFIG["urls"],
                        "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
@@ -1405,6 +1414,95 @@ def _failover_status() -> dict:
 
 
 # ---------------------------------------------------------------------------
+# LOCAL-APP FALLBACK (usage limit -> media_studio / voice_studio)
+# Hoang: "when usage limit is up during creating image and video, switch
+# to local media_studio app, and for audio switch to voice_media" -- the
+# workspace app is voice_studio (no voice_media app exists). When every
+# configured provider is quota/rate-limit/unavailable, generation switches
+# to the local app path: the prompt/options are carried into that app's
+# data file (data/<app>/app-data.json, fallback_handoff) so opening it in
+# Apps shows the carried request, the switch is logged, and a local
+# result is generated and saved back to the session/Files. Toggle:
+# Engine "local fallback" / LOCAL_MEDIA_FALLBACK=false.
+LOCAL_FALLBACK_APPS = {"image": "media_studio", "video": "media_studio",
+                       "audio": "voice_studio"}
+LIMIT_KINDS = ("quota", "rate_limit", "unavailable")
+
+def _local_fallback_enabled() -> bool:
+    return bool(ENGINE_CONFIG.get("local_fallback_enabled", True))
+
+def _local_app_exists(app: str) -> bool:
+    return os.path.isfile(os.path.join(WORKSPACE_DIR, "apps", app, "index.html")) \
+        or os.path.isfile(os.path.join(WORKSPACE_DIR, "apps", app, "main.py"))
+
+def _local_fallback_handoff(kind: str, payload: dict) -> str:
+    """Carry the request into the local app + log the switch. Returns the
+    chat-visible note. Raises plainly if the local app is missing."""
+    app = LOCAL_FALLBACK_APPS[kind]
+    if not _local_app_exists(app):
+        raise RuntimeError(
+            f"all providers hit their usage limit and the local {app} app "
+            f"is missing (apps/{app}/ not found) -- prompt preserved, "
+            "restore the app in Apps or retry when the limit resets")
+    note = f"\U0001f500 Switched to local {app} app (usage limit)"
+    try:
+        rel = f"data/{app}/app-data.json"
+        full = safe_path(rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        data = {}
+        try:
+            with open(full, encoding="utf-8") as f:
+                data = json.load(f) or {}
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data["fallback_handoff"] = {**payload, "kind": kind, "app": app,
+            "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "note": note}
+        with open(full, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except Exception as e:
+        log_console("ENGINE", f"Local fallback handoff write failed: {e}")
+    log_console("ENGINE", note + f" for {kind} creation; prompt carried to "
+                f"Apps -> {app} (data/{app}/app-data.json)")
+    return note
+
+def _local_image_bytes(prompt, refs=None):
+    """Local media_studio-style image: procedural PNG seeded by the prompt,
+    stdlib only (no Pillow dependency). A reference image is carried in
+    the handoff; the local art is seeded from prompt + reference name."""
+    import hashlib, io, random, struct, zlib
+    seed_src = (prompt or "") + "".join(a.get("name", "") for a in (refs or []))
+    rng = random.Random(int(hashlib.sha256(seed_src.encode()).hexdigest()[:8], 16))
+    W = H = 512
+    top = tuple(rng.randint(20, 120) for _ in range(3))
+    bottom = tuple(rng.randint(120, 235) for _ in range(3))
+    circles = [(rng.randint(0, W), rng.randint(0, H), rng.randint(20, 140),
+                tuple(rng.randint(60, 255) for _ in range(3))) for _ in range(40)]
+    raw = bytearray()
+    for y in range(H):
+        raw.append(0)
+        t = y / (H - 1)
+        bg = [int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)]
+        for x in range(W):
+            r, g, b = bg
+            for cx, cy, cr, col in circles:
+                if abs((x - cx) ** 2 + (y - cy) ** 2 - cr * cr) < cr * 6:
+                    r, g, b = col
+                    break
+            raw += bytes((r, g, b))
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+           + chunk(b"IEND", b""))
+    return png, ".png", "local media_studio app", "local procedural"
+
+
+# ---------------------------------------------------------------------------
 # AGENT REGISTRY (backed by workspace/agents/*.json, hot-reloaded every turn)
 # ---------------------------------------------------------------------------
 DEFAULT_AGENTS = {
@@ -1834,39 +1932,50 @@ def _run_speech_job(job_id: str):
                 audio_bytes = buf.getvalue()
             except ImportError:
                 pass
-        # 3. Gemini TTS when a key is configured.
+        # 3. Gemini TTS when a key is configured. On usage limit, switch
+        # to the local voice_studio path (espeak below) instead of failing.
+        _speech_local_note = ""
         if not audio_bytes and ENGINE_CONFIG["keys"].get("genai"):
-            client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
-                                  http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
-            model = clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts")
-            resp = client.models.generate_content(
-                model=model, contents=[text],
-                config=types.GenerateContentConfig(
-                    response_modalities=["AUDIO"],
-                    speech_config=types.SpeechConfig(
-                        voice_config=types.VoiceConfig(
-                            preconfigured_voice_config=types.PreconfiguredVoiceConfig(
-                                voice_name=gemini_voice)))))
-            for cand in getattr(resp, "candidates", []) or []:
-                for part in getattr(getattr(cand, "content", None), "parts", []) or []:
-                    inline = getattr(part, "inline_data", None)
-                    if inline and getattr(inline, "data", None):
-                        audio_bytes = inline.data
-                        break
-            if not audio_bytes:
-                raise RuntimeError("Gemini TTS returned no audio.")
-            # Gemini TTS returns raw PCM; wrap it as WAV so browsers can play it.
-            import wave
-            wav_rel = rel.rsplit(".", 1)[0] + ".wav"
-            wav_full = safe_path(wav_rel)
-            with wave.open(wav_full, "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(24000)
-                w.writeframes(audio_bytes)
-            rel = wav_rel
-            full = wav_full
-            audio_bytes = None  # already written as WAV
+            try:
+                client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
+                                      http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+                model = clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts")
+                resp = client.models.generate_content(
+                    model=model, contents=[text],
+                    config=types.GenerateContentConfig(
+                        response_modalities=["AUDIO"],
+                        speech_config=types.SpeechConfig(
+                            voice_config=types.VoiceConfig(
+                                prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                                    voice_name=gemini_voice)))))
+                for cand in getattr(resp, "candidates", []) or []:
+                    for part in getattr(getattr(cand, "content", None), "parts", []) or []:
+                        inline = getattr(part, "inline_data", None)
+                        if inline and getattr(inline, "data", None):
+                            audio_bytes = inline.data
+                            break
+                if not audio_bytes:
+                    raise RuntimeError("Gemini TTS returned no audio.")
+                # Gemini TTS returns raw PCM; wrap it as WAV so browsers can play it.
+                import wave
+                wav_rel = rel.rsplit(".", 1)[0] + ".wav"
+                wav_full = safe_path(wav_rel)
+                with wave.open(wav_full, "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(24000)
+                    w.writeframes(audio_bytes)
+                rel = wav_rel
+                full = wav_full
+                audio_bytes = None  # already written as WAV
+            except Exception as _ge:
+                if classify_provider_error(_ge) in LIMIT_KINDS and _local_fallback_enabled():
+                    _speech_local_note = _local_fallback_handoff("audio", {
+                        "text": text, "voice_id": voice_id,
+                        "voice_label": job.get("voice_label", "")})
+                    audio_bytes = None
+                else:
+                    raise
         # 4. espeak-ng -> WAV -> MP3 via ffmpeg, if installed.
         if not audio_bytes:
             espeak = shutil.which("espeak-ng") or shutil.which("espeak")
@@ -1892,7 +2001,8 @@ def _run_speech_job(job_id: str):
         if not os.path.isfile(full) or os.path.getsize(full) == 0:
             raise RuntimeError("Speech synthesis finished but produced no audio file.")
         with SPEECH_JOBS_LOCK:
-            job.update({"status": "ready", "audio_path": rel, "error": None})
+            job.update({"status": "ready", "audio_path": rel, "error": None,
+                        "note": _speech_local_note})
         record_outcome(job.get("agent_id", "tts"), "audio")
         log_console("AUDIO", f"Speech ready: {rel} ({job.get('voice_label', '')})")
     except Exception as e:
@@ -2294,7 +2404,7 @@ def _openai_image_bytes(prompt, refs):
     return base64.b64decode(b64), ".png", "OpenAI", model
 
 
-def generate_image_bytes(prompt, refs=None):
+def generate_image_bytes(prompt, refs=None, media_kind="image"):
     """(bytes, ext, provider_label, model); plain RuntimeError on failure."""
     attempts = []
     order = ["genai", "openai"]
@@ -2317,6 +2427,13 @@ def generate_image_bytes(prompt, refs=None):
                 break
             if prov != order[-1]:
                 log_console("ENGINE", f"\U0001f500 Image provider switch: {prov} ({kind}) -> next available")
+    kinds = [classify_provider_error(Exception(e.split(": ", 1)[-1])) for e in errors]
+    if attempts and _local_fallback_enabled() and errors and \
+            all(k in LIMIT_KINDS for k in kinds):
+        note = _local_fallback_handoff(media_kind, {"prompt": prompt,
+            "references": [a.get("name", "") for a in (refs or [])]})
+        data, ext, label, model = _local_image_bytes(prompt, refs)
+        return data, ext, label + " -- " + note, model
     if not attempts:
         raise RuntimeError("no image provider key configured -- set GEMINI_API_KEY "
                            "or OPENAI_API_KEY in .env / Engine, then recreate")
@@ -2606,6 +2723,49 @@ def _run_actual_video_job(job_id: str):
         log_console("VIDEO", f"Actual video ready: {rel} (from {job['preview_path']})")
     except Exception as e:
         _kind, _msg = format_provider_error(e, "genai", VIDEO_MODEL)
+        # Usage limit on Veo -> switch to local media_studio: animate the
+        # exact preview frame locally with ffmpeg (slow zoom), saved as
+        # the actual video with the switch noted on the job.
+        if _kind in LIMIT_KINDS and _local_fallback_enabled():
+            try:
+                note = _local_fallback_handoff("video", {
+                    "prompt": job.get("prompt", ""),
+                    "preview_path": job.get("preview_path", ""),
+                    "options": job.get("options", {})})
+                preview_full = resolve_existing(job["preview_path"])
+                if not preview_full or not shutil.which("ffmpeg"):
+                    raise RuntimeError("ffmpeg or preview frame missing for local video")
+                opts = job["options"]
+                secs = VIDEO_LENGTHS[opts["length"]]
+                w, h = (720, 1280) if opts["view"] == "portrait" else (1280, 720)
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                slug = re.sub(r"[^a-z0-9_-]", "-",
+                              os.path.splitext(os.path.basename(job["preview_path"]))[0].lower())[:40] or "video"
+                rel = f"data/videos/{slug}-local-{stamp}.mp4"
+                full = safe_path(rel)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                vf = (f"scale={w*2}:{h*2},zoompan=z='min(zoom+0.0015,1.5)'"
+                      f":d={secs*25}:s={w}x{h}:fps=25,format=yuv420p")
+                r = subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", preview_full,
+                                    "-vf", vf, "-t", str(secs), "-c:v", "libx264",
+                                    "-movflags", "+faststart", full],
+                                   capture_output=True, text=True, timeout=300)
+                if r.returncode != 0 or not os.path.isfile(full):
+                    raise RuntimeError(f"local ffmpeg video failed: {r.stderr[-400:]}")
+                meta = {"preview_path": job["preview_path"], "video_path": rel,
+                        "options": opts, "prompt": job.get("prompt", ""),
+                        "local_fallback": note,
+                        "length_label": video_options_label(opts)}
+                with open(full + ".meta.json", "w", encoding="utf-8") as f:
+                    json.dump(meta, f, indent=2)
+                with VIDEO_JOBS_LOCK:
+                    job.update({"status": "ready", "video_path": rel,
+                                "error": None, "note": note})
+                log_console("VIDEO", f"Local media_studio video ready: {rel}")
+                return
+            except Exception as le:
+                log_console("VIDEO", f"Local fallback failed: {le}")
+                _msg = (_msg or str(e)) + f" Local media_studio fallback also failed: {le}"
         with VIDEO_JOBS_LOCK:
             job.update({"status": "failed",
                         "error": _msg if _kind else _redact_secrets(str(e))})
@@ -3751,6 +3911,7 @@ class EngineReq(BaseModel):
     clear_key: bool = False
     failover_enabled: bool | None = None
     failover_order: str | None = None  # comma-separated provider ids
+    local_fallback_enabled: bool | None = None
 
 class ModelsReq(BaseModel):
     provider: str
@@ -4073,7 +4234,8 @@ def api_chat(req: ChatReq):
             prompt = (display_message + "\n\n" + extra_system).strip()
             try:
                 data, ext, prov_label, img_model = generate_image_bytes(
-                    prompt, media_attachments or None)
+                    prompt, media_attachments or None,
+                    media_kind="video" if req.media_mode == "video" else "image")
             except Exception as e:
                 text = (f"\u26a0\ufe0f Image generation failed: {e}\n"
                         "Your prompt is kept in this session -- fix the "
@@ -6555,6 +6717,11 @@ def api_get_engine():
         # One slot per provider, each with its own key/model/base URL.
         "providers": _engine_slots_status(),
         "failover": _failover_status(),
+        "local_fallback": {"enabled": _local_fallback_enabled(),
+                           "image_video_app": "media_studio",
+                           "audio_app": "voice_studio",
+                           "media_studio_present": _local_app_exists("media_studio"),
+                           "voice_studio_present": _local_app_exists("voice_studio")},
         "config_path": ENGINE_CONFIG_PATH,
     }
 
@@ -6579,6 +6746,8 @@ def api_set_engine(req: EngineReq):
         ENGINE_CONFIG["failover_order"] = list(dict.fromkeys(order))
     if req.failover_enabled is not None:
         ENGINE_CONFIG["failover_enabled"] = bool(req.failover_enabled)
+    if req.local_fallback_enabled is not None:
+        ENGINE_CONFIG["local_fallback_enabled"] = bool(req.local_fallback_enabled)
     if req.base_url.strip():
         ENGINE_CONFIG["urls"][p] = req.base_url.strip()
     elif p in ("azure", "custom") and not ENGINE_CONFIG["urls"].get(p):
@@ -6616,6 +6785,7 @@ def api_set_engine(req: EngineReq):
             "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()},
             "providers": _engine_slots_status(),
             "failover": _failover_status(),
+            "local_fallback_enabled": _local_fallback_enabled(),
             "persisted": persisted, "warning": warning}
 
 

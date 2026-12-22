@@ -44,6 +44,19 @@ or reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER`
 in `.env`. If every configured provider is at its limit, chat shows the
 quota response listing the providers tried, in order.
 
+**Local-app fallback for media/audio:** if every provider hits its usage
+limit during image or video creation, generation switches to the local
+`media_studio` app; audio switches to the local `voice_studio` app (there
+is no `voice_media` app). The prompt/text and options are carried into
+that app (`data/<app>/app-data.json`, `fallback_handoff`, visible when you
+open it in Apps), the switch is logged in Console
+(`🔀 Switched to local media_studio app (usage limit)`) and noted in chat,
+and a local result is generated and saved back to the session/Files
+(procedural local image / ffmpeg-animated preview frame / espeak voice).
+Toggle in Engine or `LOCAL_MEDIA_FALLBACK=false` in `.env` (default on).
+If the local app is missing, the error says so plainly and the prompt is
+preserved in the session.
+
 There are two config files for the same slots. Precedence:
 **environment / `.env` > saved `engine_config.json` > defaults**.
 
@@ -60,6 +73,7 @@ MODEL_NAME=gemini-3.5-flash-lite
 
 # --- Provider auto-failover on usage limit (default on) ---
 ENGINE_FAILOVER=true
+LOCAL_MEDIA_FALLBACK=true
 # ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,groq,deepseek,xai,mistral,azure,ollama,custom
 # ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
