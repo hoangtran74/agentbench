@@ -1578,7 +1578,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 loadCharacterSheets();
             }
             if (id === 'files') showFilesView(currentFilesView || 'all');
-            if (id === 'apps') loadApps();
+            if (id === 'apps') { if (typeof tw12LoadApps === 'function') tw12LoadApps(); if (typeof tw12IdeLoadScopes === 'function') tw12IdeLoadScopes(); }
             if (id === 'engine') loadEngine();
         }
 
@@ -5044,25 +5044,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         });
 
         async function loadApps() {
-            const res = await fetch('/api/apps');
-            const data = await res.json();
-            const el = document.getElementById('appList');
-            if (!data.apps.length) { el.innerHTML = '<div style="color:#8b949e;">No apps yet. Ask the Director to build one.</div>'; return; }
-            el.innerHTML = data.apps.map(a => {
-                const status = a.type === 'static' ? '<span class="badge-ok">static</span>'
-                    : a.running ? `<span class="badge-ok">running :${a.port}</span>`
-                    : '<span class="badge">stopped</span>';
-                let actions = `<button type="button" class="secondary" onclick="openAppViewer('${a.name}')">View</button>`;
-                if (a.type === 'static') {
-                    actions += `<a class="secondary" href="/apps/${encodeURIComponent(a.name)}/" target="_blank" rel="noopener">Open</a>`;
-                } else if (a.type === 'server') {
-                    actions += a.running
-                        ? `<a class="secondary" href="${location.protocol}//${location.hostname}:${a.port}" target="_blank" rel="noopener">Open</a>
-                           <button type="button" class="danger" onclick="appAction('${a.name}','stop')">Stop</button>`
-                        : `<button type="button" class="primary" onclick="appAction('${a.name}','run')">Run</button>`;
-                }
-                return `<div class="app-row"><div><b>${escapeHtml(a.name)}</b> ${status}<div style="color:#8b949e; font-size:13px;">${escapeHtml(a.description || a.type)}</div></div><div class="actions">${actions}</div></div>`;
-            }).join('');
+            // Legacy alias: the Apps section is the tw12 split (Workspace
+            // Apps list + live preview, Import, Web IDE). The old renderer
+            // overwrote it with pre-split rows on every Apps tab click, so
+            // localhost looked like Apps never updated.
+            if (typeof tw12LoadApps === 'function') return tw12LoadApps();
         }
 
         async function appAction(name, action) {
@@ -5070,7 +5056,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const data = await res.json();
             if (action === 'run' && /^Error/.test(data.message)) alert(data.message);
             if (action === 'run' && !/^Error/.test(data.message || '')) openAppViewer(name);
-            loadApps();
+            if (typeof tw12LoadApps === 'function') tw12LoadApps();
         }
 
         // --- Flow dashboard: vertical Sankey (nodes = bar + name + status + count) ---
