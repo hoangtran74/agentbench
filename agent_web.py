@@ -2230,6 +2230,80 @@ def image_markers(before: dict, after: dict) -> str:
     return out
 
 
+# --- Direct image generation (Media Studio Image / video preview) -------
+# Image mode used to rely on the chat model calling the text_to_image
+# dynamic tool; that tool was pruned 2026-12-18 (tombstone only), so the
+# call crashed in dyn_tool and nothing was saved. Generate server-side
+# instead: GenAI image model first (or OpenAI), failover on
+# quota/rate-limit/unavailable, file saved + session message persisted.
+def _genai_image_bytes(prompt, refs):
+    key = ENGINE_CONFIG["keys"].get("genai", "")
+    if not key:
+        raise RuntimeError("no GEMINI_API_KEY configured")
+    model = clean_env("IMAGE_MODEL") or "gemini-2.5-flash-image"
+    client = genai.Client(api_key=key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+    parts = [types.Part.from_text(text=prompt)]
+    for att in refs or []:
+        parts.append(types.Part.from_bytes(
+            data=base64.b64decode(att["data_b64"]), mime_type=att["mime_type"]))
+    resp = client.models.generate_content(
+        model=model, contents=[types.Content(role="user", parts=parts)],
+        config=types.GenerateContentConfig(response_modalities=["IMAGE", "TEXT"]))
+    for cand in (getattr(resp, "candidates", None) or []):
+        for part in (getattr(getattr(cand, "content", None), "parts", None) or []):
+            inline = getattr(part, "inline_data", None)
+            data = getattr(inline, "data", None) if inline else None
+            if data:
+                if isinstance(data, str):
+                    data = base64.b64decode(data)
+                mime = getattr(inline, "mime_type", "") or "image/png"
+                ext = ".jpg" if "jpeg" in mime else ".webp" if "webp" in mime else ".png"
+                return data, ext, "Google GenAI (Gemini)", model
+    raise RuntimeError("GenAI returned no image (the model may have refused the prompt)")
+
+
+def _openai_image_bytes(prompt, refs):
+    key = ENGINE_CONFIG["keys"].get("openai", "")
+    if not key:
+        raise RuntimeError("no OPENAI_API_KEY configured")
+    model = clean_env("OPENAI_IMAGE_MODEL") or "gpt-image-1"
+    client = OpenAI(api_key=key, timeout=MODEL_TIMEOUT)
+    resp = client.images.generate(model=model, prompt=prompt, size="1024x1024")
+    b64 = resp.data[0].b64_json if resp.data else None
+    if not b64:
+        raise RuntimeError("OpenAI returned no image")
+    return base64.b64decode(b64), ".png", "OpenAI", model
+
+
+def generate_image_bytes(prompt, refs=None):
+    """(bytes, ext, provider_label, model); plain RuntimeError on failure."""
+    attempts = []
+    order = ["genai", "openai"]
+    active = ENGINE_CONFIG.get("provider")
+    if active in order:
+        order.remove(active); order.insert(0, active)
+    fns = {"genai": _genai_image_bytes, "openai": _openai_image_bytes}
+    errors = []
+    for prov in order:
+        if not ENGINE_CONFIG["keys"].get(prov):
+            continue
+        attempts.append(prov)
+        try:
+            return fns[prov](prompt, refs)
+        except Exception as e:
+            kind = classify_provider_error(e)
+            errors.append(f"{PROVIDER_LABELS.get(prov, prov)}: {e}")
+            log_console("ENGINE", f"Image generation via {prov} failed ({kind}): {e}")
+            if kind not in ("quota", "rate_limit", "unavailable"):
+                break
+            if prov != order[-1]:
+                log_console("ENGINE", f"\U0001f500 Image provider switch: {prov} ({kind}) -> next available")
+    if not attempts:
+        raise RuntimeError("no image provider key configured -- set GEMINI_API_KEY "
+                           "or OPENAI_API_KEY in .env / Engine, then recreate")
+    raise RuntimeError("; ".join(errors)[:600])
+
+
 def video_snapshot() -> dict:
     """Track workspace video files so completed renders can be previewed in Chat."""
     snap = {}
@@ -2813,11 +2887,23 @@ def load_dynamic_tools() -> dict:
         name = os.path.basename(jp)[:-5]
         if name in BUILTIN_TOOL_NAMES or not TOOL_NAME_RE.match(name):
             continue
+        # Pruned media tools remain as tombstone files (snapshot route
+        # cannot delete); never offer them to the model -- their .py has
+        # no run(), so calling one crashed with
+        # "AttributeError: module 'dyn_tool' has no attribute 'run'".
+        try:
+            from thirteenth_video import REMOVED_TOOL_NAMES as _RTN
+        except Exception:
+            _RTN = set()
+        if name in _RTN:
+            continue
         if not os.path.exists(os.path.join(TOOLS_DIR, name + ".py")):
             continue
         try:
             with open(jp, "r", encoding="utf-8") as f:
                 meta = json.load(f)
+            if meta.get("removed"):
+                continue
             params = meta.get("parameters") or {"type": "object", "properties": {}}
             params.setdefault("type", "object")
             params.setdefault("properties", {})
@@ -2828,6 +2914,13 @@ def load_dynamic_tools() -> dict:
 
 
 def run_dynamic_tool(name: str, args: dict) -> str:
+    try:
+        from thirteenth_video import REMOVED_TOOL_NAMES as _RTN
+    except Exception:
+        _RTN = set()
+    if name in _RTN:
+        return (f"Error: tool '{name}' was removed -- Media Studio "
+                "handles image/video/audio/story creation directly.")
     path = os.path.join(TOOLS_DIR, name + ".py")
     log_console("TOOLS", f"Running custom tool {name}({args})")
     try:
@@ -3948,6 +4041,65 @@ def api_chat(req: ChatReq):
     def _stream_with_session():
         if _det_caption:
             yield _det_caption
+        if req.media_mode in ("image", "video"):
+            # Direct generation: save the file first, then stream the
+            # marker and persist the assistant message WITH media_path,
+            # so the preview stays after reload and lands in Files.
+            kind_label = "video preview frame" if req.media_mode == "video" else "image"
+            yield f"\U0001f3a8 Generating your {kind_label}...\n"
+            prompt = (display_message + "\n\n" + extra_system).strip()
+            try:
+                data, ext, prov_label, img_model = generate_image_bytes(
+                    prompt, media_attachments or None)
+            except Exception as e:
+                text = (f"\u26a0\ufe0f Image generation failed: {e}\n"
+                        "Your prompt is kept in this session -- fix the "
+                        "provider/key or try again; nothing was saved.")
+                append_session_message(session_id, {
+                    "role": "assistant", "content": _det_caption + text,
+                    "agent_id": routed_agent, "route_reason": route_reason,
+                    "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
+                    "profile_attrs": profile_attrs, "ref_detection": ref_detection})
+                CHAT_HISTORY.append({"role": "assistant", "content": text})
+                yield text
+                return
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            if req.media_mode == "video":
+                rel_dir, prefix = "data/videos/previews", "preview"
+            elif req.profile_sheet:
+                rel_dir, prefix = "data/images", "profile-sheet"
+            else:
+                rel_dir, prefix = "data/images", "image"
+            name = f"{prefix}-{stamp}-{uuid.uuid4().hex[:6]}{ext}"
+            rel = f"{rel_dir}/{name}"
+            dest = safe_path(rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as f:
+                f.write(data)
+            payload = {"path": rel, "name": name, "v": os.stat(dest).st_mtime_ns}
+            marker = "[[IMAGE:" + base64.urlsafe_b64encode(
+                json.dumps(payload).encode("utf-8")).decode("ascii") + "]]"
+            caption = (f"Here is your {kind_label} (generated with "
+                       f"{prov_label} {img_model}, saved to {rel}).")
+            if req.media_mode == "video":
+                caption += " Use View actual video to render it from this exact preview frame."
+            text = caption + "\n" + marker
+            append_session_message(session_id, {
+                "role": "assistant", "content": _det_caption + text,
+                "agent_id": routed_agent, "route_reason": route_reason,
+                "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
+                "profile_attrs": profile_attrs, "ref_detection": ref_detection,
+                "media_path": rel, "media_name": name,
+                "ref_images": ref_images,
+                "video_profile_sheet_ids": _sheet_ids,
+                "character_sheets": _sheets,
+                "dialogue_attribution": _sheet_dialogue,
+                "video_length": req.video_length, "video_quality": req.video_quality,
+                "video_view": req.video_view, "lip_sync": bool(req.lip_sync)})
+            CHAT_HISTORY.append({"role": "assistant", "content": text})
+            log_console("CHAT", f"Generated {kind_label} saved to {rel} via {prov_label}")
+            yield text
+            return
         yield from stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
                                      extra_system=extra_system, media_attachments=media_attachments or None)
         # The assistant reply was appended to CHAT_HISTORY by the turn; copy
@@ -3956,7 +4108,14 @@ def api_chat(req: ChatReq):
             if len(CHAT_HISTORY) > _chat_len_before:
                 last = CHAT_HISTORY[-1]
                 if last.get("role") == "assistant":
-                    append_session_message(session_id, {"role": "assistant", "content": _det_caption + last["content"], "ref_detection": ref_detection,
+                    _mp = ""
+                    _mm = re.search(r"\[\[IMAGE:([A-Za-z0-9_=-]+)\]\]", last["content"] or "")
+                    if _mm:
+                        try:
+                            _mp = json.loads(base64.urlsafe_b64decode(_mm.group(1))).get("path", "")
+                        except Exception:
+                            _mp = ""
+                    append_session_message(session_id, {"role": "assistant", "content": _det_caption + last["content"], "media_path": _mp, "ref_detection": ref_detection,
                                                         "agent_id": routed_agent, "route_reason": route_reason,
                                                         "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
                                                         "profile_attrs": profile_attrs})
