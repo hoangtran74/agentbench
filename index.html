@@ -368,6 +368,9 @@
         /* Animated speaking avatar (top of Chat session section) */
         .voice-avatar{padding:10px 8px 6px;text-align:center;border-bottom:1px solid #21262d}
         .voice-avatar svg{width:128px;height:128px;max-width:90%}
+        .voice-avatar canvas.va3d{width:168px;height:168px;max-width:96%;display:none;border-radius:50%;background:radial-gradient(circle at 50% 35%,#2b3a4a,#111820 72%);box-shadow:inset 0 0 24px #0008,0 4px 18px #0006}
+        .voice-avatar.webgl canvas.va3d{display:block;margin:0 auto}
+        .voice-avatar.webgl svg{display:none}
         .voice-avatar .va-name{font-size:13px;font-weight:600}
         .voice-avatar .va-state{font-size:12px;color:#8b949e;min-height:16px}
         .voice-avatar .va-head{transform-origin:60px 62px;animation:va-breathe 3.6s ease-in-out infinite}
@@ -573,7 +576,8 @@
             <div class="dc-layout" id="dcLayout">
                 <aside class="session-sidebar" aria-label="Chat sessions">
                     <div class="voice-avatar" id="voiceAvatar" aria-label="Animated speaking avatar">
-                      <svg viewBox="0 0 120 120" role="img" aria-label="Human face avatar">
+                      <canvas id="vaCanvas3d" class="va3d" width="336" height="336" role="img" aria-label="3D human face avatar"></canvas>
+                      <svg id="vaSvgFallback" viewBox="0 0 120 120" role="img" aria-label="Human face avatar">
                         <g class="va-head">
                           <ellipse id="vaHairBack" cx="60" cy="58" rx="34" ry="40" fill="#3b2f2f"/>
                           <ellipse id="vaFace" cx="60" cy="62" rx="27" ry="32" fill="#f1c27d"/>
@@ -1775,7 +1779,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function vaFaceFor(pick){
             const h=vaHash(pick||'browser');
             return {skin:VA_SKINS[h%VA_SKINS.length],hair:VA_HAIR[(h>>3)%VA_HAIR.length],
-                    glasses:!!(h&64),longHair:!!(h&128)};
+                    glasses:!!(h&64),longHair:!!(h&128),beard:!!(h&256)&&!(h&128),
+                    clothing:['#315a7d','#6b3a4a','#33523f','#5a4a7d','#7d5a31'][(h>>9)%5],
+                    eye:['#3b2416','#1d2f45','#24402e','#111'][(h>>12)%4],
+                    faceW:0.92+((h>>15)%5)*0.035,lip:['#a34a4a','#8f3d46','#b45a50'][(h>>18)%3]};
         }
         function vaLabel(pick){
             if(pick==='browser')return 'Browser voice';
@@ -1794,14 +1801,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             back.setAttribute('fill',f.hair);
             back.setAttribute('ry',f.longHair?46:40);
             document.getElementById('vaGlasses').style.display=f.glasses?'':'none';
-            document.getElementById('vaName').textContent=vaLabel(agentVoicePick);
+            document.getElementById('vaName').textContent=vaLabel(agentVoicePick); va3dSetFace(f);
         }
         function vaMouth(shape,amp){
             const m=document.getElementById('vaMouth'),t=document.getElementById('vaTeeth'),l=document.getElementById('vaLips');
             if(!m)return; amp=Math.max(0,Math.min(1,amp==null?0.7:amp));
             const shapes={closed:[8,1.2,0],open:[7,2+7*amp,0],wide:[10,2.5+3*amp,0],
                           round:[3.5,3+4*amp,0],teeth:[9,2.2,1],rest:[8,1.4,0]};
-            const v=shapes[shape]||shapes.open;
+            const v=shapes[shape]||shapes.open; va3dSetMouth(shape,amp);
             m.setAttribute('rx',v[0]); m.setAttribute('ry',v[1]);
             t.style.display=v[2]?'':'none';
             l.setAttribute('d',`M${60-v[0]} 83 Q60 ${83+v[1]+1} ${60+v[0]} 83`);
@@ -1819,7 +1826,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function vaSetTalking(on,label){
             const box=document.getElementById('voiceAvatar'); if(!box)return;
-            box.classList.toggle('talking',!!on);
+            box.classList.toggle('talking',!!on); va3dSetTalking(on);
             document.getElementById('vaState').textContent=label||(on?'Talking…':'Idle');
             if(!on){vaMouth('rest',0); if(vaTimer){clearInterval(vaTimer);vaTimer=null;}}
         }
@@ -1855,10 +1862,175 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function vaBlinkLoop(){
             const box=document.getElementById('voiceAvatar'); if(!box)return;
-            box.classList.add('blink');
+            box.classList.add('blink'); va3dBlink();
             setTimeout(()=>box.classList.remove('blink'),130);
             vaBlinkTimer=setTimeout(vaBlinkLoop,2200+Math.random()*2600);
         }
+
+        /* ---- 3D real-looking avatar (self-contained WebGL, no CDN) ----
+           Procedural shaded human head: skin fresnel/specular, hair, eyes,
+           nose, ears, jaw and lip visemes. Falls back to the SVG face
+           above when WebGL is unavailable. Not a scanned photoreal model. */
+        const va3d={gl:null,prog:null,geos:{},face:null,talking:false,blinkUntil:0,
+                    mouth:{shape:'rest',amp:0},started:false,failed:false};
+        function va3dSetFace(f){va3d.face=f; va3dInit();}
+        function va3dSetTalking(on){va3d.talking=!!on; if(!on)va3d.mouth={shape:'rest',amp:0};}
+        function va3dSetMouth(shape,amp){va3d.mouth={shape:shape,amp:amp};}
+        function va3dBlink(){va3d.blinkUntil=performance.now()+140;}
+        function vaHex(c){const n=parseInt(c.slice(1),16);return [((n>>16)&255)/255,((n>>8)&255)/255,(n&255)/255];}
+        function vaMatMul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let v=0;for(let k=0;k<4;k++)v+=a[k*4+r]*b[c*4+k];o[c*4+r]=v;}return o;}
+        function vaMat(tx,ty,tz,sx,sy,sz,rx,ry,rz){
+            let m=new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, tx,ty,tz,1]);
+            const rot=(axis,a)=>{const c=Math.cos(a),s=Math.sin(a);
+                if(axis===0)return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);
+                if(axis===1)return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
+                return new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]);};
+            m=vaMatMul(m,rot(1,ry||0)); m=vaMatMul(m,rot(0,rx||0)); m=vaMatMul(m,rot(2,rz||0));
+            return vaMatMul(m,new Float32Array([sx,0,0,0, 0,sy,0,0, 0,0,sz,0, 0,0,0,1]));
+        }
+        function vaSphereGeo(deform){
+            const pos=[],nor=[],idx=[],W=36,H=26;
+            for(let y=0;y<=H;y++){const v=y/H,phi=v*Math.PI;
+                for(let x=0;x<=W;x++){const u=x/W,th=u*Math.PI*2;
+                    let px=Math.sin(phi)*Math.cos(th),py=Math.cos(phi),pz=Math.sin(phi)*Math.sin(th);
+                    let q=[px,py,pz]; if(deform)q=deform(px,py,pz);
+                    pos.push(q[0],q[1],q[2]); nor.push(px,py,pz);}}
+            for(let y=0;y<H;y++)for(let x=0;x<W;x++){const a=y*(W+1)+x,b=a+W+1;idx.push(a,b,a+1,b,b+1,a+1);}
+            return {pos,nor,idx};
+        }
+        function vaTorusGeo(){
+            const pos=[],nor=[],idx=[],W=36,H=12,R=1,r=0.16;
+            for(let y=0;y<=H;y++){const v=y/H*Math.PI*2;
+                for(let x=0;x<=W;x++){const u=x/W*Math.PI*2;
+                    const cx=Math.cos(u),cy=Math.sin(u);
+                    pos.push((R+r*Math.cos(v))*cx,(R+r*Math.cos(v))*cy,r*Math.sin(v));
+                    nor.push(Math.cos(v)*cx,Math.cos(v)*cy,Math.sin(v));}}
+            for(let y=0;y<H;y++)for(let x=0;x<W;x++){const a=y*(W+1)+x,b=a+W+1;idx.push(a,b,a+1,b,b+1,a+1);}
+            return {pos,nor,idx};
+        }
+        function vaBoxGeo(){
+            const f=[[[0,0,1],[ -1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]],[[0,0,-1],[1,-1,-1],[-1,-1,-1],[-1,1,-1],[1,1,-1]],
+                     [[1,0,0],[1,-1,1],[1,-1,-1],[1,1,-1],[1,1,1]],[[-1,0,0],[-1,-1,-1],[-1,-1,1],[-1,1,1],[-1,1,-1]],
+                     [[0,1,0],[-1,1,1],[1,1,1],[1,1,-1],[-1,1,-1]],[[0,-1,0],[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1]]];
+            const pos=[],nor=[],idx=[];
+            f.forEach((face,i)=>{face.slice(1).forEach(v=>{pos.push(...v);nor.push(...face[0]);});
+                const a=i*4;idx.push(a,a+1,a+2,a,a+2,a+3);});
+            return {pos,nor,idx};
+        }
+        function vaUpload(gl,geo){
+            const mk=(arr,target)=>{const b=gl.createBuffer();gl.bindBuffer(target,b);
+                gl.bufferData(target,target===gl.ELEMENT_ARRAY_BUFFER?new Uint16Array(arr):new Float32Array(arr),gl.STATIC_DRAW);return b;};
+            return {pos:mk(geo.pos,gl.ARRAY_BUFFER),nor:mk(geo.nor,gl.ARRAY_BUFFER),
+                    idx:mk(geo.idx,gl.ELEMENT_ARRAY_BUFFER),count:geo.idx.length};
+        }
+        function va3dInit(){
+            if(va3d.started||va3d.failed)return;
+            const canvas=document.getElementById('vaCanvas3d'); if(!canvas)return;
+            let gl=null; try{gl=canvas.getContext('webgl',{alpha:true,antialias:true});}catch(e){}
+            if(!gl){va3d.failed=true;return;}  // SVG fallback stays visible
+            const vs=`attribute vec3 p;attribute vec3 n;uniform mat4 model;uniform mat4 proj;
+                varying vec3 vN;varying vec3 vW;
+                void main(){vec4 w=model*vec4(p,1.0);vW=w.xyz;vN=normalize(mat3(model)*n);
+                gl_Position=proj*w;}`;
+            const fs=`precision mediump float;uniform vec3 color;uniform float shine;
+                varying vec3 vN;varying vec3 vW;
+                void main(){vec3 N=normalize(vN);vec3 L=normalize(vec3(-0.45,0.75,0.85));
+                vec3 L2=normalize(vec3(0.65,-0.15,0.55));vec3 V=normalize(vec3(0.0,0.0,4.2)-vW);
+                float dif=max(dot(N,L),0.0);float fill=max(dot(N,L2),0.0)*0.28;
+                float spec=pow(max(dot(N,normalize(L+V)),0.0),shine)*0.55;
+                float fres=pow(1.0-max(dot(N,V),0.0),2.6)*0.20;
+                vec3 c=color*(0.30+0.78*dif+fill)+spec+fres*vec3(1.0,0.72,0.62);
+                gl_FragColor=vec4(c,1.0);}`;
+            const sh=(type,src)=>{const o=gl.createShader(type);gl.shaderSource(o,src);gl.compileShader(o);
+                if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o;};
+            try{
+                const prog=gl.createProgram();
+                gl.attachShader(prog,sh(gl.VERTEX_SHADER,vs));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,fs));
+                gl.linkProgram(prog); if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error('link');
+                va3d.gl=gl;va3d.prog=prog;
+                va3d.loc={p:gl.getAttribLocation(prog,'p'),n:gl.getAttribLocation(prog,'n'),
+                    model:gl.getUniformLocation(prog,'model'),proj:gl.getUniformLocation(prog,'proj'),
+                    color:gl.getUniformLocation(prog,'color'),shine:gl.getUniformLocation(prog,'shine')};
+                va3d.geos={
+                    head:vaUpload(gl,vaSphereGeo((x,y,z)=>{
+                        const jaw=y<-0.25?1-(-y-0.25)*0.34:1;       // tapered jaw/chin
+                        const cheek=1+Math.exp(-Math.pow((y+0.05)*3.2,2))*0.045;
+                        return [x*jaw*cheek,y*(y<0?1.08:1.0),z*(z<0?0.88:0.96)];})),
+                    sphere:vaUpload(gl,vaSphereGeo(null)),
+                    torus:vaUpload(gl,vaTorusGeo()),box:vaUpload(gl,vaBoxGeo())};
+                gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);
+                document.getElementById('voiceAvatar').classList.add('webgl');
+                va3d.started=true; requestAnimationFrame(va3dDraw);
+            }catch(e){va3d.failed=true;}
+        }
+        function va3dDraw(now){
+            requestAnimationFrame(va3dDraw);
+            const gl=va3d.gl,canvas=document.getElementById('vaCanvas3d');
+            if(!gl||!canvas||!canvas.offsetParent)return;
+            const f=va3d.face||vaFaceFor(agentVoicePick);
+            const t=(now||performance.now())/1000;
+            gl.viewport(0,0,canvas.width,canvas.height);
+            gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+            gl.useProgram(va3d.prog);
+            const fov=0.72,near=0.1,far=20,ff=1/Math.tan(fov/2);
+            const proj=new Float32Array([ff,0,0,0, 0,ff,0,0, 0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0]);
+            gl.uniformMatrix4fv(va3d.loc.proj,false,proj);
+            const bob=va3d.talking?Math.sin(t*7.2)*0.018:Math.sin(t*1.75)*0.012;
+            const headRy=Math.sin(t*(va3d.talking?1.35:0.55))*(va3d.talking?0.075:0.045);
+            const headRx=(va3d.talking?Math.sin(t*5.4)*0.025:Math.sin(t*1.1)*0.012);
+            const base=vaMat(0,0.10+bob,-4.15,1,1,1,headRx,headRy,Math.sin(t*0.8)*0.012);
+            const part=(geo,color,m,shine)=>{
+                const g=va3d.geos[geo];
+                gl.bindBuffer(gl.ARRAY_BUFFER,g.pos);gl.enableVertexAttribArray(va3d.loc.p);
+                gl.vertexAttribPointer(va3d.loc.p,3,gl.FLOAT,false,0,0);
+                gl.bindBuffer(gl.ARRAY_BUFFER,g.nor);gl.enableVertexAttribArray(va3d.loc.n);
+                gl.vertexAttribPointer(va3d.loc.n,3,gl.FLOAT,false,0,0);
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.idx);
+                gl.uniformMatrix4fv(va3d.loc.model,false,vaMatMul(base,m));
+                const c=vaHex(color);gl.uniform3f(va3d.loc.color,c[0],c[1],c[2]);
+                gl.uniform1f(va3d.loc.shine,shine||26);
+                gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);};
+            const skin=f.skin,hair=f.hair;
+            // shoulders / neck / ears / head
+            part('sphere',f.clothing,vaMat(0,-1.28,-0.18,1.18,0.62,0.62),12);
+            part('sphere',skin,vaMat(0,-0.88,-0.05,0.30,0.42,0.30),20);
+            part('sphere',skin,vaMat(-0.79*f.faceW,-0.02,-0.02,0.13,0.22,0.10),20);
+            part('sphere',skin,vaMat(0.79*f.faceW,-0.02,-0.02,0.13,0.22,0.10),20);
+            part('head',skin,vaMat(0,0.02,0,0.78*f.faceW,0.94,0.80),34);
+            // hair cap + long side hair / beard
+            part('sphere',hair,vaMat(0,0.30,-0.24,0.84*f.faceW,0.78,0.78),16);
+            if(f.longHair){part('sphere',hair,vaMat(-0.78,-0.42,-0.20,0.24,0.78,0.34),14);
+                part('sphere',hair,vaMat(0.78,-0.42,-0.20,0.24,0.78,0.34),14);}
+            if(f.beard)part('sphere',hair,vaMat(0,-0.72,0.34,0.58,0.42,0.42),10);
+            // cheeks / nose
+            part('sphere',skin,vaMat(-0.38,-0.28,0.66,0.24,0.18,0.16),30);
+            part('sphere',skin,vaMat(0.38,-0.28,0.66,0.24,0.18,0.16),30);
+            part('sphere',skin,vaMat(0,-0.16,0.82,0.13,0.30,0.20,0.28,0,0),36);
+            part('sphere',skin,vaMat(0,-0.36,0.86,0.17,0.10,0.12),36);
+            // eyes, iris, blink lids, brows
+            const blink=performance.now()<va3d.blinkUntil?0.12:1;
+            [-0.30,0.30].forEach(x=>{
+                part('sphere','#ffffff',vaMat(x,0.16,0.70,0.145,0.105*blink,0.09),70);
+                part('sphere',f.eye,vaMat(x,0.16,0.785,0.062,0.062*blink,0.035),80);
+                part('sphere','#050505',vaMat(x,0.16,0.818,0.028,0.028*blink,0.018),90);
+                part('sphere','#ffffff',vaMat(x+0.025,0.195,0.84,0.014,0.014,0.008),100);
+                part('box',hair,vaMat(x,0.36,0.72,0.17,0.028,0.035,0,0,x<0?0.10:-0.10),12);
+                if(blink<1)part('sphere',skin,vaMat(x,0.17,0.76,0.16,0.11,0.06),24);
+            });
+            if(f.glasses){[-0.30,0.30].forEach(x=>part('torus','#151515',vaMat(x,0.16,0.82,0.20,0.20,0.20),60));
+                part('box','#151515',vaMat(0,0.18,0.82,0.13,0.018,0.018),60);}
+            // mouth cavity, teeth, lips and jaw from the current viseme
+            const ms=va3d.mouth.shape,amp=Math.max(0,Math.min(1,va3d.mouth.amp||0));
+            const shapes={closed:[0.20,0.012,0],open:[0.17,0.035+0.13*amp,0],wide:[0.25,0.035+0.055*amp,0],
+                          round:[0.085,0.05+0.075*amp,0],teeth:[0.22,0.035,1],rest:[0.20,0.018,0]};
+            const mv=shapes[ms]||shapes.open,my=-0.56-(va3d.talking?amp*0.025:0);
+            part('sphere','#4a171c',vaMat(0,my,0.70,mv[0],Math.max(0.018,mv[1]),0.07),18);
+            if(mv[2]||mv[1]>0.075)part('box','#ffffff',vaMat(0,my+mv[1]*0.45,0.755,mv[0]*0.82,0.028,0.018),55);
+            part('torus',f.lip,vaMat(0,my+mv[1]*0.72,0.76,mv[0]*1.02,0.055,0.10),42);
+            part('torus',f.lip,vaMat(0,my-mv[1]*0.72,0.75,mv[0]*0.96,0.065,0.10),42);
+            part('sphere',skin,vaMat(0,-0.82-(va3d.talking?amp*0.045:0),0.42,0.42,0.24,0.34),28);
+        }
+
         function agentVoiceStatus(msg) {
             document.querySelectorAll('.voice-status').forEach(el => { el.textContent = msg || ''; });
         }
