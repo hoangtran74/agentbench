@@ -581,9 +581,9 @@
                         <defs><linearGradient id="vaBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d6b82"/><stop offset="1" stop-color="#101820"/></linearGradient></defs>
                         <rect width="120" height="120" fill="url(#vaBg)"/>
                         <g class="va-head">
-                          <ellipse id="vaHairBack" cx="60" cy="58" rx="34" ry="40" fill="#3b2f2f"/>
+                          <ellipse id="vaHairBack" cx="60" cy="56" rx="37" ry="44" fill="#3b2f2f"/>
                           <ellipse id="vaFace" cx="60" cy="62" rx="27" ry="32" fill="#f1c27d"/>
-                          <path id="vaHair" d="M33 58 Q34 28 60 28 Q86 28 87 58 Q78 40 60 40 Q42 40 33 58Z" fill="#3b2f2f"/>
+                          <path id="vaHair" d="M29 66 Q28 24 60 23 Q92 24 91 66 L84 66 Q85 42 74 36 Q60 45 46 36 Q35 42 36 66Z" fill="#3b2f2f"/>
                           <ellipse cx="49" cy="60" rx="4.6" ry="3.2" fill="#fff"/><ellipse cx="71" cy="60" rx="4.6" ry="3.2" fill="#fff"/>
                           <circle id="vaIrisL" cx="49" cy="60" r="2.5" fill="#24507a"/><circle id="vaIrisR" cx="71" cy="60" r="2.5" fill="#24507a"/><circle cx="49" cy="60" r="1.15" fill="#050505"/><circle cx="71" cy="60" r="1.15" fill="#050505"/><circle cx="49.8" cy="59.2" r=".55" fill="#fff"/><circle cx="71.8" cy="59.2" r=".55" fill="#fff"/>
                           <ellipse class="va-lid" id="vaLidL" cx="49" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
@@ -1803,7 +1803,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.getElementById('vaHair').setAttribute('fill',f.hair);
             const back=document.getElementById('vaHairBack');
             back.setAttribute('fill',f.hair);
-            back.setAttribute('ry',f.longHair?46:40);
+            back.setAttribute('ry',f.longHair?50:44); back.setAttribute('rx',f.longHair?39:37);
             document.getElementById('vaIrisL').setAttribute('fill',f.eye);document.getElementById('vaIrisR').setAttribute('fill',f.eye);document.getElementById('vaBrows').setAttribute('stroke',f.hair);document.getElementById('vaHairStrands').setAttribute('stroke',f.hair);
             document.getElementById('vaGlasses').style.display=f.glasses?'':'none';
             document.getElementById('vaNeck').setAttribute('fill',f.skin);
@@ -1986,7 +1986,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const bob=va3d.talking?Math.sin(t*7.2)*0.018:Math.sin(t*1.75)*0.012;
             const headRy=Math.sin(t*(va3d.talking?1.35:0.55))*(va3d.talking?0.075:0.045);
             const headRx=(va3d.talking?Math.sin(t*5.4)*0.025:Math.sin(t*1.1)*0.012);
-            const base=vaMat(0,0.22+bob,-3.45,1,1,1,headRx,headRy,Math.sin(t*0.8)*0.012);
+            const base=vaMat(0,0.14+bob,-3.78,1,1,1,headRx,headRy,Math.sin(t*0.8)*0.012);
             const part=(geo,color,m,shine)=>{
                 const g=va3d.geos[geo];
                 gl.bindBuffer(gl.ARRAY_BUFFER,g.pos);gl.enableVertexAttribArray(va3d.loc.p);
@@ -2005,15 +2005,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             part('sphere',skin,vaMat(-0.79*f.faceW,-0.02,-0.02,0.13,0.22,0.10),20);
             part('sphere',skin,vaMat(0.79*f.faceW,-0.02,-0.02,0.13,0.22,0.10),20);
             part('head',skin,vaMat(0,0.02,0,0.78*f.faceW,0.94,0.80),34);
-            // visible hair: full cap, forehead fringe and side panels
-            part('sphere',hair,vaMat(0,0.34,-0.18,0.86*f.faceW,0.76,0.82),16);
-            part('sphere',hair,vaMat(0,0.58,0.38,0.72*f.faceW,0.34,0.42),18);
-            [-0.52,-0.26,0,0.26,0.52].forEach((x,i)=>
-                part('sphere',hair,vaMat(x*f.faceW,0.52-(i%2)*0.035,0.58,0.22,0.20,0.24),18));
-            part('sphere',hair,vaMat(-0.76*f.faceW,0.08,-0.08,0.22,0.58,0.48),16);
-            part('sphere',hair,vaMat(0.76*f.faceW,0.08,-0.08,0.22,0.58,0.48),16);
-            if(f.longHair){part('sphere',hair,vaMat(-0.78,-0.42,-0.20,0.24,0.78,0.34),14);
-                part('sphere',hair,vaMat(0.78,-0.42,-0.20,0.24,0.78,0.34),14);}
+            // Hair on EVERY voice variant: cap/fringe/sides sit proud of
+            // the head surface (front z and x beyond the skull), never
+            // buried inside it where some faces looked bald.
+            part('sphere',hair,vaMat(0,0.50,-0.06,0.92*f.faceW,0.72,0.88),16);
+            part('sphere',hair,vaMat(0,0.68,0.52,0.76*f.faceW,0.30,0.42),18);
+            [-0.56,-0.28,0,0.28,0.56].forEach((x,i)=>
+                part('sphere',hair,vaMat(x*f.faceW,0.60-(i%2)*0.04,0.72,0.24,0.24,0.26),18));
+            part('sphere',hair,vaMat(-0.84*f.faceW,0.14,0.02,0.26,0.70,0.55),16);
+            part('sphere',hair,vaMat(0.84*f.faceW,0.14,0.02,0.26,0.70,0.55),16);
+            if(f.longHair){part('sphere',hair,vaMat(-0.86,-0.42,-0.10,0.28,0.82,0.40),14);
+                part('sphere',hair,vaMat(0.86,-0.42,-0.10,0.28,0.82,0.40),14);}
             if(f.beard)part('sphere',hair,vaMat(0,-0.72,0.34,0.58,0.42,0.42),10);
             // cheeks / nose
             part('sphere',skin,vaMat(-0.38,-0.28,0.66,0.24,0.18,0.16),30);
