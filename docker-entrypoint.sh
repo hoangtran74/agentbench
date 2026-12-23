@@ -41,14 +41,32 @@ mkdir -p "$WS" "$CFG_DIR" 2>/dev/null || fail_plain
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/agentbench-runtime}"
 mkdir -p "$RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$RUNTIME_DIR" 2>/dev/null || true
+export HOME="${HOME:-/home/agentbench}"
 if [ "$(id -u)" = "0" ]; then
-  chown agentbench:agentbench "$RUNTIME_DIR" 2>/dev/null || true
+  # Recursive: a stale pulse/ subdir owned by root blocks the daemon
+  # socket for the app user (pa_context_connect failed).
+  chown -R agentbench:agentbench "$RUNTIME_DIR" "$HOME" 2>/dev/null || true
   runuser -u agentbench -- sh -c 'touch "$1/Xauthority" && chmod 600 "$1/Xauthority"' _ "$RUNTIME_DIR" 2>/dev/null || true
 else
   touch "$RUNTIME_DIR/Xauthority" 2>/dev/null && chmod 600 "$RUNTIME_DIR/Xauthority" 2>/dev/null || true
 fi
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
 export XAUTHORITY="${XAUTHORITY:-$RUNTIME_DIR/Xauthority}"
+export PULSE_SERVER="unix:$RUNTIME_DIR/pulse/native"
+# Start PulseAudio BEFORE the app (as the app user) so GUI apps spawned
+# later inherit a live daemon/socket; backend ensure_pulse() verifies,
+# builds null sink/source, and restarts it if it died. Best-effort:
+# failure is logged plainly and diagnostics in the GUI panel explain it.
+if command -v pulseaudio >/dev/null 2>&1; then
+  if [ "$(id -u)" = "0" ]; then
+    runuser -u agentbench -- env HOME="$HOME" XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+      pulseaudio --start --exit-idle-time=-1 --daemonize=yes \
+      --disallow-exit=yes --log-target=stderr 2>&1 | head -5 || true
+  else
+    pulseaudio --start --exit-idle-time=-1 --daemonize=yes \
+      --disallow-exit=yes --log-target=stderr 2>&1 | head -5 || true
+  fi
+fi
 ls "$WS" >/dev/null 2>&1 || fail_plain
 
 if [ "$(id -u)" = "0" ]; then

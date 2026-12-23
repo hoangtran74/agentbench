@@ -24,7 +24,12 @@ WORKDIR /app
 #   ffmpeg/ffprobe  movie join, clone mux, GUI x11grab screenshots
 #   git             Apps Import clone + git_deployer
 #   xvfb + xdotool  streamed GUI bridge (Mark-LVIII): display + click/type/scroll
-#   pulseaudio      GUI speaker/mic bridge (pactl/pacat null sink/source)
+#   pulseaudio      GUI speaker/mic bridge (pactl/pacat/parec null sink/source)
+#   libasound2-plugins  ALSA "pulse" PCM plugin: without it sounddevice/
+#                   PortAudio has NO default device in Docker (Mark-LVIII
+#                   silent on localhost while preview worked)
+#   alsa-utils      aplay/arecord for audio diagnostics
+#   dbus            PulseAudio/Qt session bus in-container
 #   espeak-ng       local TTS fallback
 #   nodejs + npm    Web IDE Node shell + Node app deploys
 #   Qt/EGL/PortAudio libs  imported GUI apps (PyQt, sounddevice) at runtime
@@ -36,7 +41,8 @@ WORKDIR /app
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ffmpeg git curl ca-certificates unzip \
-      xvfb xdotool pulseaudio pulseaudio-utils espeak-ng \
+      xvfb xdotool pulseaudio pulseaudio-utils alsa-utils \
+      libasound2-plugins dbus espeak-ng \
       nodejs npm \
       libegl1 libgl1 libglib2.0-0 libdbus-1-3 libfontconfig1 \
       libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
@@ -60,10 +66,13 @@ COPY workspace ./workspace
 # Non-root runtime. /app/workspace and /app/.agentbench must stay writable:
 # workspace files/apps and Engine-applied keys (engine_config.json, 0600)
 # persist there via volumes so they survive container recreation.
-RUN useradd --create-home --uid 10001 agentbench \
+# System-wide ALSA default -> Pulse bridge, so every child (even one
+# started before backend env is built) routes to the null sink/source.
+RUN printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\npcm.pulse { type pulse }\nctl.pulse { type pulse }\n' > /etc/asound.conf
+RUN useradd --create-home --uid 10001 --groups audio agentbench \
  && mkdir -p /app/workspace /app/.agentbench /tmp/agentbench-runtime \
  && chmod 700 /tmp/agentbench-runtime \
- && chown -R agentbench:agentbench /app \
+ && chown -R agentbench:agentbench /app /tmp/agentbench-runtime /home/agentbench \
  && sed -i 's/\r$//' /app/docker-entrypoint.sh \
  && chmod 755 /app/docker-entrypoint.sh
 # No USER here: the entrypoint starts as root only to fix ownership of

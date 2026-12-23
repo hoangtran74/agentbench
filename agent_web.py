@@ -7266,6 +7266,7 @@ try:
         ("/api/twelfth/apps/{name}/gui/audio/status", "/api/apps/{name}/audio/status"),
         ("/api/twelfth/apps/{name}/gui/audio/test-tone", "/api/apps/{name}/audio/test"),
         ("/api/twelfth/apps/{name}/gui/audio/mic", "/api/apps/{name}/audio/mic"),
+        ("/api/twelfth/apps/{name}/gui/audio/diagnostics", "/api/apps/{name}/audio/diagnostics"),
         ("/api/twelfth/apps/{name}/app-data", "/api/app-data/{name}"),
         ("/api/profile-sheets/audio-mapping", "/api/voice-profiles/sheet-mapping"),
         ("/api/video/actual", "/api/videos/actual"),

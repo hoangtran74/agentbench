@@ -262,7 +262,8 @@ def register_twelfth(app, ctx):
     audio_lock = threading.Lock()
     bridge = {"display": None, "xauthority": None, "xvfb_proc": None,
               "pulse": False, "pulse_error": None, "pulse_checked": 0,
-              "capture_app": None, "lock": threading.Lock()}
+              "capture_app": None, "lock": threading.Lock(),
+              "pulse_lock": threading.RLock()}
 
     # -- token gate ---------------------------------------------------------
     def owner_token():
@@ -522,20 +523,38 @@ def register_twelfth(app, ctx):
             env.setdefault("QT_QPA_PLATFORM", "offscreen")
         runtime = pulse_runtime_dir()
         env["XDG_RUNTIME_DIR"] = runtime
-        if ensure_pulse():
-            env["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
-            env.setdefault("SDL_AUDIODRIVER", "pulseaudio")
-            # PortAudio/sounddevice goes through ALSA: route ALSA default
-            # to Pulse so Mark-LVIII mic/speaker land on the bridge
-            # sink/source instead of a nonexistent hardware card.
-            asound = os.path.join(state_dir, "asoundrc")
-            try:
-                Path(asound).write_text(
-                    "pcm.!default { type pulse }\n"
-                    "ctl.!default { type pulse }\n")
-                env.setdefault("ALSA_CONFIG_PATH", asound)
-            except Exception:
-                pass
+        # Set the audio env UNCONDITIONALLY, even if Pulse is not up yet:
+        # the socket path is stable, so an app started before the daemon
+        # (or before a daemon restart) can still connect when it appears.
+        # Previously a failed first ensure_pulse() left the app with no
+        # PULSE_SERVER/ALSA route for its whole lifetime = silent on
+        # localhost while the preview (daemon already up) worked.
+        ensure_pulse()
+        env["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
+        env.setdefault("SDL_AUDIODRIVER", "pulseaudio,alsa,dummy")
+        # PortAudio/sounddevice goes through ALSA: route ALSA default to
+        # Pulse so Mark-LVIII mic/speaker land on the bridge sink/source
+        # instead of a nonexistent hardware card. This needs the
+        # libasound2-plugins package (pcm type "pulse") in the image --
+        # it was missing, so ALSA had NO default device in Docker.
+        # ALSA_CONFIG_PATH replaces alsa-lib's top-level file, so list the
+        # system alsa.conf FIRST (it hooks the plugin/pcm definitions),
+        # then ours overriding the default device.
+        asound = os.path.join(state_dir, "asoundrc")
+        try:
+            Path(asound).write_text(
+                "pcm.!default {\n"
+                "  type pulse\n"
+                "  hint { show on description \"AgentBench Pulse bridge\" }\n"
+                "}\n"
+                "ctl.!default { type pulse }\n"
+                "pcm.pulse { type pulse }\n"
+                "ctl.pulse { type pulse }\n")
+            parts = [c for c in ("/usr/share/alsa/alsa.conf", asound)
+                     if os.path.isfile(c)]
+            env["ALSA_CONFIG_PATH"] = ":".join(parts)
+        except Exception:
+            pass
         for k, v in (extra or {}).items():
             if SECRET_ENV_RE.search(k):
                 continue
@@ -544,18 +563,32 @@ def register_twelfth(app, ctx):
 
     # -- headless display / audio provisioning (best effort, honest) -------
     def pulse_runtime_dir():
-        runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp/agentbench-runtime"
-        try:
-            os.makedirs(runtime, exist_ok=True)
-            os.chmod(runtime, 0o700)
-        except Exception:
-            runtime = "/tmp/agentbench-runtime"
+        # The image creates /tmp/agentbench-runtime as root; the
+        # entrypoint chowns it, but a stale/root-owned dir (restart,
+        # --user run, older image) silently broke Pulse: makedirs
+        # succeeded, chmod failed, daemon could not create its socket.
+        # Verify writability for THIS user and fall back to a per-uid dir.
+        candidates = [os.environ.get("XDG_RUNTIME_DIR"),
+                      "/tmp/agentbench-runtime",
+                      f"/tmp/agentbench-runtime-{os.getuid()}",
+                      os.path.join(state_dir, "xdg-runtime")]
+        for runtime in candidates:
+            if not runtime:
+                continue
             try:
                 os.makedirs(runtime, exist_ok=True)
-                os.chmod(runtime, 0o700)
+                probe = os.path.join(runtime, ".write-probe")
+                with open(probe, "w") as fh:
+                    fh.write("ok")
+                os.unlink(probe)
+                try:
+                    os.chmod(runtime, 0o700)
+                except Exception:
+                    pass
+                return runtime
             except Exception:
-                pass
-        return runtime
+                continue
+        return "/tmp/agentbench-runtime"
 
     def pulse_env():
         env = dict(os.environ)
@@ -638,6 +671,13 @@ def register_twelfth(app, ctx):
                               text=True, timeout=timeout, env=pulse_env())
 
     def ensure_pulse():
+        # GUI status, child_env and speaker capture all call this
+        # concurrently; without a lock they raced daemon start and
+        # module loads (duplicate sinks, half-built bridge).
+        with bridge["pulse_lock"]:
+            return _ensure_pulse_locked()
+
+    def _ensure_pulse_locked():
         """Start PulseAudio in-container and build bridge sink/source.
 
         Root cause of 'PulseAudioService: pa_context_connect() failed':
@@ -707,6 +747,21 @@ def register_twelfth(app, ctx):
                        "source_name=agentbench_mic",
                        "master=agentbench_mic_sink.monitor",
                        "source_properties=device.description=AgentBenchMic")
+            sinks = _pactl("list", "short", "sinks").stdout
+            sources = _pactl("list", "short", "sources").stdout
+            missing = [d for d in ("agentbench_null", "agentbench_mic_sink")
+                       if d not in sinks]
+            if "agentbench_mic" not in sources:
+                missing.append("agentbench_mic (source)")
+            if missing:
+                bridge["pulse"] = False
+                bridge["pulse_error"] = (
+                    "PulseAudio running but bridge devices missing: "
+                    + ", ".join(missing)
+                    + " (module-null-sink/virtual-source load failed; "
+                      "rebuild the image so pulseaudio is complete)")
+                log_console("APPS", bridge["pulse_error"])
+                return False
             _pactl("set-default-sink", "agentbench_null")
             _pactl("set-default-source", "agentbench_mic")
             for dev in ("agentbench_null", "agentbench_mic_sink"):
@@ -2749,7 +2804,8 @@ def register_twelfth(app, ctx):
                 "capture_proc": None, "play_proc": None,
                 "speaker_level": 0.0, "mic_level": 0.0,
                 "last_speaker_at": 0, "last_mic_at": 0,
-                "capture_error": None})
+                "capture_error": None, "capture_stderr": "",
+                "mic_error": None, "last_capture_try": 0})
 
     def _pcm_level(data):
         if len(data) < 2:
@@ -2790,6 +2846,7 @@ def register_twelfth(app, ctx):
                 "capture_running": bool(b.get("capture_proc")
                                         and b["capture_proc"].poll() is None),
                 "capture_error": b.get("capture_error"),
+                "mic_error": b.get("mic_error"),
                 "speaker_level": b["speaker_level"],
                 "mic_level": b["mic_level"],
                 "state": state, "hint": hint}
@@ -2815,6 +2872,14 @@ def register_twelfth(app, ctx):
         proc = b.get("capture_proc")
         if proc is not None and proc.poll() is None:
             return True
+        if proc is not None and b.get("capture_stderr"):
+            b["capture_error"] = ("speaker capture exited: "
+                                  + b["capture_stderr"].strip()[-300:])
+        # Backoff: status polls every 3s; a parec that dies instantly
+        # must not respawn in a tight loop hiding its own error.
+        if _now() - b.get("last_capture_try", 0) < 5:
+            return False
+        b["last_capture_try"] = _now()
         if not ensure_pulse():
             b["capture_error"] = bridge.get("pulse_error")
             return False
@@ -2832,7 +2897,7 @@ def register_twelfth(app, ctx):
             return False
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE,
                                     env=pulse_env(), start_new_session=True)
         except Exception as e:
             b["capture_error"] = f"speaker capture failed: {e}"
@@ -2850,8 +2915,20 @@ def register_twelfth(app, ctx):
                     _append_pcm(b, "speaker", chunk)
             except Exception:
                 pass
+        def pump_err():
+            try:
+                for line in proc.stderr:
+                    b["capture_stderr"] = (b.get("capture_stderr", "")
+                                           + line.decode("utf-8", "replace"))[-1000:]
+            except Exception:
+                pass
+            if proc.poll() not in (None, 0) and b.get("capture_stderr"):
+                b["capture_error"] = ("speaker capture exited: "
+                                      + b["capture_stderr"].strip()[-300:])
         threading.Thread(target=pump, daemon=True,
                          name=f"speaker-capture-{name}").start()
+        threading.Thread(target=pump_err, daemon=True,
+                         name=f"speaker-capture-err-{name}").start()
         log_console("APPS", f"Speaker capture started for {name} "
                             "(Pulse null-sink monitor -> Hear stream).")
         return True
@@ -2928,6 +3005,105 @@ def register_twelfth(app, ctx):
         ensure_speaker_capture(exact)
         return {"ok": True, "audio": audio_status(exact)}
 
+    def audio_diagnostics(name):
+        """Plain-language audio stack report for the GUI panel.
+
+        Answers, in order: are the tools in the image, is the daemon
+        up, do the bridge sink/source exist and are defaults, is ALSA
+        routed to Pulse (plugin present), is capture running, and what
+        exactly to fix. No key/secret values are included."""
+        import glob as _glob
+        failures, checks = [], []
+        def check(label, ok, detail="", fix=""):
+            checks.append({"label": label, "ok": bool(ok),
+                           "detail": str(detail)[:500]})
+            if not ok:
+                failures.append(f"{label}: {detail}" + (f" Fix: {fix}" if fix else ""))
+            return ok
+        tools = {t: shutil.which(t) for t in
+                 ("pulseaudio", "pactl", "parec", "pacat", "ffmpeg",
+                  "aplay", "arecord", "Xvfb", "xdotool")}
+        for t in ("pulseaudio", "pactl", "parec", "pacat"):
+            check(f"tool {t}", tools[t], tools[t] or "not in image",
+                  "rebuild: docker compose up --build --force-recreate")
+        runtime = pulse_runtime_dir()
+        check("runtime dir writable", os.access(runtime, os.W_OK),
+              f"{runtime} uid={os.getuid()}",
+              "recreate container; entrypoint chowns the runtime dir")
+        home = os.environ.get("HOME") or os.path.expanduser("~")
+        check("HOME writable", os.access(home, os.W_OK), home,
+              "recreate container (HOME must be writable for Pulse)")
+        pulse_ok = ensure_pulse()
+        check("PulseAudio daemon", pulse_ok,
+              bridge.get("pulse_error") or "pactl info ok",
+              "see Console log; recreate after rebuild")
+        info = sinks = sources = ""
+        defaults = {}
+        if pulse_ok:
+            info = _pactl("info").stdout
+            sinks = _pactl("list", "short", "sinks").stdout
+            sources = _pactl("list", "short", "sources").stdout
+            for line in info.splitlines():
+                if "Default Sink" in line or "Default Source" in line:
+                    k, _, v = line.partition(":")
+                    defaults[k.strip()] = v.strip()
+            check("speaker sink agentbench_null",
+                  "agentbench_null" in sinks, sinks.strip()[-300:],
+                  "module-null-sink failed to load; rebuild image")
+            check("mic source agentbench_mic",
+                  "agentbench_mic" in sources, sources.strip()[-300:],
+                  "module-virtual-source failed; rebuild image")
+            check("default sink is bridge",
+                  defaults.get("Default Sink") == "agentbench_null",
+                  defaults.get("Default Sink", "?"))
+            check("default source is bridge mic",
+                  defaults.get("Default Source") == "agentbench_mic",
+                  defaults.get("Default Source", "?"))
+        plugin = (_glob.glob("/usr/lib/*/alsa-lib/libasound_module_pcm_pulse.so")
+                  + _glob.glob("/usr/lib/alsa-lib/libasound_module_pcm_pulse.so"))
+        check("ALSA pulse plugin (sounddevice route)", plugin,
+              plugin[0] if plugin else "libasound2-plugins missing",
+              "rebuild image (Dockerfile now installs libasound2-plugins); "
+              "without it Mark-LVIII has no audio device in Docker")
+        asound = os.path.join(state_dir, "asoundrc")
+        if not os.path.isfile(asound):
+            try:
+                Path(asound).write_text(
+                    "pcm.!default { type pulse }\n"
+                    "ctl.!default { type pulse }\n")
+            except Exception:
+                pass
+        check("ALSA config", os.path.isfile("/etc/asound.conf")
+              or os.path.isfile(asound),
+              "/etc/asound.conf (image) / " + asound)
+        b = audio_bucket(name)
+        capture_ok = ensure_speaker_capture(name)
+        check("speaker capture (parec monitor)", capture_ok,
+              b.get("capture_error") or "running",
+              "check Pulse sink above; capture restarts with backoff")
+        backend = backend_status(name)
+        return {"ok": not failures, "app": name, "checks": checks,
+                "failures": failures, "tools": tools,
+                "runtime_dir": runtime, "home": home,
+                "pulse_info": info[-1500:], "sinks": sinks,
+                "sources": sources, "defaults": defaults,
+                "alsa_plugin": plugin[0] if plugin else None,
+                "backend_status": backend.get("status"),
+                "audio": audio_status(name),
+                "summary": ("Audio stack OK — if still silent, tap Hear "
+                            "audio (autoplay), check Volume, then Test "
+                            "sound; speaker meter should move."
+                            if not failures else
+                            "Audio stack has failures listed above — "
+                            "rebuild/recreate, then re-run diagnostics.")}
+
+    @app.get("/api/twelfth/apps/{name}/gui/audio/diagnostics")
+    def gui_audio_diagnostics(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        return {"ok": True, "diagnostics": audio_diagnostics(exact)}
+
     @app.post("/api/twelfth/apps/{name}/gui/audio/test-tone")
     def speaker_test_tone(request: Request, name: str):
         if (r := gate(request)) is not None:
@@ -2939,20 +3115,43 @@ def register_twelfth(app, ctx):
         frames = b"".join(struct.pack(
             "<h", int(12000 * math.sin(2 * math.pi * 440 * i / rate)))
             for i in range(rate // 2))
-        _append_pcm(b, "speaker", frames)
-        # Also play it into the Pulse speaker sink, proving the app-side
-        # path end to end (capture should pick it back up).
+        # Honest end-to-end proof: play into the Pulse speaker sink and
+        # require parec capture to pick it back up. Direct-append is
+        # only a labelled fallback when Pulse/pacat is unavailable --
+        # before, direct-append masked a dead capture path.
+        mode, detail = "direct-fallback", ""
         if ensure_pulse() and shutil.which("pacat"):
+            before_seq, before_level = b["speaker_seq"], b["speaker_level"]
             try:
                 proc = subprocess.Popen(
                     ["pacat", "--playback", "--device=agentbench_null",
                      f"--rate={rate}", "--channels=1", "--format=s16le"],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, env=pulse_env())
-                proc.communicate(frames, timeout=5)
-            except Exception:
-                pass
-        return {"ok": True, "audio": audio_status(exact)}
+                    stderr=subprocess.PIPE, env=pulse_env())
+                _, err = proc.communicate(frames, timeout=5)
+                deadline = _now() + 2
+                while _now() < deadline:
+                    if (b["speaker_seq"] > before_seq
+                            and b["speaker_level"] > 0.01):
+                        mode = "pulse-capture"
+                        break
+                    time.sleep(0.1)
+                if mode != "pulse-capture":
+                    detail = ("tone played into Pulse sink but capture "
+                              "did not pick it up"
+                              + (f": {err.decode('utf-8','replace').strip()[-200:]}"
+                                 if err else "")
+                              + " — run Audio diagnostics")
+                    _append_pcm(b, "speaker", frames)
+            except Exception as e:
+                detail = f"pacat test tone failed: {e}"
+                _append_pcm(b, "speaker", frames)
+        else:
+            detail = (bridge.get("pulse_error")
+                      or "pacat missing; tone sent direct to Hear only")
+            _append_pcm(b, "speaker", frames)
+        return {"ok": mode == "pulse-capture", "mode": mode,
+                "detail": detail, "audio": audio_status(exact)}
 
     @app.post("/api/twelfth/apps/{name}/gui/audio/mic")
     async def mic_push(request: Request, name: str):
@@ -2996,7 +3195,7 @@ def register_twelfth(app, ctx):
                 proc.stdin.write(data)
                 proc.stdin.flush()
             except Exception as e:
-                b["capture_error"] = f"mic feed failed: {e}"
+                b["mic_error"] = f"mic feed failed: {e}"
                 b["play_proc"] = None
         return {"ok": True, "audio": audio_status(exact)}
 

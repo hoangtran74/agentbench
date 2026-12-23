@@ -1254,6 +1254,7 @@
             <div class="tw12-gui-bar">
               <button type="button" class="secondary" id="tw12HearBtn" onclick="tw12ToggleHear()">🔈 Hear audio</button>
               <button type="button" class="secondary" onclick="tw12TestSound()">Test sound</button>
+              <button type="button" class="secondary" onclick="tw12AudioDiagnostics()">🔍 Audio diagnostics</button>
               <label for="tw12GuiVolume">Volume</label>
               <input type="range" id="tw12GuiVolume" min="0" max="100" value="80" oninput="tw12SetGuiVolume(this.value)">
               <button type="button" class="secondary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
@@ -1263,6 +1264,7 @@
               <span class="tw12-note">Speaker</span>
               <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12SpeakerLevel" style="display:block;height:100%;width:0%;background:#58a6ff;"></span></span>
             </div>
+            <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
             <details id="tw12GuiSetup" open>
               <summary style="cursor:pointer; color:#e6edf3; font-size:14px; font-weight:600;">🔑 Initialize key — first-run setup (type or paste here)</summary>
               <p class="tw12-note" id="tw12GuiSetupNote">If GEMINI_API_KEY is set in the server
@@ -8204,9 +8206,11 @@ async function tw12StartHear(auto) {
       tw12GuiAudioStatus('Browser blocked audio autoplay — tap Hear audio once.');
       if (auto) return;
     }
-    tw12Audio.gain = tw12Audio.gain || tw12Audio.ctx.createGain();
+    if (!tw12Audio.gain) {
+      tw12Audio.gain = tw12Audio.ctx.createGain();
+      tw12Audio.gain.connect(tw12Audio.ctx.destination);
+    }
     tw12Audio.gain.gain.value = (tw12Store('agent-bench-gui-volume', 80)) / 100;
-    tw12Audio.gain.connect(tw12Audio.ctx.destination);
     tw12Audio.abort = new AbortController();
     const res = await ownerFetch('/api/apps/' + encodeURIComponent(app) + '/audio/stream',
       { signal: tw12Audio.abort.signal });
@@ -8279,11 +8283,34 @@ async function tw12TestSound() {
   } catch (e) {}
   if (tw12Gui.app) {
     try {
-      await tw12OwnerJson('/api/apps/' + encodeURIComponent(tw12Gui.app) + '/audio/test',
+      const r = await tw12OwnerJson('/api/apps/' + encodeURIComponent(tw12Gui.app) + '/audio/test',
         tw12JsonOpts('POST', {}));
-      tw12GuiAudioStatus('Test sound sent — you should hear the app side too if Hear is on.');
+      tw12GuiAudioStatus(r.mode === 'pulse-capture'
+        ? 'Test sound OK — played into the app speaker sink and captured back. Hear should play it.'
+        : 'Test sound fallback (' + (r.detail || 'Pulse path not proven') + ') — tap 🔍 Audio diagnostics.');
     } catch (e) { tw12GuiAudioStatus('App test sound failed: ' + e.message); }
   }
+}
+async function tw12AudioDiagnostics() {
+  const app = tw12Gui.app || tw12ViewedApp;
+  const pre = tw12El('tw12AudioDiag');
+  if (!app || !pre) return;
+  pre.style.display = 'block';
+  pre.textContent = 'Checking audio stack (tools, Pulse daemon, sink/source, ALSA plugin, capture)…';
+  try {
+    const r = await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/audio/diagnostics');
+    const d = r.diagnostics || {};
+    const lines = [(d.ok ? '✅ ' : '⚠️ ') + (d.summary || '')];
+    (d.checks || []).forEach(c => lines.push((c.ok ? '✅ ' : '❌ ') + c.label + (c.detail ? ' — ' + c.detail : '')));
+    if (d.failures && d.failures.length) lines.push('', 'Failures:', ...d.failures);
+    if (d.audio) lines.push('', 'State: ' + d.audio.state + ' · speaker level ' + d.audio.speaker_level +
+      ' · mic level ' + d.audio.mic_level + ' · capture ' + (d.audio.capture_running ? 'running' : 'not running') +
+      (d.audio.capture_error ? ' · ' + d.audio.capture_error : ''));
+    lines.push('', 'Browser Hear: ' + (tw12Audio.hearing ? 'on' : 'off — tap Hear audio') +
+      ' · AudioContext ' + (tw12Audio.ctx ? tw12Audio.ctx.state : 'not created') +
+      ' · volume ' + tw12Store('agent-bench-gui-volume', 80) + '%');
+    pre.textContent = lines.join('\n');
+  } catch (e) { pre.textContent = 'Audio diagnostics failed: ' + e.message; }
 }
 async function tw12ToggleTalk() {
   if (tw12Audio.talking) { tw12StopTalk(); return; }
