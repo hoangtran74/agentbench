@@ -339,6 +339,20 @@ movie, voice samples, sheet images) are inventoried in
 are **not in the repo** — the snapshot route is UTF-8 only. Mark-LVIII
 is inventoried by path/size, not vendored; re-import/clone it in Apps.
 
+## Import a video file (2026-12-22)
+
+Files → Videos: **⬆ Import video** uploads a video file from your device
+(mp4, mov, webm, mkv, avi, m4v, mpeg/mpg, wmv, flv, 3gp, ogv, ts/m2ts,
+vob; multiple files allowed) into `data/videos/`, optionally into a chosen
+Videos project folder, with upload progress. The server probes dimensions
+and duration, makes a thumbnail poster, and the card shows a
+LANDSCAPE/PORTRAIT badge, dimensions, duration and IMPORTED badge.
+Importing the identical file again keeps the existing copy (no duplicate);
+a different file with the same name gets a `-2` suffix, never an overwrite.
+A landscape import then uses **📱 Convert to portrait (9:16 MP4)** as usual,
+and the portrait result gets ▶️ Upload to YouTube. Default size limit 2 GB
+(`VIDEO_IMPORT_MAX_MB` in `.env`). Owner-token gated.
+
 ## Convert video to portrait (2026-12-22)
 
 Files → Videos: a landscape video shows its dimensions and a

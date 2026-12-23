@@ -1021,6 +1021,15 @@
                                     </select>
                                 </label>
                             </div>
+                            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;">
+                                <button type="button" onclick="document.getElementById('videoImportInput').click()">⬆ Import video</button>
+                                <input type="file" id="videoImportInput" accept="video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.mpeg,.mpg,.wmv,.flv,.3gp,.ogv,.ts,.m2ts,.vob" multiple style="display:none;" onchange="importVideoFiles(this)">
+                                <label style="font-size:13px;color:#8b949e;">into
+                                    <select id="videoImportFolder" aria-label="Import into project folder"><option value="">No folder</option></select>
+                                </label>
+                                <span style="font-size:13px;color:#8b949e;">Import a landscape video, then Convert to portrait (9:16 MP4) on its card.</span>
+                            </div>
+                            <div id="videoImportStatus" style="font-size:13px;color:#8b949e;padding:4px 0;"></div>
                             <div id="movieBuilderWrap"></div>
                             <h4 class="media-section-title" id="videoGenTitle" style="display:none;">Generated in Chat</h4>
                             <div id="videoGenGrid" class="img-grid"></div>
@@ -2818,11 +2827,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         const MEDIA_EXTENSIONS = {
             images: /\.(png|jpe?g|gif|webp|svg|bmp|avif|tif?f)$/i,
             audio: /\.(mp3|wav|ogg|m4a|aac|flac|opus|wma|webm)$/i,
-            videos: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg)$/i
+            videos: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg|wmv|flv|3gp|ogv|ts|m2ts|vob)$/i
         };
         const FILE_ICONS = [
             [/\.png|\.jpe?g|\.gif|\.webp|\.svg|\.bmp|\.avif|\.tif?f$/i, '🖼️'],
-            [/\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg)$/i, '🎬'],
+            [/\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg|wmv|flv|3gp|ogv|ts|m2ts|vob)$/i, '🎬'],
             [/\.(mp3|wav|ogg|m4a|aac|flac|opus|wma|webm)$/i, '🎵'],
             [/\.json$/i, '🧾'],
             [/\.(py|js|ts|tsx)$/i, '💻'],
@@ -3140,14 +3149,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const fid = ts.folder_id || null;
                 const player = kind === 'audio'
                     ? `<audio class="media-player" controls preload="metadata" src="/api/preview/${enc}"></audio>`
-                    : `<video class="media-player" controls preload="metadata" src="/api/preview/${enc}"></video>`;
+                    : `<video class="media-player" controls preload="metadata" ${ts.thumbnail_url ? `poster="${escapeHtml(ts.thumbnail_url)}"` : ''} src="/api/preview/${enc}"></video>`;
                 const openBtn = kind === 'audio'
                     ? `<button type="button" class="secondary" onclick="openMediaViewer('audio', '/api/preview/${enc}', '${escapeHtml(name)}')">Open</button>`
                     : `<button type="button" class="secondary" onclick="openMediaViewer('video', '/api/preview/${enc}', '${escapeHtml(name)}')">Open</button>`;
                 const dims = (kind === 'video' && ts.width && ts.height) ? `${ts.width}x${ts.height}` : '';
+                const durLabel = (kind === 'video' && ts.duration) ? ` · ${Number(ts.duration).toFixed(1)}s` : '';
                 const orientBadge = kind !== 'video' ? '' : (ts.orientation === 'portrait'
-                    ? `<span class="portrait-badge">PORTRAIT 9:16</span> ${dims} · already portrait`
-                    : (dims ? ` ${dims} ${escapeHtml(ts.orientation || '')}` : ''));
+                    ? `<span class="portrait-badge">PORTRAIT 9:16</span> ${dims} · already portrait${durLabel}`
+                    : (dims ? ` <span class="portrait-badge">${escapeHtml((ts.orientation || '').toUpperCase())}</span> ${dims}${durLabel}` : durLabel))
+                    + (kind === 'video' && ts.imported ? ` <span class="portrait-badge">IMPORTED</span>` : '');
                 const ytBtn = (kind === 'video' && ts.orientation === 'portrait')
                     ? `<button type="button" class="secondary" onclick="openYouTubeUpload(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">▶️ Upload to YouTube</button>` : '';
                 const ytLink = (kind === 'video' && ts.youtube && ts.youtube.url)
@@ -3242,6 +3253,56 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (kind === 'video') renderMovieBuilder(movieBuilderFolderId);
         }
 
+
+        function importVideoFiles(input) {
+            const files = [...(input.files || [])];
+            input.value = '';
+            if (!files.length) return;
+            const folderId = (document.getElementById('videoImportFolder') || {}).value || '';
+            const statusEl = document.getElementById('videoImportStatus');
+            const setStatus = (t) => { if (statusEl) statusEl.innerHTML = escapeHtml(t); };
+            const uploadOne = (file, retried) => new Promise((resolve) => {
+                const xhr = new XMLHttpRequest();
+                xhr.open('POST', '/api/videos/import');
+                try { const tok = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : ''; if (tok) xhr.setRequestHeader('X-AgentBench-Owner-Token', tok); } catch (e) {}
+                xhr.upload.onprogress = (ev) => {
+                    if (ev.lengthComputable) setStatus(`⬆ Importing ${file.name}… ${Math.round(ev.loaded / ev.total * 100)}% (${fmtSize(ev.loaded)} / ${fmtSize(ev.total)})`);
+                };
+                xhr.onload = async () => {
+                    let data = {};
+                    try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
+                    if ((xhr.status === 401 || xhr.status === 403) && !retried
+                        && typeof tw12PromptOwnerToken === 'function') {
+                        const before = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : '';
+                        const after = await tw12PromptOwnerToken(true);
+                        if (after) { resolve(await uploadOne(file, true)); return; }
+                    }
+                    if (xhr.status >= 200 && xhr.status < 300 && data.path) {
+                        resolve({ ok: true, file, data });
+                    } else {
+                        resolve({ ok: false, file, error: data.error || ('Import failed (HTTP ' + xhr.status + ')') });
+                    }
+                };
+                xhr.onerror = () => resolve({ ok: false, file, error: 'Import failed — could not reach the server.' });
+                const fd = new FormData();
+                fd.append('file', file);
+                fd.append('folder_id', folderId);
+                setStatus(`⬆ Importing ${file.name}… 0%`);
+                xhr.send(fd);
+            });
+            (async () => {
+                const results = [];
+                for (const f of files) results.push(await uploadOne(f, false));
+                const ok = results.filter(r => r.ok);
+                const bad = results.filter(r => !r.ok);
+                const lines = ok.map(r => r.data.duplicate
+                    ? `✓ ${r.file.name} was already imported — existing copy kept (${r.data.width}x${r.data.height} ${r.data.orientation}).`
+                    : `✅ Imported ${r.data.name} (${r.data.width}x${r.data.height} ${r.data.orientation}${r.data.duration ? ', ' + Number(r.data.duration).toFixed(1) + 's' : ''})${r.data.orientation !== 'portrait' ? ' — use 📱 Convert to portrait (9:16 MP4) on its card.' : ' — ▶️ Upload to YouTube is available on its card.'}`);
+                for (const r of bad) lines.push(`⚠️ ${r.file.name}: ${r.error}`);
+                await loadFiles();
+                setStatus(lines.join(' '));
+            })();
+        }
 
         async function convertToPortrait(btn, path, enc) {
             const sel = document.getElementById('portrait-mode-' + enc);
@@ -5238,6 +5299,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     <button type="button" onclick="deleteMediaFolderUI('${kind}', '${f.id}')" title="Delete folder (files move to No folder)">🗑️</button>
                 </span>`).join('') +
                 `<button type="button" class="secondary" onclick="createMediaFolderUI('${kind}')">＋ New project folder</button>`;
+            if (kind === 'video') {
+                const sel = document.getElementById('videoImportFolder');
+                if (sel) {
+                    const cur = sel.value;
+                    sel.innerHTML = `<option value="">No folder</option>` +
+                        folders.map(f => `<option value="${f.id}">📁 ${escapeHtml(f.name)}</option>`).join('');
+                    if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+                }
+            }
         }
         async function createMediaFolderUI(kind) {
             const name = prompt('New project folder name:');

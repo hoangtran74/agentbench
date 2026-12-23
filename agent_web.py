@@ -116,7 +116,7 @@ _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
     "/api/files/delete", "/api/files/folders", "/api/upload",
     "/api/agents", "/api/console/clear", "/api/videos/convert-portrait",
-    "/api/videos/youtube-upload", "/api/youtube/config",
+    "/api/videos/youtube-upload", "/api/youtube/config", "/api/videos/import",
 }
 
 def owner_token_ok(request) -> bool:
@@ -2375,7 +2375,8 @@ def apply_approval(ap: dict):
 
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
-VIDEO_EXTS = (".mp4", ".webm", ".mov", ".m4v", ".avi", ".mkv", ".mpeg", ".mpg")
+VIDEO_EXTS = (".mp4", ".webm", ".mov", ".m4v", ".avi", ".mkv", ".mpeg", ".mpg",
+              ".wmv", ".flv", ".3gp", ".ogv", ".ts", ".m2ts", ".vob")
 IMAGES_DIR = os.path.join(WORKSPACE_DIR, "data", "images")
 os.makedirs(IMAGES_DIR, exist_ok=True)
 
@@ -4719,6 +4720,10 @@ def api_videos():
                       "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
                       "created_at": ts["created_at"],
                       "folder_id": _media_folder_id_for("video", "workspace", rel),
+                      "duration": meta.get("duration") or _ffprobe_duration(p),
+                      "imported": bool(meta.get("imported")),
+                      "thumbnail_url": ("/api/videos/thumbnail?path=" + rel
+                                        if os.path.isfile(p + ".thumb") else None),
                       "options": meta.get("options") or {}, "label": meta.get("length_label") or "",
                       "preview_path": meta.get("preview_path") or "",
                       "youtube": meta.get("youtube") or None})
@@ -5392,6 +5397,9 @@ def api_media_rename(req: MediaRenameReq):
         if os.path.exists(new_full):
             return JSONResponse({"error": "A file with that name already exists."}, status_code=400)
         os.rename(full, new_full)
+        for suffix in (".meta.json", ".thumb"):
+            if os.path.isfile(full + suffix) and not os.path.exists(new_full + suffix):
+                os.rename(full + suffix, new_full + suffix)
     except ValueError:
         return JSONResponse({"error": "Invalid path."}, status_code=400)
     with CHAT_SESSIONS_LOCK:
@@ -5425,6 +5433,12 @@ def api_media_delete(req: MediaDeleteReq):
         return JSONResponse({"error": "Invalid path."}, status_code=400)
     if os.path.isfile(full):
         os.remove(full)
+    for suffix in (".meta.json", ".thumb"):
+        try:
+            if os.path.isfile(full + suffix):
+                os.remove(full + suffix)
+        except OSError:
+            pass
     with CHAT_SESSIONS_LOCK:
         for sess in CHAT_SESSIONS.values():
             for m in sess.get("messages", []):
@@ -5609,15 +5623,26 @@ def _movie_public(movie: dict) -> dict:
             "created_at": movie.get("created_at", ""), "updated_at": movie.get("updated_at", "")}
 
 
+_VIDEO_DURATION_CACHE = {}
+
 def _ffprobe_duration(full: str):
     """Real probed duration in seconds, or None. Start-time validation uses
     this -- never a stored length option, which can disagree with the file."""
     try:
+        st = os.stat(full)
+        key = (full, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    if key in _VIDEO_DURATION_CACHE:
+        return _VIDEO_DURATION_CACHE[key]
+    try:
         r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                             "-of", "csv=p=0", full], capture_output=True, text=True, timeout=30)
-        return float(r.stdout.strip())
+        dur = float(r.stdout.strip())
     except Exception:
-        return None
+        dur = None
+    _VIDEO_DURATION_CACHE[key] = dur
+    return dur
 
 
 def _ffprobe_has_audio(full: str) -> bool:
@@ -5986,6 +6011,175 @@ def api_convert_portrait_status(job_id: str):
         if not job:
             return JSONResponse({"error": "That portrait conversion job no longer exists."}, status_code=404)
         return {"job": _portrait_job_public(job)}
+
+
+# --- Import a video file (Files -> Videos) ---------------------------------
+# Hoang: import a (landscape) video for later conversion to portrait MP4.
+# Streamed to a temp file (large files never load into memory), probed with
+# ffprobe, thumbnailed, filed into the chosen Videos project folder. The
+# imported file then flows through the existing Convert-to-portrait-MP4 and
+# portrait-only YouTube paths like any created clip. Owner-gated.
+def _video_import_max_bytes() -> int:
+    try:
+        mb = float(os.environ.get("VIDEO_IMPORT_MAX_MB") or 2048)
+    except Exception:
+        mb = 2048
+    return int(max(1, mb) * 1024 * 1024)
+
+def _sha256_file(full: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(full, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def _make_video_thumbnail(full: str, duration) -> bool:
+    """One JPEG frame beside the video as <file>.thumb (no image extension,
+    so it never shows up as a Files -> Images item). Best-effort."""
+    if shutil.which("ffmpeg") is None:
+        return False
+    at = 0.5
+    try:
+        if duration and float(duration) > 2:
+            at = min(1.0, float(duration) / 2)
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(["ffmpeg", "-y", "-ss", str(at), "-i", full,
+                            "-frames:v", "1", "-vf", "scale=480:-2",
+                            "-f", "image2", "-c:v", "mjpeg", full + ".thumb"],
+                           capture_output=True, text=True, timeout=120)
+        return r.returncode == 0 and os.path.isfile(full + ".thumb") \
+            and os.path.getsize(full + ".thumb") > 0
+    except Exception:
+        return False
+
+@app.get("/api/videos/thumbnail")
+def api_video_thumbnail(path: str = ""):
+    full = resolve_existing((path or "").strip())
+    if not full or not os.path.isfile(full + ".thumb"):
+        return JSONResponse({"error": "No thumbnail for that video."}, status_code=404)
+    return FileResponse(full + ".thumb", media_type="image/jpeg",
+                        headers={"Cache-Control": "no-cache"})
+
+@app.post("/api/videos/import")
+async def api_import_video(file: UploadFile = File(...), folder_id: str = Form("")):
+    """Import one video file into Files -> Videos (data/videos/), optionally
+    into a Videos project folder. Re-importing the identical file returns
+    the existing copy (no duplicate); a different file with the same name
+    gets a -2/-3 suffix, never an overwrite."""
+    name = os.path.basename((file.filename or "").replace("\\", "/")).strip()
+    if not name:
+        return JSONResponse({"error": "Choose a video file to import."}, status_code=400)
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in VIDEO_EXTS:
+        return JSONResponse({"error": f"'{name}' is not a supported video file. "
+                             f"Supported: {', '.join(e[1:] for e in VIDEO_EXTS)}."},
+                            status_code=400)
+    folder_id = (folder_id or "").strip()
+    if folder_id:
+        folder = _get_media_folder(folder_id)
+        if not folder or folder.get("kind") != "video":
+            return JSONResponse({"error": "That Videos project folder no longer exists — refresh Files and pick again."},
+                                status_code=400)
+    if shutil.which("ffprobe") is None:
+        return JSONResponse({"error": "ffprobe is not installed on this server, so the imported video could not be checked."},
+                            status_code=400)
+    dest_dir = safe_path("data/videos")
+    os.makedirs(dest_dir, exist_ok=True)
+    tmp_full = os.path.join(dest_dir, f".import-{uuid.uuid4().hex[:12]}{ext}")
+    max_bytes = _video_import_max_bytes()
+    size = 0
+    try:
+        with open(tmp_full, "wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    return JSONResponse({"error": f"'{name}' is larger than the "
+                                         f"{max_bytes // (1024 * 1024)} MB import limit "
+                                         f"(VIDEO_IMPORT_MAX_MB). Nothing was imported."},
+                                        status_code=413)
+                out.write(chunk)
+        if size == 0:
+            return JSONResponse({"error": f"'{name}' is empty — nothing was imported."},
+                                status_code=400)
+        dims = _ffprobe_dimensions(tmp_full)
+        if not dims:
+            return JSONResponse({"error": f"'{name}' could not be read as a video "
+                                 "(no video stream found) — nothing was imported."},
+                                status_code=400)
+        duration = _ffprobe_duration(tmp_full)
+        # Destination: keep the original name; identical re-import reuses
+        # the existing file, a different same-name file gets a suffix.
+        stem = os.path.splitext(name)[0]
+        rel = f"data/videos/{name}"
+        duplicate = False
+        if os.path.exists(safe_path(rel)):
+            if os.path.getsize(safe_path(rel)) == size and \
+                    _sha256_file(safe_path(rel)) == _sha256_file(tmp_full):
+                duplicate = True
+            else:
+                n = 2
+                while os.path.exists(safe_path(f"data/videos/{stem}-{n}{ext}")):
+                    n += 1
+                rel = f"data/videos/{stem}-{n}{ext}"
+        dest_full = safe_path(rel)
+        if duplicate:
+            os.remove(tmp_full)
+            tmp_full = None
+            dims = _ffprobe_dimensions(dest_full) or dims
+            duration = _ffprobe_duration(dest_full) or duration
+        else:
+            os.replace(tmp_full, dest_full)
+            tmp_full = None
+        thumb = os.path.isfile(dest_full + ".thumb") or \
+            _make_video_thumbnail(dest_full, duration)
+        # Sidecar meta: merge, never clobber an existing youtube record.
+        meta = {}
+        try:
+            with open(dest_full + ".meta.json", encoding="utf-8") as mf:
+                meta = json.load(mf) or {}
+        except Exception:
+            meta = {}
+        meta.update({"imported": True, "original_name": name,
+                     "width": dims.get("width"), "height": dims.get("height"),
+                     "orientation": dims.get("orientation"),
+                     "duration": duration, "size": os.path.getsize(dest_full),
+                     "imported_at": datetime.now().isoformat(timespec="seconds")})
+        try:
+            with open(dest_full + ".meta.json", "w", encoding="utf-8") as mf:
+                json.dump(meta, mf, indent=2)
+        except Exception:
+            pass
+        if folder_id:
+            with MEDIA_FOLDERS_LOCK:
+                MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", rel)] = folder_id
+                _save_media_folders_locked()
+        log_console("MEDIA", f"Imported video: {rel} ({dims.get('width')}x{dims.get('height')} "
+                             f"{dims.get('orientation')}, {size} bytes"
+                             f"{', already imported — existing copy kept' if duplicate else ''})")
+        return {"status": "duplicate" if duplicate else "imported",
+                "duplicate": duplicate, "path": rel,
+                "name": os.path.basename(rel), "size": os.path.getsize(dest_full),
+                "width": dims.get("width"), "height": dims.get("height"),
+                "orientation": dims.get("orientation"), "duration": duration,
+                "folder_id": folder_id or _media_folder_id_for("video", "workspace", rel),
+                "thumbnail_url": ("/api/videos/thumbnail?path=" + rel) if thumb else None,
+                "youtube_eligible": dims.get("orientation") == "portrait",
+                "convert_eligible": dims.get("orientation") != "portrait"}
+    except Exception as e:
+        log_console("MEDIA", f"Video import failed for {name}: {e}")
+        return JSONResponse({"error": f"Import of '{name}' failed: {e}"}, status_code=400)
+    finally:
+        if tmp_full and os.path.exists(tmp_full):
+            try:
+                os.remove(tmp_full)
+            except OSError:
+                pass
 
 # --- Upload video to YouTube (Files -> Videos) ------------------------------
 # Converts the source to an actual MP4 (H.264 + AAC, faststart) first when
@@ -6936,11 +7130,17 @@ def api_get_files():
                                  media_kind_for_path(rel) or "", "workspace", rel)}
                 if media_kind_for_path(rel) == "video":
                     meta[rel].update(_ffprobe_dimensions(full) or {})
+                    meta[rel]["duration"] = _ffprobe_duration(full)
+                    if os.path.isfile(full + ".thumb"):
+                        meta[rel]["thumbnail_url"] = "/api/videos/thumbnail?path=" + rel
                     try:
                         with open(full + ".meta.json", encoding="utf-8") as _mf:
-                            _ytm = (json.load(_mf) or {}).get("youtube")
-                        if _ytm:
-                            meta[rel]["youtube"] = _ytm
+                            _vm = json.load(_mf) or {}
+                        if _vm.get("youtube"):
+                            meta[rel]["youtube"] = _vm["youtube"]
+                        meta[rel]["imported"] = bool(_vm.get("imported"))
+                        if _vm.get("duration"):
+                            meta[rel]["duration"] = _vm["duration"]
                     except Exception:
                         pass
             except OSError:
@@ -7124,7 +7324,9 @@ def api_preview(path: str):
         ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac",
         ".opus": "audio/ogg", ".mp4": "video/mp4", ".webm": "video/webm",
         ".mov": "video/quicktime", ".m4v": "video/mp4", ".mpeg": "video/mpeg",
-        ".mpg": "video/mpeg"
+        ".mpg": "video/mpeg", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
+        ".wmv": "video/x-ms-wmv", ".flv": "video/x-flv", ".3gp": "video/3gpp",
+        ".ogv": "video/ogg", ".ts": "video/mp2t", ".m2ts": "video/mp2t"
     }
     media_type = media_types.get(ext)
     if ext == ".webm" and "/audio/" in ("/" + rel_of(full).replace("\\", "/") + "/"):
