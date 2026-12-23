@@ -388,3 +388,31 @@ locked to **private** by YouTube until the API project passes
 YouTube's audit; the link still works for you signed in. Daily API
 quota also applies (an upload costs ~1600 units of the default
 10,000/day).
+
+## Director research / troubleshoot / fix loop
+
+Director & Agents → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or
+**🔎 Research** (Build keeps the original agent/app builder). Paste a goal
+or an error log. The Director then, with every step in the timeline and
+Console:
+
+1. **Researches** — live web search / pasted-URL fetch with sources, plus
+   code search over the target (Workspace or Agent Bench repo).
+2. **Reproduces** — runs the reproduce/verify command for a real exit code.
+3. **Hypothesis + proposed diff** — smallest exact-match edit, shown as a
+   unified diff.
+4. **Approval gate** — Approve applies, Reject leaves files unchanged;
+   ticking Auto-apply skips approval (backup + verify still run).
+5. **Backup → apply → verify** — pre-fix backup under
+   `workspace/.logs/director-backups/<run>/`, then the verify command
+   (or `python -m py_compile` on edited Python files). On failure it
+   iterates with the failure output (up to 3 iterations) and proposes the
+   next diff. **⏪ Rollback** restores the backup byte-for-byte.
+
+Owner token required (code-running/workspace-writing). Secrets are never
+touched: `.env`, keys, credentials and `engine_config.json` are refused,
+commands use `python -m pip` (never bare pip), and provider
+quota/unavailable errors fail over to the next configured Engine provider
+with the switch logged. Runs persist in `workspace/data/director-runs/`.
+It is only as capable as the configured model + tools: it cannot browse
+logged-in sites, see your screen, or fix what it cannot reproduce/verify.

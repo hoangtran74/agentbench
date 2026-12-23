@@ -486,15 +486,28 @@
         <div id="director" class="panel">
             <div class="card">
                 <h3>Director — Autonomous Task Orchestrator</h3>
-                <p style="color:#8b949e; font-size:14px;">Assign a goal. The Director can build sub agents, model profiles, tools and apps, filing each in the right workspace folder (agents/, models/, tools/, apps/, data/), then hand work to the sub agents. With auto-approve off, every file waits for your Approve / Reject below. To talk to the agents directly, use the Chat tab — the router there picks the active agent for each message automatically, and its flow dashboard shows the routing.</p>
+                <p style="color:#8b949e; font-size:14px;">Assign a goal. <b>Build</b> creates sub agents, tools and apps. <b>Research / Troubleshoot / Fix</b> works like Muse: live web research with sources + code search, reproduce the issue, hypothesis, proposed diff, your Approve / Reject (or auto-apply), backup before edits, verify with a real command, iterate on failure, rollback available. Paste an error log as the goal. Secrets/.env are never touched.</p>
                 <div style="display:flex; gap:8px; align-items:flex-start;">
-                    <textarea id="directorGoal" rows="3" style="margin:0;" placeholder="e.g., Build a news_digest sub agent with a custom headline-fetching tool, then a small dashboard app that shows its output"></textarea>
+                    <textarea id="directorGoal" rows="3" style="margin:0;" placeholder="e.g. Fix: paste an error log / traceback here — or Research: how does X work?"></textarea>
                     <button type="button" class="mic-btn" id="dirMicBtn" title="Voice input" onclick="toggleMic('directorGoal', 'dirMicBtn', false)">🎤</button>
                 </div>
-                <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
+                <div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <label style="font-size:13px; color:#8b949e;">Mode
+                      <select id="dirMode" style="width:auto;">
+                        <option value="fix" selected>🔧 Fix code issue</option>
+                        <option value="troubleshoot">🩺 Troubleshoot</option>
+                        <option value="research">🔎 Research</option>
+                        <option value="build">🏗️ Build agents/apps</option>
+                      </select></label>
+                    <label style="font-size:13px; color:#8b949e;">Target
+                      <select id="dirTarget" style="width:auto;">
+                        <option value="workspace" selected>Workspace</option>
+                        <option value="repo">Agent Bench repo</option>
+                      </select></label>
+                    <input id="dirVerifyCmd" placeholder="Verify command (optional, e.g. python -m pytest -q)" style="flex:1; min-width:220px;">
                     <button type="button" class="primary" onclick="runDirector()">Run Objective</button>
                     <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()">🔇 Voice: OFF</button>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-approve writes (build, run and test in one go)</label>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval (backup + verify still run)</label>
                 </div>
             </div>
             <div class="card">
@@ -509,6 +522,7 @@
                     <button type="button" class="primary" onclick="doClearDirectorOutput()">Yes, clear it</button>
                     <button type="button" class="secondary" onclick="document.getElementById('directorClearConfirm').style.display='none'">Keep output</button>
                 </div>
+                <div id="directorLoopRun"></div>
                 <div id="directorApprovals"></div>
             </div>
             <div class="card">
@@ -2226,16 +2240,79 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             applyDirectorOutputState();
         }
 
+        let directorLoopPoll = null;
+        function renderDirectorLoop(run) {
+            const box = document.getElementById('directorLoopRun');
+            if (!box || !run) return;
+            const icon = {research:'🔎',read:'📖',reproduce:'🧪',hypothesis:'💡',plan:'🗺️',diff:'📝',approval:'✋',backup:'💾',apply:'🔧',verify:'✅',iterate:'↻',rollback:'⏪',done:'🏁',error:'⚠️',provider:'🔀'};
+            let html = `<div style="margin-top:12px; border:1px solid #30363d; border-radius:8px; padding:10px;">
+              <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <b>Director ${escapeHtml(run.mode)} loop</b>
+                <span class="badge">${escapeHtml(run.status)}</span></div>`;
+            if (run.sources && run.sources.length) {
+                html += '<div style="font-size:13px; margin-top:6px;">Sources: ' +
+                  run.sources.map(s => `<a href="${escapeHtml(s.link)}" target="_blank" rel="noopener">${escapeHtml(s.title || s.link)}</a>`).join(' · ') + '</div>';
+            }
+            html += '<ol style="margin:8px 0; padding-left:20px;">' + (run.steps || []).map(st =>
+              `<li style="margin:6px 0;"><b>${icon[st.kind] || '•'} ${escapeHtml(st.title)}</b>
+               <span style="color:#8b949e; font-size:12px;">${escapeHtml(st.at || '')}</span>
+               ${st.detail ? `<pre style="white-space:pre-wrap; max-height:260px; overflow:auto; background:#0d1117; padding:8px; border-radius:6px; font-size:12px;">${escapeHtml(st.detail)}</pre>` : ''}</li>`).join('') + '</ol>';
+            if (run.diff) html += `<h5 style="margin:8px 0 4px;">Proposed diff</h5><pre style="white-space:pre-wrap; max-height:320px; overflow:auto; background:#0d1117; padding:8px; border-radius:6px; font-size:12px;">${escapeHtml(run.diff)}</pre>`;
+            if (run.verification) html += `<div style="font-size:13px;">Verification: <code>${escapeHtml(run.verification.command || '(none)')}</code> → exit ${run.verification.exit_code}</div>`;
+            html += '<div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">';
+            if (run.status === 'awaiting_approval') {
+                html += `<button type="button" class="primary" onclick="directorLoopAction('${run.id}','approve')">✓ Approve fix & verify</button>
+                         <button type="button" class="danger" onclick="directorLoopAction('${run.id}','reject')">✕ Reject (files unchanged)</button>`;
+            }
+            if (run.backup && run.backup.length && run.status !== 'rolled_back') {
+                html += `<button type="button" class="secondary" onclick="directorLoopAction('${run.id}','rollback')">⏪ Rollback to backup</button>`;
+            }
+            html += '</div></div>';
+            box.innerHTML = html;
+            const out = document.getElementById('directorOut');
+            if (out) out.innerText = (run.steps || []).map(st => st.title).join('\n') || 'Running…';
+        }
+        async function pollDirectorLoop(id) {
+            const res = await ownerFetch('/api/director/loop/' + id);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) { document.getElementById('directorOut').innerText = data.error || ('Director loop failed: HTTP ' + res.status); return; }
+            renderDirectorLoop(data.run);
+            if (['running','verifying'].includes(data.run.status)) {
+                directorLoopPoll = setTimeout(() => pollDirectorLoop(id), 1500);
+            }
+        }
+        async function directorLoopAction(id, action) {
+            const res = await ownerFetch(`/api/director/loop/${id}/${action}`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) { alert(data.error || ('HTTP ' + res.status)); return; }
+            renderDirectorLoop(data.run);
+            if (action === 'approve') pollDirectorLoop(id);
+        }
         async function runDirector() {
             const goal = document.getElementById('directorGoal').value.trim();
             if (!goal) return;
             const auto_approve = document.getElementById('dirAutoApprove').checked;
+            const mode = document.getElementById('dirMode').value;
             document.getElementById('directorApprovals').innerHTML = '';
+            document.getElementById('directorLoopRun').innerHTML = '';
             updateDirectorPendingBadge();
             const out = document.getElementById('directorOut');
-            await streamIntoElement('/api/director', { goal, auto_approve }, out, (fullRaw) => {
-                renderDirectorApprovals(fullRaw);
-            });
+            if (mode === 'build') {
+                await streamIntoElement('/api/director', { goal, auto_approve }, out, (fullRaw) => {
+                    renderDirectorApprovals(fullRaw);
+                });
+                return;
+            }
+            out.innerText = 'Director loop starting…';
+            const res = await ownerFetch('/api/director/loop', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ goal, auto_approve, mode,
+                    target: document.getElementById('dirTarget').value,
+                    verify_command: document.getElementById('dirVerifyCmd').value.trim() }) });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) { out.innerText = data.error || ('Director loop failed: HTTP ' + res.status + ' — owner token may be required (🔑 Owner).'); return; }
+            renderDirectorLoop(data.run);
+            pollDirectorLoop(data.run.id);
         }
 
         // --- Chat media mode & video options ---

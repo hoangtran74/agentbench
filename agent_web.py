@@ -110,7 +110,7 @@ def _owner_token_value() -> str:
 OWNER_TOKEN = _owner_token_value()  # startup snapshot only
 _OWNER_GATED_PREFIXES = (
     "/api/ide", "/api/apps/import", "/api/git-deployer", "/api/terminal",
-    "/api/provision", "/api/app-data",
+    "/api/provision", "/api/app-data", "/api/director/loop",
 )
 _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
@@ -4014,6 +4014,10 @@ class CloneVoiceReq(BaseModel):
 class DirectorReq(BaseModel):
     goal: str
     auto_approve: bool = False
+    mode: str = "build"  # build | research | troubleshoot | fix
+    target: str = "workspace"  # workspace | repo
+    verify_command: str = ""
+    max_iterations: int = 3
 
 class AgentReq(BaseModel):
     id: str
@@ -6361,6 +6365,157 @@ def api_director(req: DirectorReq):
                           extra_system=system),
         media_type="text/event-stream"
     )
+
+
+
+# --- Director research / troubleshoot / fix loop ---------------------------
+# Hoang: "i need to make the director able to research, troubleshoot code
+# issue and fix them like you (muse)". Structured loop in director_loop.py:
+# research (live web + code search, sources) -> reproduce -> hypothesis ->
+# diff -> approval (or auto-apply) -> backup -> apply -> verify -> iterate,
+# rollback from backup. Owner-gated (middleware /api/director/loop),
+# secrets never touched, provider failover on quota/unavailable.
+def _director_llm_complete(system, user):
+    provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
+    candidates = _failover_candidates(provider, model, temp, base_url, api_key)
+    if len(candidates) > 1 and not api_key and provider != "ollama":
+        candidates = candidates[1:]
+    if not candidates or (not candidates[0]["api_key"] and candidates[0]["provider"] != "ollama"):
+        raise RuntimeError("No LLM provider is configured. Set a provider "
+                           "key in Engine (or .env), then run the Director loop.")
+    notes, tried = [], []
+    for idx, cand in enumerate(candidates):
+        prov, mdl = cand["provider"], cand["model"]
+        url, key, tmp = cand["base_url"], cand["api_key"], cand["temperature"]
+        tried.append(f"{PROVIDER_LABELS.get(prov, prov)} ({mdl})")
+        try:
+            if prov == "genai":
+                client = genai.Client(api_key=key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+                resp = client.models.generate_content(
+                    model=mdl, contents=[types.Content(role="user", parts=[types.Part.from_text(text=user)])],
+                    config=types.GenerateContentConfig(system_instruction=system, temperature=tmp))
+                text = (resp.text or "").strip()
+            elif prov in OPENAI_COMPAT_PROVIDERS or prov == "azure":
+                client = _openai_compat_client(prov, key, url)
+                resp = client.chat.completions.create(
+                    model=mdl, temperature=tmp,
+                    messages=[{"role": "system", "content": system},
+                              {"role": "user", "content": user}])
+                text = (resp.choices[0].message.content or "").strip()
+            elif prov == "claude":
+                client = anthropic.Anthropic(api_key=key, base_url=url, timeout=MODEL_TIMEOUT)
+                resp = client.messages.create(model=mdl, max_tokens=4096, system=system,
+                                              messages=[{"role": "user", "content": user}],
+                                              temperature=tmp)
+                text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+            else:
+                text = ""
+            if not text:
+                raise RuntimeError("Empty response from engine.")
+            return text, " ".join(notes)
+        except Exception as e:
+            kind = classify_provider_error(e)
+            if kind in FAILOVER_KINDS and idx < len(candidates) - 1:
+                _mark_provider_cooldown(prov, kind)
+                nxt = candidates[idx + 1]
+                notes.append(_record_provider_switch(prov, mdl, nxt["provider"], nxt["model"], kind))
+                continue
+            _k, msg = format_provider_error(e, prov, mdl)
+            if len(tried) > 1:
+                msg += " Auto-switch tried, in order: " + " → ".join(tried) + "."
+            raise RuntimeError(_redact_secrets(msg))
+
+def _director_web_research(query):
+    """Live web research with sources: pasted URLs fetched, DDGS text/news,
+    Google News RSS fallback. Honest empty list on failure."""
+    out = []
+    for url in URL_RE.findall(query or "")[:2]:
+        fetched = fetch_url_text(url)
+        if "error" not in fetched:
+            out.append({"title": fetched.get("title") or url, "link": url,
+                        "source": "pasted URL", "snippet": fetched.get("text", "")[:500]})
+    q = re.sub(r"https?://\S+", "", query or "").strip()[:200]
+    if q:
+        try:
+            for r in DDGS().text(q, max_results=5) or []:
+                out.append({"title": r.get("title", ""), "link": r.get("href") or r.get("url", ""),
+                            "source": "web search", "snippet": r.get("body", "")})
+        except Exception as e:
+            log_console("DIRECTOR", f"Web search failed: {e}")
+        if len(out) < 3:
+            try:
+                for r in DDGS().news(q, max_results=5) or []:
+                    out.append({"title": r.get("title", ""), "link": r.get("url", ""),
+                                "source": r.get("source", "news"), "snippet": r.get("body", "")})
+            except Exception:
+                pass
+        if not out:
+            news = fetch_live_news(topic=q, limit=5)
+            out += [{"title": i["title"], "link": i["link"], "source": i["source"],
+                     "snippet": ""} for i in news.get("items", [])]
+    seen, deduped = set(), []
+    for r in out:
+        if r.get("link") and r["link"] not in seen:
+            seen.add(r["link"]); deduped.append(r)
+    return deduped[:8]
+
+_DIRECTOR_LOOP = None
+def _director_loop():
+    global _DIRECTOR_LOOP
+    if _DIRECTOR_LOOP is None:
+        from director_loop import DirectorLoop
+        _DIRECTOR_LOOP = DirectorLoop(WORKSPACE_DIR, BASE_DIR, log_console,
+                                      _director_llm_complete,
+                                      _director_web_research)
+    return _DIRECTOR_LOOP
+
+@app.post("/api/director/loop")
+def api_director_loop_start(req: DirectorReq):
+    from thirteenth_video import director_goal_blocked
+    _blocked = director_goal_blocked(req.goal)
+    if _blocked:
+        return JSONResponse({"error": _blocked}, status_code=400)
+    try:
+        run = _director_loop().start(
+            req.goal, mode=req.mode, target=req.target,
+            auto_apply=req.auto_approve, verify_command=req.verify_command,
+            max_iterations=req.max_iterations)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    global DIRECTOR_RUNS
+    DIRECTOR_RUNS += 1
+    log_console("DIRECTOR", f"Loop started ({req.mode}, target={req.target}, "
+                            f"auto_apply={req.auto_approve}): {req.goal[:120]}")
+    return {"run": _director_loop().public(run)}
+
+@app.get("/api/director/loop")
+def api_director_loop_list():
+    return {"runs": _director_loop().list_runs()}
+
+@app.get("/api/director/loop/{run_id}")
+def api_director_loop_get(run_id: str):
+    run = _director_loop().get(run_id)
+    if not run:
+        return JSONResponse({"error": "Unknown Director run."}, status_code=404)
+    return {"run": run}
+
+@app.post("/api/director/loop/{run_id}/{action}")
+def api_director_loop_action(run_id: str, action: str):
+    loop = _director_loop()
+    try:
+        if action == "approve":
+            run = loop.approve(run_id)
+        elif action == "reject":
+            run = loop.reject(run_id)
+        elif action == "rollback":
+            run = loop.rollback(run_id)
+        else:
+            return JSONResponse({"error": "action must be approve, reject or rollback."},
+                                status_code=400)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    record_director_outcome("approved" if action == "approve" else "rejected")
+    return {"run": loop.public(run)}
 
 
 @app.post("/api/director/approvals/{approval_id}/approve")
