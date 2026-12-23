@@ -44,7 +44,7 @@ RUN apt-get update \
 
 # Dependencies first so this layer is cached unless requirements change.
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m pip install --no-cache-dir -r requirements.txt
 
 # Application code: agent_web.py imports/registers the twelfth- and
 # thirteenth-batch modules beside it — ALL root Python modules must be

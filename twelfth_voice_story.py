@@ -200,18 +200,23 @@ class StoryReq(BaseModel):
     session_id: str | None = ""       # null/empty = fresh story session
     length: str = "short"             # short|medium|long
     scenes: int = 0                   # explicit scene count (1-12)
-    voice_profile_id: str = ""        # narration/dialogue voice; ""=None
+    voice_profile_id: str | None = ""  # narration voice; null/""=None
     reference_images: list = []       # [{path, name}] or [path]
     profile_sheets: list = []         # [{path|id, name, audio_profile_id}]
     video_clips: list = []            # [{path, name}] or [path]
     projects: list = []               # [{id, name, folder_id, clips:[...]}]
-    sources: dict = {}                # alternative grouped form
+    sources: dict = {}
+    profile_sheet_ids: list = []
+    video_clip_ids: list = []
+    video_project_ids: list = []
+    uploaded_reference_images: list = []                # alternative grouped form
 
 
 class SheetAudioReq(BaseModel):
     sheet_id: str = ""
     sheet_path: str = ""
     audio_profile_id: str | None = None   # None/"" clears -> default None
+    profile_id: str | None = None         # frontend alias for audio_profile_id
 
 
 class ProfileManageReq(BaseModel):
@@ -496,7 +501,9 @@ def register_voice_story(app, ctx):
         sheet = (req.sheet_id or req.sheet_path or "").strip()
         if not sheet:
             return err("sheet_id (or sheet_path) is required.")
-        profile_id = (req.audio_profile_id or "").strip() or None
+        raw_profile = req.profile_id if "profile_id" in req.model_fields_set \
+            else req.audio_profile_id
+        profile_id = (raw_profile or "").strip() or None
         if profile_id and not any(p.get("id") == profile_id
                                   for p in _load_profiles()):
             return err(f"Voice profile '{profile_id}' no longer exists — "
@@ -934,10 +941,18 @@ def register_voice_story(app, ctx):
                 val = previous.get(name)
             return val or []
         sources = {
-            "reference_images": pick("reference_images", req.reference_images),
-            "profile_sheets": pick("profile_sheets", req.profile_sheets),
-            "video_clips": pick("video_clips", req.video_clips),
-            "projects": pick("projects", req.projects),
+            "reference_images": pick("reference_images",
+                                     req.reference_images
+                                     + list(req.uploaded_reference_images or [])),
+            "profile_sheets": pick("profile_sheets",
+                                   req.profile_sheets
+                                   or list(req.profile_sheet_ids or [])),
+            "video_clips": pick("video_clips",
+                                req.video_clips
+                                or list(req.video_clip_ids or [])),
+            "projects": pick("projects",
+                             req.projects
+                             or list(req.video_project_ids or [])),
         }
         # Normalise bare path strings to {path, name}.
         for key in ("reference_images", "video_clips"):

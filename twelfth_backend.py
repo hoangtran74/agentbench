@@ -169,15 +169,24 @@ class ImportZipUrl(BaseModel):
 
 
 class GuiInput(BaseModel):
-    action: str  # click|dblclick|move|hover|wheel|drag|key|type|scroll
-    x: int | None = None
-    y: int | None = None
-    x2: int | None = None
-    y2: int | None = None
-    button: int = 1
-    delta_y: int = 0
+    # Frontend sends {type: 'click'|'hover'|..., button: 'left'|'right'};
+    # older callers send {action: ..., button: 1}. Accept both — requiring
+    # `action` made every hover/click/key in the GUI viewer a 422.
+    action: str = ""
+    type: str = ""
+    x: float | None = None
+    y: float | None = None
+    x2: float | None = None
+    y2: float | None = None
+    button: int | str = 1
+    delta_x: float = 0
+    delta_y: float = 0
+    deltaY: float | None = None
     key: str | None = None
     text: str | None = None
+    ctrl: bool = False
+    alt: bool = False
+    shift: bool = False
 
 
 class SetupReq(BaseModel):
@@ -312,6 +321,16 @@ def register_twelfth(app, ctx):
         env.setdefault("TERM", "xterm-256color")
         env["PYTHONUNBUFFERED"] = "1"
         env["WORKSPACE_DIR"] = workspace
+        # Persistent wheel cache shared by every scope: a package downloaded
+        # for one app (or a previous Run) is reused, not re-fetched.
+        pip_cache = os.path.join(state_dir, "pip-cache")
+        try:
+            os.makedirs(pip_cache, exist_ok=True)
+            env["PIP_CACHE_DIR"] = pip_cache
+        except Exception:
+            pass
+        env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+        env["PIP_NO_INPUT"] = "1"
         # Native-library cache (plan item 10) if provisioned.
         for cand in (os.path.join(state_dir, "native-libs"),
                      os.path.join(workspace, ".cache", "native-libs")):
@@ -617,6 +636,11 @@ def register_twelfth(app, ctx):
             sh = "pwsh"
         if sh not in SHELLS:
             raise ValueError(f"Unknown shell {shell!r}; use one of {', '.join(SHELLS)}.")
+        # Never bare pip/pip3: it may belong to a different interpreter
+        # than the app scope. Rewrite to the scope python's -m pip.
+        command = re.sub(r"(^|&&|\|\||;)\s*pip3?\s+",
+                         r"\1 " + venv_python(scope_id) + " -m pip ",
+                         command)
         if sh == "python":
             return sh, [venv_python(scope_id), "-u", "-c", command]
         if sh == "node":
@@ -716,6 +740,7 @@ def register_twelfth(app, ctx):
                 "size": len(raw), "modified": os.path.getmtime(full)}
 
     @app.post("/api/twelfth/ide/file")
+    @app.put("/api/twelfth/ide/file")
     def ide_write(request: Request, req: IdeFileWrite):
         if (r := gate(request)) is not None:
             return r
@@ -887,6 +912,21 @@ def register_twelfth(app, ctx):
             items = sorted(jobs.values(), key=lambda j: -j["started"])[:50]
         return {"ok": True, "jobs": [job_view(j, offset=len(j["output"])) for j in items]}
 
+    @app.get("/api/twelfth/ide/terminal/jobs/latest")
+    def terminal_job_latest(request: Request, scope: str = "workspace",
+                            shell: str = ""):
+        if (r := gate(request)) is not None:
+            return r
+        with jobs_lock:
+            items = [j for j in jobs.values()
+                     if j["scope"] == scope
+                     and (not shell or j.get("shell") == shell)]
+            items.sort(key=lambda j: -j["started"])
+        if not items:
+            return _err(404, "No terminal job yet for this scope/shell.")
+        job = items[0]
+        return {"ok": True, "job_id": job["id"], "job": job_view(job)}
+
     @app.get("/api/twelfth/ide/terminal/jobs/{job_id}")
     def terminal_job(request: Request, job_id: str, offset: int = 0):
         if (r := gate(request)) is not None:
@@ -925,6 +965,15 @@ def register_twelfth(app, ctx):
         hist = load_history()
         return {"ok": True, "scope": scope_id, "shell": shell,
                 "history": hist.get(f"{scope_id}|{shell}|{session_id}", [])}
+
+    @app.get("/api/twelfth/ide/terminal/complete")
+    def terminal_complete_get(request: Request, scope: str = "workspace",
+                              cwd: str = "", prefix: str = "",
+                              input: str = "", shell: str = "bash"):
+        # Frontend Tab completion: GET ?scope=&cwd=&prefix=<word>
+        text = input or (("cd " + prefix) if prefix else "")
+        return terminal_complete(request, CompleteReq(
+            scope=scope, shell=shell, input=text))
 
     @app.post("/api/twelfth/ide/terminal/complete")
     def terminal_complete(request: Request, req: CompleteReq):
@@ -1010,7 +1059,9 @@ def register_twelfth(app, ctx):
 
         def work(append, job):
             py = ensure_venv(scope_id, append)
-            argv = [py, "-m", "pip", "install", "--disable-pip-version-check"]
+            argv = [py, "-m", "pip", "install", "--disable-pip-version-check",
+                    "--no-input", "--prefer-binary", "--progress-bar", "off",
+                    "--timeout", "30", "--retries", "3"]
             if req.packages:
                 argv += req.packages
             else:
@@ -1408,12 +1459,100 @@ def register_twelfth(app, ctx):
             "diagnosis": diagnose_waiting(exact, state) if status == "waiting" else None,
             "relay_base": f"/api/twelfth/apps/{exact}/relay/",
             "relay_ws": f"/api/twelfth/apps/{exact}/relay-ws/",
-            "log_tail": tail(backend_log_path(exact), 3000),
+            "log_tail": tail(backend_log_path(exact), 6000),
+            "log": tail(backend_log_path(exact), 6000),
+            "install": {
+                "phase": state.get("phase"),
+                "started": state.get("install_started"),
+                "elapsed": (round(_now() - state["install_started"], 1)
+                            if state.get("install_started") else None),
+                "message": state.get("install_message"),
+                "skipped": bool(state.get("install_skipped")),
+            },
         }
 
     def requirements_marker(scope_id, req_file):
         digest = hashlib.sha256(Path(req_file).read_bytes()).hexdigest()
         return os.path.join(venv_dir(scope_id), ".requirements.sha256"), digest
+
+    def requirements_satisfied(py, req_file):
+        """True when every requirement is already installed in the venv.
+
+        Lets Run skip pip entirely even when the hash stamp is missing
+        (packages preinstalled by an earlier clone/setup), instead of a
+        full reinstall that only re-checks each package over the network.
+        """
+        script = (
+            "import re,sys\n"
+            "from importlib.metadata import version,PackageNotFoundError\n"
+            "try:\n from packaging.requirements import Requirement\n"
+            "except Exception:\n Requirement=None\n"
+            "missing=[]\n"
+            "for raw in open(sys.argv[1]):\n"
+            " line=raw.split('#',1)[0].strip()\n"
+            " if not line or line.startswith('-'): continue\n"
+            " line=line.split(';',1)[0].strip()\n"
+            " try:\n"
+            "  if Requirement:\n"
+            "   r=Requirement(line); v=version(r.name)\n"
+            "   if r.specifier and v not in r.specifier: missing.append(line)\n"
+            "  else:\n"
+            "   name=re.split(r'[<>=!~\\[ ]',line)[0]; version(name)\n"
+            " except Exception:\n  missing.append(line)\n"
+            "print('\\n'.join(missing))\n"
+            "sys.exit(1 if missing else 0)\n")
+        try:
+            r = subprocess.run([py, "-c", script, req_file],
+                               capture_output=True, text=True, timeout=60)
+            return r.returncode == 0, (r.stdout or "").strip()
+        except Exception:
+            return False, ""
+
+    def run_pip_install(py, req_file, folder, scope_id, append, logf, state, job):
+        """pip install with live output tee'd to job + backend log.
+
+        Network stalls fail plainly (--timeout/--retries) instead of
+        hanging forever; wheels come from the shared PIP_CACHE_DIR and
+        binaries are preferred so nothing builds from source needlessly.
+        Returns exit code, or -2 on install timeout.
+        """
+        argv = [py, "-m", "pip", "install", "--disable-pip-version-check",
+                "--no-input", "--prefer-binary", "--progress-bar", "off",
+                "--timeout", "30", "--retries", "3", "-r", req_file]
+        append("$ " + " ".join(argv[2:]) + "\n")
+        proc = subprocess.Popen(
+            argv, cwd=folder, env=child_env(scope_id=scope_id),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace", start_new_session=True)
+        job["proc"] = proc
+        deadline = _now() + INSTALL_TIMEOUT
+        assert proc.stdout is not None
+        while True:
+            line = proc.stdout.readline()
+            if line:
+                append(line)
+                logf.write(line.encode(errors="replace"))
+                logf.flush()
+                state["install_message"] = line.strip()[:200]
+            if proc.poll() is not None:
+                rest = proc.stdout.read()
+                if rest:
+                    append(rest)
+                    logf.write(rest.encode(errors="replace"))
+                    logf.flush()
+                break
+            if job["status"] == "cancelled":
+                _kill_tree(proc)
+                break
+            if _now() > deadline:
+                append(f"\nRequirements install timed out after "
+                       f"{INSTALL_TIMEOUT}s — check network/PyPI access, "
+                       "then Run again (downloaded wheels are cached).\n")
+                _kill_tree(proc)
+                return -2
+            if not line:
+                time.sleep(0.05)
+        return proc.wait()
 
     def start_backend(name, install=True):
         folder, exact = app_folder(name)
@@ -1449,29 +1588,45 @@ def register_twelfth(app, ctx):
                         installed = Path(marker).read_text().strip()
                     except Exception:
                         pass
-                    if installed != digest:
-                        state["phase"] = "installing"
-                        append("Installing requirements into the app environment…\n")
-                        logf.write(b"[agentbench] installing requirements...\n")
-                        logf.flush()
+                    if installed == digest:
+                        state["install_skipped"] = True
+                        append("Requirements unchanged (hash stamp matches) "
+                               "— skipping pip install.\n")
+                    else:
                         py = ensure_venv(scope_id, append)
-                        proc = subprocess.Popen(
-                            [py, "-m", "pip", "install",
-                             "--disable-pip-version-check", "-r", req_file],
-                            cwd=folder, env=child_env(scope_id=scope_id),
-                            stdout=logf, stderr=subprocess.STDOUT,
-                            start_new_session=True)
-                        job["proc"] = proc
-                        code = proc.wait()
-                        if job["status"] == "cancelled":
-                            state["phase"] = "stopped"
-                            return 1
-                        if code != 0:
-                            state.update(phase="failed", exit_code=code)
-                            append(f"Requirements install failed (exit {code}); "
-                                   "see backend log.\n")
-                            return code
-                        Path(marker).write_text(digest)
+                        satisfied, _missing = requirements_satisfied(py, req_file)
+                        if satisfied:
+                            state["install_skipped"] = True
+                            Path(marker).write_text(digest)
+                            append("All requirements already installed "
+                                   "— skipping pip install.\n")
+                        else:
+                            state["phase"] = "installing"
+                            state["install_started"] = _now()
+                            state["install_skipped"] = False
+                            append("Installing requirements into the app "
+                                   "environment (live pip output below; "
+                                   "wheels cached for next Run)…\n")
+                            logf.write(b"[agentbench] installing requirements...\n")
+                            logf.flush()
+                            code = run_pip_install(py, req_file, folder,
+                                                   scope_id, append, logf,
+                                                   state, job)
+                            state["install_message"] = None
+                            if job["status"] == "cancelled":
+                                state["phase"] = "stopped"
+                                return 1
+                            if code != 0:
+                                state.update(phase="failed", exit_code=code)
+                                append("Requirements install "
+                                       + ("timed out" if code == -2 else
+                                          f"failed (exit {code})")
+                                       + "; see live pip output in the "
+                                         "backend log above.\n")
+                                return code if code > 0 else 1
+                            Path(marker).write_text(digest)
+                            append("Requirements installed; hash stamp saved "
+                                   "so the next Run skips pip.\n")
                 state["phase"] = "starting"
                 env = child_env({"PORT": port, "HOST": "127.0.0.1",
                                  "AGENTBENCH_APP": exact}, scope_id)
@@ -1816,39 +1971,78 @@ def register_twelfth(app, ctx):
     def gui_input(request: Request, name: str, req: GuiInput):
         if (r := gate(request)) is not None:
             return r
+        a = (req.action or req.type or "").lower()
+        btn_map = {"left": 1, "middle": 2, "right": 3}
+        button = btn_map.get(str(req.button).lower(), req.button)
+        try:
+            button = int(button or 1)
+        except (TypeError, ValueError):
+            button = 1
+        xi = int(req.x) if req.x is not None else None
+        yi = int(req.y) if req.y is not None else 0
+        delta_y = req.deltaY if req.deltaY is not None else req.delta_y
+        cmds = []
+        if a in ("move", "hover", "drag") and xi is not None:
+            # drag arrives as press -> drag moves -> release; a bare move
+            # with the button held is exactly what xdotool needs.
+            cmds = [["mousemove", str(xi), str(yi)]]
+            if a == "drag" and req.x2 is not None:
+                cmds = [["mousemove", str(xi), str(yi)],
+                        ["mousedown", str(button)],
+                        ["mousemove", str(int(req.x2)), str(int(req.y2 or 0))],
+                        ["mouseup", str(button)]]
+        elif a in ("click", "dblclick"):
+            if xi is not None:
+                cmds.append(["mousemove", str(xi), str(yi)])
+            cmds.append(["click", "--repeat", "2" if a == "dblclick" else "1",
+                         str(button)])
+        elif a in ("press", "mousedown"):
+            if xi is not None:
+                cmds.append(["mousemove", str(xi), str(yi)])
+            cmds.append(["mousedown", str(button)])
+        elif a in ("release", "mouseup"):
+            if xi is not None:
+                cmds.append(["mousemove", str(xi), str(yi)])
+            cmds.append(["mouseup", str(button)])
+        elif a in ("wheel", "scroll"):
+            if xi is not None:
+                cmds.append(["mousemove", str(xi), str(yi)])
+            if delta_y:
+                btn = "5" if delta_y > 0 else "4"
+                cmds.append(["click", "--repeat",
+                             str(max(1, int(abs(delta_y) // 40) or 1)), btn])
+            if req.delta_x:
+                btn = "7" if req.delta_x > 0 else "6"
+                cmds.append(["click", "--repeat",
+                             str(max(1, int(abs(req.delta_x) // 40) or 1)), btn])
+            if not cmds:
+                cmds = [["mousemove", str(xi or 0), str(yi)]]
+        elif a == "key" and req.key:
+            key_map = {"Enter": "Return", "Escape": "Escape", " ": "space",
+                       "Spacebar": "space", "ArrowUp": "Up", "ArrowDown": "Down",
+                       "ArrowLeft": "Left", "ArrowRight": "Right",
+                       "Backspace": "BackSpace", "Delete": "Delete",
+                       "Tab": "Tab", "Home": "Home", "End": "End",
+                       "PageUp": "Prior", "PageDown": "Next"}
+            key = key_map.get(req.key, req.key)
+            mods = [m for m, on in (("ctrl", req.ctrl), ("alt", req.alt),
+                                    ("shift", req.shift)) if on]
+            cmds = [["key", "--", "+".join(mods + [key])]]
+        elif a in ("type", "text") and req.text is not None:
+            cmds = [["type", "--delay", "5", "--", req.text]]
+        elif a == "command" and req.text is not None:
+            cmds = [["type", "--delay", "5", "--", req.text],
+                    ["key", "--", "Return"]]
+        else:
+            return _err(400, f"Unknown or incomplete GUI action: {a!r}. "
+                             "Use click/dblclick/press/release/move/hover/wheel/"
+                             "drag/key/text/command with x/y, key, or text.")
         display = ensure_display()
         xdotool = shutil.which("xdotool")
         if not display or not xdotool:
             return _err(503, "Input injection needs an X display (Xvfb) and "
                              "xdotool; one of them is missing on this host.")
         env = gui_env()
-        cmds = []
-        a = req.action.lower()
-        if a in ("move", "hover") and req.x is not None:
-            cmds = [["mousemove", str(req.x), str(req.y or 0)]]
-        elif a in ("click", "dblclick"):
-            if req.x is not None:
-                cmds.append(["mousemove", str(req.x), str(req.y or 0)])
-            cmds.append(["click", "--repeat", "2" if a == "dblclick" else "1",
-                         str(req.button or 1)])
-        elif a == "wheel" or a == "scroll":
-            if req.x is not None:
-                cmds.append(["mousemove", str(req.x), str(req.y or 0)])
-            btn = "5" if (req.delta_y or 0) > 0 else "4"
-            cmds.append(["click", "--repeat", str(max(1, abs(req.delta_y or 1) // 40 or 1)), btn])
-        elif a == "drag" and None not in (req.x, req.y, req.x2, req.y2):
-            cmds = [["mousemove", str(req.x), str(req.y)],
-                    ["mousedown", str(req.button or 1)],
-                    ["mousemove", str(req.x2), str(req.y2)],
-                    ["mouseup", str(req.button or 1)]]
-        elif a == "key" and req.key:
-            cmds = [["key", "--", req.key]]
-        elif a == "type" and req.text is not None:
-            cmds = [["type", "--delay", "5", "--", req.text]]
-        else:
-            return _err(400, f"Unknown or incomplete GUI action: {req.action!r}. "
-                             "Use click/dblclick/move/hover/wheel/scroll/drag/key/type "
-                             "with x/y, key, or text as appropriate.")
         for cmd in cmds:
             r = subprocess.run([xdotool] + cmd, capture_output=True, text=True,
                                timeout=15, env=env)

@@ -66,6 +66,31 @@ if BASE_DIR not in sys.path:
 
 app = FastAPI()
 
+# Plain, logged validation errors: a bare 422 in the browser console with
+# no endpoint/field is undebuggable ("lots of 422" while running an app).
+from fastapi.exceptions import RequestValidationError as _ReqValErr
+from fastapi import Request as _ValRequest
+from fastapi.responses import JSONResponse as _ValJSONResponse
+
+@app.exception_handler(_ReqValErr)
+async def _validation_error_handler(request: _ValRequest, exc: _ReqValErr):
+    fields = []
+    for e in exc.errors():
+        loc = ".".join(str(x) for x in e.get("loc", []) if x != "body")
+        fields.append(f"{loc or 'body'}: {e.get('msg', 'invalid')}")
+    detail = "; ".join(fields) or "invalid request"
+    message = (f"422 {request.method} {request.url.path} — {detail}. "
+               "The UI sent a field the server does not accept; "
+               "this is logged in Console with the endpoint and field.")
+    try:
+        log_console("API", message)
+    except Exception:
+        pass
+    print("[agentbench] " + message, flush=True)
+    return _ValJSONResponse(status_code=422, content={
+        "error": message, "detail": exc.errors(),
+        "endpoint": request.url.path, "fields": fields})
+
 # --- Owner token gate (twelfth batch, Hoang decision B) ---------------------
 # Code-running / workspace-writing features are DISABLED unless
 # AGENTBENCH_OWNER_TOKEN is set, and then require that token
@@ -1884,7 +1909,7 @@ def speech_provider_status() -> dict:
     if not providers:
         return {"providers": [], "has_provider": False,
                 "error": "No text-to-speech provider is configured. Install edge-tts "
-                         "(pip install edge-tts) or set GEMINI_API_KEY to speak text."}
+                         "(python -m pip install edge-tts) or set GEMINI_API_KEY to speak text."}
     return {"providers": providers, "has_provider": True, "error": None}
 
 
@@ -3135,8 +3160,11 @@ def tool_run_python(path: str, args: str = "", timeout=60) -> str:
     return out
 
 
+APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+
+
 def _app_dir(name: str) -> str:
-    if not SLUG_RE.match(name or ""):
+    if not APP_NAME_RE.match(name or ""):
         raise ValueError("Invalid app name.")
     return safe_path(f"apps/{name}")
 
@@ -6970,15 +6998,18 @@ try:
     _register_voice_story(app, _tw12_ctx)
     # Frontend-contract aliases for the /api/twelfth/* routes.
     def _alias(old, new):
+        # Alias EVERY method registered for old (GET+POST file, sheet
+        # mapping, app-data CRUD...). Returning after the first route left
+        # POST sheet-mapping / PUT app-data as 405s.
         for _r in list(app.router.routes):
             if getattr(_r, "path", None) == old:
                 app.router.add_api_route(new, _r.endpoint, methods=list(_r.methods or ["GET"]))
-                return
     for _old, _new in [
         ("/api/twelfth/ide/scopes", "/api/ide/scopes"),
         ("/api/twelfth/ide/files", "/api/ide/files"),
         ("/api/twelfth/ide/file", "/api/ide/file"),
         ("/api/twelfth/ide/terminal/run", "/api/ide/run"),
+        ("/api/twelfth/ide/terminal/jobs/latest", "/api/ide/jobs/latest"),
         ("/api/twelfth/ide/terminal/jobs/{job_id}", "/api/ide/jobs/{job_id}"),
         ("/api/twelfth/ide/terminal/jobs/{job_id}/cancel", "/api/ide/jobs/{job_id}/cancel"),
         ("/api/twelfth/ide/terminal/complete", "/api/ide/complete"),
@@ -6999,6 +7030,7 @@ try:
         ("/api/twelfth/apps/{name}/gui/audio/mic", "/api/apps/{name}/audio/mic"),
         ("/api/twelfth/apps/{name}/app-data", "/api/app-data/{name}"),
         ("/api/profile-sheets/audio-mapping", "/api/voice-profiles/sheet-mapping"),
+        ("/api/video/actual", "/api/videos/actual"),
     ]:
         _alias(_old, _new)
 except Exception as _e:  # never block startup on twelfth modules

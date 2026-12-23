@@ -125,7 +125,7 @@ def _detect(p):
         kind = "django" if "manage.py" in names or "django" in req else "fastapi" if "fastapi" in req else "flask" if "flask" in req else "python"
         d["frameworks"].append(kind)
         d["entry_points"] += py_entries
-        d["suggested"]["install_python"] = "python -m venv .venv && .venv pip install -r requirements.txt" if req else "python -m venv .venv && .venv pip install -e ."
+        d["suggested"]["install_python"] = "python -m venv .venv && .venv/bin/python -m pip install -r requirements.txt" if req else "python -m venv .venv && .venv/bin/python -m pip install -e ."
     # PowerShell
     ps1 = sorted(str(x.relative_to(p)) for x in list(p.glob("*.ps1")) + list(p.glob("scripts/*.ps1")))
     if ps1:

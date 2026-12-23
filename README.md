@@ -8,7 +8,7 @@ running-app preview with streamed GUI), Director, and Engine tabs.
 ## Run
 
 ```bash
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 python3 agent_web.py        # http://localhost:8000
 ```
 

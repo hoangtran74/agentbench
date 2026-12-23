@@ -3044,7 +3044,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     await new Promise(r => setTimeout(r, 1000));
                     const sres = await fetch('/api/videos/convert-portrait/' + encodeURIComponent(jobId));
                     const sdata = await sres.json().catch(() => ({}));
-                    const job = sdata.job || {};
+                    if (!sres.ok || !sdata.job) throw new Error(sdata.error || ('Polling failed HTTP ' + sres.status));
+                    const job = sdata.job;
                     if (job.status === 'ready') {
                         setStatus(`✅ Portrait ready: ${job.video_path} (${job.width}x${job.height})`);
                         await loadFiles();
@@ -3119,7 +3120,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 for (;;) {
                     await new Promise(r => setTimeout(r, 1000));
                     const sres = await fetch('/api/videos/youtube-upload/' + encodeURIComponent(jobId));
-                    const job = ((await sres.json().catch(() => ({}))).job) || {};
+                    const sdata = await sres.json().catch(() => ({}));
+                    if (!sres.ok || !sdata.job) throw new Error(sdata.error || ('Polling failed HTTP ' + sres.status));
+                    const job = sdata.job;
                     if (job.status === 'ready') {
                         if (st) st.innerHTML = `✅ Uploaded (${escapeHtml(job.privacy || '')}): <a href="${escapeHtml(job.youtube_url || '')}" target="_blank" rel="noopener">${escapeHtml(job.youtube_url || '')}</a>`;
                         await loadFiles();
@@ -6100,7 +6103,12 @@ async function tw12OwnerJson(url, opts) {
   let data = {};
   try { data = await res.json(); } catch (e) {}
   if (!res.ok || data.error) {
-    throw new Error(data.error || data.detail || ('Request failed (' + res.status + ')'));
+    const err = new Error(data.error ||
+      (Array.isArray(data.detail) ? data.detail.map(d =>
+        (d.loc || []).join('.') + ': ' + d.msg).join('; ') : data.detail) ||
+      ('Request failed (' + res.status + ')'));
+    err.status = res.status; err.url = url;
+    throw err;
   }
   return data;
 }
@@ -7036,15 +7044,22 @@ function tw12ShowBackendState(name, st) {
       failed: '● backend failed',
       stopped: '○ stopped' }[status] || status;
   }
-  const note = st.message || st.error ||
+  const install = st.install || {};
+  const installNote = status === 'installing'
+    ? 'Installing requirements' +
+      (install.elapsed != null ? ' — ' + Math.round(install.elapsed) + 's elapsed' : '') +
+      (install.message ? ': ' + install.message : '… live pip output in log below.')
+    : '';
+  const note = installNote || st.message || st.error ||
     (status === 'failed' ? 'The backend exited — see its log below.' : '');
   if (banner) {
     banner.textContent = note;
     banner.classList.toggle('show', !!note && status !== 'running');
   }
   if (log) {
-    log.style.display = st.log ? 'block' : 'none';
-    if (st.log) log.textContent = st.log;
+    const logText = st.log || st.log_tail || '';
+    log.style.display = logText ? 'block' : 'none';
+    if (logText) { log.textContent = logText; log.scrollTop = log.scrollHeight; }
   }
   if (st.needs_restart_for_bridge) {
     const rb = tw12El('tw12GuiRestartBanner');
@@ -7070,7 +7085,16 @@ function tw12PollBackend(name) {
           tw12GuiStart(name);
         }
       }
-    } catch (e) { /* keep polling this app through transient failures */ }
+    } catch (e) {
+      /* 4xx (422/403/404) will not fix itself — stop hammering it and
+         say which endpoint/field failed. Transient 5xx/network retry. */
+      if (e.status >= 400 && e.status < 500) {
+        clearInterval(tw12BackendPolls[name]);
+        delete tw12BackendPolls[name];
+        tw12ShowBackendState(name, { status: 'failed',
+          message: 'Status check failed: ' + e.message });
+      }
+    }
     inFlight = false;
   };
   tick();
@@ -7436,8 +7460,9 @@ async function tw12TermRun(command) {
       tw12Save('agent-bench-term-cwd', tw12Term.cwdByKey);
       tw12El('tw12TermPrompt').textContent = tw12TermPromptText();
     }
-    if (data.job_id) tw12PollJob(data.job_id, command, timeout);
-    else tw12FinishJob(data, command, timeout);
+    const runJobId = data.job_id || (data.job && data.job.id);
+    if (runJobId) tw12PollJob(runJobId, command, timeout);
+    else tw12FinishJob(data.job || data, command, timeout);
   } catch (e) {
     /* Lost start response: recover the running/finished job into this same
        terminal entry instead of a generic failure (item 16). */
@@ -7445,7 +7470,8 @@ async function tw12TermRun(command) {
     try {
       const data = await tw12OwnerJson('/api/ide/jobs/latest?scope=' +
         encodeURIComponent(tw12Ide.scope) + '&shell=' + encodeURIComponent(tw12Term.shell));
-      if (data.job_id) { tw12PollJob(data.job_id, command, timeout); return; }
+      const latestId = data.job_id || (data.job && data.job.id);
+      if (latestId) { tw12PollJob(latestId, command, timeout); return; }
     } catch (e2) {}
     tw12ShowJob('failed', command);
     tw12TermPrint('Could not recover the job. Re-run at 15 min if it timed out: ' + command);
@@ -7466,7 +7492,8 @@ function tw12PollJob(jobId, command, timeout) {
     if (tw12Job.inFlight) return;
     tw12Job.inFlight = true;
     try {
-      const job = await tw12OwnerJson('/api/ide/jobs/' + encodeURIComponent(jobId));
+      const jd = await tw12OwnerJson('/api/ide/jobs/' + encodeURIComponent(jobId));
+      const job = jd.job || jd;
       if (job.output && job.output !== lastOutput) {
         tw12TermPrint(job.output.slice(lastOutput.length).replace(/\n$/, ''));
         lastOutput = job.output;
@@ -7483,7 +7510,13 @@ function tw12PollJob(jobId, command, timeout) {
         clearInterval(tw12Job.timer); tw12Job.timer = null; tw12Job.id = null;
         tw12FinishJob(job, command, timeout);
       }
-    } catch (e) { /* transient: keep polling the same job */ }
+    } catch (e) {
+      if (e.status >= 400 && e.status < 500) {
+        clearInterval(tw12Job.timer); tw12Job.timer = null; tw12Job.id = null;
+        tw12TermPrint('Job polling stopped: ' + e.message);
+        tw12ShowJob('failed', command);
+      }
+    }
     tw12Job.inFlight = false;
   };
   tick();
@@ -7612,8 +7645,14 @@ function tw12GuiUrl(suffix) {
 }
 async function tw12GuiSend(payload) {
   if (!tw12Gui.app) return;
-  try { await ownerFetch(tw12GuiUrl('/input'), tw12JsonOpts('POST', payload)); }
-  catch (e) { tw12GuiStatus('Input failed: ' + e.message); }
+  try {
+    const res = await ownerFetch(tw12GuiUrl('/input'), tw12JsonOpts('POST', payload));
+    if (!res.ok) {
+      let msg = 'HTTP ' + res.status;
+      try { const d = await res.json(); msg = d.error || msg; } catch (e2) {}
+      tw12GuiStatus('Input failed: ' + msg);
+    }
+  } catch (e) { tw12GuiStatus('Input failed: ' + e.message); }
 }
 function tw12GuiStatus(text) {
   const el = tw12El('tw12GuiStatus');
@@ -7647,6 +7686,11 @@ async function tw12GuiFetchFrame() {
   } catch (e) {
     tw12GuiStatus('GUI stream error: ' + e.message +
       ' — is the backend running? Run it above, or restart for the bridge.');
+    if (/HTTP 4\d\d/.test(e.message) && !/HTTP 403/.test(e.message)) {
+      /* Contract/auth error repeats every 700ms — stop the frame poll. */
+      if (tw12Gui.timer) clearInterval(tw12Gui.timer);
+      tw12Gui.timer = null;
+    }
   }
   tw12Gui.inFlight = false;
 }
