@@ -114,7 +114,13 @@ class DirectorLoop:
                 "status": status,
                 "at": datetime.now().strftime("%H:%M:%S")}
         run["steps"].append(step)
-        self.log("DIRECTOR", f"[{run['id'][:6]}] {title}")
+        # Provider-switch/error detail goes to the Console log section;
+        # chat carries only the final answer (avatar reads that only).
+        if kind in ("provider", "error") and detail:
+            self.log("ERROR" if kind == "error" else "ENGINE",
+                     f"[{run['id'][:6]}] {title}: {detail}")
+        else:
+            self.log("DIRECTOR", f"[{run['id'][:6]}] {title}")
         self._save(run)
         return step
 

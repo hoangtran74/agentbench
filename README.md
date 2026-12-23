@@ -35,22 +35,24 @@ the active provider hits its quota / usage / rate limit or is temporarily
 unavailable (503 UNAVAILABLE / high demand / overloaded), the same chat
 (or prompt-refine) request automatically retries on the next configured
 provider — active first, then your failover order (Engine tab, default
-slot order) — until one succeeds. Each switch is logged in Console
-(`🔀 Switched provider: … hit its usage/quota limit → …`), noted in the
-chat response, and shown as the last switch in Engine; the exhausted
-provider cools down (default 300s) so the next request starts past it.
-Auth, invalid-model, and context-too-long errors do not switch. Toggle
-or reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER`
-in `.env`. If every configured provider is at its limit, chat shows the
-quota response listing the providers tried, in order.
+slot order) — until one succeeds. Each switch is logged in the Console
+log section only (`🔀 Switched provider: … hit its usage/quota limit →
+…`) and shown as the last switch in Engine; it is never posted in chat,
+so the avatar reads only the final answer. The exhausted provider cools
+down (default 300s) so the next request starts past it. Auth,
+invalid-model, and context-too-long errors do not switch. Toggle or
+reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER` in
+`.env`. Provider errors — including every configured provider being at
+its limit, with the providers tried listed in order — are recorded in
+Console only, not posted in chat.
 
 **Local-app fallback for media/audio:** if every provider hits its usage
 limit during image or video creation, generation switches to the local
 `media_studio` app; audio switches to the local `voice_studio` app (there
 is no `voice_media` app). The prompt/text and options are carried into
 that app (`data/<app>/app-data.json`, `fallback_handoff`, visible when you
-open it in Apps), the switch is logged in Console
-(`🔀 Switched to local media_studio app (usage limit)`) and noted in chat,
+open it in Apps), the switch is logged in Console only
+(`🔀 Switched to local media_studio app (usage limit)`; never in chat),
 and a local result is generated and saved back to the session/Files
 (procedural local image / ffmpeg-animated preview frame / espeak voice).
 Toggle in Engine or `LOCAL_MEDIA_FALLBACK=false` in `.env` (default on).

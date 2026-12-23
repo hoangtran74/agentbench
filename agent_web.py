@@ -1157,20 +1157,22 @@ def log_console(source: str, message: str):
 # PROVIDER API ERRORS (quota / rate limit / token-context limit)
 # ---------------------------------------------------------------------------
 # When an agent API call fails because the account exceeded its quota or
-# token allowance, the chat must SAY so as an assistant response — plainly
-# named, with retry guidance — never a silent/empty/generic failure, and
-# never with the API key echoed. classify_provider_error() distinguishes
-# quota vs rate-limit vs context-too-long from the provider's own error
-# (status code, error code/type, message); format_provider_error() builds
-# the user-facing response. Used by every agent-API surface: chat turns
-# (general/news/media/Director/delegation/clip refine), prompt refine,
-# speech, actual video, Engine model fetch, and Story (via ctx hook).
+# token allowance, the failure is recorded in the Console log section —
+# plainly named, with retry guidance — and is NOT posted in chat, so the
+# avatar never reads provider switching/error notices aloud; chat carries
+# only the final answer. Keys are never echoed. classify_provider_error()
+# distinguishes quota vs rate-limit vs context-too-long from the
+# provider's own error (status code, error code/type, message);
+# format_provider_error() builds the Console-ready message. Used by every
+# agent-API surface: chat turns (general/news/media/Director/delegation/
+# clip refine), prompt refine, speech, actual video, Engine model fetch,
+# and Story (via ctx hook).
 PROVIDER_LABELS = {k: v["label"] for k, v in PROVIDER_SLOTS.items()}
 
 
 def _redact_secrets(text: str) -> str:
     """Strip anything key-shaped from provider error text before it is
-    shown in chat or logged. Configured keys are replaced verbatim, plus
+    logged to Console. Configured keys are replaced verbatim, plus
     common key/token shapes a provider might echo back."""
     out = str(text or "")
     try:
@@ -1277,10 +1279,11 @@ def classify_provider_error(e):
 
 
 def format_provider_error(e, provider: str = "", model: str = ""):
-    """(kind, user_message) for a provider exception. kind is 'quota',
+    """(kind, console_message) for a provider exception. kind is 'quota',
     'rate_limit', 'context', or None for other API errors — the message
-    is always a clear chat-ready response naming provider/model, the
-    provider's own (redacted) message, and what to do next."""
+    is always a clear Console-ready record naming provider/model, the
+    provider's own (redacted) message, and what to do next. It is logged
+    to Console, never posted in chat or read by the avatar."""
     kind = classify_provider_error(e)
     label = PROVIDER_LABELS.get((provider or "").lower(), provider or "AI provider")
     where = f"{label} ({model})" if model else label
@@ -1315,9 +1318,10 @@ def format_provider_error(e, provider: str = "", model: str = ""):
 # request is retried on the next configured slot (active first, then the
 # user's failover order, default slot order), continuing until one
 # succeeds or all are exhausted. Only quota/rate-limit errors switch —
-# auth, invalid-model and context-too-long errors are shown plainly.
-# Every switch is logged to the Console, noted in the chat response, and
-# shown as the last switch in Engine. Exhausted providers cool down so
+# auth, invalid-model and context-too-long errors are logged plainly.
+# Every switch is logged to the Console only (never posted in chat, so
+# the avatar reads only the final answer) and shown as the last switch
+# in Engine. Exhausted providers cool down so
 # the next request starts past them. Keys are never logged or echoed.
 _PROVIDER_COOLDOWN_UNTIL = {}
 _LAST_PROVIDER_SWITCH = None
@@ -1399,7 +1403,8 @@ def _mark_provider_cooldown(prov: str, kind: str = ""):
 
 def _record_provider_switch(from_prov, from_model, to_prov, to_model, kind):
     """Log a provider switch (Console + Engine last-switch) and return
-    the chat-visible note. kind: quota | rate_limit | cooldown."""
+    the Console note. kind: quota | rate_limit | cooldown. Callers must
+    not post this in chat."""
     global _LAST_PROVIDER_SWITCH
     reason = {"quota": "usage/quota limit", "rate_limit": "rate limit",
               "unavailable": "temporary unavailability (503/high demand)",
@@ -1453,8 +1458,9 @@ def _local_app_exists(app: str) -> bool:
         or os.path.isfile(os.path.join(WORKSPACE_DIR, "apps", app, "main.py"))
 
 def _local_fallback_handoff(kind: str, payload: dict) -> str:
-    """Carry the request into the local app + log the switch. Returns the
-    chat-visible note. Raises plainly if the local app is missing."""
+    """Carry the request into the local app + log the switch to Console.
+    Returns the Console note (never posted in chat). Raises plainly if
+    the local app is missing."""
     app = LOCAL_FALLBACK_APPS[kind]
     if not _local_app_exists(app):
         raise RuntimeError(
@@ -2450,7 +2456,8 @@ def generate_image_bytes(prompt, refs=None, media_kind="image"):
         except Exception as e:
             kind = classify_provider_error(e)
             errors.append(f"{PROVIDER_LABELS.get(prov, prov)}: {e}")
-            log_console("ENGINE", f"Image generation via {prov} failed ({kind}): {e}")
+            log_console("ENGINE", _redact_secrets(
+                f"Image generation via {prov} failed ({kind}): {e}"))
             if kind not in ("quota", "rate_limit", "unavailable"):
                 break
             if prov != order[-1]:
@@ -2458,10 +2465,12 @@ def generate_image_bytes(prompt, refs=None, media_kind="image"):
     kinds = [classify_provider_error(Exception(e.split(": ", 1)[-1])) for e in errors]
     if attempts and _local_fallback_enabled() and errors and \
             all(k in LIMIT_KINDS for k in kinds):
-        note = _local_fallback_handoff(media_kind, {"prompt": prompt,
+        # Switch recorded in Console by the handoff; the chat caption
+        # carries only the final result, never the switch notice.
+        _local_fallback_handoff(media_kind, {"prompt": prompt,
             "references": [a.get("name", "") for a in (refs or [])]})
         data, ext, label, model = _local_image_bytes(prompt, refs)
-        return data, ext, label + " -- " + note, model
+        return data, ext, label, model
     if not attempts:
         raise RuntimeError("no image provider key configured -- set GEMINI_API_KEY "
                            "or OPENAI_API_KEY in .env / Engine, then recreate")
@@ -2910,13 +2919,11 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                 refined = ""
             if not refined:
                 raise RuntimeError("Empty response from engine.")
-            result = {"refined": refined, "style": style_id, "label": label,
+            # Provider switches were recorded in Console only; the
+            # result carries only the refined prompt.
+            return {"refined": refined, "style": style_id, "label": label,
                     "category": category, "mode": mode, "used_llm": True,
                     "provider": provider, "model": model}
-            if switch_notes:
-                result["note"] = " ".join(switch_notes)
-                result["provider_switch"] = switch_notes[-1]
-            return result
         except Exception as e:
             kind = classify_provider_error(e)
             if kind in FAILOVER_KINDS and idx < len(candidates) - 1:
@@ -2929,12 +2936,13 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
             if len(tried) > 1 and _kind in FAILOVER_KINDS:
                 _msg += (" Auto-switch tried, in order: " + " \u2192 ".join(tried) +
                          ". All configured providers are at their limit or unavailable.")
-            log_console("REFINE", _redact_secrets(
-                f"LLM refine failed ({e}); using template fallback."))
+            log_console("ERROR", _redact_secrets(
+                f"LLM refine failed: {_msg} Using template fallback."))
             return {"refined": fallback, "style": style_id, "label": label,
                     "category": category, "mode": mode, "used_llm": False,
                     "error_kind": _kind,
-                    "note": f"{_msg} A style template was used instead."}
+                    "note": "A style template was used instead; details are "
+                            "in the Console log."}
 
 # ---------------------------------------------------------------------------
 # BASIC WORKSPACE TOOLS
@@ -3670,6 +3678,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         head = res[:80]
         bad = res.startswith(("Error", "Tool error")) or "timed out" in head or "failed (exit" in head
         if bad:
+            log_console("ERROR", _redact_secrets(
+                f"Tool {fn} failed: {res[:500]}"))
             key = fn + json.dumps(args, sort_keys=True, default=str)
             fail_counts[key] = fail_counts.get(key, 0) + 1
             if fail_counts[key] >= 3:
@@ -3723,12 +3733,15 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                         break
                     except Exception as e:
                         # Retry only a transient rate limit; quota/context
-                        # errors will fail identically, so surface them in
-                        # chat immediately instead of retrying pointlessly.
+                        # errors will fail identically, so record them in
+                        # Console instead of retrying pointlessly. Retry
+                        # notices go to Console only, never chat/avatar.
                         if classify_provider_error(e) == "rate_limit" and attempt < 2 \
                                 and not has_failover_alternative:
                             wait_s = 5 * (attempt + 1)
-                            yield f"*[Rate limited - retrying in {wait_s}s...]*\n\n"
+                            log_console("ENGINE", _redact_secrets(
+                                f"Rate limited on {provider} ({model}): {e} "
+                                f"Retrying in {wait_s}s."))
                             time.sleep(wait_s)
                         else:
                             raise
@@ -3881,16 +3894,14 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
     tried = []
     last_error = None
-    _switch_notes = []
     for idx, cand in enumerate(candidates):
         c_provider, c_model = cand["provider"], cand["model"]
         if idx == 0 and c_provider != provider:
             # Active provider is cooling down after its usage limit:
-            # start on the next available provider and say so.
-            note = _record_provider_switch(provider, model, c_provider, c_model, "cooldown")
-            _switch_notes.append(note)
-            full_reply += f"*[{note}]*\n\n"
-            yield f"*[{note}]*\n\n"
+            # start on the next available provider. The switch is
+            # recorded in Console only — never posted in chat, so the
+            # avatar reads only the final answer.
+            _record_provider_switch(provider, model, c_provider, c_model, "cooldown")
         elif idx > 0:
             log_console("ENGINE", f"{indent}Retrying via [{c_provider}] model={c_model} as [{agent['name']}]")
         tried.append(f"{PROVIDER_LABELS.get(c_provider, c_provider)} ({c_model})")
@@ -3907,42 +3918,33 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             # Auto-switch only on usage/quota/rate limit, only when the
             # next provider exists, and only before any reply/tool side
             # effect — retrying after partial output would duplicate it.
-            _real_output = full_reply.replace(
-                "".join(f"*[{n}]*\n\n" for n in _switch_notes), "").strip() \
-                if _switch_notes else full_reply.strip()
+            _real_output = full_reply.strip()
             if kind in FAILOVER_KINDS and idx < len(candidates) - 1 \
                     and not _real_output and not staged:
                 _mark_provider_cooldown(c_provider, kind)
                 nxt = candidates[idx + 1]
-                note = _record_provider_switch(c_provider, c_model,
-                                               nxt["provider"], nxt["model"], kind)
-                _switch_notes.append(note)
-                full_reply += f"*[{note}]*\n\n"
-                yield f"*[{note}]*\n\n"
+                # Console only; chat keeps only the final answer.
+                _record_provider_switch(c_provider, c_model,
+                                        nxt["provider"], nxt["model"], kind)
                 continue
             break
 
     if last_error is not None:
-        # Quota/token/rate-limit failures are indicated IN CHAT as the
-        # assistant response (named plainly, with retry guidance), and
-        # saved with the turn so the session keeps it on reload — never
-        # a silent, empty, or vanishing error. Key never echoed.
+        # Provider errors (quota/token/rate-limit/unavailable/auth/…)
+        # are recorded in the Console log section only — never posted
+        # in chat and never read aloud by the avatar. Chat carries only
+        # the final answer (any partial answer already streamed stays;
+        # with no answer the turn simply ends and Console shows why).
+        # Key never echoed.
         _kind, _msg = format_provider_error(last_error, provider, model)
         if len(tried) > 1 and _kind in FAILOVER_KINDS:
             _msg += (" Auto-switch tried, in order: " + " → ".join(tried) +
                      ". All configured providers are at their limit or unavailable; "
                      "wait for a quota reset or add another provider in Engine.")
-        err_msg = ("\n\n" if full_reply.strip() else "") + _msg
-        full_reply += err_msg
-        log_console("ERROR", _redact_secrets(
-            f"{provider}/{model} API error"
-            + (f" ({_kind})" if _kind else "") + f": {last_error}"))
-        yield err_msg
-    else:
-        if hit_limit:
-            note = f"\n\n*[Stopped after {MAX_TOOL_ROUNDS} tool rounds.]*"
-            full_reply += note
-            yield note
+        log_console("ERROR", _redact_secrets(_msg))
+    elif hit_limit:
+        log_console("ENGINE",
+                    f"Stopped after {MAX_TOOL_ROUNDS} tool rounds.")
 
     if save_to_chat and full_reply.strip():
         CHAT_HISTORY.append({"role": "assistant", "content": full_reply})
@@ -4459,16 +4461,13 @@ def api_chat(req: ChatReq, request: _Request):
                     prompt, media_attachments or None,
                     media_kind="video" if req.media_mode == "video" else "image")
             except Exception as e:
-                text = (f"\u26a0\ufe0f Image generation failed: {e}\n"
-                        "Your prompt is kept in this session -- fix the "
-                        "provider/key or try again; nothing was saved.")
-                append_session_message(session_id, {
-                    "role": "assistant", "content": _det_caption + text,
-                    "agent_id": routed_agent, "route_reason": route_reason,
-                    "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
-                    "profile_attrs": profile_attrs, "ref_detection": ref_detection})
-                CHAT_HISTORY.append({"role": "assistant", "content": text})
-                yield text
+                # Error recorded in Console only — not posted in chat,
+                # not persisted as an assistant message, not read aloud.
+                # The prompt stays as the user message in this session.
+                log_console("ERROR", _redact_secrets(
+                    f"Image generation failed: {e} Prompt kept in "
+                    "session; fix the provider/key or try again; "
+                    "nothing was saved."))
                 return
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             if req.media_mode == "video":
@@ -6508,7 +6507,8 @@ def _director_chat_turn(session_id, message, history, owner_ok=True,
                 goal, mode=intent, target=target,
                 auto_apply=auto_approve, verify_command=verify_command)
         except ValueError as e:
-            yield emit(f"⚠️ Director loop could not start: {e}")
+            log_console("ERROR", _redact_secrets(
+                f"Director loop could not start: {e}"))
             run = None
         if run is not None:
             global DIRECTOR_RUNS
@@ -6522,6 +6522,10 @@ def _director_chat_turn(session_id, message, history, owner_ok=True,
                 current = _director_loop().get(run["id"]) or {}
                 steps = current.get("steps") or []
                 for step in steps[seen_steps:]:
+                    # Provider-switch/error steps are Console-only;
+                    # chat carries the Director's final answer.
+                    if step.get("kind") in ("provider", "error"):
+                        continue
                     yield emit(f"- {step.get('title', '')}\n")
                 seen_steps = len(steps)
                 if current.get("status") not in ("running", "verifying"):
@@ -6549,8 +6553,10 @@ def _director_chat_turn(session_id, message, history, owner_ok=True,
                              + (f" — verification exit {ver.get('exit_code')}."
                                 if ver else "."))
             elif status == "failed":
-                parts.append("⚠️ Director loop failed — see the steps above "
-                             "and Director Output for the real error.")
+                # Real error is in Console + Director Output, not chat.
+                log_console("ERROR",
+                            "Director loop failed — see Director Output "
+                            "for the real error.")
             else:
                 parts.append(f"Director loop status: {status}.")
             parts.append(f"[[DIRECTOR_LOOP:{run['id']}]]")
@@ -6573,11 +6579,12 @@ def _director_chat_turn(session_id, message, history, owner_ok=True,
                 require_write_approval=not auto_approve,
                 extra_system=system, allow_tools=owner_ok):
             yield emit(chunk)
-    text = "".join(collected).strip() or "Done."
-    append_session_message(session_id, {
-        "role": "assistant", "content": text, "agent_id": "director",
-        "route_reason": route_reason, "media_mode": media_mode})
-    CHAT_HISTORY.append({"role": "assistant", "content": text})
+    text = "".join(collected).strip()
+    if text:
+        append_session_message(session_id, {
+            "role": "assistant", "content": text, "agent_id": "director",
+            "route_reason": route_reason, "media_mode": media_mode})
+        CHAT_HISTORY.append({"role": "assistant", "content": text})
 
 
 @app.post("/api/director/chat")

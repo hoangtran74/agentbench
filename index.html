@@ -247,8 +247,6 @@
         .sankey-agent-node:hover .sankey-node-bar { stroke: #e6edf3; stroke-width: 1.5; }
         .sankey-avatar-edit { cursor: pointer; }
         .sankey-avatar-edit:hover circle { stroke: #58a6ff; }
-        .quota-badge { display:inline-block; background:#9e6a03; color:#fff; border-radius:6px; padding:2px 8px; font-size:11px; font-weight:700; letter-spacing:.04em; margin-bottom:6px; }
-        .bubble.quota { border:1px solid #d29922; background:#2d2006; }
         .agent-avatar-picker { display: none; border: 1px solid #30363d; border-radius: 8px; background: #0d1117; padding: 9px 10px; margin-top: 8px; }
         .agent-avatar-picker.open { display: block; }
         .agent-avatar-picker h4 { margin: 0 0 6px; font-size: 13px; }
@@ -1545,7 +1543,7 @@
                     <p style="margin:6px 0; font-size:13px; opacity:.85;">
                         If the active provider hits its quota / usage / rate limit or is unavailable (503/high demand), the same
                         request retries on the next configured provider below, and the switch
-                        is logged in Console and noted in chat. Auth or context errors do not switch.
+                        is logged in Console only — never posted in chat, so the avatar reads only the final answer. Auth or context errors do not switch.
                     </p>
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
                     <input id="engFailoverOrder" placeholder="genai, openai, claude, openrouter, groq, deepseek, xai, mistral, azure, ollama, custom">
@@ -1557,7 +1555,7 @@
                     <p style="margin:6px 0; font-size:13px; opacity:.85;">
                         If every provider hits its usage limit during image/video creation, switch to the
                         local <b>media_studio</b> app; for audio, switch to the local <b>voice_studio</b> app.
-                        Prompt/text is carried into that app, the switch is logged in Console and noted in chat,
+                        Prompt/text is carried into that app, the switch is logged in Console only (never in chat),
                         and the local result is saved back to the session/Files.
                     </p>
                     <p id="engLocalFallbackStatus" style="margin:8px 0 0; font-size:13px;"></p>
@@ -1714,9 +1712,26 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         const APPROVAL_RE = /\[\[(?:APPROVAL|IMAGE|VIDEO):[A-Za-z0-9_=\-]*(\]\]|$)/g;
         const DIRECTOR_LOOP_RE = /\[\[DIRECTOR_LOOP:[A-Za-z0-9_-]+\]\]/g;
         const TOOL_OK_RE = /\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\* ✓/g;
+        // Provider switching/error notices are Console-only (server logs
+        // them there); strip any legacy ones persisted in old sessions so
+        // they are never posted in chat or read aloud by the avatar.
+        // Chat carries only the final answer.
+        function stripSystemNotices(raw) {
+            return String(raw || '')
+                .replace(/^\s*\*\[(?:🔀 Switched provider:|🔄 Switched to local|Rate limited - retrying)[^\]]*\]\*\s*$/gm, '')
+                .replace(/^\s*(?:🔀 Switched provider:|🔄 Switched to local [^\n]*\(usage limit\))[^\n]*$/gm, '')
+                .replace(/\s*--\s*🔄 Switched to local [^,\n]*\(usage limit\)/g, '')
+                .replace(/^\s*\*\[Stopped after \d+ tool rounds\.\]\*\s*$/gm, '')
+                .replace(/^\s*🎨 Generating your [^\n]*\.\.\.\s*$/gm, '')
+                .replace(/^\s*⚠️ (?:API quota\/token limit exceeded|API rate limit exceeded|Token\/context limit exceeded|[^\n]*? is temporarily unavailable \(high demand\/overloaded\)|[^\n]*? API error|Image generation failed)\b[^\n]*(?:\n(?!\n)[^\n]*)*/gm, '')
+                .replace(/^\s*Auto-switch tried, in order:[^\n]*$/gm, '');
+        }
         function cleanStream(raw) {
-            // hide successful tool-status lines and internal markers; failed calls (✗) stay visible
-            return raw.replace(APPROVAL_RE, '').replace(DIRECTOR_LOOP_RE, '').replace(TOOL_OK_RE, '').replace(/\n{3,}/g, '\n\n').replace(/^\s+/, '');
+            // Hide tool-status lines (success and failure — failures are
+            // in Console), internal markers, and system notices.
+            return stripSystemNotices(raw).replace(APPROVAL_RE, '').replace(DIRECTOR_LOOP_RE, '')
+                .replace(/\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\*[^\n]*/g, '')
+                .replace(/\n{3,}/g, '\n\n').replace(/^\s+/, '');
         }
         const IMG_MARK_RE = /\[\[IMAGE:([A-Za-z0-9_=\-]+)\]\]/g;
         const VIDEO_MARK_RE = /\[\[VIDEO:([A-Za-z0-9_\-=]+)\]\]/g;
@@ -2158,7 +2173,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             else speakText('Voice on. I will read my replies aloud.', { force: true });
         }
         function cleanForSpeech(raw) {
-            return String(raw || '')
+            // Final answer only: no provider switch/error/system notices,
+            // no reference-detection caption, no tool-status lines.
+            return stripSystemNotices(raw)
+                .replace(/^\s*🔎 Reference detection:[^\n]*(?:\n(?!\n)[^\n]*)*/gm, '')
+                .replace(/\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\*[^\n]*/g, '')
                 .replace(APPROVAL_RE, '').replace(DIRECTOR_LOOP_RE, '')
                 .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
                 .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -2333,12 +2352,23 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     if (box) box.scrollTop = box.scrollHeight;
                 }
                 const cleanFinal = cleanStream(accumulated).trim();
-                targetEl.innerHTML = renderMarkdown(cleanFinal || 'Done.') + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated) + (cleanFinal && !cleanFinal.startsWith('⚠️') ? messageVoiceBarHtml(cleanFinal) : '');
+                const cardsHtml = imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated);
+                if (!cleanFinal && !cardsHtml) {
+                    // No final answer (e.g. every provider failed): post
+                    // nothing in chat; the switch/error record is in the
+                    // Console log section, refreshed here. Avatar silent.
+                    const row = targetEl.closest ? targetEl.closest('.msg-row') : null;
+                    if (row) row.remove(); else targetEl.innerHTML = '';
+                    if (typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
+                } else {
+                    targetEl.innerHTML = renderMarkdown(cleanFinal) + cardsHtml + (cleanFinal ? messageVoiceBarHtml(cleanFinal) : '');
+                    // Avatar reads only the final answer.
+                    if (typeof vaExpression==='function') vaExpression(vaExpressionFor(cleanFinal));
+                    if (cleanFinal) speakText(cleanFinal);
+                    if (!ttsEnabled && typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
+                }
                 if (onComplete) onComplete(accumulated);
-                // Provider quota/token errors are shown in chat, not read aloud.
-                if (typeof vaExpression==='function') vaExpression(vaExpressionFor(cleanFinal));
-                if (!cleanFinal.startsWith('⚠️')) speakText(cleanFinal);
-                if (!ttsEnabled && typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
+                loadConsole();
             } catch (err) {
                 // Lost response: check with the server automatically
                 // instead of telling the user to reload; if the creation
@@ -2922,8 +2952,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             dirChatFresh = false;
             document.getElementById('dirChatBox').innerHTML = '';
             for (const m of (data.messages || [])) {
+                if (m.role === 'assistant' && !cleanStream(m.content || '').trim()
+                        && !directorLoopCardsHtml(m.content || '')) continue;
                 dirChatBubble(m.role, m.role === 'assistant'
-                    ? renderMarkdown(cleanStream(m.content || '')) + directorLoopCardsHtml(m.content || '') + messageVoiceBarHtml(cleanStream(m.content || ''))
+                    ? renderMarkdown(cleanStream(m.content || '')) + directorLoopCardsHtml(m.content || '') + (cleanStream(m.content || '').trim() ? messageVoiceBarHtml(cleanStream(m.content || '')) : '')
                     : renderMarkdown(m.content || ''));
             }
             loadDirectorChatSessions();
@@ -2964,8 +2996,18 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     box.scrollTop = box.scrollHeight;
                 }
                 const dirFinal = cleanStream(accumulated).trim();
-                bubble.innerHTML = renderMarkdown(dirFinal || 'Done.') + directorLoopCardsHtml(accumulated) + (dirFinal && !dirFinal.startsWith('⚠️') ? messageVoiceBarHtml(dirFinal) : '');
-                if (dirFinal && !dirFinal.startsWith('⚠️')) speakText(dirFinal);
+                const dirCards = directorLoopCardsHtml(accumulated);
+                if (!dirFinal && !dirCards) {
+                    // No final answer: nothing posted in chat; provider
+                    // switch/error detail is in Console (refreshed below).
+                    const row = bubble.closest ? bubble.closest('.msg-row') : null;
+                    if (row) row.remove(); else bubble.innerHTML = '';
+                    if (typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
+                } else {
+                    bubble.innerHTML = renderMarkdown(dirFinal) + dirCards + (dirFinal ? messageVoiceBarHtml(dirFinal) : '');
+                    if (dirFinal) speakText(dirFinal);
+                }
+                loadConsole();
             } catch (err) {
                 bubble.innerHTML = renderMarkdown('**Stream error:** ' + err.message + ' — your draft was restored.');
                 input.value = message;
@@ -5270,10 +5312,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             return '';
         }
-        function quotaBadgeHtml(content) {
-            return /^⚠️ (API quota|AI API quota)/.test(content || '')
-                ? '<div class="quota-badge">⚠️ QUOTA / TOKEN LIMIT EXCEEDED</div><br>' : '';
-        }
         async function openSession(id, silent) {
             const mode = sessionModeFor(chatMediaMode);
             if (!silent && typeof tw12FreshModes !== 'undefined') delete tw12FreshModes[mode];
@@ -5307,6 +5345,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const box = document.getElementById('chatBox');
             box.innerHTML = '';
             for (const m of messages) {
+                // Legacy provider switch/error-only messages are not
+                // posted in chat (Console holds that record now).
+                if (m.role === 'assistant' && !cleanStream(m.content || '').trim()
+                        && !m.media_path && !/\[\[(IMAGE|VIDEO):/.test(m.content || '')) continue;
                 const row = document.createElement('div');
                 row.className = 'msg-row ' + (m.role === 'user' ? 'user' : 'agent');
                 const bubble = document.createElement('div');
@@ -5314,14 +5356,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 // Assistant replies carry [[IMAGE:]] / [[VIDEO:]] markers for
                 // created media: strip them from the text (cleanStream) and
                 // render them as cards below, exactly like the live stream.
-                if (/^⚠️ (API quota|AI API quota)/.test(m.content || '')) bubble.classList.add('quota');
                 bubble.innerHTML = m.content ? (m.role === 'assistant'
-                    ? quotaBadgeHtml(m.content) + renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content) + directorLoopCardsHtml(m.content)
+                    ? renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content) + directorLoopCardsHtml(m.content)
                     : renderMarkdown(m.content)) : '';
                 if (m.role === 'assistant') {
                     const media = sessionMessageHtml(m);
                     if (media) bubble.innerHTML += media;
-                    if (m.content && !/^⚠️/.test(cleanStream(m.content))) bubble.innerHTML += messageVoiceBarHtml(cleanStream(m.content));
+                    if (m.content && cleanStream(m.content).trim()) bubble.innerHTML += messageVoiceBarHtml(cleanStream(m.content));
                     if (m.route_reason) bubble.innerHTML += `<div style="font-size:12px; color:#8b949e; margin-top:6px;">→ routed to ${escapeHtml(m.agent_id || '')}: ${escapeHtml(m.route_reason)}</div>`;
                 } else if (m.media_path && !m.media_deleted) {
                     bubble.innerHTML += sessionMessageHtml(m);
