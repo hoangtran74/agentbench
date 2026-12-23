@@ -462,6 +462,7 @@
         .hourglass-anim{display:inline-block;animation:hourglass-spin 1.1s linear infinite}
         @keyframes hourglass-spin{0%{transform:rotate(0deg) scale(1)}50%{transform:rotate(180deg) scale(1.25)}100%{transform:rotate(360deg) scale(1)}}
         .sheet-picker{margin-top:8px;border:1px solid #30363d;border-radius:8px;padding:10px}
+        .msg-voice-bar{margin-top:6px;display:flex;gap:6px;align-items:center}.msg-voice-bar button{font-size:12px;padding:2px 8px}.voice-status{font-size:12px;color:#8b949e}
         .sheet-chip{display:inline-flex;gap:6px;align-items:center;border:1px solid #1f6feb;border-radius:14px;padding:2px 10px;margin:2px;font-size:12px}
     </style>
 </head>
@@ -500,6 +501,9 @@
                         <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:13px; color:#8b949e;">
                             <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
                             <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
+                            <button type="button" class="secondary" id="dirChatVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
+                            <select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
+                            <span class="voice-status" id="dirChatVoiceStatus"></span>
                         </div>
                     </div>
                 </div>
@@ -526,7 +530,8 @@
                       </select></label>
                     <input id="dirVerifyCmd" placeholder="Verify command (optional, e.g. python -m pytest -q)" style="flex:1; min-width:220px;">
                     <button type="button" class="primary" onclick="runDirector()">Run Objective</button>
-                    <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()">🔇 Voice: OFF</button>
+                    <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
+                    <select id="dirVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
                     <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval (backup + verify still run)</label>
                 </div>
             </div>
@@ -577,12 +582,13 @@
                         <span class="route-line" id="lastRouteLine"></span>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center;">
-                        <span class="swatch" style="background:#1f6feb;" onclick="setBubbleColor('#1f6feb')" title="Blue"></span>
-                        <span class="swatch" style="background:#238636;" onclick="setBubbleColor('#238636')" title="Green"></span>
-                        <span class="swatch" style="background:#8957e5;" onclick="setBubbleColor('#8957e5')" title="Purple"></span>
-                        <span class="swatch" style="background:#da3633;" onclick="setBubbleColor('#da3633')" title="Red"></span>
-                        <span class="swatch" style="background:#484f58;" onclick="setBubbleColor('#484f58')" title="Slate"></span>
-                        <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()">🔇 Voice: OFF</button>
+
+
+
+
+                        <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Voice: OFF</button>
+                        <select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
+                        <span class="voice-status" id="chatVoiceStatus"></span>
                         <button type="button" class="secondary" onclick="clearChat()">Clear Chat</button>
                     </div>
                 </div>
@@ -1708,28 +1714,154 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             setTimeout(() => btn.innerText = 'Copy', 1500);
         }
 
-        function toggleTTS() {
-            ttsEnabled = !ttsEnabled;
+        /* ---- Agent voice: speak / read replies aloud ----
+           Toggle + voice choice persist across reloads and section
+           switches. Voices: browser speech (instant, local fallback),
+           a saved voice profile (cloned from its exact sample via
+           /api/speech — never a default substitute), or a server
+           default voice. Server/profile failure falls back to the
+           browser voice with a plain status note, never silence. */
+        let agentVoicePick = 'browser';
+        try { agentVoicePick = localStorage.getItem('agent-bench-agent-voice') || 'browser'; } catch (e) {}
+        try { ttsEnabled = localStorage.getItem('agent-bench-voice-enabled') === '1'; } catch (e) {}
+        let agentVoiceAudio = null;      // HTMLAudioElement for server/profile speech
+        let agentVoiceSeq = 0;           // invalidates stale speech jobs on stop/new
+        const agentVoiceTexts = {};      // id -> text for per-message Read buttons
+        let agentVoiceTextSeq = 0;
+        function agentVoiceStatus(msg) {
+            document.querySelectorAll('.voice-status').forEach(el => { el.textContent = msg || ''; });
+        }
+        function renderAgentVoiceControls() {
             const label = ttsEnabled ? '🔊 Voice: ON' : '🔇 Voice: OFF';
-            document.getElementById('chatVoiceToggle').innerText = label;
-            document.getElementById('dirVoiceToggle').innerText = label;
-            if (!ttsEnabled && window.speechSynthesis) {
-                window.speechSynthesis.cancel();
+            ['chatVoiceToggle', 'dirVoiceToggle', 'dirChatVoiceToggle'].forEach(id => {
+                const el = document.getElementById(id); if (el) el.innerText = label;
+            });
+            const profiles = (typeof voiceProfiles !== 'undefined' && voiceProfiles) || [];
+            const html = '<option value="browser">Browser voice (instant)</option>' +
+                (profiles.length ? '<optgroup label="Your voice profiles (clone)">' +
+                    profiles.map(p => `<option value="profile:${escapeHtml(p.id)}">🎙️ ${escapeHtml(p.name)} (clone)</option>`).join('') + '</optgroup>' : '') +
+                '<optgroup label="Server voices">' +
+                '<option value="server:default">Server default voice</option>' +
+                '<option value="server:aria">Aria — warm, friendly (F)</option>' +
+                '<option value="server:helio">Helio — gentle, friendly (M)</option></optgroup>';
+            document.querySelectorAll('.agent-voice-select').forEach(sel => {
+                sel.innerHTML = html;
+                sel.value = [...sel.options].some(o => o.value === agentVoicePick) ? agentVoicePick : 'browser';
+            });
+            if (agentVoicePick !== 'browser' &&
+                ![...document.querySelectorAll('.agent-voice-select option')].some(o => o.value === agentVoicePick)) {
+                agentVoicePick = 'browser';
             }
         }
-
-        function speakText(raw) {
-            if (!ttsEnabled || !window.speechSynthesis) return;
-            window.speechSynthesis.cancel();
-            const clean = raw
-                .replace(APPROVAL_RE, '')
+        function onAgentVoiceChange(value) {
+            agentVoicePick = value || 'browser';
+            try { localStorage.setItem('agent-bench-agent-voice', agentVoicePick); } catch (e) {}
+            renderAgentVoiceControls();
+            if (ttsEnabled) speakText('Voice ready.', { force: true });
+        }
+        function stopSpeaking() {
+            agentVoiceSeq++;
+            if (typeof stopSpeaking === 'function') stopSpeaking();
+            if (agentVoiceAudio) { try { agentVoiceAudio.pause(); } catch (e) {} agentVoiceAudio = null; }
+            agentVoiceStatus('');
+        }
+        function toggleTTS() {
+            ttsEnabled = !ttsEnabled;
+            try { localStorage.setItem('agent-bench-voice-enabled', ttsEnabled ? '1' : '0'); } catch (e) {}
+            renderAgentVoiceControls();
+            if (!ttsEnabled) stopSpeaking();
+            else speakText('Voice on. I will read my replies aloud.', { force: true });
+        }
+        function cleanForSpeech(raw) {
+            return String(raw || '')
+                .replace(APPROVAL_RE, '').replace(DIRECTOR_LOOP_RE, '')
                 .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
+                .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+                .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, '$1')
                 .replace(/https?:\/\/\S+/g, '')
-                .replace(/[*#_`>\[\]]/g, '')
-                .trim();
+                .replace(/[*#_`>\[\]|]/g, '')
+                .replace(/\s+/g, ' ').trim();
+        }
+        function speechChunks(text, maxLen) {
+            const parts = text.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g) || [text];
+            const chunks = []; let cur = '';
+            for (const part of parts) {
+                if ((cur + part).length > maxLen && cur) { chunks.push(cur.trim()); cur = part; }
+                else cur += part;
+                while (cur.length > maxLen) { chunks.push(cur.slice(0, maxLen).trim()); cur = cur.slice(maxLen); }
+            }
+            if (cur.trim()) chunks.push(cur.trim());
+            return chunks.filter(Boolean);
+        }
+        function speakBrowser(clean, seq) {
+            if (!window.speechSynthesis) { agentVoiceStatus('⚠️ No browser voice available here.'); return; }
+            window.speechSynthesis.cancel();
+            for (const chunk of speechChunks(clean, 220)) {
+                if (seq !== agentVoiceSeq) return;
+                const utter = new SpeechSynthesisUtterance(chunk);
+                utter.onend = () => { if (seq === agentVoiceSeq && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) agentVoiceStatus(''); };
+                window.speechSynthesis.speak(utter);
+            }
+            agentVoiceStatus('🔊 Reading aloud…');
+        }
+        async function speakServer(clean, seq, pick) {
+            const profileId = pick.startsWith('profile:') ? pick.slice(8) : '';
+            const voiceId = pick.startsWith('server:') ? pick.slice(7) : 'default';
+            agentVoiceStatus(profileId ? '🎙️ Cloning your voice profile…' : '🔊 Preparing voice…');
+            for (const chunk of speechChunks(clean, 900)) {
+                if (seq !== agentVoiceSeq) return;
+                const res = await fetch('/api/speech', { method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: chunk, profile_id: profileId, voice_id: voiceId }) });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.error || !data.job_id) throw new Error(data.error || ('Speech failed: HTTP ' + res.status));
+                let job = null;
+                for (let i = 0; i < 180; i++) {
+                    if (seq !== agentVoiceSeq) return;
+                    await new Promise(r => setTimeout(r, 2000));
+                    const jr = await fetch(`/api/speech/jobs/${encodeURIComponent(data.job_id)}`);
+                    job = await jr.json().catch(() => ({}));
+                    if (job.status === 'ready' || job.status === 'failed' || job.status === 'error') break;
+                }
+                if (!job || job.status !== 'ready' || !job.audio_url) throw new Error((job && job.error) || 'Speech generation did not finish.');
+                if (seq !== agentVoiceSeq) return;
+                agentVoiceStatus('🔊 Reading aloud…');
+                await new Promise((resolve, reject) => {
+                    agentVoiceAudio = new Audio(job.audio_url);
+                    agentVoiceAudio.onended = resolve;
+                    agentVoiceAudio.onerror = () => reject(new Error('Could not play the generated voice clip.'));
+                    agentVoiceAudio.play().catch(reject);
+                });
+            }
+            if (seq === agentVoiceSeq) agentVoiceStatus('');
+        }
+        function speakText(raw, opts) {
+            opts = opts || {};
+            if (!ttsEnabled && !opts.force) return;
+            const clean = cleanForSpeech(raw);
             if (!clean) return;
-            const utter = new SpeechSynthesisUtterance(clean);
-            window.speechSynthesis.speak(utter);
+            stopSpeaking();
+            const seq = agentVoiceSeq;
+            if (agentVoicePick === 'browser') { speakBrowser(clean, seq); return; }
+            speakServer(clean, seq, agentVoicePick).catch(err => {
+                if (seq !== agentVoiceSeq) return;
+                // Local fallback: browser voice, plainly labelled — for a
+                // profile pick this is a fallback, not the clone itself.
+                agentVoiceStatus('⚠️ ' + err.message + ' — reading with the browser voice instead.');
+                speakBrowser(clean, seq);
+            });
+        }
+        function readMessageAloud(id) {
+            const text = agentVoiceTexts[id];
+            if (text) speakText(text, { force: true });
+        }
+        function messageVoiceBarHtml(text) {
+            const clean = cleanForSpeech(text);
+            if (!clean) return '';
+            const id = 'v' + (++agentVoiceTextSeq);
+            agentVoiceTexts[id] = clean;
+            return `<div class="msg-voice-bar"><button type="button" class="secondary" onclick="readMessageAloud('${id}')">🔊 Read to me</button>` +
+                `<button type="button" class="secondary" onclick="stopSpeaking()">⏹ Stop</button></div>`;
         }
 
         function toggleMic(targetInputId, btnId, autoSend) {
@@ -1802,7 +1934,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     if (box) box.scrollTop = box.scrollHeight;
                 }
                 const cleanFinal = cleanStream(accumulated).trim();
-                targetEl.innerHTML = renderMarkdown(cleanFinal || 'Done.') + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated);
+                targetEl.innerHTML = renderMarkdown(cleanFinal || 'Done.') + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated) + (cleanFinal && !cleanFinal.startsWith('⚠️') ? messageVoiceBarHtml(cleanFinal) : '');
                 if (onComplete) onComplete(accumulated);
                 // Provider quota/token errors are shown in chat, not read aloud.
                 if (!cleanFinal.startsWith('⚠️')) speakText(cleanFinal);
@@ -2390,7 +2522,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.getElementById('dirChatBox').innerHTML = '';
             for (const m of (data.messages || [])) {
                 dirChatBubble(m.role, m.role === 'assistant'
-                    ? renderMarkdown(cleanStream(m.content || '')) + directorLoopCardsHtml(m.content || '')
+                    ? renderMarkdown(cleanStream(m.content || '')) + directorLoopCardsHtml(m.content || '') + messageVoiceBarHtml(cleanStream(m.content || ''))
                     : renderMarkdown(m.content || ''));
             }
             loadDirectorChatSessions();
@@ -2430,7 +2562,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     const box = document.getElementById('dirChatBox');
                     box.scrollTop = box.scrollHeight;
                 }
-                bubble.innerHTML = renderMarkdown(cleanStream(accumulated).trim() || 'Done.') + directorLoopCardsHtml(accumulated);
+                const dirFinal = cleanStream(accumulated).trim();
+                bubble.innerHTML = renderMarkdown(dirFinal || 'Done.') + directorLoopCardsHtml(accumulated) + (dirFinal && !dirFinal.startsWith('⚠️') ? messageVoiceBarHtml(dirFinal) : '');
+                if (dirFinal && !dirFinal.startsWith('⚠️')) speakText(dirFinal);
             } catch (err) {
                 bubble.innerHTML = renderMarkdown('**Stream error:** ' + err.message + ' — your draft was restored.');
                 input.value = message;
@@ -2477,7 +2611,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
             document.getElementById('audioPanel').style.display = mode === 'audio' ? 'block' : 'none';
             if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
-            const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions' };
+            const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
             document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
             loadSessions();
         }
@@ -2625,7 +2759,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (mode === 'audio') { await speakChat(message, mode); input.value = ''; return; }
             const agent_id = (document.getElementById('chatAgentSelect') || {}).value || 'auto';  // auto routes server-side; director = Director chat agent
             if (!message && !modeFiles(mode).length) return;
-            if (window.speechSynthesis) window.speechSynthesis.cancel();
+            if (typeof stopSpeaking === 'function') stopSpeaking();
             lastChatMessage = message;
             lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
             input.value = '';
@@ -2700,7 +2834,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         async function clearChat() {
-            if (window.speechSynthesis) window.speechSynthesis.cancel();
+            if (typeof stopSpeaking === 'function') stopSpeaking();
             const sid = activeSessionByMode[sessionModeFor(chatMediaMode)];
             if (sid) { try { await fetch(`/api/chat/sessions/${encodeURIComponent(sid)}/clear`, { method: 'POST' }); } catch (e) {} }
             await fetch('/api/chat/clear', { method: 'POST' });
@@ -4525,7 +4659,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const active = activeSessionByMode[mode];
             const list = chatSessions.filter(s => !q || sessionDisplayTitle(s).toLowerCase().includes(q));
             document.getElementById('sessionCount').innerText = chatSessions.length ? `${chatSessions.length} session${chatSessions.length > 1 ? 's' : ''}` : '';
-            const modeLabel = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio' }[mode] || 'General';
+            const modeLabel = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio', story: 'Story' }[mode] || 'General';
             document.getElementById('sessionListTitle').innerText = `💬 ${modeLabel} sessions`;
             const folders = chatFolders.filter(f => f.mode === mode);
             const folderOf = (s) => (s.folder_id || null);
@@ -4785,6 +4919,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (m.role === 'assistant') {
                     const media = sessionMessageHtml(m);
                     if (media) bubble.innerHTML += media;
+                    if (m.content && !/^⚠️/.test(cleanStream(m.content))) bubble.innerHTML += messageVoiceBarHtml(cleanStream(m.content));
                     if (m.route_reason) bubble.innerHTML += `<div style="font-size:12px; color:#8b949e; margin-top:6px;">→ routed to ${escapeHtml(m.agent_id || '')}: ${escapeHtml(m.route_reason)}</div>`;
                 } else if (m.media_path && !m.media_deleted) {
                     bubble.innerHTML += sessionMessageHtml(m);
@@ -5918,7 +6053,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         let voiceProfiles = [];
         let selectedProfileId = '';
         let mediaRecorder = null, recordedChunks = [], recordedBlob = null, recordingStart = 0, recordingTimer = null;
-        async function loadVoiceProfiles() {
+        async function loadVoiceProfiles() { /* agent voice controls refresh below */
             try {
                 const res = await fetch('/api/voice-profiles');
                 const data = await res.json();
@@ -5949,7 +6084,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     voiceProfiles.map(p => `<option value="${p.id}" ${selectedProfileId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} — ${escapeHtml(p.voice_label || '')}</option>`).join('');
                 sel.onchange = () => { selectedProfileId = sel.value; loadVoiceProfiles(); };
             }
+            renderAgentVoiceControls();
         }
+        // (agent voice selects are refreshed in loadVoiceProfiles via renderAgentVoiceControls)
         async function renameVoiceProfileUI(id) {
             const cur = (voiceProfiles.find(p => p.id === id) || {}).name || '';
             const name = prompt('Rename voice profile:', cur);
@@ -6158,9 +6295,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 document.getElementById('profileSheetFields').style.display = t.checked ? 'block' : 'none';
             });
         })();
-        loadSessions();
-        loadVoiceProfiles(); renderFlow(); loadConsole();
-        updateChatVisibility();
+        renderAgentVoiceControls();
+        showTab('chat', document.querySelectorAll('nav button')[0]);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderFlow(); updateRouteLine(); } });
     </script>
 <script>

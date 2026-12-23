@@ -414,3 +414,18 @@ quota/unavailable errors fail over to the next configured Engine provider
 with the switch logged. Runs persist in `workspace/data/director-runs/`.
 It is only as capable as the configured model + tools: it cannot browse
 logged-in sites, see your screen, or fix what it cannot reproduce/verify.
+
+## Chat parity + agent voice (2026-12-23)
+
+Chat opens like the preview: Auto-detect/General only (Image/Video/Audio/Story
+live in Media Studio, with the Open Media Studio pointer), session list with
+folders/search, Agent selector (Auto / Director), Refine prompt, paperclip
+upload, Agent flow Sankey + Console.
+
+**Voice enable:** the **🔇/🔊 Voice** toggle in Chat and Director & Agents
+makes the agent read its replies aloud; the choice and the speaking voice
+persist across reloads. Pick **Browser voice (instant)**, one of your saved
+voice profiles (cloned from its exact sample via `/api/speech`, never a
+default substitute), or a server voice. Every assistant message also has
+**🔊 Read to me / ⏹ Stop**. If server/profile speech fails, it falls back to
+the browser voice with a plain status note instead of silence.
