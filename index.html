@@ -1211,12 +1211,12 @@
               <button type="button" class="secondary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
               <span class="tw12-note" id="tw12GuiAudioStatus"></span>
             </div>
-            <details id="tw12GuiSetup">
-              <summary style="cursor:pointer; color:#8b949e; font-size:13px;">First-run setup (API key / local model)</summary>
+            <details id="tw12GuiSetup" open>
+              <summary style="cursor:pointer; color:#e6edf3; font-size:14px; font-weight:600;">🔑 Initialize key — first-run setup (type or paste here)</summary>
               <p class="tw12-note">The key goes straight to the app's own config on this server —
                 it is never stored in the browser or shown in chat.</p>
               <label for="tw12GuiSetupKey">Gemini API key</label>
-              <input id="tw12GuiSetupKey" type="password" autocomplete="off" placeholder="Paste key…">
+              <input id="tw12GuiSetupKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Click here, then type or paste (Ctrl+V) your Gemini API key…" style="width:100%; pointer-events:auto;" onkeydown="if(event.key==='Enter') tw12GuiSetup()">
               <label class="tw12-row" style="margin:6px 0;">
                 <input type="checkbox" id="tw12GuiSetupLocal" style="width:auto; margin:0;">
                 Run with a local model instead (no key)
@@ -7707,9 +7707,17 @@ async function tw12GuiCheckStatus() {
       img.title = st.tooltip || '';
     }
     if (st.waiting_for_setup) {
-      tw12GuiStatus('Waiting on first-run setup — use the setup form below the audio controls.');
+      tw12GuiStatus('Waiting on first-run setup — type/paste the key in the 🔑 Initialize key form below, then Save setup & continue. (Typing into the streamed window also works after clicking its field.)');
       const setup = tw12El('tw12GuiSetup');
       if (setup) setup.open = true;
+      const keyInput = tw12El('tw12GuiSetupKey');
+      if (keyInput && tw12Gui.setupFocusedFor !== tw12Gui.app &&
+          document.activeElement !== keyInput) {
+        tw12Gui.setupFocusedFor = tw12Gui.app;
+        keyInput.focus();
+      }
+    } else if (st.setup_configured) {
+      tw12Gui.setupFocusedFor = null;
     }
   } catch (e) { tw12GuiStatus('GUI status error: ' + e.message); }
 }
@@ -7720,13 +7728,15 @@ function tw12GuiStart(app) {
   tw12GuiCheckStatus();
   tw12GuiFetchFrame();
   tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 700);
+  tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 3000);
   /* Speaker audio should just play after a bridge restart (item 29):
      start Hear automatically when the browser allows it. */
   if (tw12Store('agent-bench-gui-hear', true)) tw12StartHear(true);
 }
 function tw12GuiStop() {
   if (tw12Gui.timer) clearInterval(tw12Gui.timer);
-  tw12Gui.timer = null;
+  if (tw12Gui.statusTimer) clearInterval(tw12Gui.statusTimer);
+  tw12Gui.timer = null; tw12Gui.statusTimer = null; tw12Gui.setupFocusedFor = null;
   tw12Gui.app = null;
   tw12StopHear();
   tw12StopTalk();
@@ -7761,7 +7771,8 @@ async function tw12GuiSetup() {
     await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/setup',
       tw12JsonOpts('POST', { gemini_api_key: key || null, local_only: localOnly }));
     tw12El('tw12GuiSetupKey').value = ''; /* never kept in the browser */
-    status.textContent = 'Setup saved — the app should continue past its setup screen.';
+    status.textContent = 'Setup saved — restarting the app so it picks up the key…';
+    try { await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/backend/stop', tw12JsonOpts('POST', {})); await tw12BackendRun(app); } catch (e2) { status.textContent = 'Setup saved. Restart failed: ' + e2.message + ' — press Stop then Run.'; }
     tw12GuiCheckStatus();
     tw12PollBackend(app);
   } catch (e) { status.textContent = 'Setup failed: ' + e.message; }
@@ -7782,11 +7793,7 @@ function tw12GuiBind() {
   const img = tw12El('tw12GuiImg');
   if (!img || tw12Gui.bound) return;
   tw12Gui.bound = true;
-  img.addEventListener('click', e => {
-    img.focus();
-    const c = tw12GuiCoords(e);
-    tw12GuiSend({ type: 'click', x: c.x, y: c.y, button: 'left' });
-  });
+  img.addEventListener('click', e => { img.focus(); }); /* press/release already sent */
   img.addEventListener('dblclick', e => {
     const c = tw12GuiCoords(e);
     tw12GuiSend({ type: 'dblclick', x: c.x, y: c.y, button: 'left' });
@@ -7797,6 +7804,7 @@ function tw12GuiBind() {
     tw12GuiSend({ type: 'click', x: c.x, y: c.y, button: 'right' });
   });
   img.addEventListener('pointerdown', e => {
+    img.focus();
     tw12Gui.dragging = true;
     const c = tw12GuiCoords(e);
     tw12GuiSend({ type: 'press', x: c.x, y: c.y, button: e.button === 2 ? 'right' : 'left' });
@@ -7822,7 +7830,12 @@ function tw12GuiBind() {
     tw12GuiSend({ type: 'wheel', x: c.x, y: c.y,
       delta_x: Math.round(e.deltaX), delta_y: Math.round(e.deltaY) });
   }, { passive: false });
+  img.addEventListener('paste', e => {
+    const text = (e.clipboardData || window.clipboardData).getData('text');
+    if (text) { e.preventDefault(); tw12GuiSend({ type: 'text', text }); }
+  });
   img.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') return; /* paste event types it */
     if (e.key === 'Tab') return; /* keep keyboard navigation usable */
     e.preventDefault();
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {

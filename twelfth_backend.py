@@ -1920,16 +1920,28 @@ def register_twelfth(app, ctx):
     def gui_status(request: Request, name: str):
         if (r := gate(request)) is not None:
             return r
-        _, exact = app_folder(name)
+        folder, exact = app_folder(name)
         display = ensure_display()
+        backend = backend_status(exact)
+        cfg = {}
+        try:
+            cfg = json.loads(Path(folder, "config", "api_keys.json").read_text())
+        except Exception:
+            pass
+        setup_configured = bool(cfg.get("gemini_api_key") or cfg.get("local_only"))
+        log_text = (backend.get("log_tail") or backend.get("log") or "").lower()
+        waiting_for_setup = (not setup_configured and backend.get("status") in
+                             ("running", "starting", "ready"))
         return {"ok": True, "name": exact, "display": display,
+                "waiting_for_setup": waiting_for_setup,
+                "setup_configured": setup_configured,
                 "xauthority": bridge.get("xauthority"),
                 "xvfb": bool(shutil.which("Xvfb")),
                 "xdotool": bool(shutil.which("xdotool")),
                 "screenshot_tools": [t for t in ("ffmpeg", "scrot", "import", "xwd")
                                      if shutil.which(t)],
                 "pulseaudio": ensure_pulse(),
-                "backend": backend_status(exact),
+                "backend": backend,
                 "audio": audio_status(exact)}
 
     @app.get("/api/twelfth/apps/{name}/gui/screenshot")
