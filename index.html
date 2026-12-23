@@ -365,8 +365,8 @@
         .apps-divider{cursor:col-resize;width:8px;min-height:300px;background:#21262d;border-radius:4px}
         @media(max-width:900px){.apps-split{grid-template-columns:1fr}.apps-divider{display:none}}
 
-        /* Animated speaking avatar (top of Chat session section) */
-        .voice-avatar{padding:10px 8px 6px;text-align:center;border-bottom:1px solid #21262d;background:radial-gradient(circle at 50% 18%,#31566b 0,#1d3342 42%,#101820 78%);border-radius:14px;margin:6px}
+        /* Animated speaking avatar (above Agent flow) */
+        .voice-avatar{padding:10px 8px 6px;text-align:center;border-bottom:1px solid #21262d;background:radial-gradient(circle at 50% 18%,#31566b 0,#1d3342 42%,#101820 78%);border-radius:14px;margin:0 0 12px}
         .voice-avatar svg{width:100%;height:190px;max-width:220px;display:block;margin:0 auto;border-radius:14px;background:linear-gradient(160deg,#31566b,#172635 72%)}
         .voice-avatar .va-name{font-size:13px;font-weight:600}
         .voice-avatar #vaNationality{font-weight:600;color:#c9d1d9}
@@ -600,68 +600,6 @@
         <div id="chat" class="panel active">
             <div class="dc-layout" id="dcLayout">
                 <aside class="session-sidebar" aria-label="Chat sessions">
-                    <div class="voice-avatar" id="voiceAvatar" aria-label="Animated speaking avatar">
-                      <svg id="vaSvg" viewBox="0 0 120 120" preserveAspectRatio="xMidYMid slice" role="img" aria-label="2D human avatar, shoulders up">
-                        <defs><linearGradient id="vaBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d6b82"/><stop offset="1" stop-color="#101820"/></linearGradient></defs>
-                        <rect width="120" height="120" fill="url(#vaBg)"/>
-                        <g class="va-head">
-                          <circle id="vaBun" cx="60" cy="22" r="10" fill="#3b2f2f" style="display:none"/>
-                          <ellipse id="vaHairBack" cx="60" cy="56" rx="37" ry="44" fill="#3b2f2f"/>
-                          <ellipse id="vaFace" cx="60" cy="62" rx="27" ry="32" fill="#f1c27d"/>
-                          <path id="vaHair" d="M29 66 Q28 24 60 23 Q92 24 91 66 L84 66 Q85 42 74 36 Q60 45 46 36 Q35 42 36 66Z" fill="#3b2f2f"/>
-                          <g id="vaCurls" fill="#3b2f2f" style="display:none"><circle cx="36" cy="42" r="8"/><circle cx="46" cy="32" r="9"/><circle cx="60" cy="29" r="10"/><circle cx="74" cy="32" r="9"/><circle cx="84" cy="42" r="8"/><circle cx="33" cy="56" r="7"/><circle cx="87" cy="56" r="7"/></g>
-                          <ellipse cx="49" cy="60" rx="4.6" ry="3.2" fill="#fff"/><ellipse cx="71" cy="60" rx="4.6" ry="3.2" fill="#fff"/>
-                          <circle id="vaIrisL" cx="49" cy="60" r="2.5" fill="#24507a"/><circle id="vaIrisR" cx="71" cy="60" r="2.5" fill="#24507a"/><circle id="vaPupilL" cx="49" cy="60" r="1.15" fill="#050505"/><circle id="vaPupilR" cx="71" cy="60" r="1.15" fill="#050505"/><circle id="vaGlintL" cx="49.8" cy="59.2" r=".55" fill="#fff"/><circle id="vaGlintR" cx="71.8" cy="59.2" r=".55" fill="#fff"/>
-                          <ellipse class="va-lid" id="vaLidL" cx="49" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
-                          <ellipse class="va-lid" id="vaLidR" cx="71" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
-                          <path id="vaBrows" d="M42.5 52.5 Q49 49.5 55.5 52.5 M64.5 52.5 Q71 49.5 77.5 52.5" stroke="#2b1a12" stroke-width="2.8" fill="none" stroke-linecap="round"/><path id="vaHairStrands" d="M38 48 Q48 34 60 35 Q74 35 82 48 M42 43 Q54 32 69 36" stroke="#5a3a26" stroke-width="2" fill="none" stroke-linecap="round" opacity=".75"/>
-                          <path d="M60 62 L57 72 Q60 74 63 72" stroke="#c68642" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-                          <g id="vaGlasses" style="display:none"><circle cx="49" cy="60" r="8" fill="none" stroke="#111" stroke-width="2"/><circle cx="71" cy="60" r="8" fill="none" stroke="#111" stroke-width="2"/><path d="M57 60 H63" stroke="#111" stroke-width="2"/></g>
-                          <ellipse id="vaMouth" cx="60" cy="83" rx="8" ry="1.4" fill="#7a2e2e"/>
-                          <path id="vaTeeth" d="M53 81.5 H67 V84 H53Z" fill="#fff" style="display:none"/>
-                          <path id="vaLips" d="M52 83 Q60 86 68 83" stroke="#a34a4a" stroke-width="2" fill="none" stroke-linecap="round"/>
-                          <path id="vaBeard" d="M40 74 Q44 96 60 97 Q76 96 80 74 Q72 88 60 88 Q48 88 40 74Z" fill="#3b2f2f" style="display:none"/>
-                          <rect id="vaNeck" x="53" y="88" width="14" height="14" rx="5" fill="#f1c27d"/>
-                          <path id="vaShoulders" d="M14 120 Q20 100 44 96 L60 104 L76 96 Q100 100 106 120 Z" fill="#315a7d"/>
-                          <path id="vaCollar" d="M44 96 L60 104 L76 96 L72 108 L60 114 L48 108Z" fill="#e8ddcb"/>
-                          <ellipse class="va-cheek" cx="41" cy="74" rx="6" ry="3.6" fill="#e88a7a"/>
-                          <ellipse class="va-cheek" cx="79" cy="74" rx="6" ry="3.6" fill="#e88a7a"/>
-                          <g class="va-hand va-hand-l"><ellipse id="vaHandL" cx="17" cy="112" rx="7" ry="9" fill="#f1c27d" transform="rotate(-14 17 112)"/></g>
-                          <g class="va-hand va-hand-r"><ellipse id="vaHandR" cx="103" cy="112" rx="7" ry="9" fill="#f1c27d" transform="rotate(14 103 112)"/></g>
-                        </g>
-                        <g class="va-wave" stroke="#3fb950" stroke-width="2.4" fill="none" stroke-linecap="round"><path d="M14 48 Q8 60 14 72"/><path d="M106 48 Q112 60 106 72"/></g>
-                        <g class="va-thought" fill="#e8ddcb"><circle cx="94" cy="34" r="3"/><circle cx="101" cy="26" r="4.4"/><circle cx="110" cy="16" r="6"/></g>
-                      </svg>
-                      <div class="va-name" id="vaName">Browser voice</div>
-                      <div class="va-state" id="vaNationality"></div>
-                      <select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
-                              aria-label="Avatar nationality" title="Avatar nationality — Auto matches the selected voice"
-                              style="width:auto;max-width:100%;font-size:12px;margin-top:2px">
-                        <option value="">🌍 Auto — match voice</option>
-                        <option value="vi-VN">🇻🇳 Vietnamese</option><option value="en-US">🇺🇸 American</option>
-                        <option value="en-GB">🇬🇧 British</option><option value="en-CA">🇨🇦 Canadian</option>
-                        <option value="en-AU">🇦🇺 Australian</option><option value="ja-JP">🇯🇵 Japanese</option>
-                        <option value="ko-KR">🇰🇷 Korean</option><option value="zh-CN">🇨🇳 Chinese</option>
-                        <option value="zh-TW">🇹🇼 Taiwanese</option><option value="hi-IN">🇮🇳 Indian</option>
-                        <option value="th-TH">🇹🇭 Thai</option><option value="fil-PH">🇵🇭 Filipino</option>
-                        <option value="id-ID">🇮🇩 Indonesian</option><option value="ms-MY">🇲🇾 Malaysian</option>
-                        <option value="fr-FR">🇫🇷 French</option><option value="de-DE">🇩🇪 German</option>
-                        <option value="es-ES">🇪🇸 Spanish</option><option value="es-MX">🇲🇽 Mexican</option>
-                        <option value="it-IT">🇮🇹 Italian</option><option value="pt-BR">🇧🇷 Brazilian</option>
-                        <option value="ar-SA">🇸🇦 Saudi</option><option value="ar-EG">🇪🇬 Egyptian</option>
-                        <option value="tr-TR">🇹🇷 Turkish</option><option value="ru-RU">🇷🇺 Russian</option>
-                        <option value="uk-UA">🇺🇦 Ukrainian</option><option value="pl-PL">🇵🇱 Polish</option>
-                        <option value="nl-NL">🇳🇱 Dutch</option><option value="sv-SE">🇸🇪 Swedish</option>
-                        <option value="en-NG">🇳🇬 Nigerian</option><option value="en-KE">🇰🇪 Kenyan</option>
-                        <option value="en-GH">🇬🇭 Ghanaian</option><option value="en-ZA">🇿🇦 South African</option>
-                      </select>
-                      <div class="va-state" id="vaState">Idle</div>
-                      <div class="va-controls">
-                        <button type="button" class="primary" id="vaTalkBtn" onclick="vaTalkToggle()" title="Talk to the agent — interrupts reading (barge-in)">🎤 Talk to me</button>
-                        <button type="button" class="secondary" onclick="vaInterrupt()" title="Stop the avatar speaking">⏹ Interrupt</button>
-                      </div>
-                      <div class="va-caption" id="vaCaption" aria-live="polite"></div>
-                    </div>
                     <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
                     <div class="session-tools">
                         <button type="button" class="primary" style="width:100%;" onclick="startNewChat()">➕ New chat</button>
@@ -798,7 +736,6 @@
                         <div id="hostMicDiag" class="mic-diag"></div>
                     </div>
                 </div>
-                <div class="tw12-banner" id="tw12AutoSessionBanner" role="status"></div>
 <div id="storyPanel" class="tw12-panel" style="display:none;">
   <h4>📖 Story sources</h4>
   <div class="tw12-row">
@@ -931,12 +868,73 @@
                      aria-label="Resize Agent flow panel" tabindex="0"
                      title="Drag to resize the Agent flow panel (240–760px). Arrow keys resize, Home or double-click resets to 350px."></div>
                 <aside class="flow-dash" aria-label="Agent flow dashboard">
+                    <div class="voice-avatar" id="voiceAvatar" aria-label="Animated speaking avatar">
+                      <svg id="vaSvg" viewBox="0 0 120 120" preserveAspectRatio="xMidYMid slice" role="img" aria-label="2D human avatar, shoulders up">
+                        <defs><linearGradient id="vaBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d6b82"/><stop offset="1" stop-color="#101820"/></linearGradient></defs>
+                        <rect width="120" height="120" fill="url(#vaBg)"/>
+                        <g class="va-head">
+                          <circle id="vaBun" cx="60" cy="22" r="10" fill="#3b2f2f" style="display:none"/>
+                          <ellipse id="vaHairBack" cx="60" cy="56" rx="37" ry="44" fill="#3b2f2f"/>
+                          <ellipse id="vaFace" cx="60" cy="62" rx="27" ry="32" fill="#f1c27d"/>
+                          <path id="vaHair" d="M29 66 Q28 24 60 23 Q92 24 91 66 L84 66 Q85 42 74 36 Q60 45 46 36 Q35 42 36 66Z" fill="#3b2f2f"/>
+                          <g id="vaCurls" fill="#3b2f2f" style="display:none"><circle cx="36" cy="42" r="8"/><circle cx="46" cy="32" r="9"/><circle cx="60" cy="29" r="10"/><circle cx="74" cy="32" r="9"/><circle cx="84" cy="42" r="8"/><circle cx="33" cy="56" r="7"/><circle cx="87" cy="56" r="7"/></g>
+                          <ellipse cx="49" cy="60" rx="4.6" ry="3.2" fill="#fff"/><ellipse cx="71" cy="60" rx="4.6" ry="3.2" fill="#fff"/>
+                          <circle id="vaIrisL" cx="49" cy="60" r="2.5" fill="#24507a"/><circle id="vaIrisR" cx="71" cy="60" r="2.5" fill="#24507a"/><circle id="vaPupilL" cx="49" cy="60" r="1.15" fill="#050505"/><circle id="vaPupilR" cx="71" cy="60" r="1.15" fill="#050505"/><circle id="vaGlintL" cx="49.8" cy="59.2" r=".55" fill="#fff"/><circle id="vaGlintR" cx="71.8" cy="59.2" r=".55" fill="#fff"/>
+                          <ellipse class="va-lid" id="vaLidL" cx="49" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
+                          <ellipse class="va-lid" id="vaLidR" cx="71" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
+                          <path id="vaBrows" d="M42.5 52.5 Q49 49.5 55.5 52.5 M64.5 52.5 Q71 49.5 77.5 52.5" stroke="#2b1a12" stroke-width="2.8" fill="none" stroke-linecap="round"/><path id="vaHairStrands" d="M38 48 Q48 34 60 35 Q74 35 82 48 M42 43 Q54 32 69 36" stroke="#5a3a26" stroke-width="2" fill="none" stroke-linecap="round" opacity=".75"/>
+                          <path d="M60 62 L57 72 Q60 74 63 72" stroke="#c68642" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+                          <g id="vaGlasses" style="display:none"><circle cx="49" cy="60" r="8" fill="none" stroke="#111" stroke-width="2"/><circle cx="71" cy="60" r="8" fill="none" stroke="#111" stroke-width="2"/><path d="M57 60 H63" stroke="#111" stroke-width="2"/></g>
+                          <ellipse id="vaMouth" cx="60" cy="83" rx="8" ry="1.4" fill="#7a2e2e"/>
+                          <path id="vaTeeth" d="M53 81.5 H67 V84 H53Z" fill="#fff" style="display:none"/>
+                          <path id="vaLips" d="M52 83 Q60 86 68 83" stroke="#a34a4a" stroke-width="2" fill="none" stroke-linecap="round"/>
+                          <path id="vaBeard" d="M40 74 Q44 96 60 97 Q76 96 80 74 Q72 88 60 88 Q48 88 40 74Z" fill="#3b2f2f" style="display:none"/>
+                          <rect id="vaNeck" x="53" y="88" width="14" height="14" rx="5" fill="#f1c27d"/>
+                          <path id="vaShoulders" d="M14 120 Q20 100 44 96 L60 104 L76 96 Q100 100 106 120 Z" fill="#315a7d"/>
+                          <path id="vaCollar" d="M44 96 L60 104 L76 96 L72 108 L60 114 L48 108Z" fill="#e8ddcb"/>
+                          <ellipse class="va-cheek" cx="41" cy="74" rx="6" ry="3.6" fill="#e88a7a"/>
+                          <ellipse class="va-cheek" cx="79" cy="74" rx="6" ry="3.6" fill="#e88a7a"/>
+                          <g class="va-hand va-hand-l"><ellipse id="vaHandL" cx="17" cy="112" rx="7" ry="9" fill="#f1c27d" transform="rotate(-14 17 112)"/></g>
+                          <g class="va-hand va-hand-r"><ellipse id="vaHandR" cx="103" cy="112" rx="7" ry="9" fill="#f1c27d" transform="rotate(14 103 112)"/></g>
+                        </g>
+                        <g class="va-wave" stroke="#3fb950" stroke-width="2.4" fill="none" stroke-linecap="round"><path d="M14 48 Q8 60 14 72"/><path d="M106 48 Q112 60 106 72"/></g>
+                        <g class="va-thought" fill="#e8ddcb"><circle cx="94" cy="34" r="3"/><circle cx="101" cy="26" r="4.4"/><circle cx="110" cy="16" r="6"/></g>
+                      </svg>
+                      <div class="va-name" id="vaName">Browser voice</div>
+                      <div class="va-state" id="vaNationality"></div>
+                      <select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
+                              aria-label="Avatar nationality" title="Avatar nationality — Auto matches the selected voice"
+                              style="width:auto;max-width:100%;font-size:12px;margin-top:2px">
+                        <option value="">🌍 Auto — match voice</option>
+                        <option value="vi-VN">🇻🇳 Vietnamese</option><option value="en-US">🇺🇸 American</option>
+                        <option value="en-GB">🇬🇧 British</option><option value="en-CA">🇨🇦 Canadian</option>
+                        <option value="en-AU">🇦🇺 Australian</option><option value="ja-JP">🇯🇵 Japanese</option>
+                        <option value="ko-KR">🇰🇷 Korean</option><option value="zh-CN">🇨🇳 Chinese</option>
+                        <option value="zh-TW">🇹🇼 Taiwanese</option><option value="hi-IN">🇮🇳 Indian</option>
+                        <option value="th-TH">🇹🇭 Thai</option><option value="fil-PH">🇵🇭 Filipino</option>
+                        <option value="id-ID">🇮🇩 Indonesian</option><option value="ms-MY">🇲🇾 Malaysian</option>
+                        <option value="fr-FR">🇫🇷 French</option><option value="de-DE">🇩🇪 German</option>
+                        <option value="es-ES">🇪🇸 Spanish</option><option value="es-MX">🇲🇽 Mexican</option>
+                        <option value="it-IT">🇮🇹 Italian</option><option value="pt-BR">🇧🇷 Brazilian</option>
+                        <option value="ar-SA">🇸🇦 Saudi</option><option value="ar-EG">🇪🇬 Egyptian</option>
+                        <option value="tr-TR">🇹🇷 Turkish</option><option value="ru-RU">🇷🇺 Russian</option>
+                        <option value="uk-UA">🇺🇦 Ukrainian</option><option value="pl-PL">🇵🇱 Polish</option>
+                        <option value="nl-NL">🇳🇱 Dutch</option><option value="sv-SE">🇸🇪 Swedish</option>
+                        <option value="en-NG">🇳🇬 Nigerian</option><option value="en-KE">🇰🇪 Kenyan</option>
+                        <option value="en-GH">🇬🇭 Ghanaian</option><option value="en-ZA">🇿🇦 South African</option>
+                      </select>
+                      <div class="va-state" id="vaState">Idle</div>
+                      <div class="va-controls">
+                        <button type="button" class="primary" id="vaTalkBtn" onclick="vaTalkToggle()" title="Talk to the agent — interrupts reading (barge-in)">🎤 Talk to me</button>
+                        <button type="button" class="secondary" onclick="vaInterrupt()" title="Stop the avatar speaking">⏹ Interrupt</button>
+                      </div>
+                      <div class="va-caption" id="vaCaption" aria-live="polite"></div>
+                    </div>
                     <div class="card">
                         <h3 style="margin:0 0 4px;">Agent flow — Sankey diagram</h3>
-                        <p style="color:#8b949e; font-size:12px; margin:0 0 6px;">Flow runs left to right: You → Auto Router → agents → outcomes. Each agent's icon is part of its node — click a node to select a few agents (others dim), ✎ on the node changes its icon/colour. Drag the divider on the left edge to resize this panel.</p>
                         <div class="agent-avatar-bar">
                             <div class="agent-avatar-head">
-                                <span id="agentAvatarHint">Click agent nodes to select a few; ✎ on a node changes its avatar.</span>
+                                <span id="agentAvatarHint"></span>
                                 <button type="button" class="secondary" id="agentAvatarClear" onclick="clearFlowAgentSelection()" hidden>Clear selection</button>
                             </div>
                         </div>
@@ -6084,9 +6082,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (pruned) saveFlowAgentSelection();
             const hasSel = selectedFlowAgents.size > 0;
             const hint = document.getElementById('agentAvatarHint');
-            if (hint) hint.textContent = hasSel
-                ? `${selectedFlowAgents.size} agent${selectedFlowAgents.size === 1 ? '' : 's'} selected — others dimmed in the diagram.`
-                : 'Click agent nodes to select a few; ✎ on a node changes its avatar.';
+            if (hint) hint.textContent = '';
             const clearBtn = document.getElementById('agentAvatarClear');
             if (clearBtn) clearBtn.hidden = !hasSel;
             if (avatarEditAgentId && live.has(avatarEditAgentId)) {
@@ -6940,12 +6936,6 @@ function tw12StartFreshChat(mode) {
   const box = tw12El('chatBox');
   if (box) box.innerHTML = '';
   if (typeof updateChatVisibility === 'function') updateChatVisibility();
-  const banner = tw12El('tw12AutoSessionBanner');
-  if (banner) {
-    const label = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio', story: 'Story' }[sessionMode] || sessionMode;
-    banner.textContent = '✨ Fresh ' + label + ' chat — a session is created when you submit your first prompt.';
-    banner.classList.add('show');
-  }
   if (typeof renderSessionList === 'function') renderSessionList();
 }
 function tw12NoteFirstMessage(mode, sessionId) {
@@ -6956,8 +6946,6 @@ function tw12NoteFirstMessage(mode, sessionId) {
     activeSessionByMode[sessionMode] = sessionId;
     tw12Save('agent-bench-active-sessions', activeSessionByMode);
   }
-  const banner = tw12El('tw12AutoSessionBanner');
-  if (banner) banner.classList.remove('show');
 }
 
 /* ---- Voice profiles: Speak-with order, Maya1, import/list (18,19,24-26) ----
