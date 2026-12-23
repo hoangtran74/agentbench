@@ -3231,7 +3231,89 @@ def tool_manage_app(action: str, name: str = "") -> str:
     return "Error: action must be run, stop, restart, status or logs."
 
 
+
+MARK_LVIII_CLONE_URL = "https://github.com/FatihMakes/Mark-LVIII"
+_MARK_LVIII_PLACEHOLDER_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Mark-LVIII — not cloned yet</title>
+<style>body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;
+margin:0;padding:32px;line-height:1.55}code{background:#161b22;padding:2px 6px;
+border-radius:4px}a{color:#58a6ff}</style></head><body>
+<h2>Mark-LVIII is not cloned on this machine yet</h2>
+<p>This is a placeholder card. The Mark-LVIII code was never vendored into
+the Agent Bench repo (its preview copy held a live config key), and the
+Docker bind mount shadows the image seed, so localhost had no
+<code>apps/Mark-LVIII/</code> folder to list.</p>
+<p>Click <b>⬇ Clone Mark-LVIII</b> on its row in the Workspace Apps list
+(left) to clone <a href="https://github.com/FatihMakes/Mark-LVIII">
+github.com/FatihMakes/Mark-LVIII</a> into <code>apps/Mark-LVIII/</code>,
+replacing this placeholder. Then Run starts its real <code>main.py</code>
+GUI bridge. Owner token required, same as Import.</p>
+</body></html>
+"""
+
+
+def seed_mark_lviii_placeholder():
+    """Show Mark-LVIII in Apps on localhost even before it is cloned.
+
+    Root cause of "not show up on my localhost": Mark-LVIII exists only
+    in the hosted preview workspace; the repo export inventoried it by
+    path/size and never vendored it (config/api_keys.json held a live
+    key), and compose bind-mounts the host ./workspace over the image
+    seed, so no apps/Mark-LVIII folder ever reached localhost and the
+    folder scan had nothing to auto-register.
+
+    Seed a clearly-labelled placeholder (app.json + index.html +
+    README) into the live workspace apps/ when no Mark-LVIII folder
+    with files exists, so the card always shows with a one-click Clone
+    (Import, replace=true). Never overwrites a real clone (any
+    case-variant folder with files wins) and never resurrects an app
+    the user deleted (registry tombstone)."""
+    try:
+        reg_path = os.path.join(WORKSPACE_DIR, ".twelfth",
+                                "apps_registry.json")
+        try:
+            with open(reg_path, encoding="utf-8") as f:
+                tomb = {str(t).lower()
+                        for t in json.load(f).get("tombstones", [])}
+        except Exception:
+            tomb = set()
+        if "mark-lviii" in tomb:
+            return
+        os.makedirs(APPS_DIR, exist_ok=True)
+        for entry in os.listdir(APPS_DIR):
+            full = os.path.join(APPS_DIR, entry)
+            if entry.lower() == "mark-lviii" and os.path.isdir(full) and \
+                    any(fns for _, _, fns in os.walk(full)):
+                return  # real clone (or placeholder) already present
+        dest = os.path.join(APPS_DIR, "Mark-LVIII")
+        os.makedirs(dest, exist_ok=True)
+        with open(os.path.join(dest, "app.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({
+                "name": "Mark-LVIII",
+                "description": "Not cloned yet — click ⬇ Clone Mark-LVIII "
+                               "to fetch it from GitHub, then Run.",
+                "placeholder": True,
+                "clone_url": MARK_LVIII_CLONE_URL,
+            }, f, indent=2)
+        with open(os.path.join(dest, "index.html"), "w",
+                  encoding="utf-8") as f:
+            f.write(_MARK_LVIII_PLACEHOLDER_HTML)
+        with open(os.path.join(dest, "README.md"), "w",
+                  encoding="utf-8") as f:
+            f.write("# Mark-LVIII (placeholder)\n\nNot cloned yet. Use "
+                    "the ⬇ Clone Mark-LVIII button in Apps, or Import "
+                    f"{MARK_LVIII_CLONE_URL} with name Mark-LVIII and "
+                    "replace ticked.\n")
+        log_console("APPS", "Seeded Mark-LVIII placeholder card "
+                            "(not cloned yet; Clone button in Apps).")
+    except Exception as e:  # never block the apps list on seeding
+        log_console("APPS", f"Mark-LVIII placeholder seed failed: {e}")
+
+
 def list_apps_info() -> list:
+    seed_mark_lviii_placeholder()
     out = []
     for d in sorted(glob.glob(os.path.join(APPS_DIR, "*"))):
         if not os.path.isdir(d):
@@ -3261,6 +3343,8 @@ def list_apps_info() -> list:
         out.append({
             "name": name,
             "description": manifest.get("description", ""),
+            "placeholder": bool(manifest.get("placeholder")),
+            "clone_url": manifest.get("clone_url", ""),
             "type": kind,
             "running": running,
             "backend_status": backend_status,

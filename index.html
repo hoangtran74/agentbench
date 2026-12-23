@@ -6863,6 +6863,8 @@ function tw12RenderApps() {
         (viewed ? ' · ▲ In viewer — same app' : '') + '</div></div>' +
         '<div class="actions">' +
         '<button type="button" class="secondary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\')">View</button>' +
+        (a.placeholder
+          ? '<button type="button" class="primary" onclick="tw12ClonePlaceholderApp(\'' + tw12Esc(a.name) + '\', \'' + tw12Esc(a.clone_url || '') + '\')">⬇ Clone ' + tw12Esc(a.name) + '</button>' : '') +
         (isServer && !starting && st !== 'running' && st !== 'stopping'
           ? '<button type="button" class="primary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\', true)">Run</button>' : '') +
         (isServer && starting
@@ -6920,7 +6922,7 @@ async function tw12ViewApp(name, runBackend) {
   tw12El('appViewerMainPyBtn').style.display = info.main_py ? '' : 'none';
   pre.textContent = info.main_py || '';
   const banner = tw12El('appViewerBanner');
-  const guiCapable = !!(info.gui || app.gui || /mark-lviii/i.test(name));
+  const guiCapable = !app.placeholder && !!(info.gui || app.gui || /mark-lviii/i.test(name));
   tw12El('tw12GuiPanel').style.display = guiCapable ? 'block' : 'none';
   frame.style.display = guiCapable ? 'none' : 'block';
   if (guiCapable) {
@@ -7075,6 +7077,41 @@ function tw12PollBackend(name) {
   tw12BackendPolls[name] = setInterval(tick, 2000);
 }
 /* Import (item 2) + Create App */
+/* Placeholder app (e.g. Mark-LVIII seeded card): one-click clone via the
+   same Import git job, replace=true so it overwrites the placeholder,
+   polling the job to completion instead of claiming success early. */
+async function tw12ClonePlaceholderApp(name, url) {
+  const status = tw12El('tw12ImportStatus');
+  if (!url) { alert('No clone URL recorded for ' + name + '.'); return; }
+  if (!confirm('Clone ' + url + ' into apps/' + name + '/, replacing the placeholder?')) return;
+  if (status) status.textContent = 'Cloning ' + name + ' from ' + url + ' …';
+  try {
+    const data = await tw12OwnerJson('/api/apps/import',
+      tw12JsonOpts('POST', { url, name, replace: true }));
+    const jobId = data.job && data.job.id;
+    if (jobId) {
+      for (let i = 0; i < 600; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        const jd = await tw12OwnerJson('/api/ide/jobs/' + encodeURIComponent(jobId));
+        const job = jd.job || {};
+        if (status && job.output) status.textContent = job.output.trim().split('\n').slice(-1)[0];
+        if (job.status === 'done') break;
+        if (['failed', 'cancelled', 'timeout'].includes(job.status)) {
+          throw new Error('Clone ' + job.status + ': ' +
+            String(job.output || '').trim().split('\n').slice(-3).join(' '));
+        }
+      }
+    }
+    if (status) status.innerHTML = '<span class="tw12-ok">Cloned ' + tw12Esc(name) +
+      ' — now click Run on its row to start main.py.</span>';
+    await tw12LoadApps();
+    tw12ViewApp(name);
+  } catch (e) {
+    if (status) status.innerHTML = '<span class="tw12-error">Clone failed: ' +
+      tw12Esc(e.message) + '</span>';
+    alert('Clone failed: ' + e.message);
+  }
+}
 async function tw12ImportApp() {
   const status = tw12El('tw12ImportStatus');
   const skipped = tw12El('tw12ImportSkipped');
