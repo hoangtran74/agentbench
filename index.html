@@ -364,7 +364,19 @@
         .apps-split{display:grid;grid-template-columns:var(--apps-list-w,360px) 8px 1fr;gap:0;align-items:start}
         .apps-divider{cursor:col-resize;width:8px;min-height:300px;background:#21262d;border-radius:4px}
         @media(max-width:900px){.apps-split{grid-template-columns:1fr}.apps-divider{display:none}}
-    </style>
+
+        /* Animated speaking avatar (top of Chat session section) */
+        .voice-avatar{padding:10px 8px 6px;text-align:center;border-bottom:1px solid #21262d}
+        .voice-avatar svg{width:128px;height:128px;max-width:90%}
+        .voice-avatar .va-name{font-size:13px;font-weight:600}
+        .voice-avatar .va-state{font-size:12px;color:#8b949e;min-height:16px}
+        .voice-avatar .va-head{transform-origin:60px 62px;animation:va-breathe 3.6s ease-in-out infinite}
+        .voice-avatar.talking .va-head{animation:va-bob .55s ease-in-out infinite}
+        @keyframes va-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(1.6px)}}
+        @keyframes va-bob{0%,100%{transform:translateY(0) rotate(-.6deg)}50%{transform:translateY(1.8px) rotate(.6deg)}}
+        .voice-avatar .va-lid{transform-origin:center;transform:scaleY(0);transition:transform .07s}
+        .voice-avatar.blink .va-lid{transform:scaleY(1)}
+</style>
 <style>
 /* ---- twelfth batch (items 1,14,15,18-32) ---- */
 .tw12-note{color:#8b949e;font-size:12px;margin:4px 0}
@@ -560,6 +572,27 @@
         <div id="chat" class="panel active">
             <div class="dc-layout" id="dcLayout">
                 <aside class="session-sidebar" aria-label="Chat sessions">
+                    <div class="voice-avatar" id="voiceAvatar" aria-label="Animated speaking avatar">
+                      <svg viewBox="0 0 120 120" role="img" aria-label="Human face avatar">
+                        <g class="va-head">
+                          <ellipse id="vaHairBack" cx="60" cy="58" rx="34" ry="40" fill="#3b2f2f"/>
+                          <ellipse id="vaFace" cx="60" cy="62" rx="27" ry="32" fill="#f1c27d"/>
+                          <path id="vaHair" d="M33 58 Q34 28 60 28 Q86 28 87 58 Q78 40 60 40 Q42 40 33 58Z" fill="#3b2f2f"/>
+                          <ellipse cx="49" cy="60" rx="4.6" ry="3.2" fill="#fff"/><ellipse cx="71" cy="60" rx="4.6" ry="3.2" fill="#fff"/>
+                          <circle cx="49" cy="60" r="2" fill="#222"/><circle cx="71" cy="60" r="2" fill="#222"/>
+                          <ellipse class="va-lid" id="vaLidL" cx="49" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
+                          <ellipse class="va-lid" id="vaLidR" cx="71" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
+                          <path d="M43 53 Q49 50 55 53 M65 53 Q71 50 77 53" stroke="#333" stroke-width="2" fill="none" stroke-linecap="round"/>
+                          <path d="M60 62 L57 72 Q60 74 63 72" stroke="#c68642" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+                          <g id="vaGlasses" style="display:none"><circle cx="49" cy="60" r="8" fill="none" stroke="#111" stroke-width="2"/><circle cx="71" cy="60" r="8" fill="none" stroke="#111" stroke-width="2"/><path d="M57 60 H63" stroke="#111" stroke-width="2"/></g>
+                          <ellipse id="vaMouth" cx="60" cy="83" rx="8" ry="1.4" fill="#7a2e2e"/>
+                          <path id="vaTeeth" d="M53 81.5 H67 V84 H53Z" fill="#fff" style="display:none"/>
+                          <path id="vaLips" d="M52 83 Q60 86 68 83" stroke="#a34a4a" stroke-width="2" fill="none" stroke-linecap="round"/>
+                        </g>
+                      </svg>
+                      <div class="va-name" id="vaName">Browser voice</div>
+                      <div class="va-state" id="vaState">Idle</div>
+                    </div>
                     <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
                     <div class="session-tools">
                         <button type="button" class="primary" style="width:100%;" onclick="startNewChat()">➕ New chat</button>
@@ -1728,6 +1761,104 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         let agentVoiceSeq = 0;           // invalidates stale speech jobs on stop/new
         const agentVoiceTexts = {};      // id -> text for per-message Read buttons
         let agentVoiceTextSeq = 0;
+
+        /* ---- Animated avatar: distinct face per selected voice, lip sync ----
+           Visemes are approximated from the text (bilabial m/b/p close,
+           f/v/s/z teeth, o/u/w round, a/e/i open/wide) and timed to the
+           speech: browser TTS word-boundary events re-anchor the schedule,
+           server/profile audio drives amplitude via WebAudio analyser and
+           progress via currentTime/duration. Not true phoneme alignment. */
+        const VA_SKINS=['#f1c27d','#e0ac69','#c68642','#8d5524','#ffdbac','#d9a066'];
+        const VA_HAIR=['#222','#3b2f2f','#6b4423','#b5651d','#888','#111','#7a4a21'];
+        let vaTimer=null, vaAnalyser=null, vaAudioCtx=null, vaBlinkTimer=null;
+        function vaHash(str){let h=0;for(const c of String(str))h=(h*31+c.charCodeAt(0))>>>0;return h;}
+        function vaFaceFor(pick){
+            const h=vaHash(pick||'browser');
+            return {skin:VA_SKINS[h%VA_SKINS.length],hair:VA_HAIR[(h>>3)%VA_HAIR.length],
+                    glasses:!!(h&64),longHair:!!(h&128)};
+        }
+        function vaLabel(pick){
+            if(pick==='browser')return 'Browser voice';
+            const sel=document.querySelector('.agent-voice-select');
+            const opt=sel&&[...sel.options].find(o=>o.value===pick);
+            return opt?opt.textContent.replace(/\s*\((clone|F|M)\)\s*/g,'').trim():pick;
+        }
+        function renderVoiceAvatar(){
+            const box=document.getElementById('voiceAvatar'); if(!box)return;
+            const f=vaFaceFor(agentVoicePick);
+            document.getElementById('vaFace').setAttribute('fill',f.skin);
+            document.getElementById('vaLidL').setAttribute('fill',f.skin);
+            document.getElementById('vaLidR').setAttribute('fill',f.skin);
+            document.getElementById('vaHair').setAttribute('fill',f.hair);
+            const back=document.getElementById('vaHairBack');
+            back.setAttribute('fill',f.hair);
+            back.setAttribute('ry',f.longHair?46:40);
+            document.getElementById('vaGlasses').style.display=f.glasses?'':'none';
+            document.getElementById('vaName').textContent=vaLabel(agentVoicePick);
+        }
+        function vaMouth(shape,amp){
+            const m=document.getElementById('vaMouth'),t=document.getElementById('vaTeeth'),l=document.getElementById('vaLips');
+            if(!m)return; amp=Math.max(0,Math.min(1,amp==null?0.7:amp));
+            const shapes={closed:[8,1.2,0],open:[7,2+7*amp,0],wide:[10,2.5+3*amp,0],
+                          round:[3.5,3+4*amp,0],teeth:[9,2.2,1],rest:[8,1.4,0]};
+            const v=shapes[shape]||shapes.open;
+            m.setAttribute('rx',v[0]); m.setAttribute('ry',v[1]);
+            t.style.display=v[2]?'':'none';
+            l.setAttribute('d',`M${60-v[0]} 83 Q60 ${83+v[1]+1} ${60+v[0]} 83`);
+        }
+        function vaVisemeAt(text,frac){
+            const i=Math.min(text.length-1,Math.max(0,Math.floor(frac*text.length)));
+            const c=(text[i]||' ').toLowerCase();
+            if('mbp'.includes(c))return 'closed';
+            if('fvsz'.includes(c))return 'teeth';
+            if('ouw'.includes(c))return 'round';
+            if('ei'.includes(c))return 'wide';
+            if('a'.includes(c))return 'open';
+            if(' .!?,'.includes(c))return 'closed';
+            return 'open';
+        }
+        function vaSetTalking(on,label){
+            const box=document.getElementById('voiceAvatar'); if(!box)return;
+            box.classList.toggle('talking',!!on);
+            document.getElementById('vaState').textContent=label||(on?'Talking…':'Idle');
+            if(!on){vaMouth('rest',0); if(vaTimer){clearInterval(vaTimer);vaTimer=null;}}
+        }
+        function vaStartTextSync(text,estMs){
+            vaSetTalking(true,'Talking…');
+            const t0=performance.now();
+            if(vaTimer)clearInterval(vaTimer);
+            vaTimer=setInterval(()=>{
+                const frac=(performance.now()-t0)/Math.max(300,estMs);
+                if(frac>=1){vaMouth('rest',0);return;}
+                vaMouth(vaVisemeAt(text,frac),0.45+0.55*Math.abs(Math.sin(frac*text.length*1.7)));
+            },55);
+        }
+        function vaStartAudioSync(audio,text){
+            vaSetTalking(true,'Talking…');
+            try{
+                vaAudioCtx=vaAudioCtx||new (window.AudioContext||window.webkitAudioContext)();
+                if(!audio._vaSrc){audio._vaSrc=vaAudioCtx.createMediaElementSource(audio);
+                    vaAnalyser=vaAudioCtx.createAnalyser(); vaAnalyser.fftSize=256;
+                    audio._vaSrc.connect(vaAnalyser); vaAnalyser.connect(vaAudioCtx.destination);}
+                vaAudioCtx.resume();
+            }catch(e){vaAnalyser=null;}
+            const data=new Uint8Array(128);
+            if(vaTimer)clearInterval(vaTimer);
+            vaTimer=setInterval(()=>{
+                let amp=0.6;
+                if(vaAnalyser){vaAnalyser.getByteTimeDomainData(data);
+                    let sum=0; for(const v of data)sum+=(v-128)*(v-128);
+                    amp=Math.min(1,Math.sqrt(sum/data.length)/28);}
+                const frac=audio.duration?audio.currentTime/audio.duration:0;
+                vaMouth(amp<0.06?'closed':vaVisemeAt(text,frac),amp);
+            },55);
+        }
+        function vaBlinkLoop(){
+            const box=document.getElementById('voiceAvatar'); if(!box)return;
+            box.classList.add('blink');
+            setTimeout(()=>box.classList.remove('blink'),130);
+            vaBlinkTimer=setTimeout(vaBlinkLoop,2200+Math.random()*2600);
+        }
         function agentVoiceStatus(msg) {
             document.querySelectorAll('.voice-status').forEach(el => { el.textContent = msg || ''; });
         }
@@ -1748,6 +1879,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 sel.innerHTML = html;
                 sel.value = [...sel.options].some(o => o.value === agentVoicePick) ? agentVoicePick : 'browser';
             });
+            renderVoiceAvatar();
             if (agentVoicePick !== 'browser' &&
                 ![...document.querySelectorAll('.agent-voice-select option')].some(o => o.value === agentVoicePick)) {
                 agentVoicePick = 'browser';
@@ -1761,7 +1893,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function stopSpeaking() {
             agentVoiceSeq++;
-            if (typeof stopSpeaking === 'function') stopSpeaking();
+            if (window.speechSynthesis) window.speechSynthesis.cancel();
+            vaSetTalking(false);
             if (agentVoiceAudio) { try { agentVoiceAudio.pause(); } catch (e) {} agentVoiceAudio = null; }
             agentVoiceStatus('');
         }
@@ -1799,7 +1932,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             for (const chunk of speechChunks(clean, 220)) {
                 if (seq !== agentVoiceSeq) return;
                 const utter = new SpeechSynthesisUtterance(chunk);
-                utter.onend = () => { if (seq === agentVoiceSeq && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) agentVoiceStatus(''); };
+                utter.onstart = () => { if (seq === agentVoiceSeq) vaStartTextSync(chunk, Math.max(600, chunk.length * 68)); };
+                utter.onboundary = (ev) => { if (seq === agentVoiceSeq && ev.charIndex != null)
+                    vaStartTextSync(chunk.slice(ev.charIndex), Math.max(300, (chunk.length - ev.charIndex) * 68)); };
+                utter.onend = () => { if (seq === agentVoiceSeq && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) { agentVoiceStatus(''); vaSetTalking(false); } };
+                utter.onerror = () => { if (seq === agentVoiceSeq) vaSetTalking(false); };
                 window.speechSynthesis.speak(utter);
             }
             agentVoiceStatus('🔊 Reading aloud…');
@@ -1828,7 +1965,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 agentVoiceStatus('🔊 Reading aloud…');
                 await new Promise((resolve, reject) => {
                     agentVoiceAudio = new Audio(job.audio_url);
-                    agentVoiceAudio.onended = resolve;
+                    agentVoiceAudio.crossOrigin = 'anonymous';
+                    agentVoiceAudio.onplay = () => vaStartAudioSync(agentVoiceAudio, chunk);
+                    agentVoiceAudio.onended = () => { vaSetTalking(false); resolve(); };
                     agentVoiceAudio.onerror = () => reject(new Error('Could not play the generated voice clip.'));
                     agentVoiceAudio.play().catch(reject);
                 });
@@ -1851,6 +1990,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 speakBrowser(clean, seq);
             });
         }
+        setTimeout(()=>{renderVoiceAvatar(); vaBlinkLoop();},0);
         function readMessageAloud(id) {
             const text = agentVoiceTexts[id];
             if (text) speakText(text, { force: true });
