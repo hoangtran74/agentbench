@@ -369,6 +369,7 @@
         .voice-avatar{padding:10px 8px 6px;text-align:center;border-bottom:1px solid #21262d;background:radial-gradient(circle at 50% 18%,#31566b 0,#1d3342 42%,#101820 78%);border-radius:14px;margin:6px}
         .voice-avatar svg{width:100%;height:190px;max-width:220px;display:block;margin:0 auto;border-radius:14px;background:linear-gradient(160deg,#31566b,#172635 72%)}
         .voice-avatar .va-name{font-size:13px;font-weight:600}
+        .voice-avatar #vaNationality{font-weight:600;color:#c9d1d9}
         .voice-avatar .va-state{font-size:12px;color:#8b949e;min-height:16px}
         .voice-avatar .va-head{transform-origin:60px 62px;animation:va-breathe 3.6s ease-in-out infinite}
         .voice-avatar.talking .va-head{animation:va-bob .55s ease-in-out infinite}
@@ -577,9 +578,11 @@
                         <defs><linearGradient id="vaBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d6b82"/><stop offset="1" stop-color="#101820"/></linearGradient></defs>
                         <rect width="120" height="120" fill="url(#vaBg)"/>
                         <g class="va-head">
+                          <circle id="vaBun" cx="60" cy="22" r="10" fill="#3b2f2f" style="display:none"/>
                           <ellipse id="vaHairBack" cx="60" cy="56" rx="37" ry="44" fill="#3b2f2f"/>
                           <ellipse id="vaFace" cx="60" cy="62" rx="27" ry="32" fill="#f1c27d"/>
                           <path id="vaHair" d="M29 66 Q28 24 60 23 Q92 24 91 66 L84 66 Q85 42 74 36 Q60 45 46 36 Q35 42 36 66Z" fill="#3b2f2f"/>
+                          <g id="vaCurls" fill="#3b2f2f" style="display:none"><circle cx="36" cy="42" r="8"/><circle cx="46" cy="32" r="9"/><circle cx="60" cy="29" r="10"/><circle cx="74" cy="32" r="9"/><circle cx="84" cy="42" r="8"/><circle cx="33" cy="56" r="7"/><circle cx="87" cy="56" r="7"/></g>
                           <ellipse cx="49" cy="60" rx="4.6" ry="3.2" fill="#fff"/><ellipse cx="71" cy="60" rx="4.6" ry="3.2" fill="#fff"/>
                           <circle id="vaIrisL" cx="49" cy="60" r="2.5" fill="#24507a"/><circle id="vaIrisR" cx="71" cy="60" r="2.5" fill="#24507a"/><circle cx="49" cy="60" r="1.15" fill="#050505"/><circle cx="71" cy="60" r="1.15" fill="#050505"/><circle cx="49.8" cy="59.2" r=".55" fill="#fff"/><circle cx="71.8" cy="59.2" r=".55" fill="#fff"/>
                           <ellipse class="va-lid" id="vaLidL" cx="49" cy="60" rx="5" ry="3.6" fill="#f1c27d"/>
@@ -590,11 +593,35 @@
                           <ellipse id="vaMouth" cx="60" cy="83" rx="8" ry="1.4" fill="#7a2e2e"/>
                           <path id="vaTeeth" d="M53 81.5 H67 V84 H53Z" fill="#fff" style="display:none"/>
                           <path id="vaLips" d="M52 83 Q60 86 68 83" stroke="#a34a4a" stroke-width="2" fill="none" stroke-linecap="round"/>
+                          <path id="vaBeard" d="M40 74 Q44 96 60 97 Q76 96 80 74 Q72 88 60 88 Q48 88 40 74Z" fill="#3b2f2f" style="display:none"/>
                           <rect id="vaNeck" x="53" y="88" width="14" height="14" rx="5" fill="#f1c27d"/>
                           <path id="vaShoulders" d="M14 120 Q20 100 44 96 L60 104 L76 96 Q100 100 106 120 Z" fill="#315a7d"/>
+                          <path id="vaCollar" d="M44 96 L60 104 L76 96 L72 108 L60 114 L48 108Z" fill="#e8ddcb"/>
                         </g>
                       </svg>
                       <div class="va-name" id="vaName">Browser voice</div>
+                      <div class="va-state" id="vaNationality"></div>
+                      <select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
+                              aria-label="Avatar nationality" title="Avatar nationality — Auto matches the selected voice"
+                              style="width:auto;max-width:100%;font-size:12px;margin-top:2px">
+                        <option value="">🌍 Auto — match voice</option>
+                        <option value="vi-VN">🇻🇳 Vietnamese</option><option value="en-US">🇺🇸 American</option>
+                        <option value="en-GB">🇬🇧 British</option><option value="en-CA">🇨🇦 Canadian</option>
+                        <option value="en-AU">🇦🇺 Australian</option><option value="ja-JP">🇯🇵 Japanese</option>
+                        <option value="ko-KR">🇰🇷 Korean</option><option value="zh-CN">🇨🇳 Chinese</option>
+                        <option value="zh-TW">🇹🇼 Taiwanese</option><option value="hi-IN">🇮🇳 Indian</option>
+                        <option value="th-TH">🇹🇭 Thai</option><option value="fil-PH">🇵🇭 Filipino</option>
+                        <option value="id-ID">🇮🇩 Indonesian</option><option value="ms-MY">🇲🇾 Malaysian</option>
+                        <option value="fr-FR">🇫🇷 French</option><option value="de-DE">🇩🇪 German</option>
+                        <option value="es-ES">🇪🇸 Spanish</option><option value="es-MX">🇲🇽 Mexican</option>
+                        <option value="it-IT">🇮🇹 Italian</option><option value="pt-BR">🇧🇷 Brazilian</option>
+                        <option value="ar-SA">🇸🇦 Saudi</option><option value="ar-EG">🇪🇬 Egyptian</option>
+                        <option value="tr-TR">🇹🇷 Turkish</option><option value="ru-RU">🇷🇺 Russian</option>
+                        <option value="uk-UA">🇺🇦 Ukrainian</option><option value="pl-PL">🇵🇱 Polish</option>
+                        <option value="nl-NL">🇳🇱 Dutch</option><option value="sv-SE">🇸🇪 Swedish</option>
+                        <option value="en-NG">🇳🇬 Nigerian</option><option value="en-KE">🇰🇪 Kenyan</option>
+                        <option value="en-GH">🇬🇭 Ghanaian</option><option value="en-ZA">🇿🇦 South African</option>
+                      </select>
                       <div class="va-state" id="vaState">Idle</div>
                     </div>
                     <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
@@ -1772,17 +1799,88 @@ AGENTBENCH_OWNER_TOKEN=</pre>
            speech: browser TTS word-boundary events re-anchor the schedule,
            server/profile audio drives amplitude via WebAudio analyser and
            progress via currentTime/duration. Not true phoneme alignment. */
-        const VA_SKINS=['#c68863','#a96b45','#8d5524','#6f4428','#d9a066','#b57a52'];
-        const VA_HAIR=['#1b120d','#3a2115','#5a3319','#7a3f16','#4a4a4a','#201612','#8a5a2b'];
+        /* Nationality matching: the avatar's appearance follows the
+           selected voice's nationality/locale. Browser voice uses the
+           actual speechSynthesis voice's lang; server voices declare
+           theirs (Aria en-US, Helio en-GB); a saved profile uses a
+           nationality/language cue in its name, else this device's
+           locale. Presets vary within each region by voice hash. */
+        const VA_REGIONS={
+          seasia:{skin:['#d9a066','#c68863','#b57a52','#e0ac7e'],hair:['#140d09','#1b120d','#241611'],eye:['#2b1a10','#3a2412'],cloth:['#7d2e3a','#315a7d','#33523f','#8a5a2b'],collar:'#e8c87a',style:'straight'},
+          eastasia:{skin:['#e8bd93','#dfae7f','#d9a066','#ecc39c'],hair:['#100c0a','#1b120d','#2b1a12'],eye:['#241610','#33200f'],cloth:['#3a3f5a','#6b3a4a','#2e4a4f','#5a4a7d'],collar:'#d8d3c3',style:'straight'},
+          southasia:{skin:['#a96b45','#8d5524','#b57a52','#96603c'],hair:['#120c08','#1b120d','#241611'],eye:['#241610','#33200f'],cloth:['#7d4a1f','#6b2e4a','#2e5a4f','#8a3324'],collar:'#e8c87a',style:'wavy'},
+          mena:{skin:['#c68863','#b57a52','#a96b45','#d9a066'],hair:['#140d09','#1b120d','#2b1a12'],eye:['#2b1a10','#4a2c14'],cloth:['#e3dccb','#315a7d','#5a4632','#33523f'],collar:'#b08d4f',style:'wavy'},
+          africa:{skin:['#6f4428','#5d3a22','#7d4e2e','#4e2f1c'],hair:['#0d0906','#140d09','#1b120d'],eye:['#1c110a','#2b1a10'],cloth:['#a33b2e','#c77b29','#2e6b4f','#315a7d'],collar:'#e8c87a',style:'curly'},
+          europeN:{skin:['#ecc39c','#e8bd93','#dfae7f','#f0cda6'],hair:['#8a5a2b','#5a3319','#c9a24b','#3a2115','#7a3f16'],eye:['#24507a','#276749','#5a6b7a','#4a2c14'],cloth:['#315a7d','#3f4a5a','#5a3a4a','#33523f'],collar:'#d8d3c3',style:'wavy'},
+          europeS:{skin:['#d9a066','#c68863','#e0ac7e','#b57a52'],hair:['#241611','#3a2115','#140d09','#5a3319'],eye:['#33200f','#4a2c14','#24507a'],cloth:['#6b3a4a','#315a7d','#7d5a31','#33523f'],collar:'#e8ddcb',style:'wavy'},
+          latam:{skin:['#c68863','#a96b45','#d9a066','#8d5524'],hair:['#140d09','#241611','#3a2115'],eye:['#2b1a10','#4a2c14'],cloth:['#a33b2e','#c77b29','#2e6b4f','#315a7d'],collar:'#e8ddcb',style:'wavy'},
+          northam:{skin:['#ecc39c','#d9a066','#a96b45','#6f4428','#c68863','#8d5524'],hair:['#140d09','#5a3319','#8a5a2b','#c9a24b','#241611'],eye:['#24507a','#33200f','#276749','#2b1a10'],cloth:['#315a7d','#6b3a4a','#33523f','#5a4a7d'],collar:'#d8d3c3',style:'wavy'},
+          oceania:{skin:['#b57a52','#a96b45','#c68863','#8d5524'],hair:['#140d09','#241611','#3a2115'],eye:['#2b1a10','#33200f'],cloth:['#2e6b6b','#a33b2e','#315a7d','#c77b29'],collar:'#e8ddcb',style:'curly'}
+        };
+        const VA_REGION_GROUP={VN:'seasia',TH:'seasia',ID:'seasia',MY:'seasia',PH:'seasia',SG:'seasia',KH:'seasia',LA:'seasia',MM:'seasia',BN:'seasia',
+          CN:'eastasia',JP:'eastasia',KR:'eastasia',TW:'eastasia',HK:'eastasia',MN:'eastasia',
+          IN:'southasia',PK:'southasia',BD:'southasia',LK:'southasia',NP:'southasia',AF:'southasia',
+          SA:'mena',AE:'mena',EG:'mena',IQ:'mena',IR:'mena',TR:'mena',IL:'mena',JO:'mena',LB:'mena',MA:'mena',DZ:'mena',TN:'mena',QA:'mena',KW:'mena',OM:'mena',YE:'mena',SY:'mena',PS:'mena',LY:'mena',
+          NG:'africa',KE:'africa',GH:'africa',ZA:'africa',ET:'africa',TZ:'africa',UG:'africa',CM:'africa',CI:'africa',SN:'africa',AO:'africa',MZ:'africa',ZM:'africa',ZW:'africa',ML:'africa',BF:'africa',NE:'africa',TD:'africa',SO:'africa',RW:'africa',BJ:'africa',
+          GB:'europeN',IE:'europeN',DE:'europeN',NL:'europeN',SE:'europeN',NO:'europeN',DK:'europeN',FI:'europeN',PL:'europeN',CZ:'europeN',AT:'europeN',CH:'europeN',BE:'europeN',IS:'europeN',EE:'europeN',LV:'europeN',LT:'europeN',HU:'europeN',SK:'europeN',UA:'europeN',RU:'europeN',BY:'europeN',
+          FR:'europeS',ES:'europeS',IT:'europeS',PT:'europeS',GR:'europeS',HR:'europeS',RS:'europeS',RO:'europeS',BG:'europeS',AL:'europeS',MT:'europeS',CY:'europeS',SI:'europeS',BA:'europeS',ME:'europeS',MK:'europeS',
+          MX:'latam',BR:'latam',AR:'latam',CO:'latam',CL:'latam',PE:'latam',VE:'latam',EC:'latam',BO:'latam',PY:'latam',UY:'latam',CU:'latam',DO:'latam',GT:'latam',HN:'latam',SV:'latam',NI:'latam',CR:'latam',PA:'latam',PR:'latam',
+          US:'northam',CA:'northam',AU:'oceania',NZ:'oceania',FJ:'oceania',PG:'oceania',WS:'oceania',TO:'oceania'};
+        const VA_DEMONYM={VN:'Vietnamese',US:'American',GB:'British',CA:'Canadian',AU:'Australian',NZ:'New Zealander',FR:'French',DE:'German',ES:'Spanish',IT:'Italian',PT:'Portuguese',NL:'Dutch',SE:'Swedish',NO:'Norwegian',DK:'Danish',FI:'Finnish',PL:'Polish',JP:'Japanese',KR:'Korean',CN:'Chinese',TW:'Taiwanese',HK:'Hong Konger',IN:'Indian',PK:'Pakistani',BD:'Bangladeshi',TH:'Thai',ID:'Indonesian',MY:'Malaysian',PH:'Filipino',SG:'Singaporean',KH:'Cambodian',LA:'Lao',MM:'Burmese',MX:'Mexican',BR:'Brazilian',AR:'Argentinian',CO:'Colombian',CL:'Chilean',PE:'Peruvian',NG:'Nigerian',KE:'Kenyan',GH:'Ghanaian',ZA:'South African',EG:'Egyptian',SA:'Saudi',AE:'Emirati',TR:'Turkish',IL:'Israeli',IR:'Iranian',IQ:'Iraqi',RU:'Russian',UA:'Ukrainian',IE:'Irish',GR:'Greek',CH:'Swiss',AT:'Austrian',BE:'Belgian'};
+        const VA_NAME_CUES=[['vietnam','vi-VN'],['american','en-US'],['british','en-GB'],['english','en-GB'],['canadian','en-CA'],['australian','en-AU'],['french','fr-FR'],['german','de-DE'],['spanish','es-ES'],['mexican','es-MX'],['italian','it-IT'],['portuguese','pt-PT'],['brazilian','pt-BR'],['japanese','ja-JP'],['korean','ko-KR'],['chinese','zh-CN'],['taiwan','zh-TW'],['indian','hi-IN'],['thai','th-TH'],['filipino','fil-PH'],['indonesian','id-ID'],['malaysian','ms-MY'],['arabic','ar-SA'],['turkish','tr-TR'],['russian','ru-RU'],['ukrainian','uk-UA'],['polish','pl-PL'],['dutch','nl-NL'],['swedish','sv-SE'],['nigerian','en-NG'],['kenyan','en-KE'],['ghanaian','en-GH'],['egyptian','ar-EG'],['irish','en-IE'],['greek','el-GR']];
+        function vaBrowserVoice(){
+            if(!window.speechSynthesis)return null;
+            const vs=speechSynthesis.getVoices()||[]; if(!vs.length)return null;
+            const want=(navigator.language||'en-US').toLowerCase();
+            return vs.find(v=>v.default)||vs.find(v=>(v.lang||'').toLowerCase()===want)
+                ||vs.find(v=>(v.lang||'').toLowerCase().startsWith(want.split('-')[0]))||vs[0];
+        }
+        function vaNationalityOverride(pick){
+            try{return (JSON.parse(localStorage.getItem('agent-bench-avatar-nationality')||'{}'))[pick]||'';}
+            catch(e){return '';}
+        }
+        function onAvatarNationalityChange(locale){
+            try{const m=JSON.parse(localStorage.getItem('agent-bench-avatar-nationality')||'{}');
+                if(locale)m[agentVoicePick]=locale; else delete m[agentVoicePick];
+                localStorage.setItem('agent-bench-avatar-nationality',JSON.stringify(m));}catch(e){}
+            renderVoiceAvatar();
+        }
+        function vaLocaleFor(pick){
+            const override=vaNationalityOverride(pick); if(override)return override;
+            if(pick==='server:aria')return 'en-US';
+            if(pick==='server:helio')return 'en-GB';
+            if(pick==='browser'){const v=vaBrowserVoice(); return (v&&v.lang)||navigator.language||'en-US';}
+            const label=vaLabel(pick).toLowerCase();
+            for(const [cue,loc] of VA_NAME_CUES)if(label.includes(cue))return loc;
+            return navigator.language||'en-US';
+        }
+        function vaNationalityFor(pick){
+            const locale=vaLocaleFor(pick).replace('_','-');
+            const region=(locale.split('-')[1]||'US').toUpperCase();
+            let country=region;
+            try{country=new Intl.DisplayNames(['en'],{type:'region'}).of(region)||region;}catch(e){}
+            const demonym=VA_DEMONYM[region]||country;
+            const flag=region.length===2?String.fromCodePoint(...[...region].map(c=>0x1F1E6+c.charCodeAt(0)-65)):'';
+            return {locale,region,country,demonym,flag,
+                    group:VA_REGION_GROUP[region]||'northam',
+                    label:flag+' '+demonym+' · '+locale};
+        }
         let vaTimer=null, vaAnalyser=null, vaAudioCtx=null, vaBlinkTimer=null;
         function vaHash(str){let h=0;for(const c of String(str))h=(h*31+c.charCodeAt(0))>>>0;return h;}
         function vaFaceFor(pick){
-            const h=vaHash(pick||'browser');
-            return {skin:VA_SKINS[h%VA_SKINS.length],hair:VA_HAIR[(h>>3)%VA_HAIR.length],
-                    glasses:!!(h&64),longHair:!!(h&128),beard:!!(h&256)&&!(h&128),
-                    clothing:['#315a7d','#6b3a4a','#33523f','#5a4a7d','#7d5a31'][(h>>9)%5],
-                    eye:['#5a3418','#24507a','#276749','#2b2b2b','#6b4a1f'][(h>>12)%5],
-                    faceW:0.92+((h>>15)%5)*0.035,lip:['#a34a4a','#8f3d46','#b45a50'][(h>>18)%3]};
+            const nat=vaNationalityFor(pick), preset=VA_REGIONS[nat.group];
+            const h=vaHash((pick||'browser')+'|'+nat.locale);
+            const pickFrom=a=>a[(h>>>3)%a.length];
+            const female=pick==='server:aria'||/\b(female|woman|girl|aria)\b/i.test(vaLabel(pick));
+            const male=pick==='server:helio'||/\b(male|man|boy|helio)\b/i.test(vaLabel(pick));
+            return {nat,skin:preset.skin[h%preset.skin.length],hair:pickFrom(preset.hair),
+                    eye:preset.eye[(h>>>6)%preset.eye.length],
+                    clothing:preset.cloth[(h>>>9)%preset.cloth.length],collar:preset.collar,
+                    style:preset.style,glasses:!!(h&64),
+                    longHair:female||(!male&&!!(h&128)),
+                    bun:female&&nat.group==='eastasia'&&!!(h&32),
+                    beard:male&&!!(h&256),
+                    faceW:0.92+((h>>>15)%5)*0.035,lip:['#a34a4a','#8f3d46','#b45a50'][(h>>>18)%3]};
         }
         function vaLabel(pick){
             if(pick==='browser')return 'Browser voice';
@@ -1804,7 +1902,20 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.getElementById('vaGlasses').style.display=f.glasses?'':'none';
             document.getElementById('vaNeck').setAttribute('fill',f.skin);
             document.getElementById('vaShoulders').setAttribute('fill',f.clothing);
+            document.getElementById('vaBun').style.display=f.bun?'':'none';
+            document.getElementById('vaBun').setAttribute('fill',f.hair);
+            const curls=document.getElementById('vaCurls');
+            curls.style.display=f.style==='curly'?'':'none'; curls.setAttribute('fill',f.hair);
+            const beard=document.getElementById('vaBeard');
+            beard.style.display=f.beard?'':'none'; beard.setAttribute('fill',f.hair);
+            document.getElementById('vaCollar').setAttribute('fill',f.collar);
+            document.getElementById('vaLips').setAttribute('stroke',f.lip);
             document.getElementById('vaName').textContent=vaLabel(agentVoicePick);
+            document.getElementById('vaNationality').textContent=f.nat.label;
+            const nsel=document.getElementById('vaNationalitySelect');
+            if(nsel)nsel.value=vaNationalityOverride(agentVoicePick);
+            document.getElementById('vaSvg').setAttribute('aria-label',
+                '2D '+f.nat.demonym+' avatar, shoulders up');
         }
         function vaMouth(shape,amp){
             const m=document.getElementById('vaMouth'),t=document.getElementById('vaTeeth'),l=document.getElementById('vaLips');
@@ -1884,8 +1995,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     profiles.map(p => `<option value="profile:${escapeHtml(p.id)}">🎙️ ${escapeHtml(p.name)} (clone)</option>`).join('') + '</optgroup>' : '') +
                 '<optgroup label="Server voices">' +
                 '<option value="server:default">Server default voice</option>' +
-                '<option value="server:aria">Aria — warm, friendly (F)</option>' +
-                '<option value="server:helio">Helio — gentle, friendly (M)</option></optgroup>';
+                '<option value="server:aria">Aria — American, warm (F)</option>' +
+                '<option value="server:helio">Helio — British, gentle (M)</option></optgroup>';
             document.querySelectorAll('.agent-voice-select').forEach(sel => {
                 sel.innerHTML = html;
                 sel.value = [...sel.options].some(o => o.value === agentVoicePick) ? agentVoicePick : 'browser';
@@ -1943,6 +2054,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             for (const chunk of speechChunks(clean, 220)) {
                 if (seq !== agentVoiceSeq) return;
                 const utter = new SpeechSynthesisUtterance(chunk);
+                const bv = vaBrowserVoice();
+                if (bv) { utter.voice = bv; utter.lang = bv.lang; }
                 utter.onstart = () => { if (seq === agentVoiceSeq) vaStartTextSync(chunk, Math.max(600, chunk.length * 68)); };
                 utter.onboundary = (ev) => { if (seq === agentVoiceSeq && ev.charIndex != null)
                     vaStartTextSync(chunk.slice(ev.charIndex), Math.max(300, (chunk.length - ev.charIndex) * 68)); };
@@ -2002,6 +2115,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             });
         }
         setTimeout(()=>{renderVoiceAvatar(); vaBlinkLoop();},0);
+        if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => renderVoiceAvatar();
         function readMessageAloud(id) {
             const text = agentVoiceTexts[id];
             if (text) speakText(text, { force: true });
@@ -6715,8 +6829,8 @@ let tw12Profiles = [];
 let tw12ImportedSample = null; /* File chosen via #vpImportFile */
 const TW12_DEFAULT_VOICES = [
   { id: 'default', label: 'Your voice (default)' },
-  { id: 'aria', label: 'Aria — warm, friendly (F)' },
-  { id: 'helio', label: 'Helio — gentle, friendly (M)' }
+  { id: 'aria', label: 'Aria — American, warm (F)' },
+  { id: 'helio', label: 'Helio — British, gentle (M)' }
 ];
 function tw12SpeakPick() { return tw12Store('agent-bench-speak-with', ''); }
 function tw12SetSpeakPick(v) { tw12Save('agent-bench-speak-with', v); }
