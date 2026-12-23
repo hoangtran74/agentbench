@@ -311,6 +311,129 @@ def register_twelfth(app, ctx):
                     return os.path.join(apps_dir, entry), entry
         return exact, name
 
+    # -- Gemini key initialization from .env (Mark-LVIII first-run) -------
+    # Hoang: "Gemini API key should be initialized with the provided key
+    # in the .env" -- no typing the key again in the initialize form when
+    # GEMINI_API_KEY (or GOOGLE_API_KEY) is already in the server env.
+    # The value is written server-side into the app's own
+    # config/api_keys.json (0600) and never echoed, logged or returned.
+    # A sidecar in .twelfth/ records only the SHA-256 of the key we
+    # wrote and its source, so: a manually entered key is never
+    # overwritten by .env, while an env-initialized config picks up a
+    # changed .env value on the next Run/status after a recreate.
+    _PLACEHOLDER_KEY_RE = re.compile(
+        r"^(|none|null|todo|changeme|change-me|placeholder|example|"
+        r"your[_-].*|.*[_-]here|insert.*|replace.*|x{3,}.*|<.*>|"
+        r"gemini[_-]?api[_-]?key|api[_-]?key)$", re.I)
+
+    def _is_placeholder_key(value):
+        v = str(value or "").strip().strip('"').strip("'").strip()
+        return not v or bool(_PLACEHOLDER_KEY_RE.match(v))
+
+    def _env_gemini_key():
+        for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            value = clean_env(var)
+            if value and not _is_placeholder_key(value):
+                return value, var
+        return "", None
+
+    def _setup_source_path(exact):
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", exact)
+        return os.path.join(state_dir, f"setup-source-{safe}.json")
+
+    def _load_setup_source(exact):
+        try:
+            data = json.loads(Path(_setup_source_path(exact)).read_text())
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_setup_source(exact, source, key_value=""):
+        record = {"source": source,
+                  "key_sha256": (hashlib.sha256(key_value.encode()).hexdigest()
+                                 if key_value else None),
+                  "updated": _now()}
+        path = _setup_source_path(exact)
+        tmp = path + ".tmp"
+        Path(tmp).write_text(json.dumps(record))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+
+    def _write_api_keys_config(folder, config):
+        config_dir = os.path.join(folder, "config")
+        os.makedirs(config_dir, exist_ok=True)
+        config_path = os.path.join(config_dir, "api_keys.json")
+        tmp = config_path + ".tmp"
+        Path(tmp).write_text(json.dumps(config, indent=2))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, config_path)
+        return config_path
+
+    def initialize_gemini_from_env(folder, exact):
+        """Initialize config/api_keys.json from .env when needed.
+
+        Applies to Mark-LVIII and any app that already carries a
+        config/api_keys.json with a gemini_api_key slot. Returns a
+        status dict with booleans/source only -- never the key value.
+        """
+        env_key, env_var = _env_gemini_key()
+        config_path = os.path.join(folder, "config", "api_keys.json")
+        config = {}
+        config_exists = os.path.isfile(config_path)
+        if config_exists:
+            try:
+                loaded = json.loads(Path(config_path).read_text())
+                if isinstance(loaded, dict):
+                    config = loaded
+            except Exception:
+                config = {}
+        applies = (exact.lower() == "mark-lviii" or
+                   (config_exists and "gemini_api_key" in config))
+        existing = str(config.get("gemini_api_key") or "").strip()
+        has_real_key = bool(existing) and not _is_placeholder_key(existing)
+        source_record = _load_setup_source(exact)
+        recorded_hash = source_record.get("key_sha256")
+        existing_hash = (hashlib.sha256(existing.encode()).hexdigest()
+                         if has_real_key else None)
+        from_env_before = (source_record.get("source") == "env" and
+                           recorded_hash and recorded_hash == existing_hash)
+        result = {"setup_configured": bool(has_real_key or
+                                           config.get("local_only")),
+                  "setup_source": None,
+                  "setup_initialized_from_env": False,
+                  "gemini_key_from_env": bool(env_key),
+                  "gemini_env_var": env_var,
+                  "setup_applies": applies}
+        if not applies or not os.path.isdir(folder):
+            return result
+        if config.get("local_only") and not has_real_key:
+            result["setup_source"] = "local"
+            return result
+        if has_real_key and not from_env_before:
+            # Manually entered (or pre-existing) key wins over .env.
+            result["setup_source"] = "manual"
+            return result
+        if has_real_key and from_env_before and (not env_key or
+                                                 env_key == existing):
+            result["setup_source"] = "env"
+            return result
+        if not env_key:
+            result["setup_source"] = "env" if from_env_before else None
+            return result
+        # Missing/empty/placeholder config, or .env changed since we
+        # initialized it: write the .env key server-side.
+        config["gemini_api_key"] = env_key
+        config.setdefault("os_system", "agentbench")
+        if config.get("local_only"):
+            config["local_only"] = False
+        _write_api_keys_config(folder, config)
+        _save_setup_source(exact, "env", env_key)
+        log_console("APPS", f"Gemini key for {exact} initialized from "
+                            f"{env_var} in .env (value not logged)")
+        result.update(setup_configured=True, setup_source="env",
+                      setup_initialized_from_env=True)
+        return result
+
     def child_env(extra=None, scope_id="workspace"):
         """Environment for terminal/app children: no owner token or API keys."""
         env = {}
@@ -853,6 +976,10 @@ def register_twelfth(app, ctx):
             return _err(400, str(e))
         if not os.path.isfile(full):
             return _err(404, f"File not found: {path}")
+        if os.path.basename(full) in ("api_keys.json", "engine_config.json") or \
+                os.path.basename(full).startswith(".env"):
+            return _err(403, "Secret config files are never served; "
+                             "set keys via .env / Engine / the setup form.")
         if os.path.getsize(full) > MAX_TEXT_BYTES:
             return _err(413, f"File is larger than {MAX_TEXT_BYTES // 1024} KB; "
                              "open it from Files/download instead.")
@@ -1282,12 +1409,17 @@ def register_twelfth(app, ctx):
         os.makedirs(apps_dir, exist_ok=True)
         shutil.move(tmp_root, dest)
         clear_tombstone(existing)
+        # Fresh clone (e.g. Mark-LVIII) gets its Gemini key from .env
+        # immediately, so first Run needs no initialize-key typing.
+        setup = initialize_gemini_from_env(dest, existing)
         kind = "server" if os.path.isfile(os.path.join(dest, "main.py")) else (
             "static" if os.path.isfile(os.path.join(dest, "index.html")) else "folder")
         log_console("APPS", f"Imported {existing} ({kind}, {kept} files, "
                             f"{len(skipped)} skipped)")
         return {"ok": True, "name": existing, "type": kind, "files": kept,
                 "skipped": skipped, "path": rel_of(dest),
+                "setup_configured": setup["setup_configured"],
+                "setup_source": setup["setup_source"],
                 "script_delivery": script_delivery(existing)}
 
     @app.post("/api/twelfth/apps/import/git")
@@ -1686,9 +1818,18 @@ def register_twelfth(app, ctx):
         if not os.path.isfile(os.path.join(folder, "main.py")):
             return _err(400, f"'{exact}' has no root main.py, so it is not a "
                              "server app; static apps are served as pages.")
+        setup = initialize_gemini_from_env(folder, exact)
         current = backend_status(exact)
         if current["alive"]:
-            return {"ok": True, "backend": current, "note": "Already running."}
+            note = "Already running."
+            if setup["setup_initialized_from_env"]:
+                note = ("Already running; Gemini key initialized from .env "
+                        "-- restart the app to pick it up.")
+            return {"ok": True, "backend": current, "note": note,
+                    "setup_configured": setup["setup_configured"],
+                    "setup_source": setup["setup_source"],
+                    "setup_initialized_from_env":
+                        setup["setup_initialized_from_env"]}
         used = {i.get("port") for i in running_apps.values() if i.get("port")}
         port = next((p for p in app_ports
                      if p not in used and not port_accepts(p) and port_bindable(p)), None)
@@ -1808,7 +1949,11 @@ def register_twelfth(app, ctx):
                         command=f"run backend {exact}", timeout=MAX_TIMEOUT)
         state["job_id"] = job["id"]
         # Prompt return as "starting backend…" (item 16); poll status.
-        return {"ok": True, "backend": backend_status(exact), "job_id": job["id"]}
+        return {"ok": True, "backend": backend_status(exact), "job_id": job["id"],
+                "setup_configured": setup["setup_configured"],
+                "setup_source": setup["setup_source"],
+                "setup_initialized_from_env":
+                    setup["setup_initialized_from_env"]}
 
     def stop_backend(name):
         folder, exact = app_folder(name)
@@ -2052,18 +2197,21 @@ def register_twelfth(app, ctx):
         folder, exact = app_folder(name)
         display = ensure_display()
         backend = backend_status(exact)
-        cfg = {}
-        try:
-            cfg = json.loads(Path(folder, "config", "api_keys.json").read_text())
-        except Exception:
-            pass
-        setup_configured = bool(cfg.get("gemini_api_key") or cfg.get("local_only"))
-        log_text = (backend.get("log_tail") or backend.get("log") or "").lower()
+        setup = initialize_gemini_from_env(folder, exact)
+        setup_configured = setup["setup_configured"]
         waiting_for_setup = (not setup_configured and backend.get("status") in
                              ("running", "starting", "ready"))
         return {"ok": True, "name": exact, "display": display,
                 "waiting_for_setup": waiting_for_setup,
                 "setup_configured": setup_configured,
+                "setup_source": setup["setup_source"],
+                "setup_initialized_from_env":
+                    setup["setup_initialized_from_env"],
+                "setup_restart_needed": bool(
+                    setup["setup_initialized_from_env"] and
+                    backend.get("status") in ("running", "starting", "ready")),
+                "gemini_key_from_env": setup["gemini_key_from_env"],
+                "gemini_env_var": setup["gemini_env_var"],
                 "xauthority": bridge.get("xauthority"),
                 "xvfb": bool(shutil.which("Xvfb")),
                 "xdotool": bool(shutil.which("xdotool")),
@@ -2531,7 +2679,7 @@ def register_twelfth(app, ctx):
         except Exception:
             pass
         if req.gemini_api_key:
-            config["gemini_api_key"] = req.gemini_api_key
+            config["gemini_api_key"] = req.gemini_api_key.strip()
             config["os_system"] = config.get("os_system", "agentbench")
         if req.local_only is not None:
             config["local_only"] = bool(req.local_only)
@@ -2541,15 +2689,20 @@ def register_twelfth(app, ctx):
         for k, v in (req.extra or {}).items():
             if re.match(r"^[A-Za-z0-9_.-]{1,64}$", k):
                 config[k] = v
-        tmp = config_path + ".tmp"
-        Path(tmp).write_text(json.dumps(config, indent=2))
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, config_path)
+        _write_api_keys_config(folder, config)
+        if req.gemini_api_key:
+            _save_setup_source(exact, "manual", req.gemini_api_key.strip())
+        elif req.local_only:
+            _save_setup_source(exact, "local")
         log_console("APPS", f"Setup config written for {exact} "
                             f"(keys: {', '.join(sorted(config))}; values not logged)")
         return {"ok": True, "name": exact,
                 "config_path": rel_of(config_path),
                 "configured_keys": sorted(config),
+                "setup_configured": bool(config.get("gemini_api_key") or
+                                         config.get("local_only")),
+                "setup_source": ("manual" if req.gemini_api_key else
+                                 "local" if req.local_only else None),
                 "note": "Restart the backend to pick up the new config."}
 
     # ======================================================================

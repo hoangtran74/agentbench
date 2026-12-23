@@ -1231,8 +1231,10 @@
             </div>
             <details id="tw12GuiSetup" open>
               <summary style="cursor:pointer; color:#e6edf3; font-size:14px; font-weight:600;">🔑 Initialize key — first-run setup (type or paste here)</summary>
-              <p class="tw12-note">The key goes straight to the app's own config on this server —
-                it is never stored in the browser or shown in chat.</p>
+              <p class="tw12-note" id="tw12GuiSetupNote">If GEMINI_API_KEY is set in the server
+                .env, the key is initialized from there automatically — no typing needed.
+                A key typed here goes straight to the app's own config on this server,
+                overrides the .env key, and is never stored in the browser or shown in chat.</p>
               <label for="tw12GuiSetupKey">Gemini API key</label>
               <input id="tw12GuiSetupKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Click here, then type or paste (Ctrl+V) your Gemini API key…" style="width:100%; pointer-events:auto;" onkeydown="if(event.key==='Enter') tw12GuiSetup()">
               <label class="tw12-row" style="margin:6px 0;">
@@ -7794,12 +7796,38 @@ async function tw12GuiCheckStatus() {
       img.classList.toggle('pointer-cursor', st.cursor === 'pointer');
       img.title = st.tooltip || '';
     }
+    const setupStatus = tw12El('tw12GuiSetupStatus');
+    if (st.setup_source === 'env') {
+      if (setupStatus) setupStatus.textContent =
+        '✅ Gemini key initialized from .env (' + (st.gemini_env_var || 'GEMINI_API_KEY') +
+        ') — no typing needed. Type a different key only to override it.';
+      const keyInput = tw12El('tw12GuiSetupKey');
+      if (keyInput) keyInput.placeholder =
+        'Initialized from .env — type/paste only to override…';
+    } else if (st.setup_source === 'manual') {
+      if (setupStatus) setupStatus.textContent =
+        '✅ Gemini key configured manually (overrides .env).';
+    } else if (st.setup_source === 'local') {
+      if (setupStatus) setupStatus.textContent =
+        '✅ Running with a local model (no key).';
+    }
+    if (st.setup_restart_needed && tw12Gui.envRestartFor !== tw12Gui.app) {
+      /* Key was initialized from .env while the app was already waiting:
+         restart once so it picks the key up without any typing. */
+      tw12Gui.envRestartFor = tw12Gui.app;
+      tw12GuiStatus('Gemini key initialized from .env — restarting the app to pick it up…');
+      tw12GuiRestart();
+      return;
+    }
     if (st.waiting_for_setup) {
-      tw12GuiStatus('Waiting on first-run setup — type/paste the key in the 🔑 Initialize key form below, then Save setup & continue. (Typing into the streamed window also works after clicking its field.)');
+      tw12GuiStatus('Waiting on first-run setup — ' + (st.gemini_key_from_env
+        ? 'initializing the Gemini key from .env…'
+        : 'no GEMINI_API_KEY in the server .env, so type/paste the key in the 🔑 Initialize key form below, then Save setup & continue (or set GEMINI_API_KEY in .env and recreate).'));
       const setup = tw12El('tw12GuiSetup');
       if (setup) setup.open = true;
       const keyInput = tw12El('tw12GuiSetupKey');
-      if (keyInput && tw12Gui.setupFocusedFor !== tw12Gui.app &&
+      if (keyInput && !st.gemini_key_from_env &&
+          tw12Gui.setupFocusedFor !== tw12Gui.app &&
           document.activeElement !== keyInput) {
         tw12Gui.setupFocusedFor = tw12Gui.app;
         keyInput.focus();
@@ -7837,7 +7865,7 @@ function tw12GuiStart(app) {
 function tw12GuiStop() {
   if (tw12Gui.timer) clearInterval(tw12Gui.timer);
   if (tw12Gui.statusTimer) clearInterval(tw12Gui.statusTimer);
-  tw12Gui.timer = null; tw12Gui.statusTimer = null; tw12Gui.setupFocusedFor = null;
+  tw12Gui.timer = null; tw12Gui.statusTimer = null; tw12Gui.setupFocusedFor = null; tw12Gui.envRestartFor = null;
   tw12Gui.app = null;
   tw12StopHear();
   tw12StopTalk();

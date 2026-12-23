@@ -266,6 +266,18 @@ profile. Both provision model files into a local cache on first use
 where the provisioning code records them; expect minutes per clip on CPU.
 A 10–30s voice sample clones closer than a ~3s one.
 
+## Mark-LVIII Gemini key from .env
+
+If `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) is set in `.env`, Mark-LVIII's
+key is initialized from it automatically on Clone/Import, Run, and GUI
+status: the server writes `apps/Mark-LVIII/config/api_keys.json` (0600)
+itself, so no key typing is needed in the 🔑 Initialize key form. The
+form shows "initialized from .env" without the value; the key is never
+echoed, logged, served by Files/IDE, or committed. A key typed manually
+in the form overrides `.env` and is never overwritten by it; changing
+`GEMINI_API_KEY` in `.env` + `docker compose up --build --force-recreate`
+updates an env-initialized config on the next Run.
+
 ## Preview export and binary artifacts
 
 `workspace/data/preview_export.json` (plus chat sessions/folders, media

@@ -6721,6 +6721,14 @@ def api_get_file_content(path: str):
     full = resolve_existing(rel)
     if not full or not os.path.isfile(full):
         return JSONResponse({"error": "not found"}, status_code=404)
+    if os.path.basename(full) in ("api_keys.json", "engine_config.json") or \
+            os.path.basename(full).startswith(".env"):
+        # e.g. Mark-LVIII config/api_keys.json initialized from .env:
+        # present in Files listing, content never served back.
+        return JSONResponse(
+            {"error": "Secret config files are never served; set keys "
+                      "via .env / Engine / the app setup form."},
+            status_code=403)
     try:
         with open(full, "r", encoding="utf-8") as f:
             content = f.read()
