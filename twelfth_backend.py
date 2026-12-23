@@ -2439,6 +2439,44 @@ def register_twelfth(app, ctx):
     def _proxy_base(name):
         return f"/api/apps/{urllib.parse.quote(name)}/backend/proxy"
 
+    def _normalize_relay_path(name, path):
+        """Strip a duplicated relay prefix from a relayed path.
+
+        Framework frontends (Streamlit) build their socket URL from the
+        page URL, which already ends in .../backend/proxy/, so the shim
+        used to prepend proxy-ws to the whole pathname and the backend
+        received /api/apps/<name>/backend/proxy/_stcore/stream — not a
+        route it serves, so it refused the upgrade and uvicorn logged
+        a bare 403. Normalise here too so a cached page/shim cannot
+        re-create the nested path."""
+        p = (path or "").lstrip("/")
+        prefixes = []
+        for n in {name, urllib.parse.quote(name)}:
+            prefixes += [f"api/apps/{n}/backend/proxy-ws/",
+                         f"api/apps/{n}/backend/proxy/",
+                         f"api/twelfth/apps/{n}/relay-ws/",
+                         f"api/twelfth/apps/{n}/relay/"]
+        changed = True
+        while changed:
+            changed = False
+            for pre in prefixes:
+                if p.startswith(pre):
+                    p = p[len(pre):]
+                    changed = True
+        return p
+
+    def _forward_cookie(raw):
+        """Cookies for the backend, minus our owner relay cookie.
+
+        Streamlit's XSRF cookie must round-trip or its stream socket
+        is refused; the owner token cookie must never reach app code."""
+        parts = []
+        for chunk in (raw or "").split(";"):
+            chunk = chunk.strip()
+            if chunk and not chunk.lower().startswith("agentbench_owner="):
+                parts.append(chunk)
+        return "; ".join(parts)
+
     def _hybrid_shim(name):
         base = _proxy_base(name)
         ws_base = f"/api/apps/{urllib.parse.quote(name)}/backend/proxy-ws"
@@ -2459,9 +2497,15 @@ def register_twelfth(app, ctx):
                 "arguments[1]=rw(u);return xo.apply(this,arguments);};"
                 "var WS=window.WebSocket;if(WS){var NW=function(u,p){"
                 "try{var a=new URL(u,location.href);"
-                "if(a.host===location.host&&!a.pathname.startsWith(W+'/'))"
+                "if(a.host===location.host&&a.pathname!==W&&"
+                "!a.pathname.startsWith(W+'/')){var pn=a.pathname;"
+                # Streamlit derives _stcore/stream from the page URL, so
+                # pn already starts with B (…/backend/proxy/_stcore/…).
+                # Strip it instead of nesting proxy-ws in front of it.
+                "if(pn===B)pn='/';else if(pn.startsWith(B+'/'))"
+                "pn=pn.slice(B.length);"
                 "u=(location.protocol==='https:'?'wss://':'ws://')"
-                "+location.host+W+a.pathname+a.search;}catch(e){}"
+                "+location.host+W+pn+a.search;}}catch(e){}"
                 "return p?new WS(u,p):new WS(u);};NW.prototype=WS.prototype;"
                 "NW.CONNECTING=WS.CONNECTING;NW.OPEN=WS.OPEN;"
                 "NW.CLOSING=WS.CLOSING;NW.CLOSED=WS.CLOSED;"
@@ -2522,6 +2566,7 @@ def register_twelfth(app, ctx):
     async def relay_http(request: Request, name: str, path: str = ""):
         if (r := gate(request)) is not None:
             return r
+        path = _normalize_relay_path(name, path)
         folder, exact = app_folder(name)
         has_main = os.path.isfile(os.path.join(folder, "main.py"))
         port, err = relay_target(name)
@@ -2540,7 +2585,18 @@ def register_twelfth(app, ctx):
         headers = {k: v for k, v in request.headers.items()
                    if k.lower() not in ("host", "content-length",
                                         "x-agentbench-owner-token", "authorization",
-                                        "connection", "cookie")}
+                                        "connection", "cookie", "origin",
+                                        "referer")}
+        # App cookies (e.g. Streamlit XSRF) round-trip; owner cookie
+        # never reaches app code. Origin/Referer are rewritten to the
+        # backend's own origin so its same-origin checks pass.
+        fwd_cookie = _forward_cookie(request.headers.get("cookie"))
+        if fwd_cookie:
+            headers["cookie"] = fwd_cookie
+        if request.headers.get("origin"):
+            headers["origin"] = f"http://127.0.0.1:{port}"
+        if request.headers.get("referer"):
+            headers["referer"] = f"http://127.0.0.1:{port}/"
         body = await request.body()
         try:
             async with httpx.AsyncClient(timeout=60, trust_env=False) as client:  # localhost relay must never go via HTTP(S)_PROXY
@@ -2608,10 +2664,15 @@ def register_twelfth(app, ctx):
     @app.websocket("/api/apps/{name}/backend/proxy-ws/{path:path}")
     async def relay_ws(websocket: WebSocket, name: str, path: str):
         if not gate_ws(websocket):
+            print(f"[relay-ws] {name}: owner gate rejected socket "
+                  f"(no/invalid relay cookie)", flush=True)
             await websocket.close(code=4403)
             return
+        path = _normalize_relay_path(name, path)
         port, err = relay_target(name)
         if err is not None:
+            print(f"[relay-ws] {name}: backend not running for /{path}",
+                  flush=True)
             await websocket.close(code=4503)
             return
         query = websocket.url.query
@@ -2624,27 +2685,48 @@ def register_twelfth(app, ctx):
             await websocket.close(code=4502)
             return
         key = base64.b64encode(secrets.token_bytes(16)).decode()
+        # Forward what a framework socket checks: its own cookies
+        # (Streamlit XSRF; never our owner cookie), an Origin matching
+        # the backend host, and any requested subprotocols.
+        extra = [f"Origin: http://127.0.0.1:{port}"]
+        fwd_cookie = _forward_cookie(websocket.headers.get("cookie"))
+        if fwd_cookie:
+            extra.append(f"Cookie: {fwd_cookie}")
+        subprotocols = websocket.headers.get("sec-websocket-protocol")
+        if subprotocols:
+            extra.append(f"Sec-WebSocket-Protocol: {subprotocols}")
+        if websocket.headers.get("user-agent"):
+            extra.append(f"User-Agent: {websocket.headers['user-agent']}")
         writer.write((
             f"GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
             "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+            + "\r\n".join(extra) + "\r\n\r\n"
         ).encode())
         await writer.drain()
+        selected_protocol = None
         try:
             status_line = await asyncio.wait_for(reader.readline(), timeout=10)
             while True:
                 line = await asyncio.wait_for(reader.readline(), timeout=10)
                 if line in (b"\r\n", b"", b"\n"):
                     break
+                if line.lower().startswith(b"sec-websocket-protocol:"):
+                    selected_protocol = line.split(b":", 1)[1].strip().decode(
+                        "latin-1") or None
         except Exception:
             writer.close()
             await websocket.close(code=4502)
             return
         if b"101" not in status_line:
+            # Name the real upstream refusal instead of a bare 403.
+            print(f"[relay-ws] {name}: backend refused upgrade for "
+                  f"{target}: {status_line.decode('latin-1').strip()}",
+                  flush=True)
             writer.close()
             await websocket.close(code=4502)
             return
-        await websocket.accept()
+        await websocket.accept(subprotocol=selected_protocol)
 
         async def client_to_backend():
             try:
