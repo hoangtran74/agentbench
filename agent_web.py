@@ -117,6 +117,7 @@ _OWNER_GATED_EXACT = {
     "/api/files/delete", "/api/files/folders", "/api/upload",
     "/api/agents", "/api/console/clear", "/api/videos/convert-portrait",
     "/api/videos/youtube-upload", "/api/youtube/config", "/api/videos/import",
+    "/api/videos/rotate-landscape",
 }
 
 def owner_token_ok(request) -> bool:
@@ -4722,6 +4723,10 @@ def api_videos():
                       "folder_id": _media_folder_id_for("video", "workspace", rel),
                       "duration": meta.get("duration") or _ffprobe_duration(p),
                       "imported": bool(meta.get("imported")),
+                      "rotated_from": meta.get("rotated_from") or None,
+                      "rotate_direction": meta.get("rotate_direction") or None,
+                      "rotate_eligible": dims.get("orientation") == "portrait",
+                      "youtube_eligible": dims.get("orientation") == "portrait",
                       "thumbnail_url": ("/api/videos/thumbnail?path=" + rel
                                         if os.path.isfile(p + ".thumb") else None),
                       "options": meta.get("options") or {}, "label": meta.get("length_label") or "",
@@ -6181,6 +6186,198 @@ async def api_import_video(file: UploadFile = File(...), folder_id: str = Form("
             except OSError:
                 pass
 
+
+# --- Rotate a portrait video to landscape (Files -> Videos) ----------------
+# Hoang: any portrait video needs an option to rotate for landscape view.
+# One ffmpeg pass: transpose 90 degrees (cw/ccw) AND actual MP4
+# (H.264/yuv420p + AAC, faststart), audio preserved, original unchanged,
+# same project folder, thumbnail + meta written. Re-rotating the same
+# source in the same direction reuses the existing landscape copy (no
+# duplicate). The landscape result then follows landscape rules: no
+# YouTube button until Convert to portrait. Owner-gated.
+ROTATE_JOBS = {}
+ROTATE_JOBS_LOCK = threading.Lock()
+
+class RotateLandscapeReq(BaseModel):
+    path: str
+    direction: str = "cw"  # cw (90 clockwise) | ccw (90 counter-clockwise)
+
+def _rotate_job_public(job: dict) -> dict:
+    return {k: job.get(k) for k in ("id", "status", "progress", "source_path",
+            "video_path", "direction", "width", "height", "error", "reused")}
+
+def _rotate_output_rel(path: str, direction: str) -> str:
+    stem, _ext = os.path.splitext(path)
+    # clip-portrait.mp4 -> clip-landscape-cw.mp4 (not clip-portrait-landscape-...)
+    stem = re.sub(r"[-_ ]+portrait([-_ ]?\d+)?$", "", stem, flags=re.I)
+    return f"{stem}-landscape-{direction}.mp4"
+
+def _rotate_existing_reuse(rel: str, source_path: str, direction: str):
+    """Existing output counts as the reuse copy only when its sidecar meta
+    says it was rotated from this exact source in this direction and it
+    really is a compliant landscape MP4."""
+    full = safe_path(rel)
+    if not os.path.isfile(full):
+        return None
+    try:
+        with open(full + ".meta.json", encoding="utf-8") as f:
+            meta = json.load(f) or {}
+    except Exception:
+        return None
+    if meta.get("rotated_from") != source_path or meta.get("rotate_direction") != direction:
+        return None
+    dims = _ffprobe_dimensions(full) or {}
+    if dims.get("orientation") != "landscape" or not _mp4_is_compliant(full):
+        return None
+    return dims
+
+def _run_rotate_job(job_id: str):
+    with ROTATE_JOBS_LOCK:
+        job = ROTATE_JOBS.get(job_id)
+        if not job:
+            return
+        job["status"] = "running"
+    try:
+        full = resolve_existing(job["source_path"])
+        if not full or not os.path.isfile(full):
+            raise RuntimeError("The source video no longer exists, so it could not be rotated.")
+        if shutil.which("ffmpeg") is None:
+            raise RuntimeError("ffmpeg is not installed on this server, so the video could not be rotated.")
+        # transpose=1 is 90 clockwise, transpose=2 is 90 counter-clockwise.
+        # ffmpeg autorotates rotation-metadata sources first, so the result
+        # is the displayed picture turned 90 degrees; even dimensions and
+        # square pixels keep H.264/yuv420p happy.
+        transpose = "1" if job["direction"] == "cw" else "2"
+        vf = f"transpose={transpose},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
+        out_full = safe_path(job["video_path"])
+        os.makedirs(os.path.dirname(out_full), exist_ok=True)
+        tmp_full = out_full + f".rotate-{uuid.uuid4().hex[:8]}.tmp.mp4"
+        cmd = ["ffmpeg", "-y", "-i", full, "-vf", vf, "-map", "0:v:0",
+               "-map", "0:a?", "-c:v", "libx264", "-preset", "medium",
+               "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac",
+               "-b:a", "128k", "-movflags", "+faststart",
+               "-metadata:s:v:0", "rotate=0",
+               "-progress", "pipe:1", "-nostats", tmp_full]
+        duration = _ffprobe_duration(full) or 0
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        err_lines = []
+        def _drain_err():
+            for line in proc.stderr:
+                err_lines.append(line)
+        t = threading.Thread(target=_drain_err, daemon=True); t.start()
+        for line in proc.stdout:
+            if line.startswith("out_time_ms=") and duration:
+                try:
+                    pct = min(99, int(int(line.split("=", 1)[1]) / 1_000_000 / duration * 100))
+                    with ROTATE_JOBS_LOCK:
+                        if job_id in ROTATE_JOBS:
+                            ROTATE_JOBS[job_id]["progress"] = pct
+                except Exception:
+                    pass
+        proc.wait(timeout=1800)
+        if proc.returncode != 0 or not os.path.isfile(tmp_full):
+            try:
+                os.remove(tmp_full)
+            except OSError:
+                pass
+            raise RuntimeError("Rotate to landscape failed: " + "".join(err_lines).strip()[-300:])
+        dims = _ffprobe_dimensions(tmp_full) or {}
+        if dims.get("orientation") != "landscape":
+            os.remove(tmp_full)
+            raise RuntimeError("Rotate did not produce a landscape video.")
+        if not _mp4_is_compliant(tmp_full):
+            os.remove(tmp_full)
+            raise RuntimeError("Rotate did not produce an actual MP4 (H.264/AAC, faststart).")
+        os.replace(tmp_full, out_full)
+        # Same Files -> Videos project folder as the source; original untouched.
+        fid = _media_folder_id_for("video", "workspace", job["source_path"])
+        if fid:
+            with MEDIA_FOLDERS_LOCK:
+                MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", job["video_path"])] = fid
+                _save_media_folders_locked()
+        _make_video_thumbnail(out_full, duration)
+        try:
+            with open(out_full + ".meta.json", "w", encoding="utf-8") as f:
+                json.dump({"options": {"view": "Landscape (rotated)"},
+                           "label": "Landscape (rotated)",
+                           "length_label": "Landscape (rotated)",
+                           "source_path": job["source_path"],
+                           "rotated_from": job["source_path"],
+                           "rotate_direction": job["direction"],
+                           "width": dims.get("width"), "height": dims.get("height"),
+                           "orientation": "landscape", "duration": duration,
+                           "format": "mp4", "codecs": "h264/aac"}, f, indent=2)
+        except Exception:
+            pass
+        with ROTATE_JOBS_LOCK:
+            j = ROTATE_JOBS[job_id]
+            j.update(status="ready", progress=100, width=dims.get("width"),
+                     height=dims.get("height"))
+        log_console("MEDIA", f"Rotated to landscape ({job['direction']}): {job['source_path']} -> {job['video_path']} ({dims.get('width')}x{dims.get('height')}).")
+    except Exception as e:
+        with ROTATE_JOBS_LOCK:
+            if job_id in ROTATE_JOBS:
+                ROTATE_JOBS[job_id].update(status="failed", error=str(e)[:500])
+        log_console("MEDIA", f"Rotate to landscape {job_id} failed: {e}")
+
+@app.post("/api/videos/rotate-landscape")
+def api_rotate_landscape(req: RotateLandscapeReq):
+    """Rotate a portrait workspace video 90 degrees to a landscape MP4
+    copy (original unchanged). Owner-gated in middleware."""
+    path = (req.path or "").strip()
+    direction = (req.direction or "cw").strip().lower()
+    if direction not in ("cw", "ccw"):
+        return JSONResponse({"error": "Rotate direction must be 'cw' (90 clockwise) or 'ccw' (90 counter-clockwise)."}, status_code=400)
+    if not path.lower().endswith(VIDEO_EXTS):
+        return JSONResponse({"error": f"'{os.path.basename(path)}' is not a playable video file."}, status_code=400)
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": f"'{os.path.basename(path)}' no longer exists — refresh Files and pick the video again."}, status_code=404)
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        return JSONResponse({"error": "ffmpeg/ffprobe is not installed on this server, so the video could not be rotated."}, status_code=400)
+    dims = _ffprobe_dimensions(full)
+    if not dims:
+        return JSONResponse({"error": f"Could not read the dimensions of '{os.path.basename(path)}', so it was not rotated."}, status_code=400)
+    if dims["orientation"] != "portrait":
+        return JSONResponse({"error": f"'{os.path.basename(path)}' is {dims['orientation']} ({dims['width']}x{dims['height']}) — only portrait videos rotate to landscape.",
+                             "status": "not_portrait", **dims}, status_code=400)
+    rel = _rotate_output_rel(path, direction)
+    reuse_dims = _rotate_existing_reuse(rel, path, direction)
+    if reuse_dims:
+        job = {"id": f"rotate-{uuid.uuid4().hex[:12]}", "status": "ready",
+               "progress": 100, "source_path": path, "video_path": rel,
+               "direction": direction, "width": reuse_dims.get("width"),
+               "height": reuse_dims.get("height"), "error": None, "reused": True}
+        with ROTATE_JOBS_LOCK:
+            ROTATE_JOBS[job["id"]] = job
+        log_console("MEDIA", f"Rotate to landscape ({direction}): reusing existing {rel} for {path} (no duplicate).")
+        return {"job": _rotate_job_public(job), "status": "ready", "reused": True}
+    if os.path.exists(safe_path(rel)):
+        # A different file already owns that name — never overwrite it.
+        stem = rel[:-len(".mp4")]
+        n = 2
+        while os.path.exists(safe_path(f"{stem}-{n}.mp4")):
+            n += 1
+        rel = f"{stem}-{n}.mp4"
+    job = {"id": f"rotate-{uuid.uuid4().hex[:12]}", "status": "pending",
+           "progress": 0, "source_path": path, "video_path": rel,
+           "direction": direction, "width": None, "height": None,
+           "error": None, "reused": False}
+    with ROTATE_JOBS_LOCK:
+        ROTATE_JOBS[job["id"]] = job
+    log_console("MEDIA", f"Rotate to landscape requested: {path} ({dims['width']}x{dims['height']}, {direction}) -> {rel}")
+    threading.Thread(target=_run_rotate_job, args=(job["id"],), daemon=True).start()
+    return {"job": _rotate_job_public(job), "status": "pending"}
+
+@app.get("/api/videos/rotate-landscape/{job_id}")
+def api_rotate_landscape_status(job_id: str):
+    with ROTATE_JOBS_LOCK:
+        job = ROTATE_JOBS.get(job_id)
+        if not job:
+            return JSONResponse({"error": "That rotate job no longer exists."}, status_code=404)
+        return {"job": _rotate_job_public(job)}
+
+
 # --- Upload video to YouTube (Files -> Videos) ------------------------------
 # Converts the source to an actual MP4 (H.264 + AAC, faststart) first when
 # it is not already a compliant MP4, verifies the OAuth-authorized channel
@@ -7139,6 +7336,9 @@ def api_get_files():
                         if _vm.get("youtube"):
                             meta[rel]["youtube"] = _vm["youtube"]
                         meta[rel]["imported"] = bool(_vm.get("imported"))
+                        if _vm.get("rotated_from"):
+                            meta[rel]["rotated_from"] = _vm["rotated_from"]
+                            meta[rel]["rotate_direction"] = _vm.get("rotate_direction")
                         if _vm.get("duration"):
                             meta[rel]["duration"] = _vm["duration"]
                     except Exception:

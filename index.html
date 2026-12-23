@@ -98,6 +98,7 @@
         .media-subnav .files-nav-btn { font-size:13px; padding:7px 10px; }
         .media-section-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
         .media-player { width:100%; max-height:360px; background:#090c10; border-radius:6px; }
+        .media-player.rotated-view { transition: transform .2s ease; }
 
         .file-tree { display:flex; flex-direction:column; gap:2px; }
         .tree-folder { margin:2px 0; }
@@ -3158,17 +3159,20 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const orientBadge = kind !== 'video' ? '' : (ts.orientation === 'portrait'
                     ? `<span class="portrait-badge">PORTRAIT 9:16</span> ${dims} · already portrait${durLabel}`
                     : (dims ? ` <span class="portrait-badge">${escapeHtml((ts.orientation || '').toUpperCase())}</span> ${dims}${durLabel}` : durLabel))
-                    + (kind === 'video' && ts.imported ? ` <span class="portrait-badge">IMPORTED</span>` : '');
+                    + (kind === 'video' && ts.imported ? ` <span class="portrait-badge">IMPORTED</span>` : '')
+                    + (kind === 'video' && ts.rotated_from ? ` <span class="portrait-badge">ROTATED ${escapeHtml((ts.rotate_direction || '').toUpperCase())}</span>` : '');
                 const ytBtn = (kind === 'video' && ts.orientation === 'portrait')
                     ? `<button type="button" class="secondary" onclick="openYouTubeUpload(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">▶️ Upload to YouTube</button>` : '';
                 const ytLink = (kind === 'video' && ts.youtube && ts.youtube.url)
                     ? `<br>▶️ <a href="${escapeHtml(ts.youtube.url)}" target="_blank" rel="noopener">${escapeHtml(ts.youtube.url)}</a> (${escapeHtml(ts.youtube.privacy || '')})` : '';
+                const rotateBtn = (kind === 'video' && ts.orientation === 'portrait')
+                    ? `<select id="rotate-dir-${escapeHtml(enc)}" title="Rotate direction"><option value="cw">90° clockwise</option><option value="ccw">90° counter-clockwise</option></select><button type="button" class="secondary" onclick="rotateToLandscape(this, '${escapeHtml(f)}', '${escapeHtml(enc)}', 'rotate-dir-${escapeHtml(enc)}')">↻ Rotate to landscape (MP4)</button><button type="button" class="secondary" onclick="rotateVideoView(this)" title="Rotate the player view only — no file is created">⟳ Rotate view</button>` : '';
                 const portraitBtn = (kind === 'video' && ts.orientation !== 'portrait')
                     ? `<select id="portrait-mode-${escapeHtml(enc)}" title="Portrait conversion style"><option value="crop">Center-crop</option><option value="blur">Fit + blur pad</option></select><button type="button" class="secondary" onclick="convertToPortrait(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">📱 Convert to portrait (9:16 MP4)</button>` : '';
                 return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, '${kind}', 'workspace', '${escapeHtml(f)}')" ondragend="mediaDragEnd(event)"><div style="padding:12px;">${player}</div>
                     <div class="meta"><b>${escapeHtml(name)}</b>${orientBadge}<br>${escapeHtml(f)}<br>${fmtFileMeta(f)}${ytLink}</div>
                     <div class="row">${openBtn}<a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
-                    ${portraitBtn}${ytBtn}
+                    ${portraitBtn}${ytBtn}${rotateBtn}
                     ${kind === 'video' ? `<button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(f)}')">🎬 Refine this clip</button>` : ''}
                     <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
                     <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
@@ -3186,7 +3190,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     ? `<a class="secondary" href="/api/download/${enc}" download="${escapeHtml(mv.title)}.mp4">⬇ Download</a>` : '';
                 return `<div class="thumb"><div style="padding:12px;">${player}</div>
                     <div class="meta"><b>${escapeHtml(mv.title)}<span class="movie-badge">MOVIE</span></b>${mv.clips.map((c, i) => `${i + 1}. ${escapeHtml(c.name)} — from ${c.start_sec || 0}s, ${c.duration_sec}s`).join(' · ')}<br>${mv.total_sec}s total · ${escapeHtml(mv.status)}</div>
-                    <div class="row">${dl}${retry}${mv.status === 'ready' && mv.video_path && mv.orientation === 'portrait' ? `<button type="button" class="secondary" onclick="openYouTubeUpload(this, '${escapeHtml(mv.video_path)}', '${escapeHtml(enc)}')">▶️ Upload to YouTube</button>` : ''}</div>
+                    <div class="row">${dl}${retry}${mv.status === 'ready' && mv.video_path && mv.orientation === 'portrait' ? `<button type="button" class="secondary" onclick="openYouTubeUpload(this, '${escapeHtml(mv.video_path)}', '${escapeHtml(enc)}')">▶️ Upload to YouTube</button><select id="movie-rotate-dir-${escapeHtml(enc)}" title="Rotate direction"><option value="cw">90° clockwise</option><option value="ccw">90° counter-clockwise</option></select><button type="button" class="secondary" onclick="rotateToLandscape(this, '${escapeHtml(mv.video_path)}', '${escapeHtml(enc)}', 'movie-rotate-dir-${escapeHtml(enc)}')">↻ Rotate to landscape (MP4)</button><button type="button" class="secondary" onclick="rotateVideoView(this)" title="Rotate the player view only — no file is created">⟳ Rotate view</button>` : ''}</div>
                     <div class="media-file-actions" id="mfa-${escapeHtml(enc)}"></div></div>`;
             };
             // Group workspace files per project folder + "No folder".
@@ -3297,7 +3301,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const bad = results.filter(r => !r.ok);
                 const lines = ok.map(r => r.data.duplicate
                     ? `✓ ${r.file.name} was already imported — existing copy kept (${r.data.width}x${r.data.height} ${r.data.orientation}).`
-                    : `✅ Imported ${r.data.name} (${r.data.width}x${r.data.height} ${r.data.orientation}${r.data.duration ? ', ' + Number(r.data.duration).toFixed(1) + 's' : ''})${r.data.orientation !== 'portrait' ? ' — use 📱 Convert to portrait (9:16 MP4) on its card.' : ' — ▶️ Upload to YouTube is available on its card.'}`);
+                    : `✅ Imported ${r.data.name} (${r.data.width}x${r.data.height} ${r.data.orientation}${r.data.duration ? ', ' + Number(r.data.duration).toFixed(1) + 's' : ''})${r.data.orientation !== 'portrait' ? ' — use 📱 Convert to portrait (9:16 MP4) on its card.' : ' — ▶️ Upload to YouTube and ↻ Rotate to landscape are available on its card.'}`);
                 for (const r of bad) lines.push(`⚠️ ${r.file.name}: ${r.error}`);
                 await loadFiles();
                 setStatus(lines.join(' '));
@@ -3329,6 +3333,66 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     }
                     if (job.status === 'failed') throw new Error(job.error || 'Portrait conversion failed.');
                     setStatus(`📱 Converting to portrait MP4 (9:16)… ${job.progress || 0}%`);
+                }
+            } catch (e) {
+                setStatus('⚠️ ' + (e.message || e));
+                btn.disabled = false;
+            }
+        }
+
+
+        function rotateVideoView(btn) {
+            // Player-only rotation (no file created): cycles 0 -> 90 CW ->
+            // 90 CCW -> 0 so a portrait clip can be watched landscape.
+            const card = btn.closest('.thumb');
+            const video = card ? card.querySelector('video.media-player') : null;
+            if (!video) return;
+            const cur = Number(video.dataset.viewRotate || 0);
+            const next = cur === 0 ? 90 : (cur === 90 ? -90 : 0);
+            video.dataset.viewRotate = String(next);
+            video.classList.toggle('rotated-view', next !== 0);
+            if (next === 0) {
+                video.style.transform = '';
+                video.style.width = '';
+                video.style.maxHeight = '';
+                if (video.parentElement) video.parentElement.style.minHeight = '';
+                btn.textContent = '⟳ Rotate view';
+            } else {
+                const w = video.clientWidth || 320;
+                const h = video.clientHeight || 240;
+                // Fit the turned picture inside the card width.
+                const scale = Math.min(1, w / Math.max(h, 1));
+                video.style.transform = `rotate(${next}deg) scale(${scale})`;
+                if (video.parentElement) video.parentElement.style.minHeight = Math.round(w * scale) + 'px';
+                btn.textContent = next === 90 ? '⟳ View: 90° CW' : '⟳ View: 90° CCW';
+            }
+        }
+
+        async function rotateToLandscape(btn, path, enc, selId) {
+            const sel = document.getElementById(selId);
+            const direction = sel ? sel.value : 'cw';
+            const statusEl = document.getElementById('mfa-' + enc);
+            const setStatus = (t) => { if (statusEl) statusEl.innerHTML = `<div style="padding:6px 0; color:#8b949e; font-size:13px;">${escapeHtml(t)}</div>`; };
+            btn.disabled = true;
+            setStatus(`↻ Rotating to landscape MP4 (90° ${direction === 'cw' ? 'clockwise' : 'counter-clockwise'}, H.264/AAC)…`);
+            try {
+                const res = await ownerFetch('/api/videos/rotate-landscape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, direction }) });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.job) throw new Error(data.error || 'Rotate could not be started.');
+                const jobId = data.job.id;
+                for (;;) {
+                    const sres = await fetch('/api/videos/rotate-landscape/' + encodeURIComponent(jobId));
+                    const sdata = await sres.json().catch(() => ({}));
+                    if (!sres.ok || !sdata.job) throw new Error(sdata.error || ('Polling failed HTTP ' + sres.status));
+                    const job = sdata.job;
+                    if (job.status === 'ready') {
+                        setStatus(`✅ Landscape ready: ${job.video_path} (${job.width}x${job.height})${job.reused ? ' — existing copy reused, no duplicate' : ''}. Landscape videos have no YouTube button until converted back to portrait.`);
+                        await loadFiles();
+                        return;
+                    }
+                    if (job.status === 'failed') throw new Error(job.error || 'Rotate failed.');
+                    setStatus(`↻ Rotating to landscape MP4… ${job.progress || 0}%`);
+                    await new Promise(r => setTimeout(r, 1000));
                 }
             } catch (e) {
                 setStatus('⚠️ ' + (e.message || e));

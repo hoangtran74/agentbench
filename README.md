@@ -365,6 +365,21 @@ original is unchanged, and YouTube upload needs no second conversion. Portrait v
 no convert button. Owner-token gated like other workspace writes.
 
 
+## Rotate portrait video to landscape (2026-12-22)
+
+Files → Videos: any **portrait** video (created clip, portrait copy,
+imported portrait, or portrait movie) shows a direction picker
+(90° clockwise / counter-clockwise), **↻ Rotate to landscape (MP4)**,
+and **⟳ Rotate view** (player-only rotation, no file created).
+Rotate makes one combined ffmpeg pass — transpose 90° **and** actual
+MP4 (H.264/yuv420p + AAC, faststart) — as a background job with
+progress, preserving audio, creating `<name>-landscape-cw.mp4` (or
+`-ccw`) in the same project folder with a thumbnail; the original is
+unchanged. Rotating the same video in the same direction again reuses
+that copy (no duplicate). The landscape result follows landscape
+rules: no ▶️ Upload to YouTube until 📱 Convert to portrait.
+Owner-token gated.
+
 ## Upload to YouTube (2026-12-22)
 
 Files → Videos: only **portrait** actual videos (height > width,
