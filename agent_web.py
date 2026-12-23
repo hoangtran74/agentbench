@@ -110,7 +110,7 @@ def _owner_token_value() -> str:
 OWNER_TOKEN = _owner_token_value()  # startup snapshot only
 _OWNER_GATED_PREFIXES = (
     "/api/ide", "/api/apps/import", "/api/git-deployer", "/api/terminal",
-    "/api/provision", "/api/app-data", "/api/director/loop",
+    "/api/provision", "/api/app-data", "/api/director/loop", "/api/director/chat",
 )
 _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
@@ -553,7 +553,7 @@ BACKEND_STATES = {}  # app name -> {phase, port, exit_code, ...} per app
 # own mode -- a session_id from another mode is never written into. Sessions
 # persist in data/chat_sessions.json so they survive a server restart.
 # "push all update to repo include workspace" -- Hoang, 2026-12-06 22:13 EST.
-CHAT_SESSION_MODES = ("general", "image", "video", "audio", "story")
+CHAT_SESSION_MODES = ("general", "image", "video", "audio", "story", "director")
 CHAT_SESSIONS_FILE = "data/chat_sessions.json"
 CHAT_SESSIONS = {}  # id -> session dict
 CHAT_SESSIONS_LOCK = threading.Lock()
@@ -561,7 +561,7 @@ CHAT_SESSIONS_LOCK = threading.Lock()
 
 def _mode_for_media_mode(media_mode: str) -> str:
     m = (media_mode or "auto").lower()
-    return {"image": "image", "video": "video", "audio": "audio", "story": "story"}.get(m, "general")
+    return {"image": "image", "video": "video", "audio": "audio", "story": "story", "director": "director"}.get(m, "general")
 
 
 def _sessions_path() -> str:
@@ -1544,6 +1544,14 @@ DEFAULT_AGENTS = {
         "name": "News Reporter",
         "role": "Uses search_news to gather current events and presents clear, cited summaries."
     },
+    "director": {
+        "name": "Director",
+        "role": "Conversational Director chat agent: answers questions, researches with sources, "
+                "troubleshoots and fixes code issues through the Director loop (reproduce, "
+                "proposed diff, approval, backup, verify, rollback), and builds/orchestrates "
+                "sub agents, tools and apps. Multi-turn: remembers this session. Never touches "
+                "secrets/.env; code-running and workspace writes are owner-gated."
+    },
     "coder": {
         "name": "Python Developer",
         "role": "Writes clean, well-structured Python code and inspects scripts in the workspace."
@@ -1579,7 +1587,7 @@ AGENT_AVATAR_COLOR_NAMES = {"blue": "#1f6feb", "purple": "#8957e5",
 AGENT_AVATAR_CHARACTER_DEFAULTS = {
     "analyst": ("bot", "blue"), "ancestry_helper": ("owl", "purple"),
     "coder": ("fox", "green"), "default": ("cat", "orange"),
-    "git_deployer_agent": ("astronaut", "teal"),
+    "git_deployer_agent": ("astronaut", "teal"), "director": ("wizard", "purple"),
     "internet_access_agent": ("wizard", "pink"), "reporter": ("bot", "blue"),
 }
 AGENT_AVATAR_COLORS = ["#1f6feb", "#8957e5", "#d29922", "#238636", "#da3633",
@@ -1592,7 +1600,7 @@ AGENT_AVATAR_DEFAULTS = {
     "coder": ("🐍", "#d29922"),
     "git_deployer_agent": ("🚀", "#da3633"),
     "internet_access_agent": ("🌐", "#0a7ea4"),
-    "ancestry_helper": ("🌳", "#2da44e"),
+    "ancestry_helper": ("🌳", "#2da44e"), "director": ("🧭", "#8957e5"),
 }
 
 
@@ -1709,6 +1717,8 @@ def route_message(message: str, has_attachments: bool, media_mode: str):
     text = message or ""
     if media_mode == "audio":
         return "default", "Audio creation lives in Media Studio; General Assistant handles this."
+    if re.search(r"\b(ask (the )?director|director[,!:]|research|troubleshoot|diagnose|root cause)\b", text, re.I):
+        return "director", "You asked for research/troubleshooting, so the Director handles it as a chat agent."
     if has_attachments:
         return "analyst", "You attached a file, so the File Analyst handles it."
     if ROUTE_NEWS_RE.search(text):
@@ -3567,13 +3577,14 @@ def approval_marker(ap: dict) -> str:
 # ---------------------------------------------------------------------------
 def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                       require_write_approval: bool = False, extra_system: str = "",
-                      depth: int = 0, approvals_out=None, media_attachments: list = None):
+                      depth: int = 0, approvals_out=None, media_attachments: list = None,
+                      allow_tools: bool = True):
     # media_attachments: [{path, mime_type, data_b64}] — attached images shown
     # to the model (vision) alongside the latest user message.
     refresh_agents()
     agent = get_agent(agent_id)
     provider, model, temp, base_url, api_key = resolve_engine(agent)
-    openai_tools = build_tool_schemas(agent, depth)
+    openai_tools = build_tool_schemas(agent, depth) if allow_tools else []
     claude_tools = [
         {"name": t["function"]["name"], "description": t["function"]["description"],
          "input_schema": t["function"]["parameters"]}
@@ -3641,7 +3652,9 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                     ) for t in openai_tools
                 ])
             ]
-            config_kwargs = {"system_instruction": sys_prompt, "tools": genai_tools}
+            config_kwargs = {"system_instruction": sys_prompt}
+            if genai_tools and genai_tools[0].function_declarations:
+                config_kwargs["tools"] = genai_tools
             if "3.8" not in model:
                 config_kwargs["temperature"] = temp
 
@@ -3711,7 +3724,9 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                     last["content"] = content
 
             for _round in range(MAX_TOOL_ROUNDS):
-                kwargs = {"model": model, "messages": msgs, "tools": openai_tools, "stream": True}
+                kwargs = {"model": model, "messages": msgs, "stream": True}
+                if openai_tools:
+                    kwargs["tools"] = openai_tools
                 if not model.startswith(("o1", "o3", "gpt-5")):
                     kwargs["temperature"] = temp
 
@@ -3784,7 +3799,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                     max_tokens=8192,
                     system=sys_prompt,
                     messages=msgs,
-                    tools=claude_tools,
+                    tools=claude_tools or None,
                     temperature=temp
                 ) as stream:
                     for text in stream.text_stream:
@@ -4019,6 +4034,15 @@ class DirectorReq(BaseModel):
     verify_command: str = ""
     max_iterations: int = 3
 
+class DirectorChatReq(BaseModel):
+    message: str
+    session_id: str | None = ""  # null/empty + fresh_session = create on submit
+    fresh_session: bool = False
+    auto_approve: bool = False
+    target: str = "workspace"  # workspace | repo
+    verify_command: str = ""
+
+
 class AgentReq(BaseModel):
     id: str
     name: str
@@ -4088,7 +4112,7 @@ def index():
 
 
 @app.post("/api/chat")
-def api_chat(req: ChatReq):
+def api_chat(req: ChatReq, request: _Request):
     # Attachments travel with the message: text files are inlined for the
     # agent, images are passed to the model as vision input (see
     # stream_agent_turn), and a files-only message (empty text) is allowed.
@@ -4360,6 +4384,15 @@ def api_chat(req: ChatReq):
     def _stream_with_session():
         if _det_caption:
             yield _det_caption
+        if routed_agent == "director" and mode == "general":
+            # Director as a chat agent in the main Chat tab too: same
+            # multi-turn session, research/troubleshoot/fix via the
+            # Director loop (owner-gated tools), plain answers otherwise.
+            yield from _director_chat_turn(
+                session_id, message, recent,
+                owner_ok=owner_token_ok(request), media_mode=mode,
+                route_reason=route_reason)
+            return
         if req.media_mode in ("image", "video"):
             # Direct generation: save the file first, then stream the
             # marker and persist the assistant message WITH media_path,
@@ -6516,6 +6549,195 @@ def api_director_loop_action(run_id: str, action: str):
         return JSONResponse({"error": str(e)}, status_code=400)
     record_director_outcome("approved" if action == "approve" else "rejected")
     return {"run": loop.public(run)}
+
+
+
+# --- Director as a conversational chat agent --------------------------------
+# Hoang: "director also can be like chat agent". Multi-turn sessions
+# (mode "director" in the Director & Agents panel; also selectable in the
+# main Chat tab), plain answers, research, troubleshoot/fix through the
+# existing Director loop with diff approval, Build via the Director guide.
+# Tools / code-running / loop are owner-gated; without the owner token the
+# Director still answers, with tools disabled and a plain note. Provider
+# failover/quota handling is inherited from stream_agent_turn (chat) and
+# _director_llm_complete (loop).
+DIRECTOR_CHAT_GUIDE = """You are the Director, now also a conversational chat agent.
+Answer directly and remember this session's earlier turns. When the user asks
+to research, troubleshoot, diagnose or fix a code issue, the system runs the
+Director loop (live research with sources, code search, reproduce, proposed
+diff, approval, backup, verify, rollback) -- say what you found, never claim
+a fix was applied before approval/verification. When asked to build agents,
+tools or apps, build/orchestrate them. Never touch secrets/.env/keys. Be
+concise, concrete, and honest about what was verified and what was not."""
+
+_DIRECTOR_FIX_RE = re.compile(
+    r"(traceback|\b(fix|repair|patch|debug|troubleshoot|diagnose)\b|"
+    r"not working|doesn'?t work|is broken|keeps failing|"
+    r"\b(422|500|503)\b.*\b(error|failed|failing)\b)", re.I)
+_DIRECTOR_RESEARCH_RE = re.compile(
+    r"\b(research|look up|search (the )?web|find out|investigate online)\b", re.I)
+_DIRECTOR_BUILD_RE = re.compile(
+    r"\b(build|create|make)\b[^.]{0,60}\b(agent|app|tool|application)\b", re.I)
+
+
+def _director_chat_intent(message: str) -> str:
+    text = (message or "").strip()
+    low = text.lower()
+    for prefix, intent in (("fix:", "fix"), ("troubleshoot:", "troubleshoot"),
+                           ("research:", "research"), ("build:", "build")):
+        if low.startswith(prefix):
+            return intent
+    if _DIRECTOR_FIX_RE.search(text):
+        return "troubleshoot" if re.search(r"\btroubleshoot\b|\bdiagnose\b", low) else "fix"
+    if _DIRECTOR_RESEARCH_RE.search(text):
+        return "research"
+    if _DIRECTOR_BUILD_RE.search(text):
+        return "build"
+    return "chat"
+
+
+def _director_chat_turn(session_id, message, history, owner_ok=True,
+                        auto_approve=False, target="workspace",
+                        verify_command="", media_mode="director",
+                        route_reason="Director chat agent."):
+    """Yield the Director's streamed reply and persist it in the session."""
+    from thirteenth_video import director_goal_blocked, DIRECTOR_MEDIA_GUARD
+    intent = _director_chat_intent(message)
+    collected = []
+
+    def emit(text):
+        collected.append(text)
+        return text
+
+    blocked = director_goal_blocked(message)
+    if blocked:
+        yield emit(blocked)
+    elif intent in ("fix", "troubleshoot", "research") and not owner_ok:
+        yield emit(
+            "I can research/troubleshoot/fix that through the Director loop, "
+            "but code search, running commands and applying fixes are "
+            "owner-gated. Set AGENTBENCH_OWNER_TOKEN in .env, recreate, "
+            "click 🔑 Owner and enter the same token, then ask again. "
+            "Plain questions I can answer right now.")
+    elif intent in ("fix", "troubleshoot", "research"):
+        context = "\n".join(
+            f"{m['role']}: {m['content'][:500]}" for m in history[-6:-1])
+        goal = message + (("\n\nConversation context (earlier turns):\n"
+                           + context) if context else "")
+        try:
+            run = _director_loop().start(
+                goal, mode=intent, target=target,
+                auto_apply=auto_approve, verify_command=verify_command)
+        except ValueError as e:
+            yield emit(f"⚠️ Director loop could not start: {e}")
+            run = None
+        if run is not None:
+            global DIRECTOR_RUNS
+            DIRECTOR_RUNS += 1
+            record_route("director", route_reason, message, outcome="text")
+            yield emit(f"🧭 Director {intent} loop started — researching "
+                       f"(web + code search)…\n")
+            seen_steps = 0
+            deadline = time.time() + 900
+            while time.time() < deadline:
+                current = _director_loop().get(run["id"]) or {}
+                steps = current.get("steps") or []
+                for step in steps[seen_steps:]:
+                    yield emit(f"- {step.get('title', '')}\n")
+                seen_steps = len(steps)
+                if current.get("status") not in ("running", "verifying"):
+                    break
+                time.sleep(0.5)
+            final = _director_loop().get(run["id"]) or {}
+            parts = []
+            if final.get("hypothesis"):
+                parts.append(f"**Hypothesis:** {final['hypothesis']}")
+            if final.get("sources"):
+                parts.append("**Sources:**\n" + "\n".join(
+                    f"- [{s.get('title') or s.get('link')}]({s.get('link')})"
+                    for s in final["sources"] if s.get("link")))
+            if final.get("diff"):
+                parts.append("**Proposed fix diff:**\n```diff\n"
+                             + final["diff"][:6000] + "\n```")
+            status = final.get("status", "unknown")
+            if status == "awaiting_approval":
+                parts.append("✋ **Awaiting your approval** — Approve applies "
+                             "the fix (backup first) and verifies; Reject "
+                             "leaves files unchanged.")
+            elif status == "done":
+                ver = final.get("verification") or {}
+                parts.append("🏁 Director loop done"
+                             + (f" — verification exit {ver.get('exit_code')}."
+                                if ver else "."))
+            elif status == "failed":
+                parts.append("⚠️ Director loop failed — see the steps above "
+                             "and Director Output for the real error.")
+            else:
+                parts.append(f"Director loop status: {status}.")
+            parts.append(f"[[DIRECTOR_LOOP:{run['id']}]]")
+            yield emit("\n\n".join(parts))
+    else:
+        system = DIRECTOR_CHAT_GUIDE + "\n" + DIRECTOR_MEDIA_GUARD
+        if intent == "build":
+            agents = list_agents()
+            summary = "\n".join(
+                f"- {k}: {v['name']} ({v['role']})" for k, v in agents.items())
+            system += "\n\n" + DIRECTOR_GUIDE.format(agents=summary)
+            system += ("\nWrites are saved immediately." if auto_approve else
+                       "\nWrites are STAGED for user approval.")
+        if not owner_ok:
+            system += ("\nTools are disabled for this turn (owner token not "
+                       "entered): answer from knowledge/session only and say "
+                       "so if a tool would be needed.")
+        for chunk in stream_agent_turn(
+                "director", history, save_to_chat=False,
+                require_write_approval=not auto_approve,
+                extra_system=system, allow_tools=owner_ok):
+            yield emit(chunk)
+    text = "".join(collected).strip() or "Done."
+    append_session_message(session_id, {
+        "role": "assistant", "content": text, "agent_id": "director",
+        "route_reason": route_reason, "media_mode": media_mode})
+    CHAT_HISTORY.append({"role": "assistant", "content": text})
+
+
+@app.post("/api/director/chat")
+def api_director_chat(req: DirectorChatReq):
+    """Conversational Director: session created only on first submit."""
+    message = (req.message or "").strip()
+    if not message:
+        return JSONResponse({"error": "Message required."}, status_code=400)
+    if req.target not in ("workspace", "repo"):
+        return JSONResponse({"error": "target must be 'workspace' or 'repo'."},
+                            status_code=400)
+    if req.session_id:
+        sess = get_chat_session(req.session_id)
+        if not sess or sess.get("mode") != "director":
+            return JSONResponse(
+                {"error": "That Director chat session no longer exists — "
+                          "start a new Director chat."}, status_code=404)
+    elif req.fresh_session:
+        sess = create_chat_session("director")
+    else:
+        sess = resolve_chat_session("director")
+    session_id = sess["id"]
+    append_session_message(session_id, {
+        "role": "user", "content": message, "media_mode": "director"})
+    sess = get_chat_session(session_id) or sess
+    history = [{"role": m["role"], "content": m["content"]}
+               for m in sess.get("messages", [])
+               if m.get("role") in ("user", "assistant")][-20:]
+    log_console("DIRECTOR", f"Director chat ({session_id}): {message[:120]}")
+    return StreamingResponse(
+        _director_chat_turn(session_id, message, history, owner_ok=True,
+                            auto_approve=req.auto_approve,
+                            target=req.target,
+                            verify_command=req.verify_command),
+        media_type="text/event-stream",
+        headers={"X-Routed-Agent": "director",
+                 "X-Routed-Agent-Name": "Director",
+                 "X-Route-Reason": "Director chat agent.",
+                 "X-Chat-Session": session_id})
 
 
 @app.post("/api/director/approvals/{approval_id}/approve")

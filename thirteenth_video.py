@@ -30,7 +30,7 @@ REMOVED_TOOL_NAMES = {
     "voice_profile", "voice_profile_manager",
 }
 KEPT_AGENT_IDS = [
-    "default", "analyst", "coder", "reporter",
+    "default", "director", "analyst", "coder", "reporter",
     "internet_access_agent", "git_deployer_agent", "ancestry_helper",
 ]
 MAX_CHARACTER_SHEETS = 6
@@ -45,8 +45,11 @@ DIRECTOR_MEDIA_GUARD = (
 
 
 def agent_label(agent_id):
-    return "⚙ executes for real" if agent_id == "git_deployer_agent" \
-        else "Chat auto-routed persona"
+    if agent_id == "git_deployer_agent":
+        return "⚙ executes for real"
+    if agent_id == "director":
+        return "🧭 chat agent + research/fix loop"
+    return "Chat auto-routed persona"
 
 
 def tool_label(name):

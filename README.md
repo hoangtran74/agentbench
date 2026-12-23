@@ -401,6 +401,21 @@ YouTube's audit; the link still works for you signed in. Daily API
 quota also applies (an upload costs ~1600 units of the default
 10,000/day).
 
+## Director chat agent
+
+The Director is also a chat agent. **Director & Agents → 🧭 Director chat**
+is a multi-turn conversation (session list; a new session is created only
+when the first message is sent, and it persists across reloads). Ask plain
+questions, or say **research …**, **troubleshoot …**, **fix …** (paste an
+error log) and the Director runs the loop below inside the conversation,
+showing the proposed diff with **Approve / Reject / Rollback** buttons.
+**build an agent/app …** builds/orchestrates. In the main **Chat** tab,
+pick **🧭 Director (chat agent)** in the Agent selector (Auto-detect also
+routes research/troubleshoot/diagnose requests to the Director). Tools,
+code search/running and applying fixes are owner-gated; without the owner
+token the Director still answers plain questions with tools disabled and
+says so. Provider failover/quota responses work as in Chat.
+
 ## Director research / troubleshoot / fix loop
 
 Director & Agents → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or

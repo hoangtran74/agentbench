@@ -485,6 +485,27 @@
         <!-- DIRECTOR TAB -->
         <div id="director" class="panel">
             <div class="card">
+                <h3>🧭 Director chat</h3>
+                <p style="color:#8b949e; font-size:14px;">Chat with the Director like a chat agent — multi-turn, remembers this session. Ask a question, or say <b>research …</b>, <b>troubleshoot …</b>, <b>fix …</b> (paste an error log) and it runs the research → reproduce → proposed diff → your Approve/Reject → backup → verify loop right in the conversation. <b>build an agent/app …</b> builds it. Owner token required for tools/code-running. A new session is created only when you send the first message.</p>
+                <div style="display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;">
+                    <div style="min-width:200px; max-width:260px; flex:0 1 240px;">
+                        <button type="button" class="primary" style="width:100%;" onclick="newDirectorChat()">➕ New Director chat</button>
+                        <div id="dirChatSessions" style="margin-top:8px; font-size:13px; color:#8b949e;">No Director chats yet.</div>
+                    </div>
+                    <div style="flex:1; min-width:280px;">
+                        <div id="dirChatBox" style="max-height:420px; overflow:auto; border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
+                        <div style="display:flex; gap:8px; margin-top:8px; align-items:flex-start;">
+                            <textarea id="dirChatInput" rows="2" style="margin:0; flex:1;" placeholder="Message the Director… e.g. fix: paste traceback, or research: how does X work?" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendDirectorChat();}"></textarea>
+                            <button type="button" class="primary" onclick="sendDirectorChat()">Send</button>
+                        </div>
+                        <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:13px; color:#8b949e;">
+                            <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
+                            <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
                 <h3>Director — Autonomous Task Orchestrator</h3>
                 <p style="color:#8b949e; font-size:14px;">Assign a goal. <b>Build</b> creates sub agents, tools and apps. <b>Research / Troubleshoot / Fix</b> works like Muse: live web research with sources + code search, reproduce the issue, hypothesis, proposed diff, your Approve / Reject (or auto-apply), backup before edits, verify with a real command, iterate on failure, rollback available. Paste an error log as the goal. Secrets/.env are never touched.</p>
                 <div style="display:flex; gap:8px; align-items:flex-start;">
@@ -550,7 +571,10 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
                     <div style="display:flex; gap:10px; align-items:center;">
                         <span style="font-size:13px; color:#8b949e;">Agent:</span>
-                        <span class="badge-ok">Auto agent selection</span>
+                        <select id="chatAgentSelect" style="width:auto;" title="Auto-detect routes server-side; Director chats with the Director agent (research/troubleshoot/fix loop, owner-gated tools)">
+                            <option value="auto" selected>Auto agent selection</option>
+                            <option value="director">🧭 Director (chat agent)</option>
+                        </select>
                         <span class="route-line" id="lastRouteLine"></span>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center;">
@@ -1568,10 +1592,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         let flowPollTimer = null;
         let pendingRefined = null;  // {refined, style, label, mode, note}
         const APPROVAL_RE = /\[\[(?:APPROVAL|IMAGE|VIDEO):[A-Za-z0-9_=\-]*(\]\]|$)/g;
+        const DIRECTOR_LOOP_RE = /\[\[DIRECTOR_LOOP:[A-Za-z0-9_-]+\]\]/g;
         const TOOL_OK_RE = /\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\* ✓/g;
         function cleanStream(raw) {
             // hide successful tool-status lines and internal markers; failed calls (✗) stay visible
-            return raw.replace(APPROVAL_RE, '').replace(TOOL_OK_RE, '').replace(/\n{3,}/g, '\n\n').replace(/^\s+/, '');
+            return raw.replace(APPROVAL_RE, '').replace(DIRECTOR_LOOP_RE, '').replace(TOOL_OK_RE, '').replace(/\n{3,}/g, '\n\n').replace(/^\s+/, '');
         }
         const IMG_MARK_RE = /\[\[IMAGE:([A-Za-z0-9_=\-]+)\]\]/g;
         const VIDEO_MARK_RE = /\[\[VIDEO:([A-Za-z0-9_\-=]+)\]\]/g;
@@ -1604,7 +1629,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (id === 'director-agents') {
                 document.getElementById('director').classList.add('active');
                 document.getElementById('agents').classList.add('active');
-                loadAgents(); renderFlow();
+                loadAgents(); renderFlow(); loadDirectorChatSessions();
             } else if (document.getElementById(panelId)) {
                 document.getElementById(panelId).classList.add('active');
             }
@@ -1732,9 +1757,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             targetEl.innerHTML = DOTS_HTML;
             let accumulated = '';
             try {
+                const _headers = {'Content-Type': 'application/json'};
+                try { const _tok = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : ''; if (_tok) _headers['X-AgentBench-Owner-Token'] = _tok; } catch (e) {}
                 const res = await fetch(url, {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: _headers,
                     body: JSON.stringify(payload)
                 });
                 // Adopt the session the server assigned this send to, so
@@ -1755,13 +1782,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     accumulated += decoder.decode(value, { stream: true });
                     const displayOnly = cleanStream(accumulated);
                     if (displayOnly.trim()) {
-                        targetEl.innerHTML = renderMarkdown(displayOnly) + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + DOTS_HTML;
+                        targetEl.innerHTML = renderMarkdown(displayOnly) + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated) + DOTS_HTML;
                     }
                     const box = document.getElementById('chatBox');
                     if (box) box.scrollTop = box.scrollHeight;
                 }
                 const cleanFinal = cleanStream(accumulated).trim();
-                targetEl.innerHTML = renderMarkdown(cleanFinal || 'Done.') + imageCardsHtml(accumulated) + videoCardsHtml(accumulated);
+                targetEl.innerHTML = renderMarkdown(cleanFinal || 'Done.') + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated);
                 if (onComplete) onComplete(accumulated);
                 // Provider quota/token errors are shown in chat, not read aloud.
                 if (!cleanFinal.startsWith('⚠️')) speakText(cleanFinal);
@@ -2294,6 +2321,109 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             renderDirectorLoop(data.run);
             if (action === 'approve') pollDirectorLoop(id);
         }
+
+        function directorLoopCardsHtml(raw) {
+            const ids = [...String(raw || '').matchAll(/\[\[DIRECTOR_LOOP:([A-Za-z0-9_-]+)\]\]/g)].map(m => m[1]);
+            return [...new Set(ids)].map(id =>
+              `<div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+                 <button type="button" class="primary" onclick="directorLoopAction('${id}','approve')">✓ Approve fix & verify</button>
+                 <button type="button" class="danger" onclick="directorLoopAction('${id}','reject')">✕ Reject (files unchanged)</button>
+                 <button type="button" class="secondary" onclick="directorLoopAction('${id}','rollback')">⏪ Rollback</button>
+                 <button type="button" class="secondary" onclick="pollDirectorLoop('${id}')">↻ Loop status</button>
+               </div>`).join('');
+        }
+        // --- Director chat agent (multi-turn; session created on first submit) ---
+        let dirChatSessionId = null;
+        let dirChatFresh = true;
+        function dirChatBubble(role, html) {
+            const box = document.getElementById('dirChatBox');
+            const row = document.createElement('div');
+            row.className = 'msg-row ' + (role === 'user' ? 'user' : 'agent');
+            const bubble = document.createElement('div');
+            bubble.className = 'bubble';
+            bubble.innerHTML = html;
+            row.appendChild(bubble);
+            box.appendChild(row);
+            box.scrollTop = box.scrollHeight;
+            return bubble;
+        }
+        function newDirectorChat() {
+            // No session is created here; it appears on first submit.
+            dirChatSessionId = null;
+            dirChatFresh = true;
+            document.getElementById('dirChatBox').innerHTML = '';
+            document.getElementById('dirChatInput').focus();
+            loadDirectorChatSessions();
+        }
+        async function loadDirectorChatSessions() {
+            const host = document.getElementById('dirChatSessions');
+            if (!host) return;
+            try {
+                const res = await fetch('/api/chat/sessions?mode=director');
+                const data = await res.json();
+                const sessions = data.sessions || [];
+                host.innerHTML = sessions.length ? sessions.map(s =>
+                  `<div style="margin:4px 0;"><button type="button" class="secondary" style="width:100%; text-align:left; ${s.id === dirChatSessionId ? 'border-color:#58a6ff;' : ''}" onclick="openDirectorChat('${s.id}')">${escapeHtml(s.title || 'Director chat')} <span style="color:#8b949e;">(${s.message_count})</span></button></div>`).join('')
+                  : 'No Director chats yet.';
+            } catch (e) { host.textContent = 'Could not load Director chats.'; }
+        }
+        async function openDirectorChat(id) {
+            const res = await fetch('/api/chat/sessions/' + encodeURIComponent(id));
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) { alert(data.error || ('HTTP ' + res.status)); return; }
+            dirChatSessionId = id;
+            dirChatFresh = false;
+            document.getElementById('dirChatBox').innerHTML = '';
+            for (const m of (data.messages || [])) {
+                dirChatBubble(m.role, m.role === 'assistant'
+                    ? renderMarkdown(cleanStream(m.content || '')) + directorLoopCardsHtml(m.content || '')
+                    : renderMarkdown(m.content || ''));
+            }
+            loadDirectorChatSessions();
+        }
+        async function sendDirectorChat() {
+            const input = document.getElementById('dirChatInput');
+            const message = input.value.trim();
+            if (!message) return;
+            input.value = '';
+            dirChatBubble('user', renderMarkdown(message));
+            const bubble = dirChatBubble('assistant', DOTS_HTML);
+            let accumulated = '';
+            try {
+                const res = await ownerFetch('/api/director/chat', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message,
+                        session_id: dirChatSessionId || '',
+                        fresh_session: dirChatFresh && !dirChatSessionId,
+                        auto_approve: document.getElementById('dirChatAutoApprove').checked,
+                        target: document.getElementById('dirChatTarget').value }) });
+                const assigned = res.headers.get('X-Chat-Session');
+                if (assigned) { dirChatSessionId = assigned; dirChatFresh = false; }
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    bubble.innerHTML = renderMarkdown('⚠️ ' + (data.error || ('Director chat failed: HTTP ' + res.status + ' — owner token may be required (🔑 Owner).')));
+                    input.value = message;
+                    return;
+                }
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder();
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    accumulated += decoder.decode(value, { stream: true });
+                    const display = cleanStream(accumulated);
+                    if (display.trim()) bubble.innerHTML = renderMarkdown(display) + directorLoopCardsHtml(accumulated) + DOTS_HTML;
+                    const box = document.getElementById('dirChatBox');
+                    box.scrollTop = box.scrollHeight;
+                }
+                bubble.innerHTML = renderMarkdown(cleanStream(accumulated).trim() || 'Done.') + directorLoopCardsHtml(accumulated);
+            } catch (err) {
+                bubble.innerHTML = renderMarkdown('**Stream error:** ' + err.message + ' — your draft was restored.');
+                input.value = message;
+            }
+            loadDirectorChatSessions();
+            renderFlow();
+        }
         async function runDirector() {
             const goal = document.getElementById('directorGoal').value.trim();
             if (!goal) return;
@@ -2479,7 +2609,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const input = modeInputEl(mode);
             const message = input.value.trim();
             if (mode === 'audio') { await speakChat(message, mode); input.value = ''; return; }
-            const agent_id = 'auto';  // Director & Chat auto-routes server-side
+            const agent_id = (document.getElementById('chatAgentSelect') || {}).value || 'auto';  // auto routes server-side; director = Director chat agent
             if (!message && !modeFiles(mode).length) return;
             if (window.speechSynthesis) window.speechSynthesis.cancel();
             lastChatMessage = message;
@@ -4666,7 +4796,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 // render them as cards below, exactly like the live stream.
                 if (/^⚠️ (API quota|AI API quota)/.test(m.content || '')) bubble.classList.add('quota');
                 bubble.innerHTML = m.content ? (m.role === 'assistant'
-                    ? quotaBadgeHtml(m.content) + renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content)
+                    ? quotaBadgeHtml(m.content) + renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content) + directorLoopCardsHtml(m.content)
                     : renderMarkdown(m.content)) : '';
                 if (m.role === 'assistant') {
                     const media = sessionMessageHtml(m);
