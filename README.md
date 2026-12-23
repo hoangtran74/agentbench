@@ -426,8 +426,11 @@ upload, Agent flow Sankey + Console.
 
 **Voice enable:** the **🔇/🔊 Voice** toggle in Chat and Director & Agents
 makes the agent read its replies aloud; the choice and the speaking voice
-persist across reloads. Pick **Browser voice (instant)**, one of your saved
-voice profiles (cloned from its exact sample via `/api/speech`, never a
-default substitute), or a server voice. Every assistant message also has
+persist across reloads. The voice selector is **sorted by country**:
+optgroups are flag + country A–Z, with voice names A–Z inside each
+country — device/browser voices listed individually, your saved voice
+profiles (cloned from their exact sample via `/api/speech`, never a
+default substitute), and server voices filed under their country too.
+Every assistant message also has
 **🔊 Read to me / ⏹ Stop**. If server/profile speech fails, it falls back to
 the browser voice with a plain status note instead of silence.
