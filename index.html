@@ -7630,7 +7630,25 @@ function tw12IdeRunFile() {
   tw12TermRun(cmd);
 }
 async function tw12IdeInstallRequirements() {
-  tw12TermRun('python3 -m pip install -r requirements.txt');
+  /* Dedicated endpoint: creates the scope venv, runs python -m pip with
+     live output, and resumes once automatically if interrupted. */
+  const command = 'python -m pip install -r requirements.txt';
+  tw12TermPrint(tw12TermPromptText() + ' ' + command);
+  tw12ShowJob('running', command);
+  try {
+    const data = await tw12OwnerJson('/api/ide/install-requirements',
+      tw12JsonOpts('POST', { scope: tw12Ide.scope, timeout_sec: 900 }));
+    const jobId = data.job_id || (data.job && data.job.id);
+    if (jobId) tw12PollJob(jobId, command, 900);
+    else tw12FinishJob(data.job || data, command, 900);
+  } catch (e) {
+    tw12ShowJob('failed', command);
+    tw12TermPrint('Install requirements failed to start: ' + e.message);
+  }
+}
+function tw12IsPipInstall(command) {
+  return /(^|[\s;&|])(\S*\/)?python3?\s+-m\s+pip\s+install\b|(^|[\s;&|])pip3?\s+install\b/i
+    .test(command || '');
 }
 async function tw12IdeResetPackages() {
   if (!confirm('Reset the Python packages for scope "' + tw12Ide.scope + '"?')) return;
@@ -7691,7 +7709,7 @@ function tw12IsLongCommand(command) {
   return /(pip\s+install|setup\.py|playwright|npm\s+(install|ci|run\s+build)|yarn|pnpm|git\s+clone|Install-Module|apt|make\b|cmake|docker\s+(build|compose))/i
     .test(command);
 }
-async function tw12TermRun(command) {
+async function tw12TermRun(command, autoResumed) {
   const history = tw12TermHistory().filter(h => h !== command);
   history.push(command);
   tw12Save('agent-bench-term-history:' + tw12Term.shell, history.slice(-200));
@@ -7713,7 +7731,7 @@ async function tw12TermRun(command) {
       tw12El('tw12TermPrompt').textContent = tw12TermPromptText();
     }
     const runJobId = data.job_id || (data.job && data.job.id);
-    if (runJobId) tw12PollJob(runJobId, command, timeout);
+    if (runJobId) tw12PollJob(runJobId, command, timeout, autoResumed);
     else tw12FinishJob(data.job || data, command, timeout);
   } catch (e) {
     /* Lost start response: recover the running/finished job into this same
@@ -7723,10 +7741,19 @@ async function tw12TermRun(command) {
       const data = await tw12OwnerJson('/api/ide/jobs/latest?scope=' +
         encodeURIComponent(tw12Ide.scope) + '&shell=' + encodeURIComponent(tw12Term.shell));
       const latestId = data.job_id || (data.job && data.job.id);
-      if (latestId) { tw12PollJob(latestId, command, timeout); return; }
+      if (latestId) { tw12PollJob(latestId, command, timeout, autoResumed); return; }
     } catch (e2) {}
+    if (tw12IsPipInstall(command) && !autoResumed) {
+      /* Runner stopped without an exit code (e.g. server restarted):
+         resume the pip install once automatically — packages already
+         installed stay installed, cached wheels are reused. */
+      tw12TermPrint('pip install was interrupted — resuming automatically ' +
+        '(attempt 2 of 2); no manual re-run needed.');
+      tw12TermRun(command, true);
+      return;
+    }
     tw12ShowJob('failed', command);
-    tw12TermPrint('Could not recover the job. Re-run at 15 min if it timed out: ' + command);
+    tw12TermPrint('Could not recover the job: ' + e.message);
   }
 }
 function tw12ShowJob(state, command) {
@@ -7736,7 +7763,7 @@ function tw12ShowJob(state, command) {
   if (badge) badge.textContent = state + (command ? ': ' + command : '');
   tw12Job.started = Date.now();
 }
-function tw12PollJob(jobId, command, timeout) {
+function tw12PollJob(jobId, command, timeout, autoResumed) {
   tw12Job.id = jobId;
   if (tw12Job.timer) clearInterval(tw12Job.timer);
   let lastOutput = '';
@@ -7760,10 +7787,18 @@ function tw12PollJob(jobId, command, timeout) {
       }
       if (job.status !== 'running' && job.status !== 'pending') {
         clearInterval(tw12Job.timer); tw12Job.timer = null; tw12Job.id = null;
-        tw12FinishJob(job, command, timeout);
+        tw12FinishJob(job, command, timeout, true);
       }
     } catch (e) {
-      if (e.status >= 400 && e.status < 500) {
+      if (e.status === 404 && tw12IsPipInstall(command) && !autoResumed) {
+        /* Job vanished = terminal runner/server stopped mid-install
+           without reporting an exit code. Resume pip once automatically. */
+        clearInterval(tw12Job.timer); tw12Job.timer = null; tw12Job.id = null;
+        tw12TermPrint('Terminal runner stopped without reporting an exit ' +
+          'code — resuming pip install automatically (attempt 2 of 2); ' +
+          'packages already installed stay installed.');
+        tw12TermRun(command, true);
+      } else if (e.status >= 400 && e.status < 500) {
         clearInterval(tw12Job.timer); tw12Job.timer = null; tw12Job.id = null;
         tw12TermPrint('Job polling stopped: ' + e.message);
         tw12ShowJob('failed', command);
@@ -7774,13 +7809,20 @@ function tw12PollJob(jobId, command, timeout) {
   tick();
   tw12Job.timer = setInterval(tick, 1500);
 }
-function tw12FinishJob(job, command, timeout) {
+function tw12FinishJob(job, command, timeout, outputPrinted) {
   tw12ShowJob('done', '');
-  if (job.output) tw12TermPrint(job.output.replace(/\n$/, ''));
+  if (job.output && !outputPrinted) tw12TermPrint(job.output.replace(/\n$/, ''));
   const code = job.exit_code == null ? '' : ' (exit ' + job.exit_code + ')';
-  if (job.status === 'timeout' || job.timed_out) {
-    tw12TermPrint('Timed out after ' + timeout + 's' + code + '. ' +
-      'Set Timeout to 15 min and re-run: ' + command);
+  if (job.message) {
+    tw12TermPrint(job.message + code);
+  } else if (job.status === 'timeout' || job.timed_out) {
+    tw12TermPrint('Timed out after ' + (job.timeout || timeout) + 's' + code +
+      (tw12IsPipInstall(command)
+        ? ' even after one automatic resume; packages already installed ' +
+          'and cached wheels are kept.'
+        : '. Set Timeout to 15 min and re-run: ' + command));
+  } else if (job.status === 'failed' || job.status === 'cancelled') {
+    tw12TermPrint('— ' + job.status + code + ' —');
   } else {
     tw12TermPrint('— finished' + code + ' —');
   }

@@ -276,6 +276,20 @@ requires the owner token: a verified Owner/Run call sets an HttpOnly
 cookie the iframe page uses, since in-app requests cannot send the
 owner header.
 
+## Interrupted pip installs resume automatically
+
+Web IDE terminal `python -m pip install …`, the IDE **Install
+requirements** button, and Apps Run requirements installs stream live
+output and enforce their timeout even while pip prints nothing. If an
+attempt is interrupted (timeout, killed runner, signal — the old
+"terminal runner stopped without reporting an exit code"), it resumes
+once automatically with `python -m pip` in the same scope environment:
+packages already installed stay installed and downloaded wheels are
+reused from the shared pip cache, so no manual re-run is needed. If the
+resumed attempt also fails, the terminal/backend log says plainly why
+(timeout, signal, or exit code). Bare `pip`/`pip3` and `python3 -m pip`
+typed in the terminal are rewritten to the scope python's `-m pip`.
+
 ## Mark-LVIII Gemini key from .env
 
 If `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) is set in `.env`, Mark-LVIII's

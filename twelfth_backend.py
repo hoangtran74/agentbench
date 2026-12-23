@@ -30,6 +30,7 @@ Stdlib + fastapi/pydantic/httpx only.
 """
 import asyncio
 import base64
+import codecs
 import hashlib
 import hmac
 import io
@@ -38,6 +39,7 @@ import math
 import os
 import re
 import secrets
+import selectors
 import shutil
 import signal
 import socket
@@ -74,6 +76,14 @@ INSTALL_RE = re.compile(
     r"yarn\s+install|pnpm\s+install|git\s+clone|apt(-get)?\s+install|"
     r"install-module|install-package|cargo\s+build|make\b|cmake\b|"
     r"docker\s+(build|compose)|download)", re.I)
+# A pip install is resumable: packages already installed stay installed and
+# downloaded wheels stay in PIP_CACHE_DIR, so an interrupted attempt (timeout,
+# killed runner, signal) is resumed once automatically instead of asking
+# Hoang to re-run it by hand.
+PIP_INSTALL_RE = re.compile(r"(?:^|[\s;&|])(?:\S*/)?python3?\s+-m\s+pip\s+install\b"
+                            r"|(?:^|[\s;&|])pip3?\s+install\b", re.I)
+JOB_TIMEOUT_EXIT = 124
+JOB_CANCELLED_EXIT = 130
 BINARY_EXTS = {
     ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".obj", ".class",
     ".pyc", ".pyo", ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
@@ -129,7 +139,14 @@ class TerminalRun(BaseModel):
     command: str
     session_id: str = "default"
     timeout: int | None = None
+    # The Web IDE frontend sends timeout_sec; accept it instead of silently
+    # dropping the picker's value and falling back to a shorter default.
+    timeout_sec: int | None = None
     cwd: str | None = None
+
+    @property
+    def effective_timeout(self):
+        return self.timeout if self.timeout is not None else self.timeout_sec
 
 
 class RunFile(BaseModel):
@@ -137,7 +154,12 @@ class RunFile(BaseModel):
     path: str
     args: list[str] = Field(default_factory=list)
     timeout: int | None = None
+    timeout_sec: int | None = None
     session_id: str = "default"
+
+    @property
+    def effective_timeout(self):
+        return self.timeout if self.timeout is not None else self.timeout_sec
 
 
 class CompleteReq(BaseModel):
@@ -153,6 +175,11 @@ class PipReq(BaseModel):
     packages: list[str] = Field(default_factory=list)
     requirements: str | None = None  # path inside scope; default requirements.txt
     timeout: int | None = None
+    timeout_sec: int | None = None
+
+    @property
+    def effective_timeout(self):
+        return self.timeout if self.timeout is not None else self.timeout_sec
 
 
 class ImportGit(BaseModel):
@@ -776,14 +803,140 @@ def register_twelfth(app, ctx):
             "timeout": job["timeout"],
             "output": out[offset:], "output_offset": offset,
             "output_total": len(out), "truncated": job.get("truncated", False),
-            "rerun_hint": (f"Timed out after {job['timeout']}s — re-run with "
-                           f"timeout={INSTALL_TIMEOUT} for install/setup commands."
-                           if job["status"] == "timeout" and job["timeout"] < INSTALL_TIMEOUT
-                           else None),
+            "attempts": job.get("attempts", 1),
+            "resumed": bool(job.get("resumed")),
+            "message": job.get("message"),
+            "rerun_hint": job.get("message") or (
+                f"Timed out after {job['timeout']}s — re-run with "
+                f"timeout={INSTALL_TIMEOUT} for install/setup commands."
+                if job["status"] == "timeout" and job["timeout"] < INSTALL_TIMEOUT
+                else None),
         }
+
+    def _signal_name(code):
+        try:
+            return signal.Signals(-int(code)).name
+        except Exception:
+            return f"signal {-int(code)}"
+
+    def _is_interrupted(code, timed_out):
+        # Direct child killed by a signal -> negative code. Through a shell
+        # (terminal `python -m pip …`) the same death is reported as
+        # 128+signal, e.g. 137 for SIGKILL (OOM / runner kill).
+        return bool(timed_out or code is None or code < 0
+                    or 128 < code <= 128 + 64)
+
+    def _interrupted_reason(code, timed_out, timeout):
+        if timed_out:
+            return f"timed out after {timeout}s"
+        if code is not None and code < 0:
+            return f"was killed by {_signal_name(code)} (exit {code})"
+        if code is not None and 128 < code <= 128 + 64:
+            return (f"was killed by {_signal_name(-(code - 128))} "
+                    f"(exit {code})")
+        if code is None:
+            return "stopped without reporting an exit code"
+        return f"failed (exit {code})"
+
+    def _is_resumable_pip(kind, command, argv):
+        if kind == "pip-install":
+            return True
+        text = command or " ".join(str(a) for a in (argv or []))
+        return bool(PIP_INSTALL_RE.search(text or ""))
+
+    def _run_streaming(argv, cwd, env, append, job, timeout, on_line=None):
+        """Run argv streaming live output; enforce deadline/cancel even
+        when the child prints nothing (the old readline() loop only checked
+        after a line arrived, so a silent pip download could hang past its
+        timeout and then die with no exit code reported).
+        Returns (exit_code, timed_out). Timeout -> 124, cancel -> 130,
+        signal death keeps its negative code so the caller can say why."""
+        proc = subprocess.Popen(
+            argv, cwd=cwd, env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            start_new_session=True)
+        job["proc"] = proc
+        deadline = _now() + timeout
+        timed_out = False
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        pending = ""
+
+        def emit(text):
+            nonlocal pending
+            if not text:
+                return
+            append(text)
+            if on_line is not None:
+                pending += text
+                while "\n" in pending:
+                    line, pending = pending.split("\n", 1)
+                    on_line(line)
+
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        os.set_blocking(fd, False)
+        sel = selectors.DefaultSelector()
+        sel.register(fd, selectors.EVENT_READ)
+        try:
+            while True:
+                if job["status"] == "cancelled":
+                    _kill_tree(proc)
+                    break
+                if _now() > deadline and proc.poll() is None:
+                    timed_out = True
+                    _kill_tree(proc)
+                    break
+                events = sel.select(timeout=0.2)
+                for _key, _mask in events:
+                    try:
+                        chunk = os.read(fd, 65536)
+                    except BlockingIOError:
+                        chunk = b""
+                    except OSError:
+                        chunk = b""
+                    if chunk:
+                        emit(decoder.decode(chunk))
+                    else:
+                        sel.unregister(fd)
+                if proc.poll() is not None:
+                    # Drain whatever is left, briefly.
+                    for _ in range(20):
+                        try:
+                            chunk = os.read(fd, 65536)
+                        except Exception:
+                            break
+                        if not chunk:
+                            break
+                        emit(decoder.decode(chunk))
+                    break
+        finally:
+            sel.close()
+            try:
+                emit(decoder.decode(b"", final=True))
+            except Exception:
+                pass
+            if pending and on_line is not None:
+                on_line(pending)
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+        code = proc.wait()
+        if job["status"] == "cancelled":
+            return JOB_CANCELLED_EXIT, False
+        if timed_out:
+            return JOB_TIMEOUT_EXIT, True
+        return code, False
+
+    def _resume_note(reason):
+        return (f"\n[pip install {reason} — resuming automatically "
+                f"(attempt 2 of 2) with python -m pip; packages already "
+                f"installed stay installed and cached wheels are reused, "
+                f"so no manual re-run is needed]\n")
 
     def start_job(kind, scope_id, cwd, argv=None, fn=None, shell=None,
                   command=None, timeout=None, env_extra=None):
+        resumable_pip = _is_resumable_pip(kind, command, argv)
         if timeout is None:
             timeout = INSTALL_TIMEOUT if command and INSTALL_RE.search(command) else DEFAULT_TIMEOUT
         timeout = max(1, min(int(timeout), MAX_TIMEOUT))
@@ -791,7 +944,8 @@ def register_twelfth(app, ctx):
                "shell": shell, "command": command, "cwd": cwd,
                "status": "running", "exit_code": None, "started": _now(),
                "finished": None, "timeout": timeout, "output": "",
-               "proc": None, "truncated": False}
+               "proc": None, "truncated": False, "attempts": 1,
+               "resumed": False, "message": None}
         with jobs_lock:
             jobs[job["id"]] = job
             # Keep the registry bounded; finished jobs go first.
@@ -812,45 +966,86 @@ def register_twelfth(app, ctx):
         def runner():
             try:
                 if fn is not None:
-                    code = fn(append, job) or 0
-                    job["exit_code"] = int(code)
-                    job["status"] = "done" if code == 0 else "failed"
+                    code = fn(append, job)
+                    code = 0 if code is None else int(code)
+                    job["exit_code"] = code
+                    if job["status"] == "cancelled":
+                        job["exit_code"] = JOB_CANCELLED_EXIT
+                        job["message"] = "Cancelled."
+                    elif code == 0:
+                        job["status"] = "done"
+                        if job.get("resumed"):
+                            job["message"] = ("pip install resumed automatically "
+                                              "and completed.")
+                    elif code == -2:
+                        job["status"] = "timeout"
+                        job["exit_code"] = JOB_TIMEOUT_EXIT
+                        job["message"] = (
+                            f"Timed out after {timeout}s"
+                            + (" even after one automatic resume; packages "
+                               "already installed and cached wheels are kept."
+                               if job.get("resumed") else "."))
+                    else:
+                        job["status"] = "failed"
+                        job["message"] = _interrupted_reason(code, False, timeout)
+                        job["message"] = job["message"][0].upper() + job["message"][1:] + "."
                 else:
-                    proc = subprocess.Popen(
-                        argv, cwd=cwd, env=child_env(env_extra, scope_id),
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        stdin=subprocess.DEVNULL, text=True, errors="replace",
-                        start_new_session=True)
-                    job["proc"] = proc
-                    deadline = _now() + timeout
-                    assert proc.stdout is not None
+                    attempt = 0
                     while True:
-                        line = proc.stdout.readline()
-                        if line:
-                            append(line)
-                        if proc.poll() is not None:
-                            rest = proc.stdout.read()
-                            if rest:
-                                append(rest)
-                            break
-                        if job["status"] == "cancelled":
-                            break
-                        if _now() > deadline:
-                            job["status"] = "timeout"
-                            _kill_tree(proc)
-                            append(f"\n[timed out after {timeout}s]\n")
-                            break
-                        if not line:
-                            time.sleep(0.05)
-                    job["exit_code"] = proc.poll()
-                    if job["status"] == "running":
-                        job["status"] = "done" if proc.returncode == 0 else "failed"
+                        attempt += 1
+                        job["attempts"] = attempt
+                        code, timed_out = _run_streaming(
+                            argv, cwd, child_env(env_extra, scope_id),
+                            append, job, timeout)
+                        interrupted = _is_interrupted(code, timed_out)
+                        if (resumable_pip and interrupted and attempt == 1
+                                and job["status"] != "cancelled"):
+                            job["resumed"] = True
+                            append(_resume_note(_interrupted_reason(
+                                code, timed_out, timeout)))
+                            log_console("IDE", "pip install interrupted; "
+                                               "resuming automatically once")
+                            continue
+                        break
+                    job["exit_code"] = int(code)
+                    if job["status"] == "cancelled":
+                        job["message"] = "Cancelled."
+                    elif timed_out:
+                        job["status"] = "timeout"
+                        append(f"\n[timed out after {timeout}s"
+                               + (" on the resumed attempt" if job["resumed"] else "")
+                               + "]\n")
+                        job["message"] = (
+                            f"Timed out after {timeout}s"
+                            + (" even after one automatic resume; packages "
+                               "already installed and cached wheels are kept."
+                               if job["resumed"] else "."))
+                    elif code == 0:
+                        job["status"] = "done"
+                        if job["resumed"]:
+                            append("\n[pip install resumed automatically "
+                                   "and completed]\n")
+                            job["message"] = ("pip install resumed automatically "
+                                              "and completed.")
+                    else:
+                        job["status"] = "failed"
+                        reason = _interrupted_reason(code, False, timeout)
+                        job["message"] = reason[0].upper() + reason[1:] + (
+                            " after one automatic resume." if job["resumed"]
+                            else ".")
+                        append(f"\n[{job['message']}]\n")
             except Exception as e:  # plain failure, never a generic shrug
                 append(f"\n[error: {e}]\n")
                 if job["status"] == "running":
                     job["status"] = "failed"
                     job["exit_code"] = job.get("exit_code") or 1
+                    job["message"] = f"Runner error: {e}"
             finally:
+                if job["status"] == "running":
+                    job["status"] = "failed"
+                if job.get("exit_code") is None:
+                    job["exit_code"] = (JOB_CANCELLED_EXIT
+                                        if job["status"] == "cancelled" else 1)
                 job["finished"] = _now()
                 job["proc"] = None
 
@@ -900,9 +1095,10 @@ def register_twelfth(app, ctx):
             sh = "pwsh"
         if sh not in SHELLS:
             raise ValueError(f"Unknown shell {shell!r}; use one of {', '.join(SHELLS)}.")
-        # Never bare pip/pip3: it may belong to a different interpreter
-        # than the app scope. Rewrite to the scope python's -m pip.
-        command = re.sub(r"(^|&&|\|\||;)\s*pip3?\s+",
+        # Never bare pip/pip3, and never a stray python3: either may belong
+        # to a different interpreter than the app scope. Rewrite both to
+        # the scope python's -m pip (Hoang's localhost rule).
+        command = re.sub(r"(^|&&|\|\||;)\s*(?:pip3?|python3?\s+-m\s+pip)\s+",
                          r"\1 " + venv_python(scope_id) + " -m pip ",
                          command)
         if sh == "python":
@@ -1113,7 +1309,7 @@ def register_twelfth(app, ctx):
             return _err(415, f"Don't know how to run {ext or 'this file'}; "
                              "supported: .py .sh .js .ps1 or an executable file.")
         job = start_job("run-file", scope_id, os.path.dirname(full), argv=argv,
-                        command=f"run {req.path}", timeout=req.timeout)
+                        command=f"run {req.path}", timeout=req.effective_timeout)
         return {"ok": True, "job": job_view(job)}
 
     # ======================================================================
@@ -1149,7 +1345,7 @@ def register_twelfth(app, ctx):
             if not os.path.isdir(target):
                 job = start_job("terminal", scope_id, cwd,
                                 fn=lambda a, j, t=target: (a(f"cd: no such directory: {t}\n"), 1)[1],
-                                shell=shell, command=command, timeout=req.timeout)
+                                shell=shell, command=command, timeout=req.effective_timeout)
                 return {"ok": True, "job": job_view(job)}
             sessions[key] = {"cwd": target}
             cwd = target
@@ -1157,19 +1353,27 @@ def register_twelfth(app, ctx):
             if not rest:
                 job = start_job("terminal", scope_id, cwd,
                                 fn=lambda a, j, t=target: (a(rel_of(t) + "\n"), 0)[1],
-                                shell=shell, command=command, timeout=req.timeout)
+                                shell=shell, command=command, timeout=req.effective_timeout)
                 return {"ok": True, "job": job_view(job)}
         if shell in ("bash", "sh", "pwsh") and rest == "pwd":
             job = start_job("terminal", scope_id, cwd,
                             fn=lambda a, j, t=cwd: (a(rel_of(t) + "\n"), 0)[1],
-                            shell=shell, command=command, timeout=req.timeout)
+                            shell=shell, command=command, timeout=req.effective_timeout)
             return {"ok": True, "job": job_view(job)}
+        if PIP_INSTALL_RE.search(rest):
+            # Install into this scope's own environment, creating it first
+            # if needed, so packages persist for later commands/app runs.
+            try:
+                ensure_venv(scope_id)
+            except Exception as e:
+                return _err(503, f"Could not create the Python environment "
+                                 f"for {scope_id}: {e}")
         try:
             shell, argv = shell_argv(shell, rest, scope_id)
         except ValueError as e:
             return _err(503, str(e))
         job = start_job("terminal", scope_id, cwd, argv=argv, shell=shell,
-                        command=command, timeout=req.timeout)
+                        command=command, timeout=req.effective_timeout)
         return {"ok": True, "job": job_view(job)}
 
     @app.get("/api/twelfth/ide/terminal/jobs")
@@ -1339,20 +1543,35 @@ def register_twelfth(app, ctx):
                     return 1
                 argv += ["-r", req_file]
             append("$ " + " ".join(argv) + "\n")
-            proc = subprocess.Popen(argv, cwd=root, env=child_env(scope_id=scope_id),
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, errors="replace", start_new_session=True)
-            job["proc"] = proc
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                append(line)
-                if job["status"] == "cancelled":
-                    _kill_tree(proc)
-                    break
-            return proc.wait()
+            # Live output + deadline enforced even while pip is silent;
+            # an interrupted attempt resumes once automatically (installed
+            # packages stay, wheels are cached) — no manual re-run.
+            for attempt in (1, 2):
+                job["attempts"] = attempt
+                code, timed_out = _run_streaming(
+                    argv, root, child_env(scope_id=scope_id), append, job,
+                    job["timeout"])
+                if code == 0:
+                    if attempt == 2:
+                        append("\n[pip install resumed automatically "
+                               "and completed]\n")
+                    return 0
+                interrupted = _is_interrupted(code, timed_out)
+                if interrupted and attempt == 1 \
+                        and job["status"] != "cancelled":
+                    job["resumed"] = True
+                    append(_resume_note(_interrupted_reason(
+                        code, timed_out, job["timeout"])))
+                    continue
+                if timed_out:
+                    append(f"\n[timed out after {job['timeout']}s"
+                           " on the resumed attempt]\n")
+                    return -2
+                return code
+            return 1
 
         job = start_job("pip-install", scope_id, root, fn=work,
-                        command="pip install", timeout=req.timeout or INSTALL_TIMEOUT)
+                        command="pip install", timeout=req.effective_timeout or INSTALL_TIMEOUT)
         return {"ok": True, "job": job_view(job)}
 
     @app.post("/api/twelfth/ide/pip/reset")
@@ -1802,45 +2021,60 @@ def register_twelfth(app, ctx):
         Network stalls fail plainly (--timeout/--retries) instead of
         hanging forever; wheels come from the shared PIP_CACHE_DIR and
         binaries are preferred so nothing builds from source needlessly.
+        An interrupted attempt (timeout / killed runner / signal) resumes
+        once automatically: packages already installed stay installed,
+        cached wheels are reused, and if everything is in fact satisfied
+        the resumed attempt is skipped entirely.
         Returns exit code, or -2 on install timeout.
         """
         argv = [py, "-m", "pip", "install", "--disable-pip-version-check",
                 "--no-input", "--prefer-binary", "--progress-bar", "off",
                 "--timeout", "30", "--retries", "3", "-r", req_file]
         append("$ " + " ".join(argv[2:]) + "\n")
-        proc = subprocess.Popen(
-            argv, cwd=folder, env=child_env(scope_id=scope_id),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, errors="replace", start_new_session=True)
-        job["proc"] = proc
-        deadline = _now() + INSTALL_TIMEOUT
-        assert proc.stdout is not None
-        while True:
-            line = proc.stdout.readline()
-            if line:
-                append(line)
-                logf.write(line.encode(errors="replace"))
-                logf.flush()
+
+        def tee(text):
+            append(text)
+            logf.write(text.encode(errors="replace"))
+            logf.flush()
+
+        def on_line(line):
+            if line.strip():
                 state["install_message"] = line.strip()[:200]
-            if proc.poll() is not None:
-                rest = proc.stdout.read()
-                if rest:
-                    append(rest)
-                    logf.write(rest.encode(errors="replace"))
-                    logf.flush()
-                break
-            if job["status"] == "cancelled":
-                _kill_tree(proc)
-                break
-            if _now() > deadline:
-                append(f"\nRequirements install timed out after "
-                       f"{INSTALL_TIMEOUT}s — check network/PyPI access, "
-                       "then Run again (downloaded wheels are cached).\n")
-                _kill_tree(proc)
+
+        for attempt in (1, 2):
+            job["attempts"] = attempt
+            code, timed_out = _run_streaming(
+                argv, folder, child_env(scope_id=scope_id), tee, job,
+                INSTALL_TIMEOUT, on_line=on_line)
+            if code == 0:
+                if attempt == 2:
+                    tee("\n[pip install resumed automatically and completed]\n")
+                return 0
+            interrupted = _is_interrupted(code, timed_out)
+            if interrupted and attempt == 1 and job["status"] != "cancelled":
+                job["resumed"] = True
+                note = _resume_note(_interrupted_reason(
+                    code, timed_out, INSTALL_TIMEOUT))
+                tee(note)
+                state["install_message"] = (
+                    "pip install interrupted — resuming automatically…")
+                log_console("APPS", "Requirements install interrupted; "
+                                    "resuming automatically once")
+                satisfied, _missing = requirements_satisfied(py, req_file)
+                if satisfied:
+                    tee("All requirements already installed after the "
+                        "interrupted attempt — skipping the resumed "
+                        "pip install.\n")
+                    return 0
+                continue
+            if timed_out:
+                tee(f"\nRequirements install timed out after "
+                    f"{INSTALL_TIMEOUT}s even after one automatic resume "
+                    f"— check network/PyPI access. Packages already "
+                    f"installed and downloaded wheels are kept.\n")
                 return -2
-            if not line:
-                time.sleep(0.05)
-        return proc.wait()
+            return code
+        return 1
 
     def start_backend(name, install=True):
         folder, exact = app_folder(name)
@@ -1917,9 +2151,13 @@ def register_twelfth(app, ctx):
                                 state.update(phase="failed", exit_code=code)
                                 append("Requirements install "
                                        + ("timed out" if code == -2 else
-                                          f"failed (exit {code})")
+                                          _interrupted_reason(code, False,
+                                                              INSTALL_TIMEOUT))
+                                       + (" after one automatic resume"
+                                          if job.get("resumed") else "")
                                        + "; see live pip output in the "
-                                         "backend log above.\n")
+                                         "backend log above. Packages already "
+                                         "installed and cached wheels are kept.\n")
                                 return code if code > 0 else 1
                             Path(marker).write_text(digest)
                             append("Requirements installed; hash stamp saved "
