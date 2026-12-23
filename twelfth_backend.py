@@ -253,6 +253,11 @@ def register_twelfth(app, ctx):
             auth = request.headers.get("authorization") or ""
             if auth.lower().startswith("bearer "):
                 presented = auth[7:].strip()
+        if not presented:
+            # Iframe navigations and in-app fetch()/form posts cannot send
+            # the owner header; a verified header call sets this HttpOnly
+            # cookie (path /api/) so the app viewer relay works at all.
+            presented = (request.cookies.get("agentbench_owner") or "").strip()
         if not presented or not hmac.compare_digest(presented, expected):
             return _err(403, "Owner token rejected: entered token does not match "
                              "AGENTBENCH_OWNER_TOKEN in the server .env exactly; "
@@ -260,11 +265,22 @@ def register_twelfth(app, ctx):
                              "the same token once via the Owner button.")
         return None
 
+    def with_owner_cookie(resp):
+        """Attach the relay cookie to a verified owner response."""
+        token = owner_token()
+        if token and isinstance(resp, (dict, JSONResponse)):
+            if isinstance(resp, dict):
+                resp = JSONResponse(resp)
+            resp.set_cookie("agentbench_owner", token, httponly=True,
+                            samesite="lax", path="/api/")
+        return resp
+
     def gate_ws(websocket):
         expected = owner_token()
         if not expected:
             return False
         presented = ((websocket.headers.get("x-agentbench-owner-token")
+                     or websocket.cookies.get("agentbench_owner")
                      or websocket.query_params.get("token") or "")).strip()
         if not presented:
             auth = websocket.headers.get("authorization") or ""
@@ -1597,13 +1613,28 @@ def register_twelfth(app, ctx):
                 "static" if os.path.isfile(os.path.join(cand["path"], "index.html"))
                 else "folder")
             status = backend_status(name)
+            has_main = os.path.isfile(os.path.join(cand["path"], "main.py"))
+            has_front = os.path.isfile(os.path.join(cand["path"], "index.html"))
             apps.append({
-                "name": name, "type": kind, "files": cand["files"],
+                "name": name, "type": kind, "kind": kind,
+                "files": cand["files"],
                 "path": rel_of(cand["path"]),
                 "auto_registered": bool(reg["apps"][name].get("auto_registered")),
-                "has_frontend": os.path.isfile(os.path.join(cand["path"], "index.html")),
+                "has_main_py": has_main,
+                "has_frontend": has_front,
+                # Hybrid: static index.html whose buttons call main.py.
+                # Kind is re-derived from the folder on every scan, so
+                # adding main.py upgrades static -> hybrid automatically.
+                "hybrid": bool(has_main and has_front),
+                "frontend_url": f"/apps/{name}/" if has_front else None,
+                "viewer_url": (f"/api/apps/{name}/backend/proxy/"
+                               if has_main else
+                               f"/apps/{name}/" if has_front else None),
                 "script_delivery": script_delivery(name),
                 "backend": status,
+                "backend_status": status.get("status"),
+                "running": status.get("status") == "running",
+                "port": status.get("port"),
             })
         if changed:
             save_registry(reg)
@@ -1982,27 +2013,28 @@ def register_twelfth(app, ctx):
     def backend_start(request: Request, name: str, install: bool = True):
         if (r := gate(request)) is not None:
             return r
-        return start_backend(name, install=install)
+        return with_owner_cookie(start_backend(name, install=install))
 
     @app.post("/api/twelfth/apps/{name}/backend/stop")
     def backend_stop(request: Request, name: str):
         if (r := gate(request)) is not None:
             return r
         stopped = stop_backend(name)
-        return {"ok": True, "stopped": stopped, "backend": backend_status(name)}
+        return with_owner_cookie(
+            {"ok": True, "stopped": stopped, "backend": backend_status(name)})
 
     @app.post("/api/twelfth/apps/{name}/backend/restart")
     def backend_restart(request: Request, name: str):
         if (r := gate(request)) is not None:
             return r
         stop_backend(name)
-        return start_backend(name)
+        return with_owner_cookie(start_backend(name))
 
     @app.get("/api/twelfth/apps/{name}/backend/status")
     def backend_status_ep(request: Request, name: str):
         if (r := gate(request)) is not None:
             return r
-        return {"ok": True, "backend": backend_status(name)}
+        return with_owner_cookie({"ok": True, "backend": backend_status(name)})
 
     @app.get("/api/twelfth/apps/{name}/backend/logs")
     def backend_logs(request: Request, name: str, chars: int = 6000):
@@ -2025,13 +2057,115 @@ def register_twelfth(app, ctx):
                               backend=status)
         return port, None
 
+    # Hybrid apps (static index.html + main.py just added): the page must
+    # be served same-origin THROUGH this relay, not as a standalone
+    # static file, or its buttons' fetch('/api/...') hits Agent Bench's
+    # own API (404/422) and fetch('api/...') hits the static folder.
+    # The shim below rewrites absolute-path fetch/XHR/WebSocket/form
+    # targets to the proxy base; relative URLs already resolve under it.
+    _SECRET_FILES = {"api_keys.json", "engine_config.json"}
+
+    def _is_secret_rel(rel):
+        base = os.path.basename(rel or "").lower()
+        return base in _SECRET_FILES or base.startswith(".env")
+
+    def _proxy_base(name):
+        return f"/api/apps/{urllib.parse.quote(name)}/backend/proxy"
+
+    def _hybrid_shim(name):
+        base = _proxy_base(name)
+        ws_base = f"/api/apps/{urllib.parse.quote(name)}/backend/proxy-ws"
+        return ("<script>(function(){var B=" + json.dumps(base) +
+                ",W=" + json.dumps(ws_base) + ";"
+                "function rw(u){try{if(typeof u!=='string')return u;"
+                "if(u.startsWith(B+'/')||u===B)return u;"
+                "if(u.startsWith('/')&&!u.startsWith('//'))return B+u;"
+                "var a=new URL(u,location.href);"
+                "if(a.origin===location.origin&&!a.pathname.startsWith(B+'/'))"
+                "return B+a.pathname+a.search+a.hash;return u;}"
+                "catch(e){return u;}}"
+                "var f=window.fetch;if(f)window.fetch=function(u,o){"
+                "if(u&&typeof u==='object'&&u.url)u=new Request(rw(u.url),u);"
+                "else u=rw(u);return f.call(this,u,o);};"
+                "var xo=XMLHttpRequest.prototype.open;"
+                "XMLHttpRequest.prototype.open=function(m,u){"
+                "arguments[1]=rw(u);return xo.apply(this,arguments);};"
+                "var WS=window.WebSocket;if(WS){var NW=function(u,p){"
+                "try{var a=new URL(u,location.href);"
+                "if(a.host===location.host&&!a.pathname.startsWith(W+'/'))"
+                "u=(location.protocol==='https:'?'wss://':'ws://')"
+                "+location.host+W+a.pathname+a.search;}catch(e){}"
+                "return p?new WS(u,p):new WS(u);};NW.prototype=WS.prototype;"
+                "NW.CONNECTING=WS.CONNECTING;NW.OPEN=WS.OPEN;"
+                "NW.CLOSING=WS.CLOSING;NW.CLOSED=WS.CLOSED;"
+                "window.WebSocket=NW;}"
+                "document.addEventListener('submit',function(e){"
+                "var fm=e.target;if(fm&&fm.action)fm.action=rw(fm.action);"
+                "},true);})();</script>")
+
+    def _rewrite_html(html, name):
+        base = _proxy_base(name)
+        # Absolute asset/link/form paths in backend- or static-served
+        # HTML would escape the proxy and 404 on Agent Bench itself.
+        html = re.sub(r'((?:src|href|action)\s*=\s*["\'])/(?!/|api/apps/)',
+                      r"\1" + base + "/", html, flags=re.I)
+        shim = _hybrid_shim(name)
+        if "</head>" in html.lower():
+            i = html.lower().index("</head>")
+            return html[:i] + shim + html[i:]
+        return shim + html
+
+    def _static_fallback(name, path):
+        """Serve the app's own static file for a relay GET, or None.
+
+        API-only main.py (no static mount) 404s on / and /app.js; the
+        hybrid page/assets live in the app folder, so serve them here
+        same-origin with the API shim injected into HTML."""
+        folder, exact = app_folder(name)
+        rel = urllib.parse.unquote(path or "").lstrip("/") or "index.html"
+        if _is_secret_rel(rel):
+            return None
+        try:
+            full = inside(folder, rel)
+        except ValueError:
+            return None
+        if os.path.isdir(full):
+            full = os.path.join(full, "index.html")
+        if not os.path.isfile(full):
+            return None
+        import mimetypes
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        if ctype.startswith("text/html"):
+            with open(full, encoding="utf-8", errors="replace") as fh:
+                return Response(_rewrite_html(fh.read(), exact),
+                                media_type="text/html",
+                                headers={"Cache-Control": "no-store"})
+        with open(full, "rb") as fh:
+            return Response(fh.read(), media_type=ctype,
+                            headers={"Cache-Control": "no-store"})
+
     @app.api_route("/api/twelfth/apps/{name}/relay/{path:path}",
                    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
-    async def relay_http(request: Request, name: str, path: str):
+    @app.api_route("/api/twelfth/apps/{name}/relay",
+                   methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    @app.api_route("/api/apps/{name}/backend/proxy/{path:path}",
+                   methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    @app.api_route("/api/apps/{name}/backend/proxy",
+                   methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    async def relay_http(request: Request, name: str, path: str = ""):
         if (r := gate(request)) is not None:
             return r
+        folder, exact = app_folder(name)
+        has_main = os.path.isfile(os.path.join(folder, "main.py"))
         port, err = relay_target(name)
         if err is not None:
+            # Backend starting/stopped: still serve the hybrid page and
+            # its assets so the viewer is not blank; API calls get the
+            # plain 503 naming the backend state.
+            if request.method in ("GET", "HEAD") and has_main:
+                fb = _static_fallback(exact, path)
+                if fb is not None:
+                    return fb
             return err
         url = f"http://127.0.0.1:{port}/{path}"
         if request.url.query:
@@ -2039,17 +2173,35 @@ def register_twelfth(app, ctx):
         headers = {k: v for k, v in request.headers.items()
                    if k.lower() not in ("host", "content-length",
                                         "x-agentbench-owner-token", "authorization",
-                                        "connection")}
+                                        "connection", "cookie")}
         body = await request.body()
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with httpx.AsyncClient(timeout=60, trust_env=False) as client:  # localhost relay must never go via HTTP(S)_PROXY
                 resp = await client.request(request.method, url, headers=headers,
                                             content=body)
         except Exception as e:
-            return _err(502, f"Relay to backend on port {port} failed: {e}")
+            if request.method in ("GET", "HEAD") and has_main:
+                fb = _static_fallback(exact, path)
+                if fb is not None:
+                    return fb
+            return _err(502, f"Relay to backend on port {port} failed: {e}",
+                        backend=backend_status(exact))
+        if resp.status_code == 404 and request.method in ("GET", "HEAD") and has_main:
+            fb = _static_fallback(exact, path)
+            if fb is not None:
+                return fb
         out_headers = {k: v for k, v in resp.headers.items()
                        if k.lower() not in ("content-length", "transfer-encoding",
                                             "connection", "content-encoding")}
+        loc = out_headers.get("location") or out_headers.get("Location")
+        if loc and loc.startswith("/") and not loc.startswith("//"):
+            out_headers["location"] = _proxy_base(exact) + loc
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if has_main and "text/html" in ctype and resp.content:
+            return Response(
+                _rewrite_html(resp.content.decode("utf-8", "replace"), exact),
+                status_code=resp.status_code, headers=out_headers,
+                media_type="text/html")
         return Response(resp.content, status_code=resp.status_code,
                         headers=out_headers)
 
@@ -2086,6 +2238,7 @@ def register_twelfth(app, ctx):
         return head + payload
 
     @app.websocket("/api/twelfth/apps/{name}/relay-ws/{path:path}")
+    @app.websocket("/api/apps/{name}/backend/proxy-ws/{path:path}")
     async def relay_ws(websocket: WebSocket, name: str, path: str):
         if not gate_ws(websocket):
             await websocket.close(code=4403)

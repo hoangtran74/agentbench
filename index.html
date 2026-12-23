@@ -1187,7 +1187,9 @@
           <p class="tw12-note">Apps live in <code>apps/&lt;name&gt;/</code>. A folder with files registers
             automatically under its exact name; a root <code>main.py</code> makes it a server app whose
             real backend starts on Run (requirements install into its own environment first).
-            Static pages open live in the preview. Import, the Web IDE and backends are owner-only.</p>
+            Static pages open live in the preview. Hybrid apps (index.html + main.py)
+            load through the backend proxy so their buttons call main.py.
+            Import, the Web IDE and backends are owner-only.</p>
         </details>
         <div id="appList"><span class="tw12-note">Loading apps…</span></div>
       </div>
@@ -7080,7 +7082,8 @@ function tw12RenderApps() {
       const starting = ['starting', 'installing', 'waiting'].includes(st);
       return '<div class="tw12-app-row' + (viewed ? ' viewed' : '') + '">' +
         '<div><b>' + tw12Esc(a.name) + '</b> ' + tw12BackendBadgeHtml(a) +
-        '<div class="dim">' + tw12Esc(a.description || a.type || '') +
+        '<div class="dim">' + tw12Esc(a.description ||
+          (a.hybrid ? 'hybrid · index.html + main.py' : a.type || '')) +
         (viewed ? ' · ▲ In viewer — same app' : '') + '</div></div>' +
         '<div class="actions">' +
         '<button type="button" class="secondary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\')">View</button>' +
@@ -7151,26 +7154,49 @@ async function tw12ViewApp(name, runBackend) {
     tw12GuiStart(name);
   } else {
     tw12GuiStop();
-    if (info.has_frontend) {
-      /* Inline-script delivery for voice_studio/media_studio and external
-         for the rest is chosen server-side via frontend_url (item 32). */
+    if (isServer) {
+      /* Hybrid (index.html + main.py just added) and server-only apps
+         alike: the page must load THROUGH the backend proxy same-origin
+         or its buttons' fetch() never reaches main.py. Loading the
+         static index.html standalone was the dead-buttons bug. View
+         auto-starts the backend; the poller swaps the frame to the
+         proxy the moment the port accepts. */
+      const proxyUrl = info.viewer_url ||
+        ('/api/apps/' + encodeURIComponent(name) + '/backend/proxy/');
+      frame.dataset.proxyFor = '';
+      if (info.running || app.running || app.backend_status === 'running') {
+        frame.src = proxyUrl;
+        frame.dataset.proxyFor = name;
+        banner.textContent = info.hybrid
+          ? '▶ Live — page + main.py backend (same-origin proxy)'
+          : '▶ Live (backend relay)';
+      } else {
+        frame.removeAttribute('src');
+        banner.textContent = '◐ Starting main.py backend…' +
+          (info.hybrid ? ' page loads through its proxy when ready.' : '');
+        pre.style.display = 'none';
+      }
+      tw12WatchDeadFrame(name, frame);
+    } else if (info.has_frontend) {
+      /* Static-only app: inline/external script delivery is chosen
+         server-side via frontend_url (item 32). */
       frame.src = info.frontend_url;
       banner.textContent = '▶ Live';
       tw12WatchDeadFrame(name, frame);
-    } else if (isServer && (info.running || app.running)) {
-      frame.src = '/api/apps/' + encodeURIComponent(name) + '/backend/proxy/';
-      banner.textContent = '▶ Live (backend relay)';
-    } else if (isServer) {
-      frame.removeAttribute('src');
-      banner.textContent = '⏸ Backend not running — Run starts main.py for real.';
-      pre.style.display = info.main_py ? 'block' : 'none';
     } else {
       frame.removeAttribute('src');
       banner.textContent = 'No front-end stored for this app.';
     }
   }
   if (isServer) tw12PollBackend(name);
-  if (runBackend) tw12BackendRun(name);
+  /* View makes it functional: auto-start main.py for hybrid/server
+     apps (GUI apps keep their Run flow). Run button does the same. */
+  if (isServer && !guiCapable &&
+      !(info.running || app.running || app.backend_status === 'running')) {
+    tw12BackendRun(name);
+  } else if (runBackend) {
+    tw12BackendRun(name);
+  }
   if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 function tw12ClosePreview() {
@@ -7284,6 +7310,25 @@ function tw12ShowBackendState(name, st) {
   if (st.needs_restart_for_bridge) {
     const rb = tw12El('tw12GuiRestartBanner');
     if (rb) rb.classList.add('show');
+  }
+  /* Hybrid/server viewer: once the port accepts, point the frame at
+     the backend proxy (once per run) so buttons call main.py. */
+  const frame = tw12El('appViewerFrame');
+  const guiPanel = tw12El('tw12GuiPanel');
+  if (frame && tw12ViewedIsServer &&
+      (!guiPanel || guiPanel.style.display === 'none')) {
+    if (status === 'running' && frame.dataset.proxyFor !== name) {
+      frame.dataset.proxyFor = name;
+      frame.src = '/api/apps/' + encodeURIComponent(name) + '/backend/proxy/';
+      const vb = tw12El('appViewerBanner');
+      if (vb) vb.textContent = '▶ Live — page + main.py backend (same-origin proxy)';
+    } else if (status === 'failed') {
+      frame.dataset.proxyFor = '';
+      const vb = tw12El('appViewerBanner');
+      if (vb) vb.textContent = '● Backend failed — buttons need main.py; see log below.';
+    } else if (status === 'stopped') {
+      frame.dataset.proxyFor = '';
+    }
   }
 }
 function tw12PollBackend(name) {

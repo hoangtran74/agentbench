@@ -127,6 +127,10 @@ def owner_token_ok(request) -> bool:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         supplied = auth[7:].strip()
+    if not supplied:
+        # HttpOnly cookie set by a verified owner call; iframe app pages
+        # cannot send the header, so their relay fetch/form posts use it.
+        supplied = (request.cookies.get("agentbench_owner", "") or "").strip()
     return bool(supplied) and _hmac.compare_digest(supplied, expected)
 
 def owner_gate_response():
@@ -166,9 +170,15 @@ async def _owner_gate_middleware(request: _Request, call_next):
 
 @app.get("/api/owner-gate")
 def api_owner_gate(request: _Request):
-    return {"enabled": bool(_owner_token_value()), "authenticated": owner_token_ok(request),
-            "env_var": "AGENTBENCH_OWNER_TOKEN",
-            "note": "Code-running features are disabled unless AGENTBENCH_OWNER_TOKEN is set; then the UI must send it as X-AgentBench-Owner-Token."}
+    ok = owner_token_ok(request)
+    resp = _JSONResponse({
+        "enabled": bool(_owner_token_value()), "authenticated": ok,
+        "env_var": "AGENTBENCH_OWNER_TOKEN",
+        "note": "Code-running features are disabled unless AGENTBENCH_OWNER_TOKEN is set; then the UI must send it as X-AgentBench-Owner-Token."})
+    if ok:
+        resp.set_cookie("agentbench_owner", _owner_token_value(),
+                        httponly=True, samesite="lax", path="/api/")
+    return resp
 
 # ---------------------------------------------------------------------------
 # WORKSPACE LAYOUT
@@ -3390,8 +3400,18 @@ def list_apps_info() -> list:
             "port": RUNNING_APPS[name]["port"] if running else None,
             # Front-end the viewer can run live in the browser: a static
             # index.html, or (for server apps) a stored front-end page.
+            # Hybrid (index.html + main.py): viewer must go through the
+            # backend proxy same-origin, never the standalone static
+            # page, or button fetch() calls miss main.py entirely.
+            "kind": kind,
+            "has_main_py": os.path.exists(os.path.join(d, "main.py")),
             "has_frontend": os.path.exists(os.path.join(d, "index.html")),
+            "hybrid": bool(os.path.exists(os.path.join(d, "main.py"))
+                           and os.path.exists(os.path.join(d, "index.html"))),
             "frontend_url": f"/apps/{name}/" if os.path.exists(os.path.join(d, "index.html")) else None,
+            "viewer_url": (f"/api/apps/{name}/backend/proxy/" if kind == "server"
+                           else f"/apps/{name}/"
+                           if os.path.exists(os.path.join(d, "index.html")) else None),
         })
     return out
 
@@ -7180,10 +7200,16 @@ def api_app_frontend(name: str):
                 main_py = f.read()
         except Exception:
             main_py = ""
-    return {"name": name, "kind": kind, "running": running,
+    has_main = os.path.exists(os.path.join(d, "main.py"))
+    has_front = os.path.exists(os.path.join(d, "index.html"))
+    return {"name": name, "kind": kind, "type": kind, "running": running,
             "port": RUNNING_APPS[name]["port"] if running else None,
-            "has_frontend": os.path.exists(os.path.join(d, "index.html")),
-            "frontend_url": f"/apps/{name}/" if os.path.exists(os.path.join(d, "index.html")) else None,
+            "has_main_py": has_main,
+            "has_frontend": has_front,
+            "hybrid": bool(has_main and has_front),
+            "frontend_url": f"/apps/{name}/" if has_front else None,
+            "viewer_url": (f"/api/apps/{name}/backend/proxy/" if has_main
+                           else f"/apps/{name}/" if has_front else None),
             "main_py": main_py[:6000],
             "backend_live": kind == "server" and running}
 
@@ -7204,6 +7230,19 @@ def app_static(name: str, path: str = ""):
         full = os.path.join(full, "index.html")
     if not os.path.isfile(full) or not full.startswith(base):
         return JSONResponse({"error": "not found"}, status_code=404)
+    _base_name = os.path.basename(full).lower()
+    if _base_name in ("api_keys.json", "engine_config.json") or \
+            _base_name.startswith(".env"):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    # Hybrid app opened via the static path: send the document to the
+    # backend proxy so its buttons call main.py same-origin. Assets
+    # (js/css/img) still serve directly; only HTML documents redirect.
+    if full.lower().endswith((".html", ".htm")) and \
+            os.path.exists(os.path.join(base, "main.py")):
+        _rel = os.path.relpath(full, base).replace(os.sep, "/")
+        _target = f"/api/apps/{name}/backend/proxy/" + \
+            ("" if _rel == "index.html" else _rel)
+        return RedirectResponse(_target)
     return FileResponse(full)
 
 

@@ -266,6 +266,22 @@ profile. Both provision model files into a local cache on first use
 where the provisioning code records them; expect minutes per clip on CPU.
 A 10–30s voice sample clones closer than a ~3s one.
 
+## Hybrid apps (index.html + main.py)
+
+An app folder with both `index.html` and `main.py` is a hybrid: adding
+`main.py` to a static app upgrades it automatically on the next Apps
+refresh. View/Run starts `main.py` (requirements install first) and loads
+the page through the same-origin backend proxy
+(`/api/apps/<name>/backend/proxy/`), never as a standalone static file,
+so button `fetch('/api/...')`, relative `fetch('api/...')`, forms, and
+WebSockets reach the backend. If `main.py` is API-only and does not serve
+the page/assets itself, the proxy serves `index.html` and static files
+from the app folder as a fallback. Static-only apps still open directly;
+server-only apps load their own page through the same proxy. The relay
+requires the owner token: a verified Owner/Run call sets an HttpOnly
+cookie the iframe page uses, since in-app requests cannot send the
+owner header.
+
 ## Mark-LVIII Gemini key from .env
 
 If `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) is set in `.env`, Mark-LVIII's
