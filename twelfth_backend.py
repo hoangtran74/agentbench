@@ -500,6 +500,11 @@ def register_twelfth(app, ctx):
             pass
         env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
         env["PIP_NO_INPUT"] = "1"
+        # Streamlit first-run welcome prompt reads stdin; backends run
+        # with stdin DEVNULL, so it exits 255 before serving. Headless
+        # for every app/terminal child, whatever its main.py passes.
+        env["STREAMLIT_SERVER_HEADLESS"] = "true"
+        env["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] = "false"
         # Native-library cache (plan item 10) if provisioned.
         for cand in (os.path.join(state_dir, "native-libs"),
                      os.path.join(workspace, ".cache", "native-libs")):

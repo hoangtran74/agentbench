@@ -3354,6 +3354,53 @@ BUILTIN_APPS = ("ancestry_tree", "media_studio", "voice_studio",
                 "git_deployer", "youtube_ai_console")
 
 
+def _migrate_youtube_streamlit_headless():
+    """Patch an existing youtube_ai_console main.py in the live workspace.
+
+    Seeding never overwrites an existing app, so a copy seeded before the
+    headless fix keeps `--server.port=8000` with no headless flag and
+    Streamlit dies on its stdin welcome prompt (exit 255, stdin DEVNULL).
+    Narrow in-place patch only: literal port/address become PORT/HOST
+    env and headless flags are added inline; all other user edits are
+    preserved. A file without those literals is untouched (the
+    STREAMLIT_SERVER_HEADLESS env for app children still covers it)."""
+    try:
+        import re as _re
+        path = os.path.join(APPS_DIR, "youtube_ai_console", "main.py")
+        if not os.path.isfile(path):
+            return
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        if "streamlit" not in src or "headless" in src:
+            return
+        out = src
+        if "--server.port=8000" in out:
+            if "import os" not in out:
+                out = "import os\n" + out
+            if "port = os.environ" not in out:
+                out = _re.sub(r"^(\s*)(cmd\s*=\s*\[)",
+                              r'\1port = os.environ.get("PORT", "8000")\n'
+                              r'\1host = os.environ.get("HOST", "localhost")\n'
+                              r"\1\2", out, count=1, flags=_re.M)
+            out = out.replace('"--server.port=8000"', 'f"--server.port={port}"')
+            out = out.replace("'--server.port=8000'", 'f"--server.port={port}"')
+            out = out.replace(
+                '"--server.address=localhost"',
+                'f"--server.address={host}", "--server.headless=true", '
+                '"--browser.gatherUsageStats=false"')
+            out = out.replace(
+                "'--server.address=localhost'",
+                'f"--server.address={host}", "--server.headless=true", '
+                '"--browser.gatherUsageStats=false"')
+        if out != src:
+            compile(out, path, "exec")  # never write a broken patch
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(out)
+            log_console("APPS", "Migrated youtube_ai_console main.py: "
+                                "PORT/HOST env + Streamlit headless.")
+    except Exception as e:
+        log_console("APPS", f"youtube_ai_console headless migration failed: {e}")
+
 def seed_builtin_apps():
     """Seed preview builtin apps into the LIVE workspace apps/.
 
@@ -3399,6 +3446,7 @@ def seed_builtin_apps():
 def list_apps_info() -> list:
     seed_mark_lviii_placeholder()
     seed_builtin_apps()
+    _migrate_youtube_streamlit_headless()
     out = []
     for d in sorted(glob.glob(os.path.join(APPS_DIR, "*"))):
         if not os.path.isdir(d):
