@@ -99,6 +99,15 @@
         .media-section-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
         .media-player { width:100%; max-height:360px; background:#090c10; border-radius:6px; }
         .media-player.rotated-view { transition: transform .2s ease; }
+        /* Rotated portrait -> real landscape frame: the stage swaps to
+           landscape dimensions and the turned picture fills it edge to
+           edge, exactly like an actual landscape video. */
+        .rotate-stage { position:relative; width:100%; background:#000; border-radius:6px; overflow:hidden; }
+        .rotate-stage:fullscreen { width:100%; height:100%; border-radius:0; }
+        .rotate-stage video.media-player { position:absolute; left:50%; top:50%; max-height:none; background:#000; border-radius:0; }
+        .rotate-controls { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; gap:8px; align-items:center; padding:10px; background:linear-gradient(transparent, rgba(0,0,0,.78)); color:#fff; font-size:12px; }
+        .rotate-controls button { background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.35); border-radius:6px; padding:4px 9px; cursor:pointer; font:inherit; }
+        .rotate-controls input[type=range] { flex:1; min-width:40px; }
 
         .file-tree { display:flex; flex-direction:column; gap:2px; }
         .tree-folder { margin:2px 0; }
@@ -3341,9 +3350,88 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
 
+        // --- Rotate view: portrait picture fills a landscape frame ---
+        // The old code only transformed the portrait element in place, so
+        // the actual picture stayed the same small letterboxed size and
+        // native fullscreen dropped the rotation. Now the player is moved
+        // into a landscape stage (dimensions swapped) and the video element
+        // is sized so its TURNED bounding box fills the stage edge to edge,
+        // like an actual landscape video. Horizontal custom controls sit
+        // on the stage (native controls would be sideways), and fullscreen
+        // is taken on the stage so it fits the screen landscape.
+        function fitRotatedVideo(video) {
+            const stage = video.closest('.rotate-stage');
+            if (!stage) return;
+            const deg = Number(video.dataset.viewRotate || 0);
+            if (!deg) return;
+            const vw = video.videoWidth || 9, vh = video.videoHeight || 16;
+            const aspect = vh / vw; // landscape aspect after turning
+            const fs = document.fullscreenElement === stage;
+            const availW = fs ? window.innerWidth : (stage.parentElement ? stage.parentElement.clientWidth : stage.clientWidth);
+            const availH = fs ? window.innerHeight : Math.round(window.innerHeight * 0.82);
+            const frameW = Math.max(160, Math.min(availW, availH * aspect));
+            const frameH = frameW / aspect;
+            if (!fs) stage.style.height = Math.round(frameH) + 'px';
+            else stage.style.height = '';
+            // Element box is portrait (frameH x frameW); turned, it is
+            // exactly frameW x frameH and fills the landscape stage.
+            video.style.width = Math.round(frameH) + 'px';
+            video.style.height = Math.round(frameW) + 'px';
+            video.style.maxHeight = 'none';
+            video.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`;
+        }
+        function ensureRotateStage(video) {
+            let stage = video.closest('.rotate-stage');
+            if (stage) return stage;
+            stage = document.createElement('div');
+            stage.className = 'rotate-stage';
+            video.parentElement.insertBefore(stage, video);
+            stage.appendChild(video);
+            const bar = document.createElement('div');
+            bar.className = 'rotate-controls';
+            bar.innerHTML = '<button type="button" data-act="play" title="Play / pause">▶</button>'
+                + '<input type="range" data-act="seek" min="0" max="1000" value="0" aria-label="Seek">'
+                + '<span data-act="time">0:00</span>'
+                + '<button type="button" data-act="mute" title="Mute / unmute">🔊</button>'
+                + '<button type="button" data-act="fs" title="Fullscreen landscape">⛶ Fullscreen</button>';
+            stage.appendChild(bar);
+            const playBtn = bar.querySelector('[data-act=play]');
+            const seek = bar.querySelector('[data-act=seek]');
+            const timeEl = bar.querySelector('[data-act=time]');
+            const fmt = (t) => { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+            const sync = () => {
+                playBtn.textContent = video.paused ? '▶' : '⏸';
+                if (video.duration) seek.value = String(Math.round(1000 * video.currentTime / video.duration));
+                timeEl.textContent = fmt(video.currentTime) + ' / ' + fmt(video.duration);
+            };
+            playBtn.addEventListener('click', () => { video.paused ? video.play() : video.pause(); });
+            video.addEventListener('click', () => { if (video.closest('.rotate-stage')) video.paused ? video.play() : video.pause(); });
+            seek.addEventListener('input', () => { if (video.duration) video.currentTime = video.duration * Number(seek.value) / 1000; });
+            bar.querySelector('[data-act=mute]').addEventListener('click', (e) => { video.muted = !video.muted; e.currentTarget.textContent = video.muted ? '🔇' : '🔊'; });
+            bar.querySelector('[data-act=fs]').addEventListener('click', async () => {
+                try {
+                    if (document.fullscreenElement === stage) await document.exitFullscreen();
+                    else { await stage.requestFullscreen(); try { await screen.orientation.lock('landscape'); } catch (e) {} }
+                } catch (e) {}
+                setTimeout(() => fitRotatedVideo(video), 60);
+            });
+            video.addEventListener('timeupdate', sync);
+            video.addEventListener('play', sync);
+            video.addEventListener('pause', sync);
+            video.addEventListener('loadedmetadata', () => { fitRotatedVideo(video); sync(); });
+            sync();
+            return stage;
+        }
+        if (!window.__rotateFitBound) {
+            window.__rotateFitBound = true;
+            const refitAll = () => document.querySelectorAll('.rotate-stage video.media-player').forEach(v => setTimeout(() => fitRotatedVideo(v), 30));
+            window.addEventListener('resize', refitAll);
+            document.addEventListener('fullscreenchange', refitAll);
+        }
         function rotateVideoView(btn) {
             // Player-only rotation (no file created): cycles 0 -> 90 CW ->
-            // 90 CCW -> 0 so a portrait clip can be watched landscape.
+            // 90 CCW -> 0. Rotated, the picture fills a landscape frame
+            // (see fitRotatedVideo) instead of staying portrait-sized.
             const card = btn.closest('.thumb');
             const video = card ? card.querySelector('video.media-player') : null;
             if (!video) return;
@@ -3352,19 +3440,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             video.dataset.viewRotate = String(next);
             video.classList.toggle('rotated-view', next !== 0);
             if (next === 0) {
-                video.style.transform = '';
-                video.style.width = '';
-                video.style.maxHeight = '';
-                if (video.parentElement) video.parentElement.style.minHeight = '';
+                const stage = video.closest('.rotate-stage');
+                if (document.fullscreenElement === stage) document.exitFullscreen().catch(() => {});
+                video.style.transform = ''; video.style.width = ''; video.style.height = ''; video.style.maxHeight = '';
+                video.setAttribute('controls', '');
+                if (stage) stage.replaceWith(video);
                 btn.textContent = '⟳ Rotate view';
             } else {
-                const w = video.clientWidth || 320;
-                const h = video.clientHeight || 240;
-                // Fit the turned picture inside the card width.
-                const scale = Math.min(1, w / Math.max(h, 1));
-                video.style.transform = `rotate(${next}deg) scale(${scale})`;
-                if (video.parentElement) video.parentElement.style.minHeight = Math.round(w * scale) + 'px';
-                btn.textContent = next === 90 ? '⟳ View: 90° CW' : '⟳ View: 90° CCW';
+                ensureRotateStage(video);
+                video.removeAttribute('controls');
+                fitRotatedVideo(video);
+                btn.textContent = next === 90 ? '⟳ Landscape 90° CW — tap for CCW' : '⟳ Landscape 90° CCW — tap to restore';
             }
         }
 
