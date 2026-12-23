@@ -1188,7 +1188,7 @@
       <div class="tw12-apps-left">
         <div class="tw12-row" style="justify-content:space-between;">
           <h3 style="margin:0;">Workspace Apps <span class="tw12-note" id="tw12AppsCount"></span></h3>
-          <button type="button" class="secondary" onclick="tw12LoadApps()">Refresh</button>
+          <span class="tw12-row"><button type="button" class="secondary" onclick="tw12LoadApps()" title="Rescan apps/ folder — folders with files register automatically">↻ Rescan apps/ folder</button></span>
         </div>
         <details style="margin:6px 0;">
           <summary style="cursor:pointer; color:#8b949e; font-size:13px;">How apps work</summary>
@@ -1199,6 +1199,7 @@
             load through the backend proxy so their buttons call main.py.
             Import, the Web IDE and backends are owner-only.</p>
         </details>
+        <input id="tw12AppsSearch" placeholder="Search apps…" oninput="tw12RenderApps()" style="width:100%;margin:6px 0;">
         <div id="appList"><span class="tw12-note">Loading apps…</span></div>
       </div>
       <!-- DIVIDER: drag, arrow keys, Home / double-click resets, remembered -->
@@ -1221,6 +1222,7 @@
             <span class="tw12-badge" id="tw12BackendBadge" style="display:none;"></span>
             <button type="button" class="secondary" id="tw12BackendRunBtn" onclick="tw12BackendRun()" style="display:none;">▶ Run backend</button>
             <button type="button" class="secondary" id="tw12BackendStopBtn" onclick="tw12BackendStop()" style="display:none;">■ Stop backend</button>
+            <select id="tw12PagePicker" onchange="tw12OpenPage(this.value)" title="Page" style="display:none;"></select>
             <button type="button" class="secondary" onclick="tw12ReloadPreview()">Reload</button>
             <button type="button" class="secondary" onclick="tw12OpenPreviewTab()">Open in new tab</button>
             <button type="button" class="secondary" onclick="tw12TogglePreviewFull()">Open in full</button>
@@ -7064,7 +7066,9 @@ function tw12RenderApps() {
   if (count) count.textContent = tw12Apps.length ? '(' + tw12Apps.length + ')' : '';
   const el = tw12El('appList');
   if (el) {
-    el.innerHTML = tw12Apps.length ? tw12Apps.map(a => {
+    const q = (tw12El('tw12AppsSearch')?.value || '').toLowerCase();
+    const shown = tw12Apps.filter(a => !q || a.name.toLowerCase().includes(q) || (a.description||'').toLowerCase().includes(q));
+    el.innerHTML = shown.length ? shown.map(a => {
       const viewed = tw12ViewedApp === a.name;
       const isServer = a.type === 'server' || a.kind === 'server' || a.has_main_py;
       const st = tw12AppStatus(a);
@@ -7072,7 +7076,7 @@ function tw12RenderApps() {
       return '<div class="tw12-app-row' + (viewed ? ' viewed' : '') + '">' +
         '<div><b>' + tw12Esc(a.name) + '</b> ' + tw12BackendBadgeHtml(a) +
         '<div class="dim">' + tw12Esc(a.description ||
-          (a.hybrid ? 'hybrid · index.html + main.py' : a.type || '')) +
+          (a.hybrid ? 'hybrid · index.html + main.py' : a.type || '') + (a.file_count ? ' · ' + a.file_count + ' files' : '')) +
         (viewed ? ' · ▲ In viewer — same app' : '') + '</div></div>' +
         '<div class="actions">' +
         '<button type="button" class="secondary" onclick="tw12ViewApp(\'' + tw12Esc(a.name) + '\')">View</button>' +
@@ -7087,6 +7091,7 @@ function tw12RenderApps() {
         (isServer && (st === 'running' || starting)
           ? '<button type="button" class="danger" onclick="tw12BackendStop(\'' + tw12Esc(a.name) + '\')">Stop</button>' : '') +
         '<button type="button" class="secondary" onclick="tw12IdeOpenScope(\'' + tw12Esc(a.name) + '\')">IDE</button>' +
+        '<button type="button" class="secondary" onclick="tw12RenameApp(\'' + tw12Esc(a.name) + '\')">Rename</button>' +
         '<button type="button" class="danger" onclick="tw12DeleteApp(\'' + tw12Esc(a.name) + '\')">Delete</button>' +
         '</div></div>';
     }).join('') : '<div class="tw12-note">No apps yet. Import one below, or ask the Director to build one.</div>';
@@ -7100,6 +7105,32 @@ function tw12RenderApps() {
       : '<span class="tw12-note">Nothing is running yet.</span>';
   }
   tw12SyncBackendButtons();
+}
+
+async function tw12RenameApp(name) {
+  const next = prompt('Rename app "' + name + '" to:', name);
+  if (!next || next.trim() === name) return;
+  try {
+    await tw12OwnerJson('/api/apps/' + encodeURIComponent(name) + '/rename',
+      { method: 'POST', body: JSON.stringify({ new_name: next.trim() }) });
+    if (tw12ViewedApp === name) tw12ViewedApp = next.trim();
+    await tw12LoadApps();
+  } catch (e) { alert(e.message); }
+}
+function tw12SyncPagePicker(app) {
+  const sel = tw12El('tw12PagePicker');
+  if (!sel) return;
+  const pages = (app && app.pages) || [];
+  sel.style.display = pages.length > 1 ? '' : 'none';
+  sel.innerHTML = pages.map(pg => '<option value="' + tw12Esc(pg) + '">' + tw12Esc(pg) + '</option>').join('');
+}
+function tw12OpenPage(page) {
+  const frame = tw12El('appViewerFrame');
+  if (!frame || !tw12ViewedApp || !page) return;
+  const app = tw12Apps.find(a => a.name === tw12ViewedApp) || {};
+  const base = app.has_main_py ? '/api/apps/' + encodeURIComponent(tw12ViewedApp) + '/backend/proxy/'
+                               : '/apps/' + encodeURIComponent(tw12ViewedApp) + '/';
+  frame.src = base + (page === 'index.html' ? '' : page.split('/').map(encodeURIComponent).join('/'));
 }
 async function tw12DeleteApp(name) {
   if (!confirm('Delete app "' + name + '"? An auto-registered app will not resurrect.')) return;
@@ -7117,6 +7148,7 @@ async function tw12ViewApp(name, runBackend) {
   if (empty) empty.style.display = 'none';
   if (card) card.style.display = 'block';
   tw12El('appViewerTitle').textContent = '▶ ' + name;
+  tw12SyncPagePicker(tw12Apps.find(a => a.name === name));
   await tw12LoadApps();
   const app = tw12Apps.find(a => a.name === name) || {};
   const isServer = app.type === 'server' || app.kind === 'server' || app.has_main_py;

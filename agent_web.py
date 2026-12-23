@@ -155,7 +155,7 @@ async def _owner_gate_middleware(request: _Request, call_next):
     elif not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
         if path in _OWNER_GATED_EXACT:
             gated = True
-        elif path.startswith("/api/apps/") and any(x in path for x in ("/run", "/stop", "/backend", "/gui", "/audio", "/mic", "/setup", "/pairing")):
+        elif path.startswith("/api/apps/") and any(x in path for x in ("/run", "/stop", "/backend", "/gui", "/audio", "/mic", "/setup", "/pairing", "/rename")):
             gated = True
         elif path.startswith("/api/director/approvals/"):
             gated = True
@@ -3342,8 +3342,55 @@ def seed_mark_lviii_placeholder():
         log_console("APPS", f"Mark-LVIII placeholder seed failed: {e}")
 
 
+BUILTIN_APPS = ("ancestry_tree", "media_studio", "voice_studio",
+                "git_deployer", "youtube_ai_console")
+
+
+def seed_builtin_apps():
+    """Seed preview builtin apps into the LIVE workspace apps/.
+
+    Root cause of "localhost apps missing lots of features": compose
+    bind-mounts host ./workspace over the image seed, so apps that only
+    exist in the image/preview (youtube_ai_console, ancestry_tree, ...)
+    never reach localhost. Dockerfile also copies workspace/apps to
+    /app/seed-apps (outside the mount); copy any missing builtin from
+    there. Never overwrite an existing app with files, never resurrect
+    a deleted (tombstoned) app, never copy secret files."""
+    try:
+        import shutil as _sh
+        seed_dir = os.environ.get("AGENTBENCH_SEED_APPS") or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "seed-apps")
+        if not os.path.isdir(seed_dir):
+            seed_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    "workspace", "apps")
+        if not os.path.isdir(seed_dir):
+            return
+        try:
+            with open(os.path.join(WORKSPACE_DIR, ".twelfth",
+                                   "apps_registry.json"), encoding="utf-8") as f:
+                tomb = {str(t).lower() for t in json.load(f).get("tombstones", [])}
+        except Exception:
+            tomb = set()
+        os.makedirs(APPS_DIR, exist_ok=True)
+        existing = {e.lower() for e in os.listdir(APPS_DIR)}
+        for name in BUILTIN_APPS:
+            if name.lower() in tomb or name.lower() in existing:
+                continue
+            src = os.path.join(seed_dir, name)
+            if not os.path.isdir(src):
+                continue
+            dest = os.path.join(APPS_DIR, name)
+            _sh.copytree(src, dest, ignore=_sh.ignore_patterns(
+                "__pycache__", ".venv", "api_keys.json", "engine_config.json",
+                ".env*", "token.json", "client_secrets.json"))
+            log_console("APPS", f"Seeded builtin app {name} into workspace apps/.")
+    except Exception as e:
+        log_console("APPS", f"Builtin apps seed failed: {e}")
+
+
 def list_apps_info() -> list:
     seed_mark_lviii_placeholder()
+    seed_builtin_apps()
     out = []
     for d in sorted(glob.glob(os.path.join(APPS_DIR, "*"))):
         if not os.path.isdir(d):
@@ -3391,6 +3438,11 @@ def list_apps_info() -> list:
             "hybrid": bool(os.path.exists(os.path.join(d, "main.py"))
                            and os.path.exists(os.path.join(d, "index.html"))),
             "frontend_url": f"/apps/{name}/" if os.path.exists(os.path.join(d, "index.html")) else None,
+            "pages": sorted(os.path.relpath(os.path.join(r, fn), d).replace(os.sep, "/")
+                            for r, dns, fns in os.walk(d)
+                            if ".venv" not in r and "__pycache__" not in r
+                            for fn in fns if fn.lower().endswith((".html", ".htm")))[:50],
+            "file_count": sum(len(fns) for _, _, fns in os.walk(d)),
             "viewer_url": (f"/api/apps/{name}/backend/proxy/" if kind == "server"
                            else f"/apps/{name}/"
                            if os.path.exists(os.path.join(d, "index.html")) else None),
@@ -6969,6 +7021,32 @@ def api_delete_file(filename: str):
 @app.get("/api/apps")
 def api_list_apps():
     return {"apps": list_apps_info(), "port_range": [APP_PORTS[0], APP_PORTS[-1]]}
+
+
+@app.post("/api/apps/{name}/rename")
+def api_rename_app(name: str, body: dict = None):
+    """Rename an app folder (preview parity). Owner-gated by middleware
+    path rules for /api/apps writes; never overwrites, stops backend."""
+    new = str((body or {}).get("new_name") or "").strip()
+    if not new or "/" in new or "\\" in new or new in (".", ".."):
+        return JSONResponse({"error": "Invalid new app name."}, status_code=400)
+    try:
+        src = _app_dir(name)
+    except ValueError:
+        return JSONResponse({"error": "Invalid app name."}, status_code=400)
+    if not os.path.isdir(src):
+        return JSONResponse({"error": "App not found."}, status_code=404)
+    dest = os.path.join(APPS_DIR, new)
+    if os.path.exists(dest):
+        return JSONResponse({"error": f"An app named {new} already exists."},
+                            status_code=409)
+    try:
+        app_stop(name)
+    except Exception:
+        pass
+    os.rename(src, dest)
+    log_console("APPS", f"Renamed app {name} -> {new}")
+    return {"status": "renamed", "name": new, "apps": list_apps_info()}
 
 
 @app.post("/api/apps/{name}/run")

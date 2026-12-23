@@ -12,6 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     AGENTBENCH_WORKSPACE=/app/workspace \
+    AGENTBENCH_SEED_APPS=/app/seed-apps \
     AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
     APP_PORT_RANGE=8100-8110 \
     PYTHONPATH=/app \
@@ -62,6 +63,10 @@ COPY *.py index.html docker-entrypoint.sh ./
 # Workspace seed (agents, tools, apps, data). A compose/bind/named volume
 # mounted at /app/workspace replaces this on first use with your own files.
 COPY workspace ./workspace
+# Seed copy OUTSIDE the workspace mount: compose bind-mounts host
+# ./workspace over /app/workspace, shadowing builtin apps; the server
+# seeds missing builtins (youtube_ai_console etc.) from here.
+COPY workspace/apps ./seed-apps
 
 # Non-root runtime. /app/workspace and /app/.agentbench must stay writable:
 # workspace files/apps and Engine-applied keys (engine_config.json, 0600)
