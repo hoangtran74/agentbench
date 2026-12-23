@@ -40,6 +40,7 @@ import os
 import re
 import secrets
 import selectors
+import shlex
 import shutil
 import signal
 import socket
@@ -850,7 +851,11 @@ def register_twelfth(app, ctx):
         return {
             "id": job["id"], "kind": job["kind"], "scope": job["scope"],
             "shell": job.get("shell"), "command": job.get("command"),
-            "cwd": rel_of(job["cwd"]) if job.get("cwd") else None,
+            "cwd": (rel_of(job["cwd"]) if job.get("cwd") and
+                    (job["cwd"] == workspace or
+                     job["cwd"].startswith(workspace + os.sep))
+                    else job.get("cwd")),
+            "cwd_abs": job.get("cwd"),
             "status": job["status"],  # running|done|failed|cancelled|timeout
             "exit_code": job.get("exit_code"),
             "started": job["started"], "finished": job.get("finished"),
@@ -1130,19 +1135,51 @@ def register_twelfth(app, ctx):
     def session_cwd(scope_id, root, shell, session_id, requested=None):
         key = (session_id or "default", shell, scope_id)
         if requested:
+            # Frontend stores job.cwd (workspace-relative inside the
+            # workspace, absolute outside it) and sends it back. Accept
+            # both; the terminal is owner-gated code execution, so cd
+            # is not confined to the workspace (cd .., cd /app, cd ~
+            # must work like a real shell). A stale stored cwd (folder
+            # deleted / from another machine) must NOT reset a live
+            # session -- fall through to the session cwd below.
             try:
-                cand = inside(workspace, requested) if not os.path.isabs(requested) \
-                    else os.path.realpath(requested)
-                if cand.startswith(workspace) and os.path.isdir(cand):
-                    sessions[key] = {"cwd": cand}
+                cand = os.path.realpath(requested) if os.path.isabs(requested) \
+                    else inside(workspace, requested)
+                if os.path.isdir(cand):
+                    prev = sessions.get(key, {}).get("prev")
+                    sessions[key] = {"cwd": cand, "prev": prev}
                     return cand, key
             except ValueError:
                 pass
         cur = sessions.get(key, {}).get("cwd")
         if not cur or not os.path.isdir(cur):
             cur = root
-            sessions[key] = {"cwd": cur}
+            sessions[key] = {"cwd": cur,
+                             "prev": sessions.get(key, {}).get("prev")}
         return cur, key
+
+    def _split_shell_segments(command):
+        """Split on && / ; outside quotes -> [(segment, separator)]."""
+        parts, buf, quote, i = [], [], None, 0
+        while i < len(command):
+            ch = command[i]
+            if quote:
+                buf.append(ch)
+                if ch == quote:
+                    quote = None
+                i += 1
+            elif ch in ("'", '"'):
+                quote = ch; buf.append(ch); i += 1
+            elif ch == "\\" and i + 1 < len(command):
+                buf.append(command[i:i + 2]); i += 2
+            elif command.startswith("&&", i):
+                parts.append(("".join(buf).strip(), "&&")); buf = []; i += 2
+            elif ch == ";":
+                parts.append(("".join(buf).strip(), ";")); buf = []; i += 1
+            else:
+                buf.append(ch); i += 1
+        parts.append(("".join(buf).strip(), ""))
+        return [(seg, sep) for seg, sep in parts if seg]
 
     def shell_argv(shell, command, scope_id):
         sh = (shell or "bash").lower()
@@ -1386,35 +1423,71 @@ def register_twelfth(app, ctx):
             return _err(400, str(e))
         record_history(scope_id, shell, req.session_id, command)
 
-        # cd / pwd are handled here so the directory persists per session;
-        # a leading `cd X && rest` updates the session then runs `rest` there.
+        # cd / pwd are handled here so the directory persists per
+        # session+scope+shell. Leading cd segments (cd X, cd X && rest,
+        # cd X; rest, cd X && cd Y && rest) update the session, then
+        # rest runs there. Quoted/escaped spaces via shlex; cd -, cd ~,
+        # cd ~/sub, cd .. and absolute paths all work -- the owner-gated
+        # terminal is a real shell, not confined to the workspace
+        # (previously cd .. at the root / cd /app / cd ~/apps returned
+        # "cd would leave the workspace", and cd X; pwd ran in a
+        # subshell so nothing persisted: "unable to cd in any
+        # directory on localhost").
         rest = command
-        cd_match = re.match(r"^cd(?:\s+(?P<arg>[^&;|]+?))?\s*(?:&&\s*(?P<rest>.+))?$",
-                            command, re.S)
-        if shell in ("bash", "sh", "pwsh") and cd_match:
-            arg = (cd_match.group("arg") or "").strip().strip('"').strip("'")
-            target = root if arg in ("", "~") else os.path.realpath(
-                os.path.join(cwd, os.path.expanduser(arg)))
-            if not (target == workspace or target.startswith(workspace + os.sep)):
-                return _err(400, "cd would leave the workspace.")
+        segments = _split_shell_segments(command)
+        consumed = 0
+        while consumed < len(segments):
+            seg = segments[consumed][0]
+            try:
+                words = shlex.split(seg)
+            except ValueError:
+                words = seg.split()
+            if not words or words[0].lower() not in ("cd", "chdir", "set-location"):
+                break
+            if len(words) > 2:
+                break  # not a plain cd; let the shell report it
+            arg = words[1] if len(words) == 2 else ""
+            if arg == "-":
+                target = sessions.get(key, {}).get("prev") or cwd
+            elif arg in ("", "~"):
+                target = root
+            elif arg.startswith("~/"):
+                target = os.path.realpath(os.path.join(root, arg[2:]))
+            elif arg.startswith("~"):
+                target = os.path.realpath(os.path.expanduser(arg))
+            else:
+                target = os.path.realpath(os.path.join(cwd, arg))
             if not os.path.isdir(target):
                 job = start_job("terminal", scope_id, cwd,
-                                fn=lambda a, j, t=target: (a(f"cd: no such directory: {t}\n"), 1)[1],
-                                shell=shell, command=command, timeout=req.effective_timeout)
-                return {"ok": True, "job": job_view(job)}
-            sessions[key] = {"cwd": target}
+                                fn=lambda a, j, t=target, g=arg: (
+                                    a(f"cd: no such directory: {g or t}\n"), 1)[1],
+                                shell=shell, command=command,
+                                timeout=req.effective_timeout)
+                return {"ok": True, "job": job_view(job),
+                        "cwd": job_view(job)["cwd"]}
+            if target != cwd:
+                sessions[key] = {"cwd": target, "prev": cwd}
+            else:
+                sessions[key] = {"cwd": target,
+                                 "prev": sessions.get(key, {}).get("prev")}
             cwd = target
-            rest = (cd_match.group("rest") or "").strip()
+            consumed += 1
+        if consumed:
+            rest = " && ".join(seg for seg, _ in segments[consumed:])
             if not rest:
                 job = start_job("terminal", scope_id, cwd,
-                                fn=lambda a, j, t=target: (a(rel_of(t) + "\n"), 0)[1],
-                                shell=shell, command=command, timeout=req.effective_timeout)
-                return {"ok": True, "job": job_view(job)}
-        if shell in ("bash", "sh", "pwsh") and rest == "pwd":
+                                fn=lambda a, j, t=cwd: (a(t + "\n"), 0)[1],
+                                shell=shell, command=command,
+                                timeout=req.effective_timeout)
+                return {"ok": True, "job": job_view(job),
+                        "cwd": job_view(job)["cwd"]}
+        if rest == "pwd":
             job = start_job("terminal", scope_id, cwd,
-                            fn=lambda a, j, t=cwd: (a(rel_of(t) + "\n"), 0)[1],
-                            shell=shell, command=command, timeout=req.effective_timeout)
-            return {"ok": True, "job": job_view(job)}
+                            fn=lambda a, j, t=cwd: (a(t + "\n"), 0)[1],
+                            shell=shell, command=command,
+                            timeout=req.effective_timeout)
+            return {"ok": True, "job": job_view(job),
+                    "cwd": job_view(job)["cwd"]}
         if PIP_INSTALL_RE.search(rest):
             # Install into this scope's own environment, creating it first
             # if needed, so packages persist for later commands/app runs.
@@ -1429,7 +1502,8 @@ def register_twelfth(app, ctx):
             return _err(503, str(e))
         job = start_job("terminal", scope_id, cwd, argv=argv, shell=shell,
                         command=command, timeout=req.effective_timeout)
-        return {"ok": True, "job": job_view(job)}
+        return {"ok": True, "job": job_view(job),
+                "cwd": job_view(job)["cwd"]}
 
     @app.get("/api/twelfth/ide/terminal/jobs")
     def terminal_jobs(request: Request):
@@ -1541,7 +1615,7 @@ def register_twelfth(app, ctx):
                     root, os.path.expanduser(dir_part))) if dir_part else root
                 if os.path.isdir(alt):
                     search_dir = alt
-            if search_dir.startswith(workspace) and os.path.isdir(search_dir):
+            if os.path.isdir(search_dir):
                 for entry in sorted(os.listdir(search_dir)):
                     if not entry.lower().startswith(base.lower()):
                         continue
