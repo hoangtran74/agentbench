@@ -36,6 +36,19 @@ fail_plain() {
 
 # A stale bind mount fails here, plainly, instead of mid-import.
 mkdir -p "$WS" "$CFG_DIR" 2>/dev/null || fail_plain
+# PulseAudio/Xauthority runtime: private dir owned by the app user, or
+# pa_context_connect() fails and Xlib warns about xauthority details.
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/agentbench-runtime}"
+mkdir -p "$RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$RUNTIME_DIR" 2>/dev/null || true
+if [ "$(id -u)" = "0" ]; then
+  chown agentbench:agentbench "$RUNTIME_DIR" 2>/dev/null || true
+  runuser -u agentbench -- sh -c 'touch "$1/Xauthority" && chmod 600 "$1/Xauthority"' _ "$RUNTIME_DIR" 2>/dev/null || true
+else
+  touch "$RUNTIME_DIR/Xauthority" 2>/dev/null && chmod 600 "$RUNTIME_DIR/Xauthority" 2>/dev/null || true
+fi
+export XDG_RUNTIME_DIR="$RUNTIME_DIR"
+export XAUTHORITY="${XAUTHORITY:-$RUNTIME_DIR/Xauthority}"
 ls "$WS" >/dev/null 2>&1 || fail_plain
 
 if [ "$(id -u)" = "0" ]; then

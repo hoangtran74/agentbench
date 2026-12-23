@@ -14,7 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     AGENTBENCH_WORKSPACE=/app/workspace \
     AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
     APP_PORT_RANGE=8100-8110 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    XDG_RUNTIME_DIR=/tmp/agentbench-runtime \
+    HOME=/home/agentbench
 
 WORKDIR /app
 
@@ -59,7 +61,8 @@ COPY workspace ./workspace
 # workspace files/apps and Engine-applied keys (engine_config.json, 0600)
 # persist there via volumes so they survive container recreation.
 RUN useradd --create-home --uid 10001 agentbench \
- && mkdir -p /app/workspace /app/.agentbench \
+ && mkdir -p /app/workspace /app/.agentbench /tmp/agentbench-runtime \
+ && chmod 700 /tmp/agentbench-runtime \
  && chown -R agentbench:agentbench /app \
  && sed -i 's/\r$//' /app/docker-entrypoint.sh \
  && chmod 755 /app/docker-entrypoint.sh

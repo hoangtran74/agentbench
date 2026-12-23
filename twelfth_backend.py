@@ -53,7 +53,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import File, Form, Request, UploadFile, WebSocket
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 # --------------------------------------------------------------------------
@@ -234,7 +234,8 @@ def register_twelfth(app, ctx):
     #                                     "mic": bytearray, "mic_seq": int, ...}
     audio_lock = threading.Lock()
     bridge = {"display": None, "xauthority": None, "xvfb_proc": None,
-              "pulse": False, "lock": threading.Lock()}
+              "pulse": False, "pulse_error": None, "pulse_checked": 0,
+              "capture_app": None, "lock": threading.Lock()}
 
     # -- token gate ---------------------------------------------------------
     def owner_token():
@@ -344,13 +345,31 @@ def register_twelfth(app, ctx):
         disp = ensure_display()
         if disp:
             env["DISPLAY"] = disp
-            if bridge.get("xauthority"):
-                env["XAUTHORITY"] = bridge["xauthority"]
+            # Xlib.xauth warning fix: always point at a real, readable
+            # cookie file (created by ensure_display), never a missing
+            # ~/.Xauthority in a HOME the app user cannot read.
+            auth = bridge.get("xauthority") or ensure_xauthority()
+            if auth:
+                env["XAUTHORITY"] = auth
             env.setdefault("QT_QPA_PLATFORM", "xcb")
         else:
             env.setdefault("QT_QPA_PLATFORM", "offscreen")
+        runtime = pulse_runtime_dir()
+        env["XDG_RUNTIME_DIR"] = runtime
         if ensure_pulse():
-            env.setdefault("PULSE_SERVER", "unix:/tmp/pulse/native")
+            env["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
+            env.setdefault("SDL_AUDIODRIVER", "pulseaudio")
+            # PortAudio/sounddevice goes through ALSA: route ALSA default
+            # to Pulse so Mark-LVIII mic/speaker land on the bridge
+            # sink/source instead of a nonexistent hardware card.
+            asound = os.path.join(state_dir, "asoundrc")
+            try:
+                Path(asound).write_text(
+                    "pcm.!default { type pulse }\n"
+                    "ctl.!default { type pulse }\n")
+                env.setdefault("ALSA_CONFIG_PATH", asound)
+            except Exception:
+                pass
         for k, v in (extra or {}).items():
             if SECRET_ENV_RE.search(k):
                 continue
@@ -358,29 +377,80 @@ def register_twelfth(app, ctx):
         return env
 
     # -- headless display / audio provisioning (best effort, honest) -------
+    def pulse_runtime_dir():
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp/agentbench-runtime"
+        try:
+            os.makedirs(runtime, exist_ok=True)
+            os.chmod(runtime, 0o700)
+        except Exception:
+            runtime = "/tmp/agentbench-runtime"
+            try:
+                os.makedirs(runtime, exist_ok=True)
+                os.chmod(runtime, 0o700)
+            except Exception:
+                pass
+        return runtime
+
+    def pulse_env():
+        env = dict(os.environ)
+        runtime = pulse_runtime_dir()
+        env["XDG_RUNTIME_DIR"] = runtime
+        env["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
+        env.setdefault("HOME", os.path.expanduser("~") or workspace)
+        return env
+
+    def ensure_xauthority():
+        """Real Xauthority file, 0600, owned by the running user.
+
+        An empty file is valid for Xvfb started with -ac (no auth), and
+        pointing XAUTHORITY at it stops 'Xlib.xauth: warning, no
+        xauthority details available' from python-xlib/pyautogui when
+        HOME has no readable ~/.Xauthority (container bind mounts)."""
+        auth = bridge.get("xauthority")
+        if auth and os.path.isfile(auth) and os.access(auth, os.R_OK | os.W_OK):
+            return auth
+        for cand in (os.path.join(state_dir, "Xauthority"),
+                     "/tmp/agentbench-Xauthority"):
+            try:
+                Path(cand).touch(exist_ok=True)
+                os.chmod(cand, 0o600)
+                if os.access(cand, os.R_OK | os.W_OK):
+                    bridge["xauthority"] = cand
+                    return cand
+            except Exception:
+                continue
+        return None
+
     def ensure_display():
         with bridge["lock"]:
             if bridge["display"]:
                 proc = bridge.get("xvfb_proc")
                 if proc is None or proc.poll() is None:
+                    ensure_xauthority()
                     return bridge["display"]
                 bridge["display"] = None
             if os.environ.get("DISPLAY"):
                 bridge["display"] = os.environ["DISPLAY"]
-                bridge["xauthority"] = os.environ.get("XAUTHORITY")
+                existing = os.environ.get("XAUTHORITY")
+                bridge["xauthority"] = existing if (
+                    existing and os.path.isfile(existing)) else None
+                ensure_xauthority()
                 return bridge["display"]
             xvfb = shutil.which("Xvfb")
             if not xvfb:
                 return None
+            auth = ensure_xauthority()
             for num in range(99, 120):
                 sock = f"/tmp/.X11-unix/X{num}"
                 if os.path.exists(sock):
                     bridge["display"] = f":{num}"
                     return bridge["display"]
                 try:
+                    # -ac: no access control inside the container; the
+                    # Xauthority file exists so Xlib clients stay quiet.
                     proc = subprocess.Popen(
                         [xvfb, f":{num}", "-screen", "0", "1280x800x24",
-                         "-nolisten", "tcp"],
+                         "-nolisten", "tcp", "-ac"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                         start_new_session=True)
                 except Exception:
@@ -389,11 +459,6 @@ def register_twelfth(app, ctx):
                     if os.path.exists(sock):
                         bridge["display"] = f":{num}"
                         bridge["xvfb_proc"] = proc
-                        # Cookie file so XAUTHORITY is always settable.
-                        auth = os.path.join(state_dir, "Xauthority")
-                        if not os.path.exists(auth):
-                            Path(auth).touch()
-                            os.chmod(auth, 0o600)
                         bridge["xauthority"] = auth
                         log_console("APPS", f"Virtual X display {bridge['display']} ready (Xvfb).")
                         return bridge["display"]
@@ -402,35 +467,95 @@ def register_twelfth(app, ctx):
                     time.sleep(0.1)
             return None
 
+    def _pactl(*args, timeout=10):
+        return subprocess.run(["pactl", *args], capture_output=True,
+                              text=True, timeout=timeout, env=pulse_env())
+
     def ensure_pulse():
-        if bridge["pulse"]:
+        """Start PulseAudio in-container and build bridge sink/source.
+
+        Root cause of 'PulseAudioService: pa_context_connect() failed':
+        no daemon was running (XDG_RUNTIME_DIR unset/unwritable in the
+        container, PULSE_SERVER pointing at a socket that never
+        existed). Now: private runtime dir 0700, daemon started with
+        that env, verified with pactl info, restarted if it died,
+        speaker null sink + separate mic sink/virtual source (mic no
+        longer monitors the speaker sink), defaults set + unmuted."""
+        if bridge["pulse"] and _now() - bridge.get("pulse_checked", 0) < 5:
             return True
         if not (shutil.which("pulseaudio") and shutil.which("pactl")):
+            bridge["pulse"] = False
+            bridge["pulse_error"] = "pulseaudio/pactl not installed in image"
             return False
         try:
-            subprocess.run(["pulseaudio", "--start", "--exit-idle-time=-1"],
-                           capture_output=True, timeout=10)
-            sinks = subprocess.run(["pactl", "list", "short", "sinks"],
-                                   capture_output=True, text=True, timeout=10).stdout
+            info = _pactl("info", timeout=5)
+            if info.returncode != 0:
+                runtime = pulse_runtime_dir()
+                # Stale socket/pid from a dead daemon blocks restart.
+                for stale in (os.path.join(runtime, "pulse", "native"),
+                              os.path.join(runtime, "pulse", "pid")):
+                    try:
+                        os.unlink(stale)
+                    except Exception:
+                        pass
+                r = subprocess.run(
+                    ["pulseaudio", "--start", "--exit-idle-time=-1",
+                     "--daemonize=yes", "--disallow-exit=yes",
+                     "--log-target=stderr"],
+                    capture_output=True, text=True, timeout=15,
+                    env=pulse_env())
+                for _ in range(30):
+                    info = _pactl("info", timeout=5)
+                    if info.returncode == 0:
+                        break
+                    time.sleep(0.2)
+                if info.returncode != 0:
+                    bridge["pulse"] = False
+                    bridge["pulse_error"] = (
+                        "PulseAudio daemon did not start: "
+                        + ((r.stderr or r.stdout or info.stderr or "")
+                           .strip()[-300:] or "pactl info failed"))
+                    log_console("APPS", bridge["pulse_error"])
+                    return False
+                log_console("APPS", "PulseAudio daemon started "
+                                    f"(runtime {runtime}).")
+            sinks = _pactl("list", "short", "sinks").stdout
             if "agentbench_null" not in sinks:
-                subprocess.run(["pactl", "load-module", "module-null-sink",
-                                "sink_name=agentbench_null",
-                                "sink_properties=device.description=AgentBench"],
-                               capture_output=True, timeout=10)
-            sources = subprocess.run(["pactl", "list", "short", "sources"],
-                                     capture_output=True, text=True, timeout=10).stdout
-            if "agentbench_mic" not in sources:
-                subprocess.run(["pactl", "load-module", "module-virtual-source",
-                                "source_name=agentbench_mic",
-                                "master=agentbench_null.monitor"],
-                               capture_output=True, timeout=10)
-            subprocess.run(["pactl", "set-default-sink", "agentbench_null"],
-                           capture_output=True, timeout=10)
-            subprocess.run(["pactl", "set-default-source", "agentbench_mic"],
-                           capture_output=True, timeout=10)
+                _pactl("load-module", "module-null-sink",
+                       "sink_name=agentbench_null",
+                       "sink_properties=device.description=AgentBenchSpeaker")
+            if "agentbench_mic_sink" not in sinks:
+                _pactl("load-module", "module-null-sink",
+                       "sink_name=agentbench_mic_sink",
+                       "sink_properties=device.description=AgentBenchMicFeed")
+            sources = _pactl("list", "short", "sources").stdout
+            if "agentbench_mic" not in sources or \
+                    "agentbench_mic_sink.monitor" not in sources:
+                # Drop a legacy virtual source monitoring the speaker
+                # sink (feedback / app hearing itself, not the user).
+                for line in sources.splitlines():
+                    if "agentbench_mic" in line and \
+                            "agentbench_mic_sink.monitor" not in line:
+                        _pactl("unload-module", line.split()[0])
+                _pactl("load-module", "module-virtual-source",
+                       "source_name=agentbench_mic",
+                       "master=agentbench_mic_sink.monitor",
+                       "source_properties=device.description=AgentBenchMic")
+            _pactl("set-default-sink", "agentbench_null")
+            _pactl("set-default-source", "agentbench_mic")
+            for dev in ("agentbench_null", "agentbench_mic_sink"):
+                _pactl("set-sink-mute", dev, "0")
+                _pactl("set-sink-volume", dev, "100%")
+            _pactl("set-source-mute", "agentbench_mic", "0")
+            _pactl("set-source-volume", "agentbench_mic", "100%")
             bridge["pulse"] = True
+            bridge["pulse_error"] = None
+            bridge["pulse_checked"] = _now()
             return True
-        except Exception:
+        except Exception as e:
+            bridge["pulse"] = False
+            bridge["pulse_error"] = f"PulseAudio setup failed: {e}"
+            log_console("APPS", bridge["pulse_error"])
             return False
 
     # -- per-scope venvs ----------------------------------------------------
@@ -1640,6 +1765,10 @@ def register_twelfth(app, ctx):
                 job["proc"] = proc
                 running_apps[exact] = {"proc": proc, "port": port,
                                        "started": state["started"]}
+                try:
+                    ensure_speaker_capture(exact)
+                except Exception:
+                    pass
                 log_console("APPS", f"Started backend {exact} (assigned port {port})")
                 # Watch: adopt a hardcoded port the app actually listens on
                 # (e.g. a dashboard on 8000 ignoring $PORT), item 27.
@@ -2063,28 +2192,130 @@ def register_twelfth(app, ctx):
                                  f"{(r.stderr or r.stdout).strip()[-300:]}")
         return {"ok": True, "action": a}
 
-    # -- speaker PCM tee / mic PCM intake (item 29) --------------------------
+    # -- speaker capture / mic feed (GUI bridge audio) ---------------------
+    # Speaker: parec records the Pulse null-sink monitor into the bucket;
+    # viewer streams it. (Before: bucket only filled if the app itself
+    # POSTed PCM — nothing captured the sink, so Hear was always silent.)
+    # Mic: viewer sends raw s16le 16k PCM; pacat plays it into the mic
+    # sink whose monitor is the app's virtual source. (Before: browser
+    # sent WebM form-data played as raw PCM into the wrong device, so
+    # the app heard garbage/silence and stayed in listening mode.)
     def audio_bucket(name):
         with audio_lock:
             return audio.setdefault(name, {
                 "speaker": bytearray(), "speaker_seq": 0,
                 "mic": bytearray(), "mic_seq": 0,
-                "sample_rate": 24000, "channels": 1, "format": "s16le",
-                "capture_proc": None, "play_proc": None})
+                "sample_rate": 24000, "mic_rate": 16000,
+                "channels": 1, "format": "s16le",
+                "capture_proc": None, "play_proc": None,
+                "speaker_level": 0.0, "mic_level": 0.0,
+                "last_speaker_at": 0, "last_mic_at": 0,
+                "capture_error": None})
+
+    def _pcm_level(data):
+        if len(data) < 2:
+            return 0.0
+        peak = 0
+        for (v,) in struct.iter_unpack("<h", data[:len(data) - len(data) % 2]):
+            if abs(v) > peak:
+                peak = abs(v)
+        return round(peak / 32768, 3)
 
     def audio_status(name):
         b = audio_bucket(name)
-        return {"sample_rate": b["sample_rate"], "channels": b["channels"],
-                "format": b["format"], "speaker_bytes": len(b["speaker"]),
+        now = _now()
+        speaking = now - b["last_speaker_at"] < 2 and b["speaker_level"] > 0.01
+        mic_live = now - b["last_mic_at"] < 2 and b["mic_level"] > 0.01
+        if speaking:
+            state, hint = "speaking", "App audio is flowing to Hear."
+        elif mic_live:
+            state, hint = "mic-live", "Your mic is reaching the app."
+        elif not bridge["pulse"]:
+            state, hint = "no-pulse", (
+                "PulseAudio is not running in the container"
+                + (f" ({bridge.get('pulse_error')})" if bridge.get("pulse_error") else "")
+                + " — app audio cannot flow. Recreate the container; "
+                  "see Console log.")
+        else:
+            state, hint = "listening", (
+                "Listening — no mic input yet. Tap Talk and allow the "
+                "microphone, or type a command below (typing bypasses "
+                "listening). If it stays listening after Talk, check "
+                "the mic level meter moves when you speak.")
+        return {"sample_rate": b["sample_rate"], "mic_rate": b["mic_rate"],
+                "channels": b["channels"], "format": b["format"],
+                "speaker_bytes": len(b["speaker"]),
                 "speaker_seq": b["speaker_seq"], "mic_bytes": len(b["mic"]),
-                "mic_seq": b["mic_seq"], "pulseaudio": bridge["pulse"]}
+                "mic_seq": b["mic_seq"], "pulseaudio": bridge["pulse"],
+                "pulse_error": bridge.get("pulse_error"),
+                "capture_running": bool(b.get("capture_proc")
+                                        and b["capture_proc"].poll() is None),
+                "capture_error": b.get("capture_error"),
+                "speaker_level": b["speaker_level"],
+                "mic_level": b["mic_level"],
+                "state": state, "hint": hint}
 
     def _append_pcm(bucket, kind, data):
+        if not data:
+            return
         with audio_lock:
             bucket[kind] += data
             bucket[kind + "_seq"] += len(data)
             if len(bucket[kind]) > 4 * 1024 * 1024:
                 del bucket[kind][:len(bucket[kind]) - 4 * 1024 * 1024]
+            level = _pcm_level(data)
+            if level > 0.01:
+                bucket[kind + "_level"] = level
+                bucket["last_" + kind + "_at"] = _now()
+            elif _now() - bucket["last_" + kind + "_at"] > 2:
+                bucket[kind + "_level"] = level
+
+    def ensure_speaker_capture(name):
+        """parec the speaker sink monitor into this app's bucket."""
+        b = audio_bucket(name)
+        proc = b.get("capture_proc")
+        if proc is not None and proc.poll() is None:
+            return True
+        if not ensure_pulse():
+            b["capture_error"] = bridge.get("pulse_error")
+            return False
+        parec = shutil.which("parec")
+        if parec:
+            argv = [parec, "--device=agentbench_null.monitor",
+                    f"--rate={b['sample_rate']}", "--channels=1",
+                    "--format=s16le", "--latency-msec=50"]
+        elif shutil.which("ffmpeg"):
+            argv = ["ffmpeg", "-nostdin", "-f", "pulse", "-i",
+                    "agentbench_null.monitor", "-ac", "1",
+                    "-ar", str(b["sample_rate"]), "-f", "s16le", "-"]
+        else:
+            b["capture_error"] = "parec/ffmpeg missing; cannot capture speaker"
+            return False
+        try:
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL,
+                                    env=pulse_env(), start_new_session=True)
+        except Exception as e:
+            b["capture_error"] = f"speaker capture failed: {e}"
+            return False
+        b["capture_proc"] = proc
+        b["capture_error"] = None
+        bridge["capture_app"] = name
+
+        def pump():
+            try:
+                while True:
+                    chunk = proc.stdout.read(4096)
+                    if not chunk:
+                        break
+                    _append_pcm(b, "speaker", chunk)
+            except Exception:
+                pass
+        threading.Thread(target=pump, daemon=True,
+                         name=f"speaker-capture-{name}").start()
+        log_console("APPS", f"Speaker capture started for {name} "
+                            "(Pulse null-sink monitor -> Hear stream).")
+        return True
 
     @app.post("/api/twelfth/apps/{name}/gui/audio/speaker")
     async def speaker_push(request: Request, name: str):
@@ -2101,6 +2332,7 @@ def register_twelfth(app, ctx):
         if (r := gate(request)) is not None:
             return r
         _, exact = app_folder(name)
+        ensure_speaker_capture(exact)
         b = audio_bucket(exact)
         with audio_lock:
             start = max(0, len(b["speaker"]) - (b["speaker_seq"] - since)) \
@@ -2109,47 +2341,124 @@ def register_twelfth(app, ctx):
             seq = b["speaker_seq"]
         return Response(data, media_type="application/octet-stream", headers={
             "X-Audio-Seq": str(seq), "X-Audio-Sample-Rate": str(b["sample_rate"]),
+            "X-Sample-Rate": str(b["sample_rate"]),
             "X-Audio-Channels": str(b["channels"]), "X-Audio-Format": b["format"],
             "Cache-Control": "no-store"})
+
+    @app.get("/api/twelfth/apps/{name}/gui/audio/stream")
+    async def speaker_stream(request: Request, name: str):
+        """Live speaker PCM stream for Hear (not a one-shot snapshot)."""
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        ensure_speaker_capture(exact)
+        b = audio_bucket(exact)
+
+        async def gen():
+            seq = b["speaker_seq"]
+            idle = 0
+            while True:
+                if await request.is_disconnected():
+                    break
+                with audio_lock:
+                    start = max(0, len(b["speaker"])
+                                - (b["speaker_seq"] - seq))
+                    data = bytes(b["speaker"][start:])
+                    seq = b["speaker_seq"]
+                if data:
+                    idle = 0
+                    yield data
+                else:
+                    idle += 1
+                    if idle % 20 == 0:
+                        yield b"\x00\x00" * 240  # keepalive silence
+                    await asyncio.sleep(0.05)
+        return StreamingResponse(gen(), media_type="application/octet-stream",
+                                 headers={
+            "X-Audio-Sample-Rate": str(b["sample_rate"]),
+            "X-Sample-Rate": str(b["sample_rate"]),
+            "X-Audio-Channels": "1", "X-Audio-Format": "s16le",
+            "Cache-Control": "no-store"})
+
+    @app.get("/api/twelfth/apps/{name}/gui/audio/status")
+    def gui_audio_status(request: Request, name: str):
+        if (r := gate(request)) is not None:
+            return r
+        _, exact = app_folder(name)
+        ensure_pulse()
+        ensure_speaker_capture(exact)
+        return {"ok": True, "audio": audio_status(exact)}
 
     @app.post("/api/twelfth/apps/{name}/gui/audio/test-tone")
     def speaker_test_tone(request: Request, name: str):
         if (r := gate(request)) is not None:
             return r
         _, exact = app_folder(name)
+        ensure_speaker_capture(exact)
         b = audio_bucket(exact)
         rate = b["sample_rate"]
         frames = b"".join(struct.pack(
             "<h", int(12000 * math.sin(2 * math.pi * 440 * i / rate)))
             for i in range(rate // 2))
         _append_pcm(b, "speaker", frames)
+        # Also play it into the Pulse speaker sink, proving the app-side
+        # path end to end (capture should pick it back up).
+        if ensure_pulse() and shutil.which("pacat"):
+            try:
+                proc = subprocess.Popen(
+                    ["pacat", "--playback", "--device=agentbench_null",
+                     f"--rate={rate}", "--channels=1", "--format=s16le"],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, env=pulse_env())
+                proc.communicate(frames, timeout=5)
+            except Exception:
+                pass
         return {"ok": True, "audio": audio_status(exact)}
 
     @app.post("/api/twelfth/apps/{name}/gui/audio/mic")
     async def mic_push(request: Request, name: str):
-        """Viewer Talk path: browser mic PCM in; app/bridge pulls it, and it
-        is also played into the PulseAudio virtual source when available."""
+        """Viewer Talk: raw s16le PCM (16k mono) in; played into the
+        mic sink so the app's virtual source hears the user."""
         if (r := gate(request)) is not None:
             return r
         _, exact = app_folder(name)
-        data = await request.body()
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "multipart" in ctype:
+            form = await request.form()
+            upload = form.get("chunk")
+            data = await upload.read() if upload is not None else b""
+            # Legacy WebM chunks cannot be played as raw PCM; decode
+            # with ffmpeg to s16le 16k before feeding Pulse.
+            if data[:4] == b"\x1aE\xdf\xa3" and shutil.which("ffmpeg"):
+                try:
+                    dec = subprocess.run(
+                        ["ffmpeg", "-nostdin", "-i", "pipe:0", "-ac", "1",
+                         "-ar", "16000", "-f", "s16le", "pipe:1"],
+                        input=data, capture_output=True, timeout=10)
+                    data = dec.stdout
+                except Exception:
+                    data = b""
+        else:
+            data = await request.body()
         b = audio_bucket(exact)
         _append_pcm(b, "mic", data)
-        if ensure_pulse() and shutil.which("pacat"):
+        if data and ensure_pulse() and shutil.which("pacat"):
             try:
                 proc = b.get("play_proc")
                 if proc is None or proc.poll() is not None:
                     proc = subprocess.Popen(
-                        ["pacat", "--playback", "--device=agentbench_mic",
-                         f"--rate={b['sample_rate']}", f"--channels={b['channels']}",
-                         "--format=s16le"],
+                        ["pacat", "--playback",
+                         "--device=agentbench_mic_sink",
+                         f"--rate={b['mic_rate']}", "--channels=1",
+                         "--format=s16le", "--latency-msec=50"],
                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL)
+                        stderr=subprocess.DEVNULL, env=pulse_env())
                     b["play_proc"] = proc
                 proc.stdin.write(data)
                 proc.stdin.flush()
-            except Exception:
-                pass
+            except Exception as e:
+                b["capture_error"] = f"mic feed failed: {e}"
+                b["play_proc"] = None
         return {"ok": True, "audio": audio_status(exact)}
 
     @app.get("/api/twelfth/apps/{name}/gui/audio/mic.pcm")

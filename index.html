@@ -1224,6 +1224,10 @@
               <input type="range" id="tw12GuiVolume" min="0" max="100" value="80" oninput="tw12SetGuiVolume(this.value)">
               <button type="button" class="secondary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
               <span class="tw12-note" id="tw12GuiAudioStatus"></span>
+              <span class="tw12-note">Mic</span>
+              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12MicLevel" style="display:block;height:100%;width:0%;background:#3fb950;"></span></span>
+              <span class="tw12-note">Speaker</span>
+              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12SpeakerLevel" style="display:block;height:100%;width:0%;background:#58a6ff;"></span></span>
             </div>
             <details id="tw12GuiSetup" open>
               <summary style="cursor:pointer; color:#e6edf3; font-size:14px; font-weight:600;">🔑 Initialize key — first-run setup (type or paste here)</summary>
@@ -7071,6 +7075,13 @@ function tw12TogglePreviewFull() {
 async function tw12BackendRun(name) {
   name = name || tw12ViewedApp;
   if (!name || tw12AppOps[name]) return;
+  /* Run click = user gesture: create/resume AudioContext now so Hear
+     is not blocked by browser autoplay policy later. */
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) { tw12Audio.ctx = tw12Audio.ctx || new AC();
+      if (tw12Audio.ctx.state === 'suspended') tw12Audio.ctx.resume(); }
+  } catch (e) {}
   tw12AppOps[name] = 'starting';  // only this app's row/viewer changes
   tw12RenderApps();
   tw12ShowBackendState(name, { status: 'starting', message: 'starting backend…' });
@@ -7796,6 +7807,19 @@ async function tw12GuiCheckStatus() {
     } else if (st.setup_configured) {
       tw12Gui.setupFocusedFor = null;
     }
+    if (st.audio) {
+      const a = st.audio;
+      const micEl = tw12El('tw12MicLevel'), spEl = tw12El('tw12SpeakerLevel');
+      if (micEl) micEl.style.width = Math.min(100, (a.mic_level || 0) * 160) + '%';
+      if (spEl) spEl.style.width = Math.min(100, (a.speaker_level || 0) * 160) + '%';
+      if (!tw12Audio.talking) {
+        tw12GuiAudioStatus((a.state === 'speaking' ? '🔊 Speaking — ' :
+          a.state === 'mic-live' ? '🎤 Mic live — ' :
+          a.state === 'no-pulse' ? '⚠️ No audio — ' : '👂 Listening — ') +
+          (a.hint || '') + (tw12Audio.hearing ? '' :
+            ' Tap Hear audio if you hear nothing.'));
+      }
+    }
   } catch (e) { tw12GuiStatus('GUI status error: ' + e.message); }
 }
 function tw12GuiStart(app) {
@@ -7862,6 +7886,7 @@ function tw12GuiSendCommand() {
   /* Routed to the app's actual editable field even when Qt focus sits on
      the container; UTF-8-safe queueing is server-side (item 28). */
   tw12GuiSend({ type: 'command', text });
+  tw12GuiAudioStatus('Typed command sent — this bypasses listening; reply appears in the window above' + (tw12Audio.hearing ? ' and Hear.' : '. Tap Hear audio to hear it.'));
 }
 function tw12GuiScroll(dir) {
   tw12GuiSend({ type: 'key', key: dir < 0 ? 'PageUp' : 'PageDown' });
@@ -7943,6 +7968,10 @@ async function tw12StartHear(auto) {
     if (!AC) throw new Error('Web Audio unavailable in this browser.');
     tw12Audio.ctx = tw12Audio.ctx || new AC();
     if (tw12Audio.ctx.state === 'suspended') await tw12Audio.ctx.resume();
+    if (tw12Audio.ctx.state !== 'running') {
+      tw12GuiAudioStatus('Browser blocked audio autoplay — tap Hear audio once.');
+      if (auto) return;
+    }
     tw12Audio.gain = tw12Audio.gain || tw12Audio.ctx.createGain();
     tw12Audio.gain.gain.value = (tw12Store('agent-bench-gui-volume', 80)) / 100;
     tw12Audio.gain.connect(tw12Audio.ctx.destination);
@@ -8029,44 +8058,64 @@ async function tw12ToggleTalk() {
   const app = tw12Gui.app || tw12ViewedApp;
   if (!app) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    tw12GuiAudioStatus('Microphone is not available in this browser/frame.');
+    tw12GuiAudioStatus('Microphone is not available in this browser/frame. Type a command instead — typing bypasses listening.');
     return;
   }
   try {
-    tw12Audio.talkStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    tw12Audio.talkStream = await navigator.mediaDevices.getUserMedia(
+      { audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    /* Embedded-frame mic permission may still block Talk (item 29). */
-    tw12GuiAudioStatus('Mic blocked by this window (' + e.message +
-      '). Open Agent Bench outside the embedded frame, or type instead.');
+    tw12GuiAudioStatus('Mic blocked (' + e.message + '). Allow microphone for this site, open Agent Bench in a full window, or type instead.');
     return;
   }
+  /* Raw s16le 16k PCM to the server (WebM chunks played as PCM were
+     garbage to the app, which then stayed in listening mode). */
+  const AC = window.AudioContext || window.webkitAudioContext;
+  tw12Audio.talkCtx = new AC();
+  if (tw12Audio.talkCtx.state === 'suspended') await tw12Audio.talkCtx.resume();
+  const src = tw12Audio.talkCtx.createMediaStreamSource(tw12Audio.talkStream);
+  const proc = tw12Audio.talkCtx.createScriptProcessor(4096, 1, 1);
+  tw12Audio.talkProc = proc;
+  let queue = Promise.resolve();
+  proc.onaudioprocess = e => {
+    if (!tw12Audio.talking) return;
+    const input = e.inputBuffer.getChannelData(0);
+    const inRate = tw12Audio.talkCtx.sampleRate, outRate = 16000;
+    const ratio = inRate / outRate;
+    const frames = Math.floor(input.length / ratio);
+    const pcm = new Int16Array(frames);
+    let peak = 0;
+    for (let i = 0; i < frames; i++) {
+      const v = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)]));
+      peak = Math.max(peak, Math.abs(v));
+      pcm[i] = v * 32767;
+    }
+    const meter = tw12El('tw12MicLevel');
+    if (meter) meter.style.width = Math.min(100, peak * 160) + '%';
+    const body = pcm.buffer.slice(0);
+    queue = queue.then(() => ownerFetch(
+      '/api/apps/' + encodeURIComponent(app) + '/audio/mic',
+      { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+        body })).catch(err => {
+          tw12GuiAudioStatus('Mic relay failed: ' + err.message); });
+  };
+  src.connect(proc); proc.connect(tw12Audio.talkCtx.destination);
   tw12Audio.talking = true;
   const btn = tw12El('tw12TalkBtn');
   if (btn) { btn.textContent = '⏹ Stop talking'; btn.classList.add('recording'); }
-  tw12GuiAudioStatus('Talking — your mic feeds the app input…');
-  const recorder = new MediaRecorder(tw12Audio.talkStream);
-  tw12Audio.talkRecorder = recorder;
-  recorder.ondataavailable = async e => {
-    if (!e.data || !e.data.size) return;
-    const fd = new FormData();
-    fd.append('chunk', e.data, 'mic.webm');
-    try {
-      await ownerFetch('/api/apps/' + encodeURIComponent(app) + '/audio/mic',
-        { method: 'POST', body: fd });
-    } catch (err) { tw12GuiAudioStatus('Mic relay failed: ' + err.message); }
-  };
-  recorder.start(500);
+  tw12GuiAudioStatus('Talking — speak now; mic meter should move. The app leaves listening when it hears you.');
+  if (!tw12Audio.hearing) tw12StartHear(false);
 }
 function tw12StopTalk() {
   tw12Audio.talking = false;
-  if (tw12Audio.talkRecorder && tw12Audio.talkRecorder.state !== 'inactive') {
-    try { tw12Audio.talkRecorder.stop(); } catch (e) {}
-  }
-  tw12Audio.talkRecorder = null;
+  if (tw12Audio.talkProc) { try { tw12Audio.talkProc.disconnect(); } catch (e) {} tw12Audio.talkProc = null; }
+  if (tw12Audio.talkCtx) { try { tw12Audio.talkCtx.close(); } catch (e) {} tw12Audio.talkCtx = null; }
   if (tw12Audio.talkStream) {
     tw12Audio.talkStream.getTracks().forEach(t => t.stop());
     tw12Audio.talkStream = null;
   }
+  const meter = tw12El('tw12MicLevel');
+  if (meter) meter.style.width = '0%';
   const btn = tw12El('tw12TalkBtn');
   if (btn) { btn.textContent = '🎤 Talk'; btn.classList.remove('recording'); }
 }
