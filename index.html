@@ -366,9 +366,9 @@
         @media(max-width:900px){.apps-split{grid-template-columns:1fr}.apps-divider{display:none}}
 
         /* Animated speaking avatar (top of Chat session section) */
-        .voice-avatar{padding:10px 8px 6px;text-align:center;border-bottom:1px solid #21262d}
-        .voice-avatar svg{width:128px;height:128px;max-width:90%}
-        .voice-avatar canvas.va3d{width:168px;height:168px;max-width:96%;display:none;border-radius:50%;background:radial-gradient(circle at 50% 35%,#2b3a4a,#111820 72%);box-shadow:inset 0 0 24px #0008,0 4px 18px #0006}
+        .voice-avatar{padding:10px 8px 6px;text-align:center;border-bottom:1px solid #21262d;background:radial-gradient(circle at 50% 18%,#31566b 0,#1d3342 42%,#101820 78%);border-radius:14px;margin:6px}
+        .voice-avatar svg{width:100%;height:190px;max-width:220px;display:block;margin:0 auto;border-radius:14px;background:linear-gradient(160deg,#31566b,#172635 72%)}
+        .voice-avatar canvas.va3d{width:100%;height:auto;aspect-ratio:7/6;max-width:220px;display:none;border-radius:14px;background:radial-gradient(circle at 50% 28%,#3d6b82 0,#213d4f 46%,#101820 82%);box-shadow:inset 0 0 24px #0008,0 4px 18px #0006}
         .voice-avatar.webgl canvas.va3d{display:block;margin:0 auto}
         .voice-avatar.webgl svg{display:none}
         .voice-avatar .va-name{font-size:13px;font-weight:600}
@@ -576,8 +576,10 @@
             <div class="dc-layout" id="dcLayout">
                 <aside class="session-sidebar" aria-label="Chat sessions">
                     <div class="voice-avatar" id="voiceAvatar" aria-label="Animated speaking avatar">
-                      <canvas id="vaCanvas3d" class="va3d" width="336" height="336" role="img" aria-label="3D human face avatar"></canvas>
-                      <svg id="vaSvgFallback" viewBox="0 0 120 120" role="img" aria-label="Human face avatar">
+                      <canvas id="vaCanvas3d" class="va3d" width="420" height="360" role="img" aria-label="3D human avatar, shoulders up"></canvas>
+                      <svg id="vaSvgFallback" viewBox="0 0 120 120" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Human avatar, shoulders up">
+                        <defs><linearGradient id="vaBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d6b82"/><stop offset="1" stop-color="#101820"/></linearGradient></defs>
+                        <rect width="120" height="120" fill="url(#vaBg)"/>
                         <g class="va-head">
                           <ellipse id="vaHairBack" cx="60" cy="58" rx="34" ry="40" fill="#3b2f2f"/>
                           <ellipse id="vaFace" cx="60" cy="62" rx="27" ry="32" fill="#f1c27d"/>
@@ -592,6 +594,8 @@
                           <ellipse id="vaMouth" cx="60" cy="83" rx="8" ry="1.4" fill="#7a2e2e"/>
                           <path id="vaTeeth" d="M53 81.5 H67 V84 H53Z" fill="#fff" style="display:none"/>
                           <path id="vaLips" d="M52 83 Q60 86 68 83" stroke="#a34a4a" stroke-width="2" fill="none" stroke-linecap="round"/>
+                          <rect id="vaNeck" x="53" y="88" width="14" height="14" rx="5" fill="#f1c27d"/>
+                          <path id="vaShoulders" d="M14 120 Q20 100 44 96 L60 104 L76 96 Q100 100 106 120 Z" fill="#315a7d"/>
                         </g>
                       </svg>
                       <div class="va-name" id="vaName">Browser voice</div>
@@ -1801,6 +1805,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             back.setAttribute('fill',f.hair);
             back.setAttribute('ry',f.longHair?46:40);
             document.getElementById('vaGlasses').style.display=f.glasses?'':'none';
+            document.getElementById('vaNeck').setAttribute('fill',f.skin);
+            document.getElementById('vaShoulders').setAttribute('fill',f.clothing);
             document.getElementById('vaName').textContent=vaLabel(agentVoicePick); va3dSetFace(f);
         }
         function vaMouth(shape,amp){
@@ -1937,9 +1943,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 void main(){vec3 N=normalize(vN);vec3 L=normalize(vec3(-0.45,0.75,0.85));
                 vec3 L2=normalize(vec3(0.65,-0.15,0.55));vec3 V=normalize(vec3(0.0,0.0,4.2)-vW);
                 float dif=max(dot(N,L),0.0);float fill=max(dot(N,L2),0.0)*0.28;
-                float spec=pow(max(dot(N,normalize(L+V)),0.0),shine)*0.55;
-                float fres=pow(1.0-max(dot(N,V),0.0),2.6)*0.20;
-                vec3 c=color*(0.30+0.78*dif+fill)+spec+fres*vec3(1.0,0.72,0.62);
+                float spec=pow(max(dot(N,normalize(L+V)),0.0),shine)*0.30;
+                float fres=pow(1.0-max(dot(N,V),0.0),2.6)*0.10;
+                vec3 c=color*(0.34+0.72*dif+fill)+spec+fres*vec3(0.85,0.58,0.48);
                 gl_FragColor=vec4(c,1.0);}`;
             const sh=(type,src)=>{const o=gl.createShader(type);gl.shaderSource(o,src);gl.compileShader(o);
                 if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o;};
@@ -1973,12 +1979,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
             gl.useProgram(va3d.prog);
             const fov=0.72,near=0.1,far=20,ff=1/Math.tan(fov/2);
-            const proj=new Float32Array([ff,0,0,0, 0,ff,0,0, 0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0]);
+            const aspect=canvas.width/canvas.height;
+            const proj=new Float32Array([ff/aspect,0,0,0, 0,ff,0,0, 0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0]);
             gl.uniformMatrix4fv(va3d.loc.proj,false,proj);
             const bob=va3d.talking?Math.sin(t*7.2)*0.018:Math.sin(t*1.75)*0.012;
             const headRy=Math.sin(t*(va3d.talking?1.35:0.55))*(va3d.talking?0.075:0.045);
             const headRx=(va3d.talking?Math.sin(t*5.4)*0.025:Math.sin(t*1.1)*0.012);
-            const base=vaMat(0,0.10+bob,-4.15,1,1,1,headRx,headRy,Math.sin(t*0.8)*0.012);
+            const base=vaMat(0,0.22+bob,-3.45,1,1,1,headRx,headRy,Math.sin(t*0.8)*0.012);
             const part=(geo,color,m,shine)=>{
                 const g=va3d.geos[geo];
                 gl.bindBuffer(gl.ARRAY_BUFFER,g.pos);gl.enableVertexAttribArray(va3d.loc.p);
@@ -1992,7 +1999,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);};
             const skin=f.skin,hair=f.hair;
             // shoulders / neck / ears / head
-            part('sphere',f.clothing,vaMat(0,-1.28,-0.18,1.18,0.62,0.62),12);
+            part('sphere',f.clothing,vaMat(0,-1.22,-0.18,1.42,0.58,0.62),12); // shoulders fill bottom edge, nothing below
             part('sphere',skin,vaMat(0,-0.88,-0.05,0.30,0.42,0.30),20);
             part('sphere',skin,vaMat(-0.79*f.faceW,-0.02,-0.02,0.13,0.22,0.10),20);
             part('sphere',skin,vaMat(0.79*f.faceW,-0.02,-0.02,0.13,0.22,0.10),20);
@@ -2010,7 +2017,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // eyes, iris, blink lids, brows
             const blink=performance.now()<va3d.blinkUntil?0.12:1;
             [-0.30,0.30].forEach(x=>{
-                part('sphere','#ffffff',vaMat(x,0.16,0.70,0.145,0.105*blink,0.09),70);
+                part('sphere','#e8ddcb',vaMat(x,0.16,0.70,0.145,0.105*blink,0.09),70);
                 part('sphere',f.eye,vaMat(x,0.16,0.785,0.062,0.062*blink,0.035),80);
                 part('sphere','#050505',vaMat(x,0.16,0.818,0.028,0.028*blink,0.018),90);
                 part('sphere','#ffffff',vaMat(x+0.025,0.195,0.84,0.014,0.014,0.008),100);
@@ -2025,7 +2032,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                           round:[0.085,0.05+0.075*amp,0],teeth:[0.22,0.035,1],rest:[0.20,0.018,0]};
             const mv=shapes[ms]||shapes.open,my=-0.56-(va3d.talking?amp*0.025:0);
             part('sphere','#4a171c',vaMat(0,my,0.70,mv[0],Math.max(0.018,mv[1]),0.07),18);
-            if(mv[2]||mv[1]>0.075)part('box','#ffffff',vaMat(0,my+mv[1]*0.45,0.755,mv[0]*0.82,0.028,0.018),55);
+            if(mv[2]||mv[1]>0.075)part('box','#e8ddcb',vaMat(0,my+mv[1]*0.45,0.755,mv[0]*0.82,0.028,0.018),55);
             part('torus',f.lip,vaMat(0,my+mv[1]*0.72,0.76,mv[0]*1.02,0.055,0.10),42);
             part('torus',f.lip,vaMat(0,my-mv[1]*0.72,0.75,mv[0]*0.96,0.065,0.10),42);
             part('sphere',skin,vaMat(0,-0.82-(va3d.talking?amp*0.045:0),0.42,0.42,0.24,0.34),28);
