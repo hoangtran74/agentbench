@@ -28,6 +28,7 @@ and are stripped from child-process environments.
 
 Stdlib + fastapi/pydantic/httpx only.
 """
+import ast
 import asyncio
 import base64
 import codecs
@@ -230,6 +231,142 @@ class AppDataReq(BaseModel):
 
 class PairReq(BaseModel):
     key: str = ""
+
+
+# --------------------------------------------------------------------------
+# Import audit: requirements must cover what the app actually imports
+# --------------------------------------------------------------------------
+# Module (dotted prefix) -> PyPI distribution, where they differ.
+_MODULE_DIST = {
+    "PIL": "Pillow", "cv2": "opencv-python", "sklearn": "scikit-learn",
+    "yaml": "PyYAML", "bs4": "beautifulsoup4", "dotenv": "python-dotenv",
+    "edge_tts": "edge-tts", "google.genai": "google-genai",
+    "google.auth": "google-auth", "google.oauth2": "google-auth",
+    "google_auth_oauthlib": "google-auth-oauthlib",
+    "googleapiclient": "google-api-python-client",
+    "plotly": "plotly", "streamlit": "streamlit",
+    "feedparser": "feedparser", "moviepy": "moviepy",
+    "anthropic": "anthropic", "numpy": "numpy", "pandas": "pandas",
+    "requests": "requests", "flask": "Flask", "fastapi": "fastapi",
+    "uvicorn": "uvicorn", "httpx": "httpx", "openai": "openai",
+    "matplotlib": "matplotlib", "seaborn": "seaborn",
+    "pygame": "pygame", "selenium": "selenium",
+    "playwright": "playwright", "torch": "torch",
+    "tensorflow": "tensorflow", "keras": "keras",
+    "sqlalchemy": "SQLAlchemy", "pydantic": "pydantic",
+    "jwt": "PyJWT", "Crypto": "pycryptodome", "serial": "pyserial",
+    "usb": "pyusb", "git": "GitPython", "docx": "python-docx",
+    "pptx": "python-pptx", "fitz": "PyMuPDF", "attr": "attrs",
+    "attrs": "attrs", "dateutil": "python-dateutil",
+    "telegram": "python-telegram-bot", "discord": "discord.py",
+    "skimage": "scikit-image", "ndimage": "scipy", "scipy": "scipy",
+}
+
+
+def _dist_for_module(dotted):
+    parts = dotted.split(".")
+    for i in range(len(parts), 0, -1):
+        hit = _MODULE_DIST.get(".".join(parts[:i]))
+        if hit:
+            return hit
+    if parts[0] == "google" and len(parts) > 1:
+        return "google-" + parts[1].replace("_", "-")
+    return parts[0].replace("_", "-")
+
+
+def _scan_top_level_imports(folder):
+    """Dotted names imported at module top level by the app's .py files.
+
+    Top level only, and not inside try/except: those imports must succeed
+    for the app to start at all (e.g. `import plotly.graph_objects` in a
+    Streamlit app.py whose requirements.txt never listed plotly — the
+    page renders blank/exception). Optional/function-local imports are
+    left alone. Stdlib and app-local modules are excluded."""
+    local = set()
+    py_files = []
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in
+                   ("__pycache__", ".venv", "venv", "node_modules", ".git")]
+        for fn in files:
+            if fn.endswith(".py"):
+                py_files.append(os.path.join(root, fn))
+                local.add(fn[:-3])
+            elif os.path.isdir(os.path.join(root, fn)):
+                local.add(fn)
+    for entry in os.listdir(folder) if os.path.isdir(folder) else []:
+        if os.path.isdir(os.path.join(folder, entry)):
+            local.add(entry)
+    stdlib = getattr(sys, "stdlib_module_names", set())
+    found = []
+    for path in sorted(py_files):
+        try:
+            tree = ast.parse(Path(path).read_text(
+                encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        for node in tree.body:  # top level only; Try bodies excluded
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 \
+                    and node.module:
+                # `from google import genai` imports google.genai, whose
+                # distribution differs from bare `google`; prefer the
+                # submodule when it has a known distribution mapping.
+                names = []
+                for a in node.names:
+                    sub = f"{node.module}.{a.name}"
+                    names.append(sub if any(
+                        ".".join(sub.split(".")[:i]) in _MODULE_DIST
+                        for i in range(len(sub.split(".")), 0, -1))
+                        else node.module)
+            for dotted in names:
+                top = dotted.split(".")[0]
+                if top in stdlib or top in local or top == "__future__":
+                    continue
+                if dotted not in found:
+                    found.append(dotted)
+    return found
+
+
+def _norm_dist(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def ensure_requirements_cover_imports(folder):
+    """Append distributions for imported-but-unlisted modules.
+
+    Migrates an existing workspace app in place (seeding never overwrites
+    it): requirements.txt gains e.g. `plotly` when app.py imports it, so
+    the next Run's hash differs and pip installs it into the app scope.
+    Returns the list of distributions added."""
+    imports = _scan_top_level_imports(folder)
+    if not imports:
+        return []
+    req_file = os.path.join(folder, "requirements.txt")
+    existing = ""
+    if os.path.isfile(req_file):
+        existing = Path(req_file).read_text(encoding="utf-8",
+                                            errors="replace")
+    listed = set()
+    for raw in existing.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line and not line.startswith("-"):
+            listed.add(_norm_dist(re.split(r"[<>=!~\[ ;]", line)[0]))
+    added = []
+    for dotted in imports:
+        dist = _dist_for_module(dotted)
+        if _norm_dist(dist) not in listed and dist not in added:
+            added.append(dist)
+    if added:
+        with open(req_file, "a", encoding="utf-8") as fh:
+            if existing and not existing.endswith("\n"):
+                fh.write("\n")
+            fh.write("# Added by Agent Bench import audit "
+                     "(imported by the app, missing from requirements)\n")
+            for dist in added:
+                fh.write(dist + "\n")
+    return added
 
 
 # --------------------------------------------------------------------------
@@ -2246,6 +2383,26 @@ def register_twelfth(app, ctx):
             logf = open(log_path, "ab")
             try:
                 req_file = os.path.join(folder, "requirements.txt")
+                if install:
+                    # Import audit + existing-workspace migration: an app
+                    # importing e.g. plotly with no plotly in
+                    # requirements.txt crashed on start (blank Streamlit
+                    # page). Append the missing distributions so this
+                    # Run installs them into the app scope.
+                    try:
+                        added = ensure_requirements_cover_imports(folder)
+                    except Exception as e:
+                        added = []
+                        append(f"Import audit failed ({e}); continuing "
+                               "with existing requirements.\n")
+                    if added:
+                        append("Import audit: app imports "
+                               + ", ".join(added)
+                               + " but requirements.txt did not list "
+                               "them — added and installing now.\n")
+                        log_console("APPS", f"{exact}: import audit added "
+                                            + ", ".join(added)
+                                            + " to requirements.txt")
                 if install and os.path.isfile(req_file):
                     marker, digest = requirements_marker(scope_id, req_file)
                     installed = ""
@@ -2253,13 +2410,23 @@ def register_twelfth(app, ctx):
                         installed = Path(marker).read_text().strip()
                     except Exception:
                         pass
-                    if installed == digest:
+                    # A matching hash stamp is not proof the packages are
+                    # in the venv (venv pruned/recreated, stamp copied):
+                    # verify before skipping, or Run starts an app that
+                    # dies on ModuleNotFoundError.
+                    py = ensure_venv(scope_id, append)
+                    satisfied, _missing = requirements_satisfied(py, req_file)
+                    if installed == digest and satisfied:
                         state["install_skipped"] = True
-                        append("Requirements unchanged (hash stamp matches) "
-                               "— skipping pip install.\n")
+                        append("Requirements unchanged (hash stamp matches, "
+                               "all installed) — skipping pip install.\n")
                     else:
-                        py = ensure_venv(scope_id, append)
-                        satisfied, _missing = requirements_satisfied(py, req_file)
+                        if installed == digest and not satisfied:
+                            append("Requirements hash matches but missing "
+                                   "in the app environment: "
+                                   + (_missing.replace("\n", ", ")
+                                      or "unknown")
+                                   + " — installing now.\n")
                         if satisfied:
                             state["install_skipped"] = True
                             Path(marker).write_text(digest)

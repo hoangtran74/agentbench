@@ -3447,6 +3447,21 @@ def list_apps_info() -> list:
     seed_mark_lviii_placeholder()
     seed_builtin_apps()
     _migrate_youtube_streamlit_headless()
+    try:
+        # Existing-workspace requirements migration: Hoang's copy imports
+        # plotly (app.py) but its requirements.txt never listed it, so
+        # Run installed everything except plotly and the page died on
+        # ModuleNotFoundError. Append any imported-but-unlisted
+        # distributions; the next Run installs them (hash changes).
+        from twelfth_backend import ensure_requirements_cover_imports
+        _added = ensure_requirements_cover_imports(
+            os.path.join(APPS_DIR, "youtube_ai_console"))
+        if _added:
+            log_console("APPS", "youtube_ai_console requirements migration: "
+                                "added " + ", ".join(_added))
+    except Exception as e:
+        log_console("APPS", f"youtube_ai_console requirements migration "
+                            f"failed: {e}")
     out = []
     for d in sorted(glob.glob(os.path.join(APPS_DIR, "*"))):
         if not os.path.isdir(d):

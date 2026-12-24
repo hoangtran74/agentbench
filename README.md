@@ -278,6 +278,16 @@ requires the owner token: a verified Owner/Run call sets an HttpOnly
 cookie the iframe page uses, since in-app requests cannot send the
 owner header.
 
+## Missing imports auto-install on Run
+
+View/Run audits the app's top-level Python imports against
+`requirements.txt` before starting. A distribution the app imports but
+never listed (e.g. `plotly` in youtube_ai_console) is appended to
+`requirements.txt` and installed into the app environment on that Run,
+instead of the app dying on `ModuleNotFoundError`. A matching
+requirements hash stamp no longer skips pip when packages are actually
+missing from the app environment.
+
 ## Interrupted pip installs resume automatically
 
 Web IDE terminal `python -m pip install …`, the IDE **Install
