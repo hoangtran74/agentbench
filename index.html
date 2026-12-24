@@ -7328,7 +7328,8 @@ function tw12RenderProfileList() {
         (pick === p.id ? 'Speaking with this ✓' : 'Use for speech') + '</button>' +
       '<button type="button" class="secondary" onclick="tw12RenameProfile(\'' + tw12Esc(p.id) + '\')">Rename</button>' +
       (style
-        ? '<button type="button" class="secondary" onclick="tw12EditStyle(\'' + tw12Esc(p.id) + '\')">Edit description</button>'
+        ? '<button type="button" class="secondary" onclick="tw12EditStyle(\'' + tw12Esc(p.id) + '\')">Edit description</button>' +
+          '<button type="button" class="primary" onclick="tw12StyleToProfile(\'' + tw12Esc(p.id) + '\', this)">🎙️ Turn into voice profile</button>'
         : '<button type="button" class="secondary" onclick="tw12UpdateProfile(\'' + tw12Esc(p.id) + '\')">Update sample</button>') +
       '<button type="button" class="secondary" onclick="tw12CloneProfile(\'' + tw12Esc(p.id) + '\')">⧉ Clone</button>' +
       '<button type="button" class="danger" onclick="tw12DeleteProfile(\'' + tw12Esc(p.id) + '\')">Delete</button></div>';
@@ -7426,6 +7427,36 @@ function tw12EditStyle(id) {
   tw12OnVpStartFromChange();
   tw12El('vpStyleDescription').focus();
   tw12El('vpStyleDescription').scrollIntoView({ block: 'nearest' });
+}
+async function tw12StyleToProfile(id, btn) {
+  const style = tw12Profiles.find(p => p.id === id);
+  if (!style) return;
+  const name = prompt('Name the new voice profile:', (style.name || 'Voice') + ' profile');
+  if (!name || !name.trim()) return;
+  const sampleText = prompt(
+    'Maya1 will speak this text from the style description to create the profile sample (10–30 seconds clones closer):',
+    'Hello, this is my voice. I can speak clearly and naturally, ask a question, tell a story, and share good news with warmth and expression. The quick brown fox jumps over the lazy dog, and every word should sound like me.');
+  if (!sampleText || sampleText.trim().length < 20) {
+    if (sampleText !== null) alert('Give a longer sample sentence so the profile has enough voice to clone.');
+    return;
+  }
+  const keepStyle = confirm('Keep the original voice style too?\n\nOK = keep both style and new profile\nCancel = remove the style after the profile is created');
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '🎭 Generating sample…'; }
+  try {
+    const data = await tw12OwnerJson(
+      '/api/voice-profiles/' + encodeURIComponent(id) + '/to-profile',
+      tw12JsonOpts('POST', { name: name.trim(), sample_text: sampleText.trim(), keep_style: keepStyle }));
+    await tw12LoadVoiceProfiles();
+    if (data.profile && data.profile.id) tw12UseProfile(data.profile.id);
+    if (typeof loadFiles === 'function') loadFiles();
+    alert('Voice profile "' + data.profile.name + '" created from the style sample — selected in Speak with. ' +
+      (data.kept_style ? 'The original style was kept too.' : 'The original style was removed.'));
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = oldText; }
+  }
 }
 async function tw12CreateVoiceStyle(name, description, language, tags) {
   const data = await tw12OwnerJson('/api/voice-profiles/style',

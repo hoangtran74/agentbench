@@ -270,7 +270,11 @@ Start from → "🎭 Create a new voice style from a text description (Maya1)"
 "Your voice styles (designed)" group), Story, sheet audio mapping and
 agent voice, and speaks only via Maya1 design from its description —
 never a clone or a default-voice substitute; if Maya1 is unavailable it
-fails plainly. The Voice profiles list in Audio is collapsible
+fails plainly. **Turn a style into a profile:** in the Voice profiles
+list, a style's "🎙️ Turn into voice profile" button has Maya1 speak a
+sample sentence from the description and saves that audio as a new
+clone profile's original sample (selectable/cloneable like any profile);
+the original style is kept unless you choose to remove it. The Voice profiles list in Audio is collapsible
 (Collapse/Expand, remembered per browser).
 
 ## Hybrid apps (index.html + main.py)

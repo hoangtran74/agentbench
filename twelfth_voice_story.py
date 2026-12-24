@@ -241,6 +241,12 @@ class Maya1Req(BaseModel):
     emotion_tags: list = []
 
 
+class StyleToProfileReq(BaseModel):
+    name: str = ""          # new clone profile name (default: style name)
+    sample_text: str = ""   # text Maya1 speaks for the profile sample
+    keep_style: bool = True  # keep original style as well as new profile
+
+
 class RestoreReq(BaseModel):
     action: str = "pin"               # pin|refresh|clear
     kind: str = ""                    # audio|image|video|story|files
@@ -382,8 +388,12 @@ def register_voice_story(app, ctx):
             "id": p.get("id"), "name": p.get("name", ""),
             "kind": "style" if is_style else "clone",
             "source": p.get("source"),
-            "description": p.get("description", "") if is_style else "",
+            "description": (p.get("description", "") if is_style else
+                            p.get("style_description", "")),
             "emotion_tags": p.get("emotion_tags", []) if is_style else [],
+            "converted_from_style_id": p.get("converted_from_style_id"),
+            "converted_from_style_name": p.get("converted_from_style_name"),
+            "sample_text": p.get("sample_text", ""),
             "voice_id": "maya1" if is_style else "clone",
             "voice_label": ("🎭 Voice style — designed from description (Maya1)"
                             if is_style else
@@ -954,6 +964,117 @@ def register_voice_story(app, ctx):
                 "emotion_tags": tags, "audio_path": path,
                 "audio_url": f"/api/preview/{path}",
                 "can_clone_sample": False}
+
+
+    @app.post("/api/voice-profiles/{profile_id}/to-profile")
+    def api_style_to_voice_profile(profile_id: str,
+                                   req: StyleToProfileReq):
+        """Turn a designed voice STYLE into a clone voice PROFILE.
+
+        Maya1 speaks a sample from the style description; that audio is
+        saved as the new profile's original sample, so later creations
+        clone it with ZipVoice.  The original style is kept by default
+        (keep_style); with keep_style=false it is removed only after the
+        profile exists and sheet mappings move to the new profile.  If
+        Maya1 is unavailable this fails plainly -- no default voice is
+        substituted and no sample-less profile is created.
+        """
+        profiles = _load_profiles()
+        style = next((p for p in profiles if p.get("id") == profile_id), None)
+        if not style:
+            return err("Voice style not found.", 404)
+        if not (style.get("kind") == "style"
+                or style.get("source") == "maya1-design"):
+            return err("That is already a voice profile with a sample — "
+                       "only a designed voice style can be turned into "
+                       "a profile this way.", 400)
+        description = (style.get("description") or "").strip()
+        if not description:
+            return err("This voice style has no description, so Maya1 "
+                       "cannot generate its sample. Edit the description "
+                       "first.", 400)
+        name = (req.name or "").strip() or \
+            f"{style.get('name', 'Voice')} profile"
+        sample_text = (req.sample_text or "").strip() or (
+            "Hello, this is my voice. I can speak clearly and naturally, "
+            "ask a question, tell a story, and share good news with "
+            "warmth and expression. The quick brown fox jumps over the "
+            "lazy dog, and every word should sound like me.")
+        if len(sample_text) < 20:
+            return err("Give a longer sample sentence (at least 20 "
+                       "characters) so the profile has enough voice to "
+                       "clone; 10-30 seconds clones closer.", 400)
+        tags = [t for t in (style.get("emotion_tags") or [])
+                if t in MAYA1_EMOTION_TAGS]
+        status = model_status(MAYA1)
+        runner = C("maya1_runner")
+        if not status["cached"] or not callable(runner):
+            return err(
+                "Maya1 is unavailable, so the style was NOT turned into "
+                "a profile and no default voice was substituted: "
+                + ("model is not cached (provision the Q4 GGUF + SNAC "
+                   "first; ~2.3 GB). " if not status["cached"] else "")
+                + ("no maya1_runner is configured in ctx. "
+                   if not callable(runner) else ""),
+                503, maya1=status)
+        new_id = uuid.uuid4().hex[:10]
+        rel = f"{VOICE_SAMPLES_REL}/{new_id}.wav"
+        dest = safe_path(rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        try:
+            result = runner(sample_text, description, tags, dest)
+        except Exception as e:
+            return err(f"Maya1 sample generation failed plainly: {e}. "
+                       "No profile was created.", 502)
+        path = result.get("path", rel) if isinstance(result, dict) else rel
+        # Runner may report an absolute/workspace path; store workspace-rel.
+        try:
+            full = safe_path(path)
+        except ValueError:
+            full = path if os.path.isabs(path) else safe_path(rel)
+            path = os.path.relpath(full, workspace).replace(os.sep, "/")
+        if not os.path.isfile(full) or os.path.getsize(full) == 0:
+            return err("Maya1 finished but produced no sample audio, so "
+                       "no profile was created.", 502)
+        profile = {
+            "id": new_id, "name": name[:120], "kind": "clone",
+            "source": "maya1-generated-sample",
+            "converted_from_style_id": style.get("id"),
+            "converted_from_style_name": style.get("name", ""),
+            "style_description": description,
+            "description": description,
+            "sample_text": sample_text[:1000],
+            "emotion_tags": tags,
+            "sample_path": path, "recording_path": path,
+            "language": style.get("language", "en-US"),
+            "duration_ms": 0, "size": os.path.getsize(full),
+            "created_at": now_iso(),
+        }
+        profiles.append(profile)
+        kept_style = True
+        if not req.keep_style:
+            profiles = [p for p in profiles if p.get("id") != profile_id]
+            kept_style = False
+            # Sheet mappings follow the voice to the new profile.
+            with lock:
+                data = sheet_mappings()
+                moved = [k for k, v in data.items() if v == profile_id]
+                for k in moved:
+                    data[k] = new_id
+                if moved:
+                    write_json(SHEET_REL, data)
+                fdata = folder_store()
+                fdata["assignments"].pop(profile_id, None)
+                write_json(FOLDER_REL, fdata)
+        save_profiles_clone_semantics(profiles)
+        folder_id = assign_profile_folder(new_id, PINNED_VOICE_FOLDER_ID)
+        _log("AUDIO", f"Voice style '{style.get('name')}' turned into "
+                      f"voice profile '{name}' ({new_id}); original "
+                      f"style {'kept' if kept_style else 'removed'}")
+        return {"profile": public_profile(profile, folder_id),
+                "style_id": profile_id, "kept_style": kept_style,
+                "auto_selected": True,
+                "folder": folder_store()["folder"]}
 
     # -- Story mode (item 15 + 19) -------------------------------------------
     STORY_REL = "data/story_sessions.json"
