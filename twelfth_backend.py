@@ -734,11 +734,27 @@ def register_twelfth(app, ctx):
         return "/tmp/agentbench-runtime"
 
     def pulse_env():
+        """Client env (pactl/parec/pacat/app): point at the bridge socket."""
         env = dict(os.environ)
         runtime = pulse_runtime_dir()
         env["XDG_RUNTIME_DIR"] = runtime
         env["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
         env.setdefault("HOME", os.path.expanduser("~") or workspace)
+        return env
+
+    def pulse_daemon_env():
+        """Daemon-spawn env: PULSE_SERVER must be ABSENT.
+
+        PulseAudio treats PULSE_SERVER as a user-configured client
+        server and refuses to start/autospawn when it is set:
+        "User-configured server at unix:.../pulse/native, refusing to
+        start/autospawn." The entrypoint exports it for clients, so
+        inheriting os.environ here (the old pulse_env() reuse) made
+        every backend restart attempt fail that way. Clients keep
+        PULSE_SERVER via pulse_env(); only the daemon spawn drops it.
+        """
+        env = pulse_env()
+        env.pop("PULSE_SERVER", None)
         return env
 
     def ensure_xauthority():
@@ -837,9 +853,15 @@ def register_twelfth(app, ctx):
             bridge["pulse_error"] = "pulseaudio/pactl not installed in image"
             return False
         try:
-            info = _pactl("info", timeout=5)
-            if info.returncode != 0:
-                runtime = pulse_runtime_dir()
+            runtime = pulse_runtime_dir()
+            sock = os.path.join(runtime, "pulse", "native")
+            # Only probe with pactl (a client carrying PULSE_SERVER)
+            # when a socket exists: probing a missing socket makes the
+            # client library try to autospawn and log "User-configured
+            # server at unix:.../pulse/native, refusing to
+            # start/autospawn" -- the exact localhost log Hoang saw.
+            info = _pactl("info", timeout=5) if os.path.exists(sock) else None
+            if info is None or info.returncode != 0:
                 # Stale socket/pid from a dead daemon blocks restart.
                 for stale in (os.path.join(runtime, "pulse", "native"),
                               os.path.join(runtime, "pulse", "pid")):
@@ -852,17 +874,20 @@ def register_twelfth(app, ctx):
                      "--daemonize=yes", "--disallow-exit=yes",
                      "--log-target=stderr"],
                     capture_output=True, text=True, timeout=15,
-                    env=pulse_env())
+                    env=pulse_daemon_env())
+                info = None
                 for _ in range(30):
-                    info = _pactl("info", timeout=5)
-                    if info.returncode == 0:
-                        break
+                    if os.path.exists(sock):
+                        info = _pactl("info", timeout=5)
+                        if info.returncode == 0:
+                            break
                     time.sleep(0.2)
-                if info.returncode != 0:
+                if info is None or info.returncode != 0:
                     bridge["pulse"] = False
                     bridge["pulse_error"] = (
                         "PulseAudio daemon did not start: "
-                        + ((r.stderr or r.stdout or info.stderr or "")
+                        + ((r.stderr or r.stdout
+                            or (info.stderr if info else "") or "")
                            .strip()[-300:] or "pactl info failed"))
                     log_console("APPS", bridge["pulse_error"])
                     return False

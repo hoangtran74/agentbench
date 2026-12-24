@@ -52,21 +52,28 @@ else
 fi
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
 export XAUTHORITY="${XAUTHORITY:-$RUNTIME_DIR/Xauthority}"
-export PULSE_SERVER="unix:$RUNTIME_DIR/pulse/native"
 # Start PulseAudio BEFORE the app (as the app user) so GUI apps spawned
 # later inherit a live daemon/socket; backend ensure_pulse() verifies,
 # builds null sink/source, and restarts it if it died. Best-effort:
 # failure is logged plainly and diagnostics in the GUI panel explain it.
+# IMPORTANT: do NOT export PULSE_SERVER yet. PulseAudio treats that as a
+# user-configured client server and refuses to start/autospawn a daemon
+# ("User-configured server at unix:.../pulse/native, refusing to
+# start/autospawn"). Unset it for the daemon spawn (env -u, in case the
+# compose/host env supplied one), then export it below for clients.
 if command -v pulseaudio >/dev/null 2>&1; then
   if [ "$(id -u)" = "0" ]; then
-    runuser -u agentbench -- env HOME="$HOME" XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    runuser -u agentbench -- env -u PULSE_SERVER HOME="$HOME" XDG_RUNTIME_DIR="$RUNTIME_DIR" \
       pulseaudio --start --exit-idle-time=-1 --daemonize=yes \
       --disallow-exit=yes --log-target=stderr 2>&1 | head -5 || true
   else
-    pulseaudio --start --exit-idle-time=-1 --daemonize=yes \
+    env -u PULSE_SERVER HOME="$HOME" XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+      pulseaudio --start --exit-idle-time=-1 --daemonize=yes \
       --disallow-exit=yes --log-target=stderr 2>&1 | head -5 || true
   fi
 fi
+# Daemon spawn attempted; now point clients (app, GUI apps, pactl) at it.
+export PULSE_SERVER="unix:$RUNTIME_DIR/pulse/native"
 ls "$WS" >/dev/null 2>&1 || fail_plain
 
 if [ "$(id -u)" = "0" ]; then
