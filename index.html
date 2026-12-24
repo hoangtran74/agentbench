@@ -1834,7 +1834,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         function escapeHtml(str) {
-            return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
         function renderMarkdown(raw) {
@@ -3578,7 +3578,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         const MEDIA_EXTENSIONS = {
             images: /\.(png|jpe?g|gif|webp|svg|bmp|avif|tif?f)$/i,
             audio: /\.(mp3|wav|ogg|m4a|aac|flac|opus|wma|webm)$/i,
-            videos: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg|wmv|flv|3gp|ogv|ts|m2ts|vob)$/i
+            videos: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg|wmv|flv|3gp|ogv|ts|m2ts|vob)$/i,
+            image: /\.(png|jpe?g|gif|webp|svg|bmp|avif|tif?f)$/i,
+            video: /\.(mp4|webm|mov|m4v|avi|mkv|mpeg|mpg|wmv|flv|3gp|ogv|ts|m2ts|vob)$/i
         };
         const FILE_ICONS = [
             [/\.png|\.jpe?g|\.gif|\.webp|\.svg|\.bmp|\.avif|\.tif?f$/i, '🖼️'],
@@ -3862,7 +3864,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             filesState.folders = [...derived].sort((a, b) => a.localeCompare(b));
             if (currentFilesView === 'audio' || currentFilesView === 'videos') {
-                renderMediaWorkspace(currentFilesView);
+                renderMediaWorkspace(currentFilesView === 'videos' ? 'video' : currentFilesView);
                 return;
             }
             renderFilesTree();
@@ -3872,6 +3874,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         async function renderMediaWorkspace(kind) {
+            kind = kind === 'videos' ? 'video' : kind === 'images' ? 'image' : kind;
             const sortSel = document.getElementById(kind === 'audio' ? 'audioSortSelect' : 'videoSortSelect');
             if (sortSel) sortSel.value = mediaSort[kind];
             renderMediaFoldersBar(kind);
@@ -3912,14 +3915,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     + (kind === 'video' && ts.imported ? ` <span class="portrait-badge">IMPORTED</span>` : '');
                 const portraitBtn = (kind === 'video' && ts.orientation !== 'portrait')
                     ? `<select id="portrait-mode-${escapeHtml(enc)}" title="Portrait conversion style"><option value="crop">Center-crop</option><option value="blur">Fit + blur pad</option></select><button type="button" class="secondary" onclick="convertToPortrait(this, '${escapeHtml(f)}', '${escapeHtml(enc)}')">📱 Convert to portrait (9:16 MP4)</button>` : '';
-                return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, '${kind}', 'workspace', '${escapeHtml(f)}')" ondragend="mediaDragEnd(event)"><div style="padding:12px;">${player}</div>
+                return `<div class="thumb" draggable="true" ondragstart="mediaDragStart(event, '${kind}', 'workspace', '${encodeURIComponent(f)}')" ondragend="mediaDragEnd(event)"><div style="padding:12px;">${player}</div>
                     <div class="meta"><b>${escapeHtml(name)}</b>${orientBadge}<br>${escapeHtml(f)}<br>${fmtFileMeta(f)}</div>
                     <div class="row">${openBtn}<a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
                     ${portraitBtn}
                     ${kind === 'video' ? `<button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(f)}')">🎬 Refine this clip</button>` : ''}
                     <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
+                    ${kind === 'audio' ? `<button type="button" class="secondary" onclick="tw12SaveClipAsProfile('${escapeHtml(f)}', '', '', this)">🎙️ Save as voice profile</button>` : ''}
                     <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
-                    <div class="row">${mediaFolderMenuHtml(kind, 'workspace', f, fid)}</div>
+                    <div class="row"><label style="font-size:12px; color:#8b949e;">Move to folder:</label>${mediaFolderMenuHtml(kind, 'workspace', f, fid)}</div>
                     <div class="media-file-actions" id="mfa-${escapeHtml(enc)}"></div></div>`;
             };
             const movieCard = (mv) => {
@@ -3943,8 +3947,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (!groups.has(fid)) groups.set(fid, []);
                 groups.get(fid).push(f);
             }
-            const folderOrder = [...mediaFoldersFor(kind).map(f => f.id), null].filter(fid => groups.has(fid) || (kind === 'video' && (moviesByFolder[fid] || []).length));
-            if (!matches.length && !(kind === 'video' && Object.keys(moviesByFolder).length)) {
+            const folderOrder = [...mediaFoldersFor(kind).map(f => f.id), null].filter(fid => fid !== null || groups.has(fid) || (kind === 'video' && (moviesByFolder[fid] || []).length));
+            if (!matches.length && !mediaFoldersFor(kind).length && !(kind === 'video' && Object.keys(moviesByFolder).length)) {
                 wsGrid.innerHTML = `<div style="color:#8b949e;">No ${kind} files found in the workspace.</div>`;
                 wsTitle.style.display = 'none';
                 if (kind === 'video') renderMovieBuilder(null);
@@ -5462,6 +5466,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const inp = modeInputEl(chatMediaMode);
             if (inp) inp.focus();
         }
+        function audioClipActionsHtml(path, styleId, styleName) {
+            const p = escapeHtml(path || '');
+            return `<div class="img-actions audio-clip-actions">
+                <button type="button" class="secondary" onclick="tw12SaveClipAsProfile('${p}', '${escapeHtml(styleId || '')}', '${escapeHtml(styleName || '')}', this)">🎙️ Save as voice profile</button>
+                <label style="font-size:12px; color:#8b949e;">Move to folder:
+                <select class="folder-menu audio-folder-menu" data-audio-path="${p}" aria-label="Move audio to project folder" onchange="tw12MoveAudioClip(this)"><option value="">No folder</option><option value="__new__">＋ New folder…</option></select></label>
+                <span class="audio-clip-note" style="font-size:12px; color:#8b949e;"></span></div>`;
+        }
         function sessionMessageHtml(m) {
             if (m.media_deleted) return `<div style="color:#8b949e; font-size:13px;">🗑️ This file was deleted.</div>`;
             // A creation's reference images: show ALL of them, in attach
@@ -5478,7 +5490,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (m.media_path) {
                 const e = encPath(m.media_path);
                 if (/\.(png|jpe?g|gif|webp|svg)$/i.test(m.media_path)) return `<div class="img-gallery">${imageCardHtml(m.media_path, '')}</div>`;
-                if (/\.(mp3|wav|ogg|m4a|aac|flac|opus|webm)$/i.test(m.media_path)) return `<audio controls preload="metadata" src="/api/preview/${e}" style="width:100%;"></audio>`;
+                if (/\.(mp3|wav|ogg|m4a|aac|flac|opus|webm)$/i.test(m.media_path)) return `<audio controls preload="metadata" src="/api/preview/${e}" style="width:100%;"></audio>` + audioClipActionsHtml(m.media_path, m.voice_style_id || '', m.voice_style_name || '');
                 if (/\.(mp4|webm|mov|m4v)$/i.test(m.media_path)) return `<video controls preload="metadata" src="/api/preview/${e}" style="max-width:100%;"></video>`;
             }
             return '';
@@ -5544,6 +5556,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 box.appendChild(row);
             }
             box.scrollTop = box.scrollHeight;
+            if (typeof tw12RefreshAudioFolderMenus === 'function') tw12RefreshAudioFolderMenus();
             if (mode === 'image') updateImageInputPlaceholder(messages.length > 0);
             renderSessionList();
             const rowEl = document.querySelector(`.session-row[data-session-id="${id}"]`);
@@ -6016,13 +6029,27 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             } catch (e) {}
         }
         async function moveMediaToFolder(kind, itemType, itemId, folderId) {
-            const res = await fetch('/api/media/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_type: itemType, item_id: itemId, folder_id: folderId || '' }) });
-            const data = await res.json();
-            if (!res.ok || data.error) { alert(data.error || 'Could not move the file.'); return; }
-            loadFiles();
+            kind = kind === 'videos' ? 'video' : kind === 'images' ? 'image' : kind;
+            try { itemId = decodeURIComponent(itemId); } catch (e) {}
+            if (folderId === '__new__') {
+                const name = prompt('New ' + kind + ' project folder name:');
+                if (!name || !name.trim()) { loadFiles(); return; }
+                const cres = await fetch('/api/media/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim(), kind }) });
+                const cdata = await cres.json().catch(() => ({}));
+                if (!cres.ok || cdata.error || !cdata.folder) { alert(cdata.error || 'Could not create the folder.'); loadFiles(); return; }
+                folderId = cdata.folder.id;
+                await refreshMediaFolders(kind);
+            }
+            const doFetch = (typeof ownerFetch === 'function') ? ownerFetch : fetch;
+            const res = await doFetch('/api/media/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_type: itemType, item_id: itemId, folder_id: folderId || '' }) });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) { alert(data.error || ('Could not move the file (HTTP ' + res.status + ').')); loadFiles(); return; }
+            await loadFiles();
+            if (typeof tw12RefreshAudioFolderMenus === 'function') tw12RefreshAudioFolderMenus();
         }
         function mediaDragStart(ev, kind, itemType, itemId) {
-            dragMediaItem = { kind, itemType, itemId };
+            try { itemId = decodeURIComponent(itemId); } catch (e) {}
+            dragMediaItem = { kind: kind === 'videos' ? 'video' : kind, itemType, itemId };
             ev.dataTransfer.setData('text/plain', JSON.stringify(dragMediaItem));
             ev.dataTransfer.effectAllowed = 'move';
             ev.currentTarget.classList.add('dragging');
@@ -6048,10 +6075,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             moveMediaToFolder(kind, item.itemType, item.itemId, folderId || null);
         }
         function mediaFolderMenuHtml(kind, itemType, itemId, currentFolderId) {
+            kind = kind === 'videos' ? 'video' : kind === 'images' ? 'image' : kind;
             const folders = mediaFoldersFor(kind);
             const opts = `<option value="" ${!currentFolderId ? 'selected' : ''}>No folder</option>` +
-                folders.map(f => `<option value="${f.id}" ${currentFolderId === f.id ? 'selected' : ''}>📁 ${escapeHtml(f.name)}</option>`).join('');
-            return `<select class="folder-menu" aria-label="Move to project folder" onchange="moveMediaToFolder('${kind}', '${itemType}', '${escapeHtml(itemId)}', this.value || null)">${opts}</select>`;
+                folders.map(f => `<option value="${escapeHtml(f.id)}" ${currentFolderId === f.id ? 'selected' : ''}>📁 ${escapeHtml(f.name)}</option>`).join('') +
+                `<option value="__new__">＋ New folder…</option>`;
+            return `<select class="folder-menu" aria-label="Move to project folder" onchange="moveMediaToFolder('${kind}', '${itemType}', '${encodeURIComponent(itemId)}', this.value || null)">${opts}</select>`;
         }
         function mediaTsHtml(it) {
             const disp = it.timestamp_display || (it.mtime ? new Date(it.mtime * 1000).toLocaleString() : '— unknown');
@@ -6874,7 +6903,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         <div style="font-size:13px; color:#8b949e; margin-top:6px;">${escapeHtml(payload.clone ? '🎙️ Clone of your sample' : '🎭 Voice style (Maya1)')}${profName ? ' · ' + escapeHtml(profName) : ''}</div>
                         <div style="font-size:13px; margin-top:4px;"><b>Spoken text:</b> ${escapeHtml(text)}</div>
                         <div class="img-actions"><a class="secondary" href="/api/preview/${e}" target="_blank" rel="noopener">Open original</a>
-                        <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`;
+                        <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`
+                        + audioClipActionsHtml(data.audio_path, payload.clone ? '' : (data.profile_id || payload.profile_id || ''), payload.clone ? '' : profName);
+                    if (typeof tw12RefreshAudioFolderMenus === 'function') tw12RefreshAudioFolderMenus();
                     renderFlow();
                     return;
                 }
@@ -6907,7 +6938,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         <div style="font-size:13px; color:#8b949e; margin-top:6px;">${escapeHtml(job.voice_label || '')}${job.profile_name ? ' · ' + escapeHtml(job.profile_name) : ''}</div>
                         <div style="font-size:13px; margin-top:4px;"><b>Spoken text:</b> ${escapeHtml(text)}</div>
                         <div class="img-actions"><a class="secondary" href="/api/preview/${e}" target="_blank" rel="noopener">Open original</a>
-                        <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`;
+                        <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`
+                        + audioClipActionsHtml(job.audio_path, '', '');
+                    if (typeof tw12RefreshAudioFolderMenus === 'function') tw12RefreshAudioFolderMenus();
                     renderFlow();
                 } else if (job.status === 'failed') {
                     clearInterval(timer);
@@ -7457,6 +7490,66 @@ async function tw12StyleToProfile(id, btn) {
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = oldText; }
   }
+}
+async function tw12SaveClipAsProfile(path, styleId, styleName, btn) {
+  /* Save THIS clip (e.g. a voice-style Maya1 clip) as a clone voice
+     profile for selection: the clip becomes its original sample. */
+  const stem = String(path || '').split('/').pop().replace(/\.[^.]+$/, '');
+  const name = prompt('Name the new voice profile:',
+    styleName ? styleName + ' profile' : stem || 'Voice profile');
+  if (!name || !name.trim()) return;
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '🎙️ Saving profile…'; }
+  try {
+    const data = await tw12OwnerJson('/api/voice-profiles/from-clip',
+      tw12JsonOpts('POST', { audio_path: path, name: name.trim(),
+                             style_id: styleId || '' }));
+    await tw12LoadVoiceProfiles();
+    if (data.profile && data.profile.id) tw12UseProfile(data.profile.id);
+    if (typeof loadFiles === 'function') loadFiles();
+    const note = btn && btn.closest('.audio-clip-actions')
+      ? btn.closest('.audio-clip-actions').querySelector('.audio-clip-note') : null;
+    if (note) note.textContent = '✓ Saved as voice profile "' + data.profile.name + '" — selected in Speak with.';
+    else alert('Voice profile "' + data.profile.name + '" saved from this clip — selected in Speak with.');
+    if (btn) btn.textContent = '🎙️ Saved as voice profile ✓';
+  } catch (e) {
+    alert(e.message);
+    if (btn) { btn.disabled = false; btn.textContent = oldText; }
+  }
+}
+async function tw12RefreshAudioFolderMenus() {
+  const menus = document.querySelectorAll('.audio-folder-menu');
+  if (!menus.length) return;
+  let folders = [];
+  try {
+    const data = await tw12OwnerJson('/api/media/folders?kind=audio');
+    folders = data.folders || [];
+    if (typeof mediaFoldersByKind !== 'undefined') mediaFoldersByKind.audio = folders;
+  } catch (e) { return; }
+  let assignments = {};
+  try {
+    const fdata = await tw12OwnerJson('/api/files');
+    assignments = fdata.media_assignments || {};
+  } catch (e) {}
+  menus.forEach(sel => {
+    const path = sel.getAttribute('data-audio-path') || '';
+    const current = assignments['audio:workspace:' + path] || '';
+    sel.innerHTML = '<option value="">No folder</option>' +
+      folders.map(f => '<option value="' + tw12Esc(f.id) + '"' +
+        (current === f.id ? ' selected' : '') + '>📁 ' + tw12Esc(f.name) + '</option>').join('') +
+      '<option value="__new__">＋ New folder…</option>';
+    sel.value = current;
+  });
+}
+async function tw12MoveAudioClip(sel) {
+  const path = sel.getAttribute('data-audio-path') || '';
+  const note = sel.closest('.audio-clip-actions')
+    ? sel.closest('.audio-clip-actions').querySelector('.audio-clip-note') : null;
+  if (typeof moveMediaToFolder === 'function') {
+    await moveMediaToFolder('audio', 'workspace', encodeURIComponent(path), sel.value || null);
+    if (note) note.textContent = '✓ Moved.';
+  }
+  tw12RefreshAudioFolderMenus();
 }
 async function tw12CreateVoiceStyle(name, description, language, tags) {
   const data = await tw12OwnerJson('/api/voice-profiles/style',

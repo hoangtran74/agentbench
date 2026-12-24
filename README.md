@@ -274,7 +274,13 @@ fails plainly. **Turn a style into a profile:** in the Voice profiles
 list, a style's "🎙️ Turn into voice profile" button has Maya1 speak a
 sample sentence from the description and saves that audio as a new
 clone profile's original sample (selectable/cloneable like any profile);
-the original style is kept unless you choose to remove it. The Voice profiles list in Audio is collapsible
+the original style is kept unless you choose to remove it. A voice-style
+clip itself also has **"🎙️ Save as voice profile"** (in the Audio chat
+bubble and on its Files → Audio card): that exact clip becomes the new
+clone profile's sample, auto-selected in Speak with, no regeneration.
+Audio clips can be moved with **Move to folder** on the clip / Files →
+Audio card (pick a project folder or "＋ New folder…", or drag onto a
+folder chip/group). The Voice profiles list in Audio is collapsible
 (Collapse/Expand, remembered per browser).
 
 ## Hybrid apps (index.html + main.py)

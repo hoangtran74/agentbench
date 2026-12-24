@@ -241,6 +241,13 @@ class Maya1Req(BaseModel):
     emotion_tags: list = []
 
 
+class ClipToProfileReq(BaseModel):
+    audio_path: str = ""    # existing workspace audio clip (voice style clip)
+    name: str = ""          # new clone profile name
+    style_id: str = ""      # originating voice style, if known
+    sample_text: str = ""   # text the clip speaks, if known
+
+
 class StyleToProfileReq(BaseModel):
     name: str = ""          # new clone profile name (default: style name)
     sample_text: str = ""   # text Maya1 speaks for the profile sample
@@ -960,11 +967,80 @@ def register_voice_story(app, ctx):
         if not os.path.isfile(safe_path(path)):
             return err("Maya1 finished but produced no audio file.", 502)
         return {"status": "ready", "text": text,
+                "profile_id": (style or {}).get("id"),
+                "profile_name": (style or {}).get("name", ""),
+                "is_voice_style": bool(style),
                 "description": description, "preset": req.preset or None,
                 "emotion_tags": tags, "audio_path": path,
                 "audio_url": f"/api/preview/{path}",
                 "can_clone_sample": False}
 
+
+    @app.post("/api/voice-profiles/from-clip")
+    def api_voice_profile_from_clip(req: ClipToProfileReq):
+        """Save an EXISTING audio clip (e.g. a voice-style Maya1 clip)
+        as a clone voice profile for selection.  The clip file itself
+        becomes the profile's original sample (copied into the pinned
+        Voice Profile folder store); no regeneration and no default
+        voice substitution.  The originating style is kept."""
+        audio_path = (req.audio_path or "").strip().replace("\\", "/")
+        if not audio_path:
+            return err("Pick an audio clip first.", 400)
+        ext = os.path.splitext(audio_path)[1].lower()
+        if ext not in (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac",
+                       ".opus", ".webm"):
+            return err("That clip is not an audio file, so it cannot "
+                       "become a voice profile sample.", 400)
+        try:
+            src_full = safe_path(audio_path)
+        except ValueError:
+            return err("That clip path is outside the workspace.", 400)
+        if not os.path.isfile(src_full) or os.path.getsize(src_full) == 0:
+            return err("That audio clip no longer exists (or is empty) "
+                       "-- generate it again, then save it as a profile.",
+                       404)
+        profiles = _load_profiles()
+        style = None
+        if (req.style_id or "").strip():
+            style = next((p for p in profiles
+                          if p.get("id") == req.style_id.strip()), None)
+            if not style:
+                return err("Voice style not found.", 404)
+        stem = os.path.splitext(os.path.basename(audio_path))[0]
+        name = (req.name or "").strip() or (
+            f"{style.get('name', 'Voice')} profile" if style else stem)
+        new_id = uuid.uuid4().hex[:10]
+        rel = f"{VOICE_SAMPLES_REL}/{new_id}{ext}"
+        dest = safe_path(rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.realpath(src_full) != os.path.realpath(dest):
+            shutil.copyfile(src_full, dest)
+        profile = {
+            "id": new_id, "name": name[:120], "kind": "clone",
+            "source": "voice-style-clip" if style else "audio-clip",
+            "converted_from_style_id": (style or {}).get("id"),
+            "converted_from_style_name": (style or {}).get("name", ""),
+            "style_description": (style or {}).get("description", ""),
+            "description": (style or {}).get("description", ""),
+            "sample_text": (req.sample_text or "")[:1000],
+            "emotion_tags": (style or {}).get("emotion_tags", []),
+            "sample_path": rel, "recording_path": rel,
+            "source_clip_path": audio_path,
+            "language": (style or {}).get("language", "en-US"),
+            "duration_ms": 0, "size": os.path.getsize(dest),
+            "created_at": now_iso(),
+        }
+        profiles.append(profile)
+        save_profiles_clone_semantics(profiles)
+        folder_id = assign_profile_folder(new_id, PINNED_VOICE_FOLDER_ID)
+        _log("AUDIO", f"Audio clip '{audio_path}' saved as voice "
+                      f"profile '{name}' ({new_id}) for selection"
+                      + (f" from voice style '{style.get('name')}'"
+                         if style else ""))
+        return {"profile": public_profile(profile, folder_id),
+                "style_id": (style or {}).get("id"),
+                "kept_style": True, "auto_selected": True,
+                "folder": folder_store()["folder"]}
 
     @app.post("/api/voice-profiles/{profile_id}/to-profile")
     def api_style_to_voice_profile(profile_id: str,
