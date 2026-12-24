@@ -221,6 +221,13 @@ log and Console. If you expected previous files instead, you are
 probably running compose from a different folder — run it from the
 repo root whose `./workspace` holds your files, then
 `docker compose up --build --force-recreate` (never `down -v`).
+Startup always logs `Workspace: /app/workspace (N file(s); host bind
+mount ./workspace beside docker-compose.yml)` in the server log and
+Console. `--force-recreate` preserves that bind mount and the config
+volume, so an empty workspace after recreate means compose was run
+from a different directory/project mounting a different `./workspace`
+— check `pwd`, `ls ./workspace`, and `docker compose config` on the
+host from the repo root that holds your files.
 
 If startup fails with
 `exec /app/docker-entrypoint.sh: no such file or directory`, the script

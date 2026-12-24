@@ -314,6 +314,44 @@ def _ensure_workspace():
 _seed_empty_workspace()
 _ensure_workspace()
 
+def _log_workspace_startup():
+    """Always log workspace path + file count at startup.
+
+    `docker compose up --build --force-recreate` preserves both the
+    ./workspace bind mount and the agentbench-config volume, so an
+    empty workspace after recreate almost always means compose was
+    run from a different directory/project (a different ./workspace
+    got mounted), not that recreate deleted files. Naming the exact
+    path/count in the log makes that checkable in one glance.
+    """
+    global _WORKSPACE_SEED_NOTICE
+    count = 0
+    try:
+        for root, dirs, names in os.walk(WORKSPACE_DIR):
+            dirs[:] = [d for d in dirs
+                       if d not in (".logs", ".twelfth", "__pycache__",
+                                    ".venv")]
+            count += len([n for n in names if n != ".gitkeep"])
+    except OSError:
+        pass
+    line = (f"Workspace: {WORKSPACE_DIR} ({count} file(s); "
+            "host bind mount ./workspace beside docker-compose.yml)")
+    print("[agentbench] " + line, flush=True)
+    if count == 0:
+        line += (" -- EMPTY. Force-recreate preserves the bind mount "
+                 "and config volume, so check for a wrong directory/"
+                 "compose project: on the host run `pwd`, "
+                 "`ls ./workspace`, and `docker compose config` "
+                 "(volumes) from the repo root that holds your files, "
+                 "then `docker compose up --build --force-recreate`. "
+                 "Never `docker compose down -v`.")
+        print("[agentbench] WARNING: " + line, flush=True)
+    _WORKSPACE_SEED_NOTICE = (line + (" " + _WORKSPACE_SEED_NOTICE
+                                     if _WORKSPACE_SEED_NOTICE else ""))
+    return count
+
+_WORKSPACE_FILE_COUNT = _log_workspace_startup()
+
 AGENTS_DIR = os.path.join(WORKSPACE_DIR, "agents")
 MODELS_DIR = os.path.join(WORKSPACE_DIR, "models")
 TOOLS_DIR = os.path.join(WORKSPACE_DIR, "tools")
@@ -7178,6 +7216,8 @@ def api_get_files():
         media_assignments = dict(MEDIA_ASSIGNMENTS)
     return {"files": files, "categories": CATEGORIES,
             "workspace_seed_notice": _WORKSPACE_SEED_NOTICE,
+            "workspace_path": WORKSPACE_DIR,
+            "workspace_file_count": _WORKSPACE_FILE_COUNT,
             "folders": sorted(folders), "folder_meta": folder_meta, "meta": meta,
             "media_folders": media_folders, "media_assignments": media_assignments}
 
