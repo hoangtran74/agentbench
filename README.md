@@ -288,6 +288,18 @@ instead of the app dying on `ModuleNotFoundError`. A matching
 requirements hash stamp no longer skips pip when packages are actually
 missing from the app environment.
 
+## youtube_ai_console file layout
+
+The bundled YouTube console seeds the same layout as a local checkout:
+`drafts/`, `config.json` (empty keys), `queue.json`, `runs.json`,
+`README.md`, `run.ps1`, and a `bg.jpg` placeholder, plus empty
+`client_secrets.json` / `token.json` placeholders with instructions.
+Existing files are never overwritten, real OAuth values are never seeded
+or committed, and the console renders without them (they are only needed
+to connect/upload). `.venv` is not seeded — Agent Bench manages the app
+environment. A partial/corrupt `config.json`/`queue.json` no longer
+blanks the page: defaults are merged and the tabs still render.
+
 ## Interrupted pip installs resume automatically
 
 Web IDE terminal `python -m pip install …`, the IDE **Install

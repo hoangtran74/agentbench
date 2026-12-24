@@ -23,6 +23,7 @@ from moviepy import AudioClip, ImageClip, AudioFileClip, VideoFileClip, Composit
 
 CONFIG_FILE = "config.json"
 QUEUE_FILE = "queue.json"
+RUNS_FILE = "runs.json"
 
 YT_AUTH_BASE = "https://" + "googleapis.com" + "/auth/"
 SCOPES = [
@@ -39,14 +40,54 @@ DEFAULT_CONFIG = {
     "auto_generate": False,
     "rss_url": "https://google.com",
     "convert_to_shorts": True,
+    "video_source": "ai",
+    "existing_video": "",
+    "existing_title": "New video #Shorts",
 }
 
 
 def load_json(path, fallback):
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return fallback
+    """Load JSON, never crashing the page on a missing/partial file.
+
+    A seeded/placeholder config.json with only some keys (or a corrupt
+    queue.json) used to raise KeyError/JSONDecodeError before the tabs
+    rendered -- the blank white screen. Dicts merge over the defaults,
+    lists must really be lists, anything else falls back."""
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(fallback, dict) and isinstance(data, dict):
+                merged = dict(fallback)
+                merged.update(data)
+                return merged
+            if isinstance(fallback, list):
+                return data if isinstance(data, list) else list(fallback)
+            return data
+    except Exception:
+        logging.exception("Could not read %s; using defaults", path)
+    return dict(fallback) if isinstance(fallback, dict) else list(fallback) \
+        if isinstance(fallback, list) else fallback
+
+
+def ensure_runtime_files():
+    """Create the local-checkout layout if missing (never overwrite).
+
+    drafts/, config.json, queue.json, runs.json and bg.jpg are seeded so
+    the console renders on a fresh copy exactly like a local folder.
+    client_secrets.json / token.json are NOT created here: they are the
+    user's real OAuth files, only needed for connect/upload, and the
+    page must render without them (Agent Bench seeds empty placeholders
+    with instructions in README.md)."""
+    os.makedirs("drafts", exist_ok=True)
+    for path, data in ((CONFIG_FILE, DEFAULT_CONFIG), (QUEUE_FILE, []),
+                       (RUNS_FILE, [])):
+        if not os.path.exists(path):
+            try:
+                save_json(path, data)
+            except OSError:
+                logging.exception("Could not seed %s", path)
+    ensure_bg_image()
 
 
 def save_json(path, data):
@@ -60,9 +101,26 @@ def ensure_bg_image():
         img.save("bg.jpg")
 
 
+def _is_placeholder_json(path, *required_keys):
+    """True when path is missing, empty, or a seeded placeholder.
+
+    Agent Bench seeds client_secrets.json/token.json as empty placeholders
+    (real values are never committed). Treat those as "not set up yet"
+    with a plain instruction instead of a credentials traceback."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return True
+    if not isinstance(data, dict) or data.get("_placeholder"):
+        return True
+    return any(not data.get(k) for k in required_keys)
+
+
 def get_youtube_client():
     creds = None
-    if os.path.exists("token.json"):
+    if os.path.exists("token.json") and not _is_placeholder_json(
+            "token.json", "refresh_token"):
         creds = Credentials.from_authorized_user_file("token.json", SCOPES)
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
@@ -71,6 +129,17 @@ def get_youtube_client():
             except RefreshError:
                 creds = None
         if not creds or not creds.valid:
+            if _is_placeholder_json("client_secrets.json", "installed"):
+                raise ValueError(
+                    "client_secrets.json is still the empty placeholder. "
+                    "Download your Desktop-app OAuth JSON from Google Cloud "
+                    "Console and replace client_secrets.json in this folder "
+                    "(see README.md), then Connect again.")
+            _secrets = load_json("client_secrets.json", {})
+            if not (_secrets.get("installed") or {}).get("client_id"):
+                raise ValueError(
+                    "client_secrets.json has no client_id yet. Replace the "
+                    "placeholder with your real Google OAuth JSON (README.md).")
             flow = InstalledAppFlow.from_client_secrets_file("client_secrets.json", SCOPES)
             creds = flow.run_local_server(port=0)
         with open("token.json", "w", encoding="utf-8") as token:
@@ -84,16 +153,16 @@ def generate_script(cfg, headline, past_titles):
         f"Avoid repeating these past videos: {past_titles}. "
         "Output ONLY spoken narration with a strong 3-second hook and zero stage directions."
     )
-    if cfg["provider"] == "Gemini":
-        if not cfg["gemini_key"]:
+    if cfg.get("provider", "Gemini") == "Gemini":
+        if not cfg.get("gemini_key"):
             raise ValueError("Please enter your Gemini API Key in Tab 1 first.")
-        client = genai.Client(api_key=cfg["gemini_key"])
+        client = genai.Client(api_key=cfg.get("gemini_key", ""))
         res = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
         return res.text.strip()
     else:
-        if not cfg["claude_key"]:
+        if not cfg.get("claude_key"):
             raise ValueError("Please enter your Claude API Key in Tab 1 first.")
-        client = anthropic.Anthropic(api_key=cfg["claude_key"])
+        client = anthropic.Anthropic(api_key=cfg.get("claude_key", ""))
         msg = client.messages.create(
             model="claude-sonnet-5-5",
             max_tokens=2000,
@@ -390,6 +459,7 @@ def start_scheduler():
     return thread
 
 
+ensure_runtime_files()
 start_scheduler()
 
 # --- Streamlit Control Console UI ---
@@ -408,9 +478,9 @@ tab1, tab2, tab3 = st.tabs([
 
 with tab1:
     st.subheader("Configure AI Script Engine")
-    provider = st.radio("Select AI Provider", ["Gemini", "Claude"], index=0 if cfg["provider"] == "Gemini" else 1)
-    gemini_key = st.text_input("Gemini API Key", value=cfg["gemini_key"], type="password")
-    claude_key = st.text_input("Claude (Anthropic) API Key", value=cfg["claude_key"], type="password")
+    provider = st.radio("Select AI Provider", ["Gemini", "Claude"], index=0 if cfg.get("provider", "Gemini") == "Gemini" else 1)
+    gemini_key = st.text_input("Gemini API Key", value=cfg.get("gemini_key", ""), type="password")
+    claude_key = st.text_input("Claude (Anthropic) API Key", value=cfg.get("claude_key", ""), type="password")
     if st.button("Save AI Settings"):
         cfg.update({"provider": provider, "gemini_key": gemini_key, "claude_key": claude_key})
         save_json(CONFIG_FILE, cfg)
@@ -418,10 +488,10 @@ with tab1:
 
 with tab2:
     st.subheader("YouTube Channel & Daily Draft Schedule")
-    channel_id = st.text_input("YouTube Channel ID", value=cfg["channel_id"])
-    rss_url = st.text_input("AI News RSS Feed URL", value=cfg["rss_url"])
-    post_time = st.text_input("Daily Auto-Draft Time (HH:MM, 24-hour)", value=cfg["post_time"])
-    auto_gen = st.checkbox("Enable Daily Auto-Generation into Review Queue", value=cfg["auto_generate"])
+    channel_id = st.text_input("YouTube Channel ID", value=cfg.get("channel_id", ""))
+    rss_url = st.text_input("AI News RSS Feed URL", value=cfg.get("rss_url", ""))
+    post_time = st.text_input("Daily Auto-Draft Time (HH:MM, 24-hour)", value=cfg.get("post_time", "09:00"))
+    auto_gen = st.checkbox("Enable Daily Auto-Generation into Review Queue", value=cfg.get("auto_generate", False))
 
     st.markdown("**Video source**")
     source = st.radio(

@@ -1422,7 +1422,8 @@ def register_twelfth(app, ctx):
             return _err(400, str(e))
         if not os.path.isfile(full):
             return _err(404, f"File not found: {path}")
-        if os.path.basename(full) in ("api_keys.json", "engine_config.json") or \
+        if os.path.basename(full) in ("api_keys.json", "engine_config.json", "token.json",
+                 "client_secrets.json") or \
                 os.path.basename(full).startswith(".env"):
             return _err(403, "Secret config files are never served; "
                              "set keys via .env / Engine / the setup form.")
@@ -2602,7 +2603,8 @@ def register_twelfth(app, ctx):
     # own API (404/422) and fetch('api/...') hits the static folder.
     # The shim below rewrites absolute-path fetch/XHR/WebSocket/form
     # targets to the proxy base; relative URLs already resolve under it.
-    _SECRET_FILES = {"api_keys.json", "engine_config.json"}
+    _SECRET_FILES = {"api_keys.json", "engine_config.json",
+                     "token.json", "client_secrets.json"}
 
     def _is_secret_rel(rel):
         base = os.path.basename(rel or "").lower()

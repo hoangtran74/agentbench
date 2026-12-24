@@ -3401,6 +3401,126 @@ def _migrate_youtube_streamlit_headless():
     except Exception as e:
         log_console("APPS", f"youtube_ai_console headless migration failed: {e}")
 
+# 1x1 dark JPEG used only as the bg.jpg placeholder (the app replaces /
+# regenerates a full 1080x1920 background itself; a real bg.jpg the user
+# drops in is never overwritten). Binary seed files cannot travel in the
+# repo snapshot, so bg.jpg is generated here at runtime instead.
+_YT_BG_PLACEHOLDER_JPEG_B64 = (
+    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////"
+    "////////////////////////////////////////////2wBDAf//////////////////////////"
+    "////////////////////////////////////////////////////////////wAARCAAQABADAREA"
+    "AhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==")
+
+_YT_DEFAULT_CONFIG = {
+    "provider": "Gemini", "gemini_key": "", "claude_key": "",
+    "channel_id": "UC31NPJPYJQ4_X7FtQB9aVog", "post_time": "09:00",
+    "auto_generate": False, "rss_url": "https://google.com",
+    "convert_to_shorts": True, "video_source": "ai",
+    "existing_video": "", "existing_title": "New video #Shorts",
+}
+
+_YT_README = """# YouTube AI Control Console
+
+Streamlit console: RSS headline -> Gemini/Claude script -> edge-tts
+voiceover -> moviepy Short -> review queue -> YouTube OAuth upload.
+
+Files: app.py (console), main.py (launcher), requirements.txt,
+config.json (settings, seeded with empty keys), queue.json (review
+queue), runs.json (run history), drafts/ (draft videos), bg.jpg
+(Shorts background placeholder; replace with your own 1080x1920 image),
+run.ps1 (Windows launcher; creates .venv locally -- in Agent Bench the
+app environment is managed for you).
+
+## client_secrets.json / token.json (placeholders)
+
+The console renders and drafts WITHOUT these files; they are only for
+connecting/uploading to YouTube. Empty placeholders are seeded so the
+folder matches a local checkout. Replace them with your real files --
+never commit the real values:
+
+1. Google Cloud Console -> enable YouTube Data API v3.
+2. Credentials -> Create OAuth client ID -> Desktop app -> download JSON.
+3. Save it here as client_secrets.json (replacing the placeholder).
+4. Tab 2 -> Connect / Verify YouTube OAuth -> sign in choosing your
+   channel. That writes the real token.json.
+
+Run: Agent Bench Apps -> youtube_ai_console -> Run/View, or locally
+`python main.py` / `.\\run.ps1`, then http://localhost:8000
+"""
+
+_YT_RUN_PS1 = """# Run the YouTube AI Control Console locally (Windows PowerShell).
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
+if (-not (Test-Path ".venv\\Scripts\\python.exe")) {
+    python -m venv .venv
+    .\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
+}
+.\\.venv\\Scripts\\python.exe .\\main.py
+"""
+
+
+def _seed_youtube_console_files():
+    """Seed the local-checkout file layout into youtube_ai_console/.
+
+    Hoang's local folder has .venv, drafts/, app.py, bg.jpg,
+    client_secrets.json, config.json, main.py, queue.json, README.md,
+    run.ps1, runs.json, token.json; the Agent Bench copy only had
+    app.py/main.py/requirements.txt and the page stayed blank. Create
+    every missing safe file (defaults/empty/placeholder) so the console
+    renders like the local checkout. NEVER overwrite an existing file
+    (his config/queue/token/client_secrets/bg.jpg are preserved), and
+    never seed real secret values: client_secrets.json/token.json are
+    empty placeholders with instructions (README.md). .venv is not
+    seeded -- Agent Bench manages the app environment itself."""
+    try:
+        folder = os.path.join(APPS_DIR, "youtube_ai_console")
+        if not os.path.isfile(os.path.join(folder, "app.py")):
+            return
+        created = []
+
+        def _write(name, content, mode="w"):
+            path = os.path.join(folder, name)
+            if os.path.exists(path):
+                return
+            with open(path, mode) as f:
+                f.write(content)
+            created.append(name)
+
+        os.makedirs(os.path.join(folder, "drafts"), exist_ok=True)
+        _write("config.json",
+               json.dumps(_YT_DEFAULT_CONFIG, indent=2) + "\n")
+        _write("queue.json", "[]\n")
+        _write("runs.json", "[]\n")
+        _write("README.md", _YT_README)
+        _write("run.ps1", _YT_RUN_PS1)
+        _write("bg.jpg",
+               base64.b64decode(_YT_BG_PLACEHOLDER_JPEG_B64), "wb")
+        _write("client_secrets.json", json.dumps({
+            "_placeholder": "Replace this file with your real Google "
+                            "OAuth Desktop-app JSON (see README.md). "
+                            "Never commit the real values.",
+            "installed": {
+                "client_id": "", "client_secret": "",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token",
+                "redirect_uris": ["http://localhost"],
+            },
+        }, indent=2) + "\n")
+        _write("token.json", json.dumps({
+            "_placeholder": "Created for real after Tab 2 -> Connect / "
+                            "Verify YouTube OAuth sign-in (README.md). "
+                            "Never commit the real token.",
+        }, indent=2) + "\n")
+        if created:
+            log_console("APPS", "youtube_ai_console: seeded missing "
+                                "file(s) " + ", ".join(created)
+                                + " (existing files preserved; "
+                                  "client_secrets/token are empty "
+                                  "placeholders).")
+    except Exception as e:  # never block the apps list on seeding
+        log_console("APPS", f"youtube_ai_console file seed failed: {e}")
+
+
 def seed_builtin_apps():
     """Seed preview builtin apps into the LIVE workspace apps/.
 
@@ -3446,6 +3566,7 @@ def seed_builtin_apps():
 def list_apps_info() -> list:
     seed_mark_lviii_placeholder()
     seed_builtin_apps()
+    _seed_youtube_console_files()
     _migrate_youtube_streamlit_headless()
     try:
         # Existing-workspace requirements migration: Hoang's copy imports
@@ -6896,7 +7017,8 @@ def api_get_file_content(path: str):
     full = resolve_existing(rel)
     if not full or not os.path.isfile(full):
         return JSONResponse({"error": "not found"}, status_code=404)
-    if os.path.basename(full) in ("api_keys.json", "engine_config.json") or \
+    if os.path.basename(full) in ("api_keys.json", "engine_config.json", "token.json",
+                 "client_secrets.json") or \
             os.path.basename(full).startswith(".env"):
         # e.g. Mark-LVIII config/api_keys.json initialized from .env:
         # present in Files listing, content never served back.
@@ -7192,7 +7314,8 @@ def app_static(name: str, path: str = ""):
     if not os.path.isfile(full) or not full.startswith(base):
         return JSONResponse({"error": "not found"}, status_code=404)
     _base_name = os.path.basename(full).lower()
-    if _base_name in ("api_keys.json", "engine_config.json") or \
+    if _base_name in ("api_keys.json", "engine_config.json", "token.json",
+                 "client_secrets.json") or \
             _base_name.startswith(".env"):
         return JSONResponse({"error": "not found"}, status_code=404)
     # Hybrid app opened via the static path: send the document to the
