@@ -1861,9 +1861,26 @@ def _normalize_voice_profile(p: dict) -> dict:
     p = dict(p)
     for k in ("speaks_with", "preset_voice", "preset"):
         p.pop(k, None)
-    p["voice_id"] = "clone"
-    p["voice_label"] = "Cloned from your original sample"
-    p.setdefault("recording_path", p.get("sample_path"))
+    # A voice STYLE is designed from a text description (Maya1); it has
+    # no sample and must never be treated as a clone or a default voice.
+    is_style = (p.get("kind") == "style" or p.get("source") == "maya1-design"
+                or bool((p.get("description") or "").strip())
+                and not (p.get("sample_path") or p.get("recording_path")))
+    p["kind"] = "style" if is_style else "clone"
+    if is_style:
+        p["source"] = "maya1-design"
+        p["description"] = (p.get("description") or "").strip()
+        tags = p.get("emotion_tags") or []
+        p["emotion_tags"] = [str(t) for t in tags if str(t).strip()][:8] \
+            if isinstance(tags, list) else []
+        p["voice_id"] = "maya1"
+        p["voice_label"] = "🎭 Voice style — designed from description (Maya1)"
+        p["recording_path"] = None
+        p["sample_path"] = None
+    else:
+        p["voice_id"] = "clone"
+        p["voice_label"] = "Cloned from your original sample"
+        p.setdefault("recording_path", p.get("sample_path"))
     p.setdefault("language", "en-US")
     return p
 
@@ -4258,6 +4275,8 @@ class SpeechReq(BaseModel):
     text: str
     profile_id: str = ""
     voice_id: str = "default"
+    maya_description: str = ""
+    emotion_tags: list = []
 
 
 class CloneVoiceReq(BaseModel):
@@ -5061,6 +5080,51 @@ async def api_create_voice_profile(name: str = Form(""), voice_id: str = Form("d
     return {"profile": {**profile, "recording_url": f"/api/preview/{rel}"}}
 
 
+class VoiceStyleReq(BaseModel):
+    name: str
+    description: str
+    language: str = "en-US"
+    emotion_tags: list = []
+
+
+@app.post("/api/voice-profiles/style")
+def api_create_voice_style(req: VoiceStyleReq):
+    """Create a NEW voice style from a text description (Maya1 design).
+
+    Saved alongside clone profiles so it is selectable in Speak with,
+    Story, sheet mapping and agent voice, but kind="style": synthesis
+    designs it from the description via Maya1 and never clones a sample
+    or substitutes a default voice."""
+    name = (req.name or "").strip()
+    description = (req.description or "").strip()
+    if not name:
+        return JSONResponse({"error": "Give the voice style a name first."},
+                            status_code=400)
+    if len(description) < 8:
+        return JSONResponse(
+            {"error": "Describe the voice style in a few words, e.g. "
+                      "'warm middle-aged male narrator, calm and clear'."},
+            status_code=400)
+    allowed = {"happy", "sad", "angry", "excited", "calm", "whispering",
+               "laughing", "serious", "cheerful"}
+    tags = [str(t).strip().lower() for t in (req.emotion_tags or [])
+            if str(t).strip().lower() in allowed][:8]
+    profile = _normalize_voice_profile({
+        "id": uuid.uuid4().hex[:10], "name": name[:120], "kind": "style",
+        "source": "maya1-design", "description": description[:500],
+        "emotion_tags": tags,
+        "language": (req.language or "en-US").strip()[:16] or "en-US",
+        "recording_path": None, "sample_path": None,
+        "duration_ms": 0, "size": 0,
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+    profiles = load_voice_profiles()
+    profiles.append(profile)
+    save_voice_profiles(profiles)
+    log_console("AUDIO", f"Voice style created from description: {name} "
+                         f"({profile['id']})")
+    return {"profile": profile}
+
+
 @app.post("/api/voice-profiles/clone")
 def api_clone_voice_profile(req: CloneVoiceReq):
     """Clone an existing voice profile under a new name.
@@ -5077,11 +5141,18 @@ def api_clone_voice_profile(req: CloneVoiceReq):
     source = next((p for p in profiles if p.get("id") == req.source_id), None)
     if not source:
         return JSONResponse({"error": "That voice profile no longer exists — pick another one to clone."}, status_code=404)
+    if source.get("kind") == "style":
+        profile = _normalize_voice_profile(
+            {**source, "id": uuid.uuid4().hex[:10], "name": name,
+             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+        profiles.append(profile)
+        save_voice_profiles(profiles)
+        log_console("AUDIO", f"Voice style cloned: {name} (from {source.get('name')})")
+        return {"profile": profile}
     voice_id = (req.voice_id or "").lower() or source.get("voice_id", "default")
-    if voice_id not in SPEECH_VOICES:
+    if voice_id not in SPEECH_VOICES and voice_id != "clone":
         return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
     profile = {**source, "id": uuid.uuid4().hex[:10], "name": name,
-               "voice_id": voice_id, "voice_label": SPEECH_VOICES[voice_id][0],
                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
     profiles.append(profile)
     save_voice_profiles(profiles)
@@ -5295,6 +5366,21 @@ def api_speech(req: SpeechReq):
         if not profile:
             return JSONResponse({"error": "Voice profile not found."}, status_code=404)
         voice_id = profile.get("voice_id", "default")
+    if voice_id == "maya1" or (profile and profile.get("kind") == "style"):
+        # Designed styles speak only via Maya1 (/api/voice/maya1/speak);
+        # never substitute a default/server voice here.
+        return JSONResponse(
+            {"error": "This is a designed voice style — it speaks via "
+                      "Maya1 voice design, not a default voice. Use "
+                      "Audio → Speak with the style selected.",
+             "voice_kind": "style",
+             "description": (profile or {}).get("description")
+             or (req.maya_description or "")}, status_code=400)
+    if voice_id == "clone":
+        return JSONResponse(
+            {"error": "A clone profile speaks by cloning its exact sample "
+                      "(Audio → Speak with), never a default voice."},
+            status_code=400)
     if voice_id not in SPEECH_VOICES:
         return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
     job_id = uuid.uuid4().hex[:12]

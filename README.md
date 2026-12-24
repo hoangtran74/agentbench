@@ -262,6 +262,17 @@ profile. Both provision model files into a local cache on first use
 where the provisioning code records them; expect minutes per clip on CPU.
 A 10–30s voice sample clones closer than a ~3s one.
 
+**Voice styles from a text description:** Audio → Create a voice profile →
+Start from → "🎭 Create a new voice style from a text description (Maya1)"
+(or Save as voice style in the Maya1 panel) saves a named style
+(name + description + language + emotion tags, `kind: "style"` in
+`data/voice_profiles.json`). It is selectable in Speak with (its own
+"Your voice styles (designed)" group), Story, sheet audio mapping and
+agent voice, and speaks only via Maya1 design from its description —
+never a clone or a default-voice substitute; if Maya1 is unavailable it
+fails plainly. The Voice profiles list in Audio is collapsible
+(Collapse/Expand, remembered per browser).
+
 ## Hybrid apps (index.html + main.py)
 
 An app folder with both `index.html` and `main.py` is a hybrid: adding

@@ -234,6 +234,7 @@ class CloneSpeakReq(BaseModel):
 
 
 class Maya1Req(BaseModel):
+    profile_id: str = ""  # saved voice style (kind=style)
     text: str
     description: str = ""
     preset: str = ""
@@ -376,11 +377,21 @@ def register_voice_story(app, ctx):
                 exists = os.path.isfile(safe_path(sample))
             except ValueError:
                 exists = False
+        is_style = p.get("kind") == "style" or p.get("source") == "maya1-design"
         return {
             "id": p.get("id"), "name": p.get("name", ""),
+            "kind": "style" if is_style else "clone",
+            "source": p.get("source"),
+            "description": p.get("description", "") if is_style else "",
+            "emotion_tags": p.get("emotion_tags", []) if is_style else [],
+            "voice_id": "maya1" if is_style else "clone",
+            "voice_label": ("🎭 Voice style — designed from description (Maya1)"
+                            if is_style else
+                            "Cloned from your original sample"),
             # Clone semantics: the profile IS the original sample.
             # No preset "speaks with" voice is exposed or used.
-            "clone_source": "original_sample" if sample else None,
+            "clone_source": None if is_style else
+                            ("original_sample" if sample else None),
             "sample_path": sample,
             "recording_path": sample,
             "recording_url": f"/api/preview/{sample}" if sample else None,
@@ -402,8 +413,15 @@ def register_voice_story(app, ctx):
                 q["sample_path"] = sample
                 q["recording_path"] = sample
             # Strip preset-voice fields: never a substitute voice.
-            for k in ("voice_id", "voice_label", "speaks_with", "preset_voice"):
+            # Designed styles keep kind/description/tags (Maya1 design).
+            for k in ("speaks_with", "preset_voice"):
                 q.pop(k, None)
+            if q.get("kind") == "style" or q.get("source") == "maya1-design":
+                q["kind"] = "style"; q["source"] = "maya1-design"
+                q["voice_id"] = "maya1"
+                q["sample_path"] = None; q["recording_path"] = None
+            else:
+                q.pop("voice_id", None); q.pop("voice_label", None)
             cleaned.append(q)
         _save_profiles(cleaned)
         return cleaned
@@ -819,6 +837,10 @@ def register_voice_story(app, ctx):
                      if p.get("id") == req.profile_id), None)
         if not prof:
             return err("Voice profile not found.", 404)
+        if prof.get("kind") == "style" or prof.get("source") == "maya1-design":
+            return err(f"'{prof.get('name')}' is a designed voice style — "
+                       "it speaks via Maya1 from its description, not by "
+                       "cloning a sample.", 400)
         sample = profile_sample(prof)
         if not sample:
             return err(f"Profile '{prof.get('name')}' has no original "
@@ -886,11 +908,23 @@ def register_voice_story(app, ctx):
                       None)
         if req.preset and not preset:
             return err(f"Unknown Maya1 preset '{req.preset}'.", 400)
+        style = None
+        if getattr(req, "profile_id", ""):
+            style = next((p for p in _load_profiles()
+                          if p.get("id") == req.profile_id), None)
+            if not style:
+                return err("Voice style not found.", 404)
+            if not (style.get("kind") == "style"
+                    or style.get("source") == "maya1-design"):
+                return err("That profile is a clone profile — it speaks by "
+                           "cloning its exact sample, not Maya1 design.", 400)
         description = (req.description or "").strip() or \
+            (style or {}).get("description", "") or \
             (preset or {}).get("description", "")
         if not description:
             return err("Give a voice description or pick a Maya1 preset.")
-        tags = [t for t in (req.emotion_tags or [])
+        tags = [t for t in (req.emotion_tags or
+                            (style or {}).get("emotion_tags") or [])
                 if t in MAYA1_EMOTION_TAGS]
         status = model_status(MAYA1)
         runner = C("maya1_runner")

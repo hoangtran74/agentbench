@@ -433,6 +433,9 @@
 .tw12-vp-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #21262d}
 .tw12-vp-row audio{max-width:220px;height:32px}
 .tw12-tag-btn{font-size:12px;padding:3px 8px}
+.vp-list-head{display:flex;align-items:center;gap:8px;margin-top:12px}
+.vp-list-head h4{margin:0!important}
+.vp-collapse-btn{font-size:12px;padding:3px 10px}
 /* Files cleanup (item 1): no left tree, no "My files" title/description.
    The nav sidebar (My files/Images/Audio/Videos) stays; only the Folders
    tree inside it and the right-side title/description go. */
@@ -692,12 +695,34 @@
     <button type="button" class="secondary tw12-tag-btn" onclick="tw12InsertEmotionTag('whispering')">[whispering]</button>
     <button type="button" class="secondary tw12-tag-btn" onclick="tw12InsertEmotionTag('laughing')">[laughing]</button>
   </div>
+  <div class="tw12-row" style="margin-top:8px;">
+    <input id="mayaStyleName" class="tw12-grow" placeholder="Name this voice style, e.g. Warm narrator">
+    <button type="button" class="primary" onclick="tw12SaveMayaStyle()">💾 Save as voice style</button>
+  </div>
+  <div class="tw12-note" id="mayaStyleNote">Save this description as a reusable voice style — it appears in Speak with and the voice profile list.</div>
 </div>
-<h4 style="margin-top:12px;">Voice profiles</h4>
+<div class="vp-list-head"><h4>Voice profiles <span id="voiceProfileCount" class="tw12-note"></span></h4>
+<button type="button" class="secondary vp-collapse-btn" id="voiceProfileCollapseBtn" aria-expanded="true" onclick="tw12ToggleProfileList()">▾ Collapse</button></div>
 <div id="voiceProfileList"></div>
-<h4 style="margin-top:12px;">Create a voice profile — record, import, or clone</h4>
+<h4 style="margin-top:12px;">Create a voice profile — record, import, clone, or design a style</h4>
 <label for="vpStartFrom">Start from</label>
-<select id="vpStartFrom" onchange="tw12OnVpStartFromChange()"><option value="">Record or import a new voice</option></select>
+<select id="vpStartFrom" onchange="tw12OnVpStartFromChange()"><option value="">Record or import a new voice</option><option value="__style__">🎭 Create a new voice style from a text description (Maya1)</option></select>
+<div id="vpStylePanel" style="display:none;">
+  <label for="vpStyleDescription">Voice style description</label>
+  <input id="vpStyleDescription" placeholder="e.g. warm middle-aged male narrator, calm and clear" oninput="tw12OnVpStartFromChange()">
+  <div class="tw12-row" style="margin-top:6px;">
+    <span class="tw12-note">Presets:</span>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12StylePreset('warm friendly female narrator, bright and expressive')">Warm narrator (F)</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12StylePreset('deep calm male storyteller, slow and deliberate')">Deep storyteller (M)</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12StylePreset('cheerful young voice, energetic and playful')">Cheerful young</button>
+    <button type="button" class="secondary tw12-tag-btn" onclick="tw12StylePreset('soft Vietnamese female voice, gentle and clear')">Vietnamese (F)</button>
+  </div>
+  <label for="vpStyleLanguage">Language</label>
+  <select id="vpStyleLanguage"><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option><option value="vi-VN">Vietnamese</option><option value="es-ES">Spanish</option><option value="fr-FR">French</option><option value="de-DE">German</option><option value="ja-JP">Japanese</option><option value="ko-KR">Korean</option><option value="zh-CN">Chinese (Mandarin)</option><option value="hi-IN">Hindi</option></select>
+  <label for="vpStyleTags">Emotion tags (comma separated, optional)</label>
+  <input id="vpStyleTags" placeholder="happy, calm">
+  <div class="tw12-note">Maya1 designs this voice from your description — no recording needed. Saved as a voice style in Speak with and the list above; it never replaces a clone profile.</div>
+</div>
 <div id="vpCloneNote" class="tw12-note" style="display:none;"></div>
 <label for="vpName">Profile name</label>
 <input id="vpName" placeholder="e.g. My voice">
@@ -2226,8 +2251,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     v.name + (v.lang ? ' · ' + v.lang : ''), v.lang || '');
             }
             for (const p of profiles) {
+                const isStyle = p.kind === 'style' || p.source === 'maya1-design';
                 addVoice('profile:' + p.id, p.name || 'Voice profile',
-                    '🎙️ ' + (p.name || 'Voice profile') + ' (clone)',
+                    (isStyle ? '🎭 ' : '🎙️ ') + (p.name || 'Voice profile') +
+                        (isStyle ? ' (voice style)' : ' (clone)'),
                     p.language || p.locale || vaLocaleFor('profile:' + p.id));
             }
             addVoice('server:default', 'Server default voice', 'Server default voice',
@@ -2336,21 +2363,38 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         async function speakServer(clean, seq, pick) {
             const profileId = pick.startsWith('profile:') ? pick.slice(8) : '';
             const voiceId = pick.startsWith('server:') ? pick.slice(7) : 'default';
-            agentVoiceStatus(profileId ? '🎙️ Cloning your voice profile…' : '🔊 Preparing voice…');
+            const prof = profileId ? (voiceProfiles || []).find(p => p.id === profileId) : null;
+            const isStyle = !!prof && (prof.kind === 'style' || prof.source === 'maya1-design');
+            agentVoiceStatus(isStyle ? '🎭 Designing voice style (Maya1)…'
+                : profileId ? '🎙️ Cloning your voice profile…' : '🔊 Preparing voice…');
             for (const chunk of speechChunks(clean, 900)) {
                 if (seq !== agentVoiceSeq) return;
+                let job = null;
+                if (isStyle || profileId) {
+                    const url = isStyle ? '/api/voice/maya1/speak' : '/api/voice/clone-speak';
+                    const body = isStyle
+                        ? { text: chunk, profile_id: profileId, description: prof.description || '', emotion_tags: prof.emotion_tags || [] }
+                        : { text: chunk, profile_id: profileId };
+                    const res = await fetch(url, { method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body) });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || data.error || !data.audio_url)
+                        throw new Error(data.error || ('Speech failed: HTTP ' + res.status));
+                    job = { status: 'ready', audio_url: data.audio_url };
+                } else {
                 const res = await fetch('/api/speech', { method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text: chunk, profile_id: profileId, voice_id: voiceId }) });
+                    body: JSON.stringify({ text: chunk, profile_id: '', voice_id: voiceId }) });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || data.error || !data.job_id) throw new Error(data.error || ('Speech failed: HTTP ' + res.status));
-                let job = null;
                 for (let i = 0; i < 180; i++) {
                     if (seq !== agentVoiceSeq) return;
                     await new Promise(r => setTimeout(r, 2000));
                     const jr = await fetch(`/api/speech/jobs/${encodeURIComponent(data.job_id)}`);
                     job = await jr.json().catch(() => ({}));
                     if (job.status === 'ready' || job.status === 'failed' || job.status === 'error') break;
+                }
                 }
                 if (!job || job.status !== 'ready' || !job.audio_url) throw new Error((job && job.error) || 'Speech generation did not finish.');
                 if (seq !== agentVoiceSeq) return;
@@ -6628,8 +6672,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const data = await res.json();
                 voiceProfiles = data.profiles || [];
             } catch (e) { voiceProfiles = []; }
+            if (typeof tw12LoadVoiceProfiles === 'function') {
+                /* tw12 renderer owns the list (styles + collapsible). */
+                tw12LoadVoiceProfiles();
+            }
             const list = document.getElementById('voiceProfileList');
-            if (list) {
+            if (false && list) {
                 list.innerHTML = voiceProfiles.length ? voiceProfiles.map(p => {
                     const rec = p.recording_url ? `<audio controls preload="metadata" src="${p.recording_url}"></audio>` : '<span style="color:#8b949e; font-size:12px;">Example profile — no recording yet</span>';
                     const using = selectedProfileId === p.id;
@@ -6799,9 +6847,40 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             box.scrollTop = box.scrollHeight;
             let data;
             try {
+                const payload = (typeof tw12SpeechPayload === 'function')
+                    ? tw12SpeechPayload(text)
+                    : { text, profile_id: selectedProfileId || '', voice_id: 'default' };
+                if (payload.voice_id === 'maya1' || payload.clone) {
+                    const url = payload.clone ? '/api/voice/clone-speak' : '/api/voice/maya1/speak';
+                    const body = payload.clone
+                        ? { text, profile_id: payload.profile_id }
+                        : { text, profile_id: payload.profile_id || '',
+                            description: payload.maya_description || '',
+                            emotion_tags: payload.emotion_tags || [] };
+                    agentBubble.innerHTML = '<div class="actual-video-status">' +
+                        (payload.clone ? 'CLONING YOUR VOICE…' : 'DESIGNING VOICE STYLE (MAYA1)…') + '</div>';
+                    const res = await fetch(url, { method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body) });
+                    data = await res.json();
+                    if (!res.ok || data.error || !data.audio_path)
+                        throw new Error(data.error || 'Speech generation failed.');
+                    const e = encPath(data.audio_path);
+                    const profName = data.profile_name ||
+                        ((typeof tw12Profiles !== 'undefined' &&
+                          (tw12Profiles.find(p => p.id === payload.profile_id) || {}).name) || '');
+                    agentBubble.innerHTML = `<div class="preview-label">Text to speech</div>
+                        <audio controls preload="metadata" src="/api/preview/${e}" style="width:100%;"></audio>
+                        <div style="font-size:13px; color:#8b949e; margin-top:6px;">${escapeHtml(payload.clone ? '🎙️ Clone of your sample' : '🎭 Voice style (Maya1)')}${profName ? ' · ' + escapeHtml(profName) : ''}</div>
+                        <div style="font-size:13px; margin-top:4px;"><b>Spoken text:</b> ${escapeHtml(text)}</div>
+                        <div class="img-actions"><a class="secondary" href="/api/preview/${e}" target="_blank" rel="noopener">Open original</a>
+                        <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`;
+                    renderFlow();
+                    return;
+                }
                 const res = await fetch('/api/speech', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text, profile_id: selectedProfileId || '', voice_id: document.getElementById('speakVoiceSelect').value })
+                    body: JSON.stringify({ text, profile_id: '', voice_id: payload.voice_id || 'default' })
                 });
                 data = await res.json();
                 if (!res.ok || data.error) throw new Error(data.error || 'Could not start speech.');
@@ -7131,11 +7210,13 @@ const TW12_DEFAULT_VOICES = [
 ];
 function tw12SpeakPick() { return tw12Store('agent-bench-speak-with', ''); }
 function tw12SetSpeakPick(v) { tw12Save('agent-bench-speak-with', v); }
+function tw12IsStyle(p) { return !!p && (p.kind === 'style' || p.source === 'maya1-design'); }
 function tw12ProfileOptions(selectedId, includeNone) {
   let html = includeNone ? '<option value="">None — no narration voice profile</option>' : '';
   html += tw12Profiles.map(p =>
-    '<option value="' + tw12Esc(p.id) + '"' + (p.id === selectedId ? ' selected' : '') + '>🎙️ ' +
-    tw12Esc(p.name) + ' (clone of your sample)</option>').join('');
+    '<option value="' + tw12Esc(p.id) + '"' + (p.id === selectedId ? ' selected' : '') + '>' +
+    (tw12IsStyle(p) ? '🎭 ' + tw12Esc(p.name) + ' (voice style)'
+                    : '🎙️ ' + tw12Esc(p.name) + ' (clone of your sample)') + '</option>').join('');
   return html;
 }
 function tw12RenderSpeakWith() {
@@ -7145,9 +7226,14 @@ function tw12RenderSpeakWith() {
   const valid = v => v === 'maya1' || TW12_DEFAULT_VOICES.some(d => d.id === v) ||
     tw12Profiles.some(p => p.id === v);
   if (!valid(pick)) pick = tw12Profiles.length ? tw12Profiles[0].id : 'default';
+  const clones = tw12Profiles.filter(p => !tw12IsStyle(p));
+  const styles = tw12Profiles.filter(tw12IsStyle);
+  const opts = list => list.map(p => '<option value="' + tw12Esc(p.id) + '"' +
+    (p.id === pick ? ' selected' : '') + '>' + (tw12IsStyle(p) ? '🎭 ' : '🎙️ ') +
+    tw12Esc(p.name) + (tw12IsStyle(p) ? ' (voice style)' : ' (clone)') + '</option>').join('');
   sel.innerHTML =
-    (tw12Profiles.length
-      ? '<optgroup label="Your voice profiles (clone)">' + tw12ProfileOptions(pick, false) + '</optgroup>' : '') +
+    (clones.length ? '<optgroup label="Your voice profiles (clone)">' + opts(clones) + '</optgroup>' : '') +
+    (styles.length ? '<optgroup label="Your voice styles (designed)">' + opts(styles) + '</optgroup>' : '') +
     '<optgroup label="Expressive voice design">' +
       '<option value="maya1"' + (pick === 'maya1' ? ' selected' : '') + '>🎭 Maya1 expressive (CPU) — voice design</option></optgroup>' +
     '<optgroup label="Default voices">' + TW12_DEFAULT_VOICES.map(d =>
@@ -7159,7 +7245,12 @@ function tw12RenderSpeakWith() {
     selectedProfileId = tw12Profiles.some(p => p.id === pick) ? pick : '';
   }
   const maya = tw12El('mayaPanel');
-  if (maya) maya.style.display = pick === 'maya1' ? 'block' : 'none';
+  const stylePick = tw12Profiles.find(p => p.id === pick && tw12IsStyle(p));
+  if (maya) maya.style.display = (pick === 'maya1' || stylePick) ? 'block' : 'none';
+  if (stylePick) {
+    const d = tw12El('mayaDescription'); if (d) d.value = stylePick.description || '';
+    const n = tw12El('mayaStyleName'); if (n) n.value = stylePick.name || '';
+  }
 }
 function tw12OnSpeakWithChange() {
   const sel = tw12El('speakWithSelect');
@@ -7204,28 +7295,53 @@ async function tw12MapSheetAudio(sheetId, profileId) {
       { sheet_id: sheetId, profile_id: profileId || null }));
   } catch (e) { alert('Could not save the audio mapping: ' + e.message); }
 }
+function tw12ProfileListCollapsed() {
+  return !!tw12Store('agent-bench-voice-profile-list-collapsed', false);
+}
+function tw12ToggleProfileList() {
+  tw12Save('agent-bench-voice-profile-list-collapsed', !tw12ProfileListCollapsed());
+  tw12ApplyProfileListCollapsed();
+}
+function tw12ApplyProfileListCollapsed() {
+  const collapsed = tw12ProfileListCollapsed();
+  const list = tw12El('voiceProfileList');
+  const btn = tw12El('voiceProfileCollapseBtn');
+  const count = tw12El('voiceProfileCount');
+  if (list) list.style.display = collapsed ? 'none' : '';
+  if (btn) { btn.textContent = collapsed ? '▸ Expand' : '▾ Collapse';
+             btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true'); }
+  if (count) count.textContent = tw12Profiles.length ? '(' + tw12Profiles.length + ')' : '';
+}
 function tw12RenderProfileList() {
   const list = tw12El('voiceProfileList');
   if (!list) return;
   const pick = tw12SpeakPick();
   list.innerHTML = tw12Profiles.length ? tw12Profiles.map(p => {
-    const rec = p.recording_url
-      ? '<audio controls preload="metadata" src="' + tw12Esc(p.recording_url) + '"></audio>'
-      : '<span class="tw12-note">No sample yet — Update to add one</span>';
-    return '<div class="tw12-vp-row"><b>' + tw12Esc(p.name) + '</b>' + rec +
+    const style = tw12IsStyle(p);
+    const rec = style
+      ? '<span class="tw12-note">🎭 ' + tw12Esc(p.description || 'Designed voice style') + '</span>'
+      : (p.recording_url
+        ? '<audio controls preload="metadata" src="' + tw12Esc(p.recording_url) + '"></audio>'
+        : '<span class="tw12-note">No sample yet — Update to add one</span>');
+    return '<div class="tw12-vp-row"><b>' + (style ? '🎭 ' : '🎙️ ') + tw12Esc(p.name) + '</b>' + rec +
       '<button type="button" class="secondary" onclick="tw12UseProfile(\'' + tw12Esc(p.id) + '\')">' +
         (pick === p.id ? 'Speaking with this ✓' : 'Use for speech') + '</button>' +
       '<button type="button" class="secondary" onclick="tw12RenameProfile(\'' + tw12Esc(p.id) + '\')">Rename</button>' +
-      '<button type="button" class="secondary" onclick="tw12UpdateProfile(\'' + tw12Esc(p.id) + '\')">Update sample</button>' +
+      (style
+        ? '<button type="button" class="secondary" onclick="tw12EditStyle(\'' + tw12Esc(p.id) + '\')">Edit description</button>'
+        : '<button type="button" class="secondary" onclick="tw12UpdateProfile(\'' + tw12Esc(p.id) + '\')">Update sample</button>') +
       '<button type="button" class="secondary" onclick="tw12CloneProfile(\'' + tw12Esc(p.id) + '\')">⧉ Clone</button>' +
       '<button type="button" class="danger" onclick="tw12DeleteProfile(\'' + tw12Esc(p.id) + '\')">Delete</button></div>';
-  }).join('') : '<div class="tw12-note">No voice profiles yet — record or import one below.</div>';
+  }).join('') : '<div class="tw12-note">No voice profiles yet — record, import, or design a style below.</div>';
+  tw12ApplyProfileListCollapsed();
   const startFrom = tw12El('vpStartFrom');
   if (startFrom) {
     const prev = startFrom.value;
-    startFrom.innerHTML = '<option value="">Record or import a new voice</option>' + tw12Profiles.map(p =>
+    startFrom.innerHTML = '<option value="">Record or import a new voice</option>' +
+      '<option value="__style__">🎭 Create a new voice style from a text description (Maya1)</option>' +
+      tw12Profiles.map(p =>
       '<option value="' + tw12Esc(p.id) + '">Clone: ' + tw12Esc(p.name) + '</option>').join('');
-    if (tw12Profiles.some(p => p.id === prev)) startFrom.value = prev;
+    if (prev === '__style__' || tw12Profiles.some(p => p.id === prev)) startFrom.value = prev;
   }
 }
 async function tw12LoadVoiceProfiles() {
@@ -7294,21 +7410,75 @@ async function tw12DeleteProfile(id) {
     if (typeof loadFiles === 'function') loadFiles();
   } catch (e) { alert(e.message); }
 }
+function tw12StylePreset(description) {
+  const el = tw12El('vpStyleDescription');
+  if (el) el.value = description;
+  tw12OnVpStartFromChange();
+}
+function tw12EditStyle(id) {
+  const p = tw12Profiles.find(x => x.id === id);
+  if (!p) return;
+  tw12El('vpStartFrom').value = '__style__';
+  tw12El('vpName').value = p.name || '';
+  tw12El('vpStyleDescription').value = p.description || '';
+  if (p.language) tw12El('vpStyleLanguage').value = p.language;
+  tw12El('vpStyleTags').value = (p.emotion_tags || []).join(', ');
+  tw12OnVpStartFromChange();
+  tw12El('vpStyleDescription').focus();
+  tw12El('vpStyleDescription').scrollIntoView({ block: 'nearest' });
+}
+async function tw12CreateVoiceStyle(name, description, language, tags) {
+  const data = await tw12OwnerJson('/api/voice-profiles/style',
+    tw12JsonOpts('POST', { name, description, language: language || 'en-US',
+                           emotion_tags: tags || [] }));
+  await tw12LoadVoiceProfiles();
+  if (data.profile && data.profile.id) tw12UseProfile(data.profile.id);
+  if (typeof loadFiles === 'function') loadFiles();
+  return data.profile;
+}
+async function tw12SaveMayaStyle() {
+  const name = (tw12El('mayaStyleName') || {}).value || '';
+  const description = (tw12El('mayaDescription') || {}).value || '';
+  if (!name.trim()) { alert('Name this voice style first.'); return; }
+  if (description.trim().length < 8) { alert('Describe the voice style first.'); return; }
+  try {
+    const profile = await tw12CreateVoiceStyle(name.trim(), description.trim(), 'en-US', []);
+    const note = tw12El('mayaStyleNote');
+    if (note) note.textContent = 'Saved voice style "' + profile.name + '" — selected in Speak with.';
+  } catch (e) { alert(e.message); }
+}
 function tw12OnVpStartFromChange() {
   const sel = tw12El('vpStartFrom');
   const note = tw12El('vpCloneNote');
-  const src = sel && sel.value ? tw12Profiles.find(p => p.id === sel.value) : null;
+  const styleMode = !!sel && sel.value === '__style__';
+  const stylePanel = tw12El('vpStylePanel');
+  if (stylePanel) stylePanel.style.display = styleMode ? 'block' : 'none';
+  const src = sel && sel.value && !styleMode ? tw12Profiles.find(p => p.id === sel.value) : null;
   if (note) {
     note.style.display = src ? 'block' : 'none';
     if (src) note.textContent = 'Cloning "' + src.name + '" — reuses its exact sample, so no need to record or import again.';
   }
   const recRow = tw12El('vpRecordRow');
   const impRow = tw12El('vpImportRow');
-  if (recRow) recRow.style.display = src ? 'none' : 'flex';
-  if (impRow) impRow.style.display = src ? 'none' : 'block';
+  if (recRow) recRow.style.display = (src || styleMode) ? 'none' : 'flex';
+  if (impRow) impRow.style.display = (src || styleMode) ? 'none' : 'block';
   const save = tw12El('vpSaveBtn');
-  if (save) save.disabled = !(src || tw12ImportedSample ||
-    (typeof recordedBlob !== 'undefined' && recordedBlob));
+  if (save) {
+    save.textContent = styleMode ? 'Save voice style' : 'Save profile';
+    save.disabled = styleMode
+      ? ((tw12El('vpStyleDescription') || {}).value || '').trim().length < 8
+      : !(src || tw12ImportedSample ||
+          (typeof recordedBlob !== 'undefined' && recordedBlob));
+  }
+  if (styleMode || src) {
+    /* Save button lives in the record row — keep the row visible. */
+    const row = tw12El('vpRecordRow');
+    if (row) row.style.display = 'flex';
+    const rec = tw12El('vpRecordBtn'); if (rec) rec.style.display = 'none';
+    const prev = tw12El('vpPreview'); if (prev) prev.style.display = 'none';
+  } else {
+    const rec = tw12El('vpRecordBtn'); if (rec) rec.style.display = '';
+  }
 }
 function tw12ValidateSample(file) {
   if (!/\.(mp3|wav|m4a|ogg|webm|flac|aac)$/i.test(file.name)) {
@@ -7344,6 +7514,19 @@ async function tw12SaveVoiceProfile() {
   if (!name) { alert('Give the profile a name first.'); return; }
   const cloneSourceId = tw12El('vpStartFrom').value;
   try {
+    if (cloneSourceId === '__style__') {
+      const tags = ((tw12El('vpStyleTags') || {}).value || '')
+        .split(',').map(t => t.trim()).filter(Boolean);
+      await tw12CreateVoiceStyle(name,
+        ((tw12El('vpStyleDescription') || {}).value || '').trim(),
+        (tw12El('vpStyleLanguage') || {}).value || 'en-US', tags);
+      tw12El('vpName').value = '';
+      tw12El('vpStyleDescription').value = '';
+      tw12El('vpStyleTags').value = '';
+      tw12El('vpStartFrom').value = '';
+      tw12OnVpStartFromChange();
+      return;
+    }
     let data;
     if (cloneSourceId) {
       data = await tw12OwnerJson('/api/voice-profiles/' + encodeURIComponent(cloneSourceId) + '/clone',
@@ -7388,7 +7571,10 @@ function tw12InsertEmotionTag(tag) {
    profile and a preset (that mismatch was item 24's bug). */
 function tw12SpeechPayload(text) {
   const pick = tw12SpeakPick();
-  if (tw12Profiles.some(p => p.id === pick)) return { text, profile_id: pick, clone: true };
+  const prof = tw12Profiles.find(p => p.id === pick);
+  if (prof && tw12IsStyle(prof)) return { text, profile_id: pick, voice_id: 'maya1',
+    maya_description: prof.description || '', emotion_tags: prof.emotion_tags || [] };
+  if (prof) return { text, profile_id: pick, clone: true };
   if (pick === 'maya1') {
     return { text, voice_id: 'maya1',
       maya_description: (tw12El('mayaDescription') || {}).value || '' };
