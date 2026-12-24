@@ -191,6 +191,90 @@ CATEGORIES = {
     "apps":   "Applications. One folder per app: apps/<app>/ (main.py = server on $PORT, or index.html = static page).",
     "data":   "Everything else: notes, reports, datasets, uploads.",
 }
+_WORKSPACE_SEED_NOTICE = ""
+
+def _seed_empty_workspace():
+    """Seed an empty bind-mounted workspace from the image seed.
+
+    Compose bind-mounts host ./workspace over /app/workspace, shadowing
+    the workspace seed baked into the image. If that host folder is new
+    or empty, localhost therefore showed an empty workspace (only empty
+    category dirs were created) even though the image contained agents,
+    tools, apps and data. The Dockerfile also copies the seed to
+    /app/seed-workspace (outside the mount); when the live workspace
+    has no meaningful files, copy the seed in missing-only.
+
+    A workspace with any real file is left completely alone here, so
+    user edits/deletions are never overwritten or resurrected; missing
+    builtin apps in a populated workspace are handled separately by
+    seed_builtin_apps(). Secret/runtime files are never copied.
+    """
+    global _WORKSPACE_SEED_NOTICE
+    try:
+        meaningful = []
+        if os.path.isdir(WORKSPACE_DIR):
+            for root, dirs, names in os.walk(WORKSPACE_DIR):
+                dirs[:] = [d for d in dirs if d not in (".logs", ".twelfth")]
+                for name in names:
+                    if name not in (".gitkeep", ".write-probe"):
+                        meaningful.append(os.path.join(root, name))
+                        break
+                if meaningful:
+                    break
+        if meaningful:
+            return 0
+        seed_dir = ""
+        for cand in (os.environ.get("AGENTBENCH_SEED_WORKSPACE") or "",
+                     os.path.join(BASE_DIR, "seed-workspace"),
+                     os.path.join(BASE_DIR, "workspace")):
+            if cand and os.path.isdir(cand) and \
+                    os.path.realpath(cand) != os.path.realpath(WORKSPACE_DIR):
+                seed_dir = cand
+                break
+        if not seed_dir:
+            _WORKSPACE_SEED_NOTICE = (
+                "WARNING: workspace is empty and no seed workspace was "
+                "found beside the app. Check you are running docker "
+                "compose from the repo root so ./workspace is the folder "
+                "you expect; do NOT run 'docker compose down -v'.")
+            print("[agentbench] " + _WORKSPACE_SEED_NOTICE, flush=True)
+            return 0
+        skip_dirs = {"__pycache__", ".venv", ".logs", ".twelfth", ".git"}
+        skip_files = {"api_keys.json", "engine_config.json", "token.json",
+                      "client_secrets.json"}
+        copied = 0
+        for root, dirs, names in os.walk(seed_dir):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            rel_root = os.path.relpath(root, seed_dir)
+            dest_root = WORKSPACE_DIR if rel_root == "." else os.path.join(
+                WORKSPACE_DIR, rel_root)
+            os.makedirs(dest_root, exist_ok=True)
+            for name in names:
+                if name in skip_files or name.startswith(".env"):
+                    continue
+                src = os.path.join(root, name)
+                dest = os.path.join(dest_root, name)
+                if os.path.islink(src) or os.path.exists(dest):
+                    continue  # missing-only: never overwrite
+                shutil.copy2(src, dest)
+                copied += 1
+        _WORKSPACE_SEED_NOTICE = (
+            f"WARNING: workspace {WORKSPACE_DIR} was empty (the compose "
+            f"bind mount shadows the image seed), so {copied} seed "
+            "file(s) (agents/tools/apps/data) were copied in; existing "
+            "files are never overwritten. If you expected your previous "
+            "files, check docker compose is running from the repo root "
+            "whose ./workspace holds them. Do NOT run "
+            "'docker compose down -v' (it deletes the Engine config "
+            "volume with saved keys).")
+        print("[agentbench] " + _WORKSPACE_SEED_NOTICE, flush=True)
+        return copied
+    except OSError as exc:
+        # _ensure_workspace() below reports unreadable mounts plainly.
+        print(f"[agentbench] empty-workspace seed skipped: {exc}",
+              flush=True)
+        return 0
+
 def _ensure_workspace():
     """Create workspace category dirs, or fail plainly (no traceback).
 
@@ -227,6 +311,7 @@ def _ensure_workspace():
             file=sys.stderr,
         )
         raise SystemExit(1)
+_seed_empty_workspace()
 _ensure_workspace()
 
 AGENTS_DIR = os.path.join(WORKSPACE_DIR, "agents")
@@ -1151,6 +1236,9 @@ def log_console(source: str, message: str):
     CONSOLE_LOGS.append({"time": ts, "source": source, "message": message})
     if len(CONSOLE_LOGS) > 250:
         CONSOLE_LOGS.pop(0)
+
+if _WORKSPACE_SEED_NOTICE:
+    log_console("WORKSPACE", _WORKSPACE_SEED_NOTICE)
 
 
 # ---------------------------------------------------------------------------
@@ -7089,6 +7177,7 @@ def api_get_files():
         media_folders = [dict(f) for f in MEDIA_FOLDERS]
         media_assignments = dict(MEDIA_ASSIGNMENTS)
     return {"files": files, "categories": CATEGORIES,
+            "workspace_seed_notice": _WORKSPACE_SEED_NOTICE,
             "folders": sorted(folders), "folder_meta": folder_meta, "meta": meta,
             "media_folders": media_folders, "media_assignments": media_assignments}
 

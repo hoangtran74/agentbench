@@ -212,6 +212,16 @@ and the config volume; on Docker Desktop also try restarting Docker
 Desktop). Avoid `docker compose down -v` unless you intend to delete
 the Engine config volume (saved API keys).
 
+If the local workspace shows empty: compose bind-mounts host
+`./workspace` over the image seed, so a new/empty host folder shadows
+the seeded agents/tools/apps/data. On startup an empty workspace is
+now seeded from the image copy at `/app/seed-workspace` (missing-only,
+existing files never overwritten) with a plain WARNING in the server
+log and Console. If you expected previous files instead, you are
+probably running compose from a different folder — run it from the
+repo root whose `./workspace` holds your files, then
+`docker compose up --build --force-recreate` (never `down -v`).
+
 If startup fails with
 `exec /app/docker-entrypoint.sh: no such file or directory`, the script
 reached the image with Windows CRLF line endings (git `core.autocrlf`

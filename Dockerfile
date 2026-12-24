@@ -13,6 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     AGENTBENCH_WORKSPACE=/app/workspace \
     AGENTBENCH_SEED_APPS=/app/seed-apps \
+    AGENTBENCH_SEED_WORKSPACE=/app/seed-workspace \
     AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
     APP_PORT_RANGE=8100-8110 \
     PYTHONPATH=/app \
@@ -67,6 +68,10 @@ COPY workspace ./workspace
 # ./workspace over /app/workspace, shadowing builtin apps; the server
 # seeds missing builtins (youtube_ai_console etc.) from here.
 COPY workspace/apps ./seed-apps
+# Full seed OUTSIDE the mount: an empty host ./workspace bind mount
+# shadows ./workspace above, so startup seeds agents/tools/apps/data
+# from here when the live workspace has no files (missing-only).
+COPY workspace ./seed-workspace
 
 # Non-root runtime. /app/workspace and /app/.agentbench must stay writable:
 # workspace files/apps and Engine-applied keys (engine_config.json, 0600)
