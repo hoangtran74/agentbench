@@ -1718,6 +1718,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // Chat carries only the final answer.
         function stripSystemNotices(raw) {
             return String(raw || '')
+                // No separate "Continue refining" section/button in an
+                // Image session: the composer input itself says to
+                // describe a refinement. Strip any legacy block persisted
+                // in older replies so it never renders or is read aloud.
+                .replace(/^[^\n]*\bContinue refining\b[^\n]*$/gim, '')
                 .replace(/^\s*\*\[(?:🔀 Switched provider:|🔄 Switched to local|Rate limited - retrying)[^\]]*\]\*\s*$/gm, '')
                 .replace(/^\s*(?:🔀 Switched provider:|🔄 Switched to local [^\n]*\(usage limit\))[^\n]*$/gm, '')
                 .replace(/\s*--\s*🔄 Switched to local [^,\n]*\(usage limit\)/g, '')
@@ -3171,6 +3176,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
             document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
             loadSessions();
+        }
+
+        const IMAGE_INPUT_PLACEHOLDER = 'Describe the image to create (attach a reference image to build from it)...';
+        const IMAGE_SESSION_INPUT_PLACEHOLDER = 'Describe a refinement to this image, or a new image to create...';
+        function updateImageInputPlaceholder(inSession) {
+            const input = modeInputEl('image');
+            if (input) input.placeholder = inSession ? IMAGE_SESSION_INPUT_PLACEHOLDER : IMAGE_INPUT_PLACEHOLDER;
         }
 
         function updateChatVisibility() {
@@ -5199,6 +5211,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             } else {
                 renderSessionList();
                 document.getElementById('chatBox').innerHTML = '';
+                if (mode === 'image') updateImageInputPlaceholder(false);
                 updateChatVisibility();
             }
         }
@@ -5487,6 +5500,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 box.appendChild(row);
             }
             box.scrollTop = box.scrollHeight;
+            if (mode === 'image') updateImageInputPlaceholder(messages.length > 0);
             renderSessionList();
             const rowEl = document.querySelector(`.session-row[data-session-id="${id}"]`);
             if (rowEl) rowEl.scrollIntoView({ block: 'nearest' });
@@ -7090,6 +7104,7 @@ function tw12StartFreshChat(mode) {
   }
   const box = tw12El('chatBox');
   if (box) box.innerHTML = '';
+  if (sessionMode === 'image' && typeof updateImageInputPlaceholder === 'function') updateImageInputPlaceholder(false);
   if (typeof updateChatVisibility === 'function') updateChatVisibility();
   if (typeof renderSessionList === 'function') renderSessionList();
 }
