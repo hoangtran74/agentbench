@@ -404,6 +404,8 @@ def register_twelfth(app, ctx):
     #                                     "mic": bytearray, "mic_seq": int, ...}
     audio_lock = threading.Lock()
     bridge = {"display": None, "xauthority": None, "xvfb_proc": None,
+              "display_error": None, "frame_error": None,
+              "last_frame": None, "last_frame_at": 0,
               "pulse": False, "pulse_error": None, "pulse_checked": 0,
               "display_ready_at": None, "pulse_ready_at": None,
               "capture_app": None, "lock": threading.Lock(),
@@ -1017,56 +1019,159 @@ def register_twelfth(app, ctx):
                 return got
         return None
 
+    def _display_num(display):
+        m = re.search(r":(\d+)(?:\.\d+)?$", str(display or ""))
+        return int(m.group(1)) if m else None
+
+    def _display_socket_ok(num):
+        if num is None:
+            return False
+        path = f"/tmp/.X11-unix/X{num}"
+        if not os.path.exists(path):
+            return False
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.3)
+                sock.connect(path)
+            return True
+        except Exception:
+            return False
+
     def ensure_display():
+        """Start/adopt the virtual X display the Qt GUI renders on.
+
+        Root cause of "audio but no GUI, gui/frame 503": the old body
+        returned bridge["display"] (None) on the first loop iteration,
+        before the Xvfb spawn below it -- unreachable code. With no
+        pre-existing X socket, no display ever started, child_env fell
+        back to QT_QPA_PLATFORM=offscreen (audio still worked), and
+        every frame grab 503'd. Spawn for real here, verify the socket
+        accepts, and keep the Xvfb log tail as a plain display_error.
+        """
         with bridge["lock"]:
             if bridge["display"]:
                 proc = bridge.get("xvfb_proc")
-                if proc is None or proc.poll() is None:
-                    num = bridge["display"].lstrip(":").split(".")[0]
-                    ensure_xauthority(int(num) if num.isdigit() else None)
-                    bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
-                return bridge["display"]
+                num = _display_num(bridge["display"])
+                if (proc is not None and proc.poll() is None) or \
+                        (proc is None and _display_socket_ok(num)):
+                    ensure_xauthority(num)
+                    bridge["display_ready_at"] = \
+                        bridge.get("display_ready_at") or _now()
+                    return bridge["display"]
                 bridge["display"] = None
-            if os.environ.get("DISPLAY"):
-                bridge["display"] = os.environ["DISPLAY"]
-                num = bridge["display"].lstrip(":").split(".")[0]
-                bridge["xauthority"] = ensure_xauthority(
-                    int(num) if num.isdigit() else None)
-                bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
+                bridge["xvfb_proc"] = None
+            env_display = os.environ.get("DISPLAY") or ""
+            env_num = _display_num(env_display)
+            if env_display and _display_socket_ok(env_num):
+                bridge["display"] = env_display
+                bridge["xauthority"] = ensure_xauthority(env_num)
+                bridge["display_ready_at"] = _now()
+                bridge["display_error"] = None
                 return bridge["display"]
             xvfb = shutil.which("Xvfb")
             if not xvfb:
+                bridge["display_error"] = (
+                    "Xvfb is not installed in this container, so no "
+                    "virtual display can start and the Qt window renders "
+                    "offscreen (audio can still work). Rebuild the image "
+                    "(Dockerfile installs xvfb/xauth/xdotool/ffmpeg).")
                 return None
-            for num in range(99, 120):
+            # Xvfb cannot create its socket when /tmp/.X11-unix is
+            # missing (fresh container): create it sticky-world-writable
+            # like a normal X host.
+            try:
+                os.makedirs("/tmp/.X11-unix", exist_ok=True)
+                os.chmod("/tmp/.X11-unix", 0o1777)
+            except Exception:
+                pass
+            candidates = []
+            for num in ([env_num] if env_num is not None else []) + \
+                    list(range(99, 120)):
+                if num is not None and num not in candidates:
+                    candidates.append(num)
+            errors = []
+            for num in candidates:
                 sock = f"/tmp/.X11-unix/X{num}"
                 if os.path.exists(sock):
-                    bridge["display"] = f":{num}"
-                    bridge["xauthority"] = ensure_xauthority(num)
-                    bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
-                return bridge["display"]
-                auth = ensure_xauthority(num)
-                argv = [xvfb, f":{num}", "-screen", "0", "1280x800x24",
-                        "-nolisten", "tcp"]
-                # Real cookie auth when we have a cookie file; -ac only
-                # as fallback so a missing xauth never blocks the GUI.
-                argv += ["-auth", auth] if auth else ["-ac"]
-                try:
-                    proc = subprocess.Popen(
-                        argv, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, start_new_session=True)
-                except Exception:
-                    return None
-                for _ in range(30):
-                    if os.path.exists(sock):
+                    if _display_socket_ok(num):
                         bridge["display"] = f":{num}"
-                        bridge["xvfb_proc"] = proc
-                        bridge["xauthority"] = auth
-                        log_console("APPS", f"Virtual X display {bridge['display']} ready (Xvfb, Xauthority cookie).")
-                        bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
+                        bridge["xauthority"] = ensure_xauthority(num)
+                        bridge["display_ready_at"] = _now()
+                        bridge["display_error"] = None
+                        log_console("APPS", f"Virtual X display :{num} "
+                                            "adopted (existing X socket).")
                         return bridge["display"]
-                    if proc.poll() is not None:
-                        break
-                    time.sleep(0.1)
+                    # Stale socket from a dead Xvfb: clear it and its
+                    # lock (only when the lock pid is gone) and spawn.
+                    try:
+                        os.unlink(sock)
+                    except Exception:
+                        continue
+                    lock = f"/tmp/.X{num}-lock"
+                    try:
+                        pid = int(Path(lock).read_text().strip() or 0)
+                        os.kill(pid, 0)
+                    except Exception:
+                        try: os.unlink(lock)
+                        except Exception: pass
+                auth = ensure_xauthority(num)
+                # Cookie auth first; -ac fallback so an auth mismatch
+                # never leaves the GUI invisible while audio plays.
+                auth_modes = ([["-auth", auth]] if auth else []) + [["-ac"]]
+                for auth_argv in auth_modes:
+                    argv = [xvfb, f":{num}", "-screen", "0",
+                            "1280x800x24", "-nolisten", "tcp"] + auth_argv
+                    log_path = os.path.join(state_dir, "xvfb.log")
+                    try:
+                        log_fh = open(log_path, "ab")
+                    except Exception:
+                        log_fh = subprocess.DEVNULL
+                    try:
+                        proc = subprocess.Popen(
+                            argv, stdout=log_fh, stderr=log_fh,
+                            start_new_session=True)
+                    except Exception as exc:
+                        errors.append(f":{num} spawn failed: {exc}")
+                        continue
+                    finally:
+                        if log_fh is not subprocess.DEVNULL:
+                            try: log_fh.close()
+                            except Exception: pass
+                    for _ in range(40):
+                        if _display_socket_ok(num):
+                            bridge["display"] = f":{num}"
+                            bridge["xvfb_proc"] = proc
+                            bridge["xauthority"] = auth
+                            bridge["display_ready_at"] = _now()
+                            bridge["display_error"] = None
+                            log_console(
+                                "APPS",
+                                f"Virtual X display :{num} ready (Xvfb "
+                                f"{'cookie auth' if auth_argv[0] == '-auth' else '-ac'}).")
+                            return bridge["display"]
+                        if proc.poll() is not None:
+                            break
+                        time.sleep(0.1)
+                    tail = ""
+                    try:
+                        tail = Path(log_path).read_bytes()[-400:] \
+                            .decode("utf-8", "replace").strip()
+                    except Exception:
+                        pass
+                    errors.append(
+                        f":{num} {' '.join(auth_argv[:1])} exited "
+                        f"{proc.poll()}" + (f": {tail[-240:]}" if tail else ""))
+                    try:
+                        if proc.poll() is None:
+                            proc.terminate()
+                    except Exception:
+                        pass
+            bridge["display_error"] = (
+                "Xvfb could not start a virtual display (" +
+                "; ".join(errors[-3:]) + "). The Qt window renders "
+                "offscreen until this is fixed; audio can still work.")
+            log_console("APPS", "GUI display failed: " +
+                        bridge["display_error"])
             return None
 
     def _pactl(*args, timeout=10):
@@ -3341,6 +3446,9 @@ def register_twelfth(app, ctx):
                     os.path.getsize(bridge["xauthority"]) > 0 and
                     os.access(bridge["xauthority"], os.R_OK)),
                 "xvfb": bool(shutil.which("Xvfb")),
+                "display_error": bridge.get("display_error"),
+                "frame_error": bridge.get("frame_error"),
+                "frame_ready": bool(bridge.get("last_frame")),
                 "xdotool": bool(shutil.which("xdotool")),
                 "screenshot_tools": [t for t in ("ffmpeg", "scrot", "import", "xwd")
                                      if shutil.which(t)],
@@ -3354,33 +3462,71 @@ def register_twelfth(app, ctx):
             return r
         display = ensure_display()
         if not display:
-            return _err(503, "No X display and Xvfb is not installed, so the GUI "
-                             "cannot be grabbed. Install xvfb (and xdotool for "
-                             "input) on the host, or run the app locally. Qt "
-                             "offscreen renders invisibly and cannot be grabbed "
-                             "from another process.")
+            return _err(503, "No GUI frame: " +
+                             (bridge.get("display_error") or
+                              "no X display and Xvfb could not start, so "
+                              "the window renders offscreen and cannot be "
+                              "grabbed.") +
+                             " Audio/backend may still be running. "
+                             "Recreate the container "
+                             "(docker compose up --build --force-recreate), "
+                             "then Run the app again; tap ↻ GUI to retry.",
+                        display=None,
+                        display_error=bridge.get("display_error"),
+                        backend=backend_status(name))
         env = gui_env()
+        env["DISPLAY"] = display
+        if bridge.get("xauthority"):
+            env["XAUTHORITY"] = bridge["xauthority"]
         attempts = []
         if shutil.which("ffmpeg"):
-            attempts.append(["ffmpeg", "-y", "-f", "x11grab", "-video_size",
-                             "1280x800", "-i", display, "-frames:v", "1",
-                             "-f", "image2pipe", "-vcodec", "png", "-"])
+            attempts.append(("ffmpeg x11grab",
+                             ["ffmpeg", "-y", "-loglevel", "error",
+                              "-f", "x11grab", "-draw_mouse", "1",
+                              "-video_size", "1280x800", "-i", display,
+                              "-frames:v", "1", "-f", "image2pipe",
+                              "-vcodec", "png", "-"]))
         if shutil.which("scrot"):
-            attempts.append(["scrot", "-o", "-"])
+            attempts.append(("scrot", ["scrot", "-o", "-"]))
         if shutil.which("import"):
-            attempts.append(["import", "-window", "root", "png:-"])
-        for argv in attempts:
+            attempts.append(("ImageMagick import",
+                             ["import", "-window", "root", "png:-"]))
+        errors = []
+        for label, argv in attempts:
             try:
-                r = subprocess.run(argv, capture_output=True, timeout=15, env=env)
+                r = subprocess.run(argv, capture_output=True, timeout=8,
+                                   env=env)
                 if r.returncode == 0 and r.stdout[:8] == b"\x89PNG\r\n\x1a\n":
+                    bridge["last_frame"] = r.stdout
+                    bridge["last_frame_at"] = _now()
+                    bridge["frame_error"] = None
                     return Response(r.stdout, media_type="image/png",
-                                    headers={"Cache-Control": "no-store"})
-            except Exception:
-                continue
-        return _err(503, "GUI grab failed: no working screenshot tool "
-                         "(tried ffmpeg x11grab / scrot / ImageMagick import). "
-                         "Install one of them; the app itself may still be "
-                         "running — see backend status/log.",
+                                    headers={"Cache-Control": "no-store",
+                                             "X-GUI-Display": display})
+                tail = (r.stderr or b"").decode("utf-8", "replace") \
+                    .strip()[-240:]
+                errors.append(f"{label} exit {r.returncode}" +
+                              (f": {tail}" if tail else " (no PNG output)"))
+            except Exception as exc:
+                errors.append(f"{label}: {exc}")
+        if not attempts:
+            errors.append("no screenshot tool installed "
+                          "(ffmpeg/scrot/ImageMagick import)")
+        bridge["frame_error"] = "; ".join(errors)
+        # Transient grab failure: keep the last good frame on screen
+        # (marked stale) instead of blanking the img with a 503.
+        if bridge.get("last_frame") and \
+                _now() - (bridge.get("last_frame_at") or 0) < 30:
+            return Response(bridge["last_frame"], media_type="image/png",
+                            headers={"Cache-Control": "no-store",
+                                     "X-GUI-Display": display,
+                                     "X-GUI-Frame-Stale": "1"})
+        return _err(503, f"GUI frame grab failed on display {display}: " +
+                         bridge["frame_error"] +
+                         ". The app/audio may still be running — tap "
+                         "↻ GUI to retry; if it persists, restart the "
+                         "backend so it renders on this display.",
+                    display=display, frame_error=bridge["frame_error"],
                     backend=backend_status(name))
 
     @app.post("/api/twelfth/apps/{name}/gui/input")

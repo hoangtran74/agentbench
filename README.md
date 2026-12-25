@@ -387,7 +387,12 @@ per app/page session so it cannot loop; the manual
 ↻ Restart for audio & scroll button remains). The Xvfb display uses a real
 MIT-MAGIC-COOKIE Xauthority file (0600, mirrored to `$HOME/.Xauthority`),
 not an empty file, so `Xlib.xauth: warning, no xauthority details
-available` should not appear.
+available` should not appear. The virtual display is spawned and
+socket-verified on demand (stale X sockets cleared, `-ac` fallback if
+cookie auth fails); if the GUI frame grab ever fails, the viewer shows
+the plain server reason with retry/backoff instead of a blank image,
+and `GET /api/apps/<app>/gui/status` reports `display_error` /
+`frame_error`.
 
 ## Preview export and binary artifacts
 

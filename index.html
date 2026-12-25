@@ -485,7 +485,7 @@
 @media (max-width:760px){.tw12-ide-grid{grid-template-columns:1fr}}
 /* Mark-LVIII streamed GUI: single surface (items 27-29) */
 .tw12-gui-wrap{background:#090c10;border:1px solid #30363d;border-radius:6px;padding:8px}
-.tw12-gui-img{display:block;width:100%;height:auto;max-height:72vh;object-fit:contain;background:#000;border-radius:4px;cursor:default}
+.tw12-gui-img{display:block;width:100%;height:auto;min-height:180px;max-height:72vh;object-fit:contain;background:#000;border-radius:4px;cursor:default}
 .tw12-gui-img:focus{outline:2px solid #1f6feb;outline-offset:2px}
 .tw12-gui-img.text-cursor{cursor:text}.tw12-gui-img.pointer-cursor{cursor:pointer}
 .tw12-gui-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
@@ -1399,7 +1399,7 @@
               <button type="button" class="secondary" onclick="tw12GuiScroll(1)" title="Scroll down">▼ Scroll</button>
               <button type="button" class="secondary" onclick="tw12GuiSend({type:'key',key:'Enter'})">⏎ Enter</button>
               <button type="button" class="secondary" onclick="tw12GuiSend({type:'key',key:'Backspace'})">⌫</button>
-              <button type="button" class="secondary" onclick="tw12GuiFetchFrame()">↻ GUI</button>
+              <button type="button" class="secondary" onclick="tw12GuiFetchFrame(true)">↻ GUI</button>
             </div>
             <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
             <details id="tw12GuiSetup">
@@ -9004,6 +9004,7 @@ function tw12InitTerminal() {
    and shown via object URLs. Click/type/wheel/hover/drag relay to
    /gui/input with coordinates scaled to the window's natural size. */
 let tw12Gui = { app: null, timer: null, inFlight: false, objectUrl: null,
+  frameFailures: 0, frameRetryAt: 0,
   naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false,
   initializing: false, restarting: false, autoRestarted: {} };
 function tw12GuiUrl(suffix) {
@@ -9032,12 +9033,19 @@ function tw12GuiCoords(e) {
   return { x: Math.round((e.clientX - rect.left) * scaleX),
            y: Math.round((e.clientY - rect.top) * scaleY) };
 }
-async function tw12GuiFetchFrame() {
+async function tw12GuiFetchFrame(force) {
   if (!tw12Gui.app || tw12Gui.inFlight) return;
+  /* Back off on repeated 503s instead of flooding the log every
+     700ms; ↻ GUI forces an immediate retry. */
+  if (!force && Date.now() < (tw12Gui.frameRetryAt || 0)) return;
   tw12Gui.inFlight = true;
   try {
     const res = await ownerFetch(tw12GuiUrl('/frame'), { __tw12NoPrompt: true });
-    if (!res.ok) throw new Error('GUI stream HTTP ' + res.status);
+    if (!res.ok) {
+      let msg = 'HTTP ' + res.status;
+      try { const d = await res.json(); msg = d.error || msg; } catch (e2) {}
+      throw new Error(msg);
+    }
     const blob = await res.blob();
     const img = tw12El('tw12GuiImg');
     const url = URL.createObjectURL(blob);
@@ -9048,12 +9056,17 @@ async function tw12GuiFetchFrame() {
       tw12Gui.objectUrl = url;
     };
     img.src = url;
+    tw12Gui.frameFailures = 0;
+    tw12Gui.frameRetryAt = 0;
     if (!tw12Gui.initializing) {
       tw12GuiStatus('▶ Live — main.py is really running; real desktop GUI streamed above. Click it, type in its command field, scroll/hover work; voice plays automatically, Talk feeds your microphone.');
     }
   } catch (e) {
-    tw12GuiStatus('GUI stream error: ' + e.message +
-      ' — is the backend running? Run it above, or restart for the bridge.');
+    tw12Gui.frameFailures = (tw12Gui.frameFailures || 0) + 1;
+    const waitSec = Math.min(10, Math.pow(2, tw12Gui.frameFailures - 1) * 1.4);
+    tw12Gui.frameRetryAt = Date.now() + waitSec * 1000;
+    tw12GuiStatus('⚠️ No GUI frame — ' + e.message +
+      ' Retrying in ' + Math.round(waitSec) + 's; tap ↻ GUI to retry now.');
     if (/HTTP 4\d\d/.test(e.message) && !/HTTP 403/.test(e.message)) {
       /* Contract/auth error repeats every 700ms — stop the frame poll. */
       if (tw12Gui.timer) clearInterval(tw12Gui.timer);
