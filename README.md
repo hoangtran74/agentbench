@@ -359,17 +359,24 @@ resumed attempt also fails, the terminal/backend log says plainly why
 (timeout, signal, or exit code). Bare `pip`/`pip3` and `python3 -m pip`
 typed in the terminal are rewritten to the scope python's `-m pip`.
 
-## Mark-LVIII Gemini key from .env
+## Mark-LVIII keys from Engine settings
 
-If `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) is set in `.env`, Mark-LVIII's
-key is initialized from it automatically on Clone/Import, Run, and GUI
-status: the server writes `apps/Mark-LVIII/config/api_keys.json` (0600)
-itself, so no key typing is needed in the 🔑 Initialize key form. The
-form shows "initialized from .env" without the value; the key is never
-echoed, logged, served by Files/IDE, or committed. A key typed manually
-in the form overrides `.env` and is never overwritten by it; changing
-`GEMINI_API_KEY` in `.env` + `docker compose up --build --force-recreate`
-updates an env-initialized config on the next Run. Setup writes a valid
+Mark-LVIII's keys pull from **Engine settings for all providers**: on
+Clone/Import, Run, and GUI status the server writes every provider key
+configured in Engine — saved `engine_config.json` (Engine Apply) or its
+`.env` var, env winning as in Engine itself — into
+`apps/Mark-LVIII/config/api_keys.json` (0600), `gemini_api_key` from the
+Google GenAI slot (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), plus
+`openai_api_key`, `anthropic_api_key`, `openrouter_api_key`,
+`groq_api_key`, `deepseek_api_key`, `xai_api_key`, `mistral_api_key`,
+`azure_openai_api_key` and `custom_ai_api_key` when configured. No key
+typing is needed in the 🔑 Initialize key form; the form shows
+"initialized from Engine settings" without any value, and keys are
+never echoed, logged, served by Files/IDE, or committed. A value typed
+manually in the form overrides Engine/.env for that field and is never
+overwritten; changing a key in Engine (Apply) or `.env` updates an
+Engine-initialized config on the next Run/status and restarts a waiting
+app once. `os_system` is written as `linux` in Docker. Setup writes a valid
 `os_system` (`linux` in Docker; earlier `agentbench` values are repaired
 on Run/status and the app restarts), Save setup restarts atomically, and
 the GUI panel shows initializing elapsed time plus the backend-log

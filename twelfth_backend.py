@@ -383,6 +383,11 @@ def register_twelfth(app, ctx):
     app_ports = list(ctx.get("APP_PORTS") or range(8100, 8111))
     clean_env = ctx.get("clean_env") or (
         lambda k, d="": (os.environ.get(k) or d).strip().strip('"').strip("'"))
+    # Live Engine settings (agent_web ENGINE_CONFIG): keys applied in the
+    # Engine UI update this in-memory, so Mark-LVIII can pull its Gemini
+    # key from Engine settings, not only from .env.
+    engine_keys_fn = ctx.get("engine_keys")
+    engine_provider_fn = ctx.get("engine_provider")
 
     state_dir = os.path.join(workspace, ".twelfth")
     os.makedirs(apps_dir, exist_ok=True)
@@ -557,10 +562,14 @@ def register_twelfth(app, ctx):
         except Exception:
             return {}
 
-    def _save_setup_source(exact, source, key_value=""):
+    def _save_setup_source(exact, source, key_value="", field_hashes=None):
         record = {"source": source,
                   "key_sha256": (hashlib.sha256(key_value.encode()).hexdigest()
                                  if key_value else None),
+                  # Per-field hashes of values WE wrote from Engine/.env,
+                  # so those fields refresh when Engine changes while a
+                  # manually entered value (hash not recorded) is kept.
+                  "field_hashes": field_hashes or {},
                   "updated": _now()}
         path = _setup_source_path(exact)
         tmp = path + ".tmp"
@@ -595,14 +604,85 @@ def register_twelfth(app, ctx):
         os.replace(tmp, config_path)
         return config_path
 
-    def initialize_gemini_from_env(folder, exact):
-        """Initialize config/api_keys.json from .env when needed.
+    # Engine provider -> (config field, env vars). Mark-LVIII reads
+    # gemini_api_key; the other fields are written too so the app
+    # config mirrors every provider configured in Engine settings.
+    _PROVIDER_KEY_FIELDS = {
+        "genai": ("gemini_api_key", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
+        "openai": ("openai_api_key", ("OPENAI_API_KEY",)),
+        "claude": ("anthropic_api_key", ("ANTHROPIC_API_KEY",)),
+        "openrouter": ("openrouter_api_key", ("OPENROUTER_API_KEY",)),
+        "groq": ("groq_api_key", ("GROQ_API_KEY",)),
+        "deepseek": ("deepseek_api_key", ("DEEPSEEK_API_KEY",)),
+        "xai": ("xai_api_key", ("XAI_API_KEY",)),
+        "mistral": ("mistral_api_key", ("MISTRAL_API_KEY",)),
+        "azure": ("azure_openai_api_key", ("AZURE_OPENAI_API_KEY",)),
+        "custom": ("custom_ai_api_key", ("CUSTOM_AI_API_KEY",)),
+    }
 
-        Applies to Mark-LVIII and any app that already carries a
-        config/api_keys.json with a gemini_api_key slot. Returns a
-        status dict with booleans/source only -- never the key value.
+    def _engine_provider_keys():
+        """{provider: (key, source, env_var)} from Engine settings.
+
+        Precedence matches Engine itself: env/.env > saved
+        engine_config.json (Engine Apply) > defaults; the live
+        ENGINE_CONFIG (via ctx) already merges those and reflects UI
+        Apply immediately, so it overlays last. Values are used only
+        to write the app config server-side -- never returned/logged.
         """
-        env_key, env_var = _env_gemini_key()
+        found = {}
+        # Saved Engine settings file (fallback / other registrations).
+        cfg_path = clean_env("AGENTBENCH_ENGINE_CONFIG") or os.path.join(
+            os.path.expanduser("~"), ".agentbench", "engine_config.json")
+        try:
+            saved = json.loads(Path(cfg_path).read_text())
+            for prov, key in ((saved.get("keys") or {}).items()
+                              if isinstance(saved, dict) else []):
+                key = str(key or "").strip()
+                if prov in _PROVIDER_KEY_FIELDS and key \
+                        and not _is_placeholder_key(key):
+                    found[prov] = (key, "engine", None)
+        except Exception:
+            pass
+        for prov, (_field, env_vars) in _PROVIDER_KEY_FIELDS.items():
+            for var in env_vars:
+                value = clean_env(var)
+                if value and not _is_placeholder_key(value):
+                    found[prov] = (value, "env", var)
+                    break
+        if engine_keys_fn:
+            try:
+                live = engine_keys_fn() or {}
+            except Exception:
+                live = {}
+            for prov, key in live.items():
+                key = str(key or "").strip()
+                if prov in _PROVIDER_KEY_FIELDS and key \
+                        and not _is_placeholder_key(key):
+                    # Keep the env label when the live value is the env
+                    # value; a UI-applied value differing from env is
+                    # an Engine-setting value.
+                    prev = found.get(prov)
+                    if prev and prev[0] == key:
+                        continue
+                    found[prov] = (key, "engine", None)
+        return found
+
+    def initialize_gemini_from_env(folder, exact):
+        """Initialize config/api_keys.json from Engine settings / .env.
+
+        Hoang: the Gemini key should pull from Engine settings, for
+        all providers. Every provider key configured in Engine (saved
+        engine_config.json via Apply, or its .env var) is written to
+        its config field; gemini_api_key comes from the Google GenAI
+        slot. os_system is normalized (linux in Docker). A manually
+        entered value is never overwritten; a value we wrote from
+        Engine/.env refreshes when Engine changes. Returns booleans /
+        source / provider names only -- never a key value.
+        """
+        provider_keys = _engine_provider_keys()
+        gemini = provider_keys.get("genai")
+        env_key = gemini[0] if gemini and gemini[1] == "env" else ""
+        env_var = gemini[2] if gemini else None
         config_path = os.path.join(folder, "config", "api_keys.json")
         config = {}
         config_exists = os.path.isfile(config_path)
@@ -615,58 +695,98 @@ def register_twelfth(app, ctx):
                 config = {}
         applies = (exact.lower() == "mark-lviii" or
                    (config_exists and "gemini_api_key" in config))
+        source_record = _load_setup_source(exact)
+        field_hashes = dict(source_record.get("field_hashes") or {})
+        # Legacy sidecar: only the gemini hash was recorded.
+        if source_record.get("key_sha256") and \
+                source_record.get("source") in ("env", "engine"):
+            field_hashes.setdefault("gemini_api_key",
+                                    source_record["key_sha256"])
         existing = str(config.get("gemini_api_key") or "").strip()
         has_real_key = bool(existing) and not _is_placeholder_key(existing)
-        source_record = _load_setup_source(exact)
-        recorded_hash = source_record.get("key_sha256")
         existing_hash = (hashlib.sha256(existing.encode()).hexdigest()
                          if has_real_key else None)
-        from_env_before = (source_record.get("source") == "env" and
-                           recorded_hash and recorded_hash == existing_hash)
+        gemini_managed = bool(existing_hash and
+                              field_hashes.get("gemini_api_key") == existing_hash)
         result = {"setup_configured": bool(has_real_key or
                                            config.get("local_only")),
                   "setup_source": None,
                   "setup_initialized_from_env": False,
+                  "setup_initialized_from_engine": False,
                   "gemini_key_from_env": bool(env_key),
                   "gemini_env_var": env_var,
+                  "gemini_key_from_engine": bool(gemini),
+                  "gemini_key_source": gemini[1] if gemini else None,
+                  "engine_providers_configured": sorted(provider_keys),
                   "setup_applies": applies,
                   "setup_config_repaired": False,
                   "os_system": config.get("os_system")}
         if not applies or not os.path.isdir(folder):
             return result
-        if config_exists and _normalize_os_system(config):
-            _write_api_keys_config(folder, config)
+        changed = False
+        if _normalize_os_system(config):
+            changed = True
             result["setup_config_repaired"] = True
-            result["os_system"] = config["os_system"]
             log_console("APPS", f"Repaired {exact} config os_system to "
                                 f"{config['os_system']} (was missing/invalid)")
+        result["os_system"] = config.get("os_system")
+        # Write every Engine provider key into its field, unless that
+        # field holds a manually entered value we did not write.
+        wrote = []
+        for prov, (key, source, _var) in sorted(provider_keys.items()):
+            field = _PROVIDER_KEY_FIELDS[prov][0]
+            current = str(config.get(field) or "").strip()
+            current_hash = (hashlib.sha256(current.encode()).hexdigest()
+                            if current and not _is_placeholder_key(current)
+                            else None)
+            managed = bool(current_hash and
+                           field_hashes.get(field) == current_hash)
+            if current_hash and not managed:
+                continue  # manual override preserved
+            if current != key:
+                config[field] = key
+                changed = True
+                wrote.append(prov)
+            field_hashes[field] = hashlib.sha256(key.encode()).hexdigest()
+        if wrote and config.get("local_only") and "genai" in wrote:
+            config["local_only"] = False
+            changed = True
+        if changed:
+            _write_api_keys_config(folder, config)
+        if wrote:
+            gemini_source = gemini[1] if gemini else "engine"
+            _save_setup_source(
+                exact, gemini_source,
+                gemini[0] if gemini else "", field_hashes=field_hashes)
+            log_console("APPS", f"API keys for {exact} initialized from "
+                                f"Engine settings ({', '.join(wrote)}; "
+                                "values not logged)")
+            result["setup_initialized_from_engine"] = True
+            result["setup_initialized_from_env"] = bool(
+                gemini and gemini[1] == "env" and "genai" in wrote)
+        # Refresh sidecar hashes even when values already matched, so a
+        # later Engine change is recognised as ours to update.
+        elif provider_keys and field_hashes != \
+                (source_record.get("field_hashes") or {}):
+            _save_setup_source(
+                exact, (gemini[1] if gemini else
+                        source_record.get("source") or "engine"),
+                gemini[0] if gemini else existing,
+                field_hashes=field_hashes)
+        existing = str(config.get("gemini_api_key") or "").strip()
+        has_real_key = bool(existing) and not _is_placeholder_key(existing)
+        result["setup_configured"] = bool(has_real_key or
+                                          config.get("local_only"))
         if config.get("local_only") and not has_real_key:
             result["setup_source"] = "local"
-            return result
-        if has_real_key and not from_env_before:
-            # Manually entered (or pre-existing) key wins over .env.
+        elif has_real_key and not gemini_managed and "genai" not in wrote \
+                and existing != (gemini[0] if gemini else None):
             result["setup_source"] = "manual"
-            return result
-        if has_real_key and from_env_before and (not env_key or
-                                                 env_key == existing):
-            result["setup_source"] = "env"
-            return result
-        if not env_key:
-            result["setup_source"] = "env" if from_env_before else None
-            return result
-        # Missing/empty/placeholder config, or .env changed since we
-        # initialized it: write the .env key server-side.
-        config["gemini_api_key"] = env_key
-        _normalize_os_system(config)
-        if config.get("local_only"):
-            config["local_only"] = False
-        _write_api_keys_config(folder, config)
-        _save_setup_source(exact, "env", env_key)
-        log_console("APPS", f"Gemini key for {exact} initialized from "
-                            f"{env_var} in .env (value not logged)")
-        result.update(setup_configured=True, setup_source="env",
-                      setup_initialized_from_env=True,
-                      os_system=config.get("os_system"))
+        elif has_real_key:
+            result["setup_source"] = gemini[1] if gemini else \
+                (source_record.get("source")
+                 if source_record.get("source") in ("env", "engine")
+                 else "manual")
         return result
 
     def child_env(extra=None, scope_id="workspace"):
@@ -3201,12 +3321,20 @@ def register_twelfth(app, ctx):
                 "setup_source": setup["setup_source"],
                 "setup_initialized_from_env":
                     setup["setup_initialized_from_env"],
+                "setup_initialized_from_engine":
+                    setup.get("setup_initialized_from_engine", False),
                 "setup_restart_needed": bool(
                     (setup["setup_initialized_from_env"] or
+                     setup.get("setup_initialized_from_engine") or
                      setup.get("setup_config_repaired")) and
                     backend.get("alive")),
                 "gemini_key_from_env": setup["gemini_key_from_env"],
                 "gemini_env_var": setup["gemini_env_var"],
+                "gemini_key_from_engine":
+                    setup.get("gemini_key_from_engine", False),
+                "gemini_key_source": setup.get("gemini_key_source"),
+                "engine_providers_configured":
+                    setup.get("engine_providers_configured", []),
                 "xauthority": bridge.get("xauthority"),
                 "xauthority_ready": bool(bridge.get("xauthority") and
                     os.path.isfile(bridge["xauthority"]) and
@@ -3834,7 +3962,10 @@ def register_twelfth(app, ctx):
                 config[k] = v
         _write_api_keys_config(folder, config)
         if req.gemini_api_key:
-            _save_setup_source(exact, "manual", req.gemini_api_key.strip())
+            _fh = dict(_load_setup_source(exact).get("field_hashes") or {})
+            _fh.pop("gemini_api_key", None)
+            _save_setup_source(exact, "manual", req.gemini_api_key.strip(),
+                               field_hashes=_fh)
         elif req.local_only:
             _save_setup_source(exact, "local")
         log_console("APPS", f"Setup config written for {exact} "

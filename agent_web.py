@@ -7737,6 +7737,8 @@ try:
         "create_chat_session": create_chat_session,
         "story_in_chat_sessions": True,
         "owner_token": _owner_token_value(),
+        "engine_keys": lambda: dict(ENGINE_CONFIG.get("keys") or {}),
+        "engine_provider": lambda: ENGINE_CONFIG.get("provider", ""),
         # Quota/token errors in Story are named plainly in its notice.
         "format_provider_error": lambda e: format_provider_error(
             e, ENGINE_CONFIG.get("provider", ""), ENGINE_CONFIG.get("model", ""))[1],

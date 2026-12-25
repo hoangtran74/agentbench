@@ -9072,16 +9072,20 @@ async function tw12GuiCheckStatus() {
       img.title = st.tooltip || '';
     }
     const setupStatus = tw12El('tw12GuiSetupStatus');
-    if (st.setup_source === 'env') {
+    if (st.setup_source === 'engine' || st.setup_source === 'env') {
+      const fromEngine = st.setup_source === 'engine';
       if (setupStatus) setupStatus.textContent =
-        '✅ Gemini key initialized from .env (' + (st.gemini_env_var || 'GEMINI_API_KEY') +
-        ') — no typing needed. Type a different key only to override it.';
+        '✅ Gemini key initialized from ' + (fromEngine
+          ? 'Engine settings (Google GenAI slot; all configured providers synced)'
+          : '.env (' + (st.gemini_env_var || 'GEMINI_API_KEY') + ')') +
+        ' — no typing needed. Type a different key only to override it.';
       const keyInput = tw12El('tw12GuiSetupKey');
       if (keyInput) keyInput.placeholder =
-        'Initialized from .env — type/paste only to override…';
+        'Initialized from ' + (fromEngine ? 'Engine settings' : '.env') +
+        ' — type/paste only to override…';
     } else if (st.setup_source === 'manual') {
       if (setupStatus) setupStatus.textContent =
-        '✅ Gemini key configured manually (overrides .env).';
+        '✅ Gemini key configured manually (overrides Engine settings/.env).';
     } else if (st.setup_source === 'local') {
       if (setupStatus) setupStatus.textContent =
         '✅ Running with a local model (no key).';
@@ -9090,18 +9094,18 @@ async function tw12GuiCheckStatus() {
       /* Key was initialized from .env while the app was already waiting:
          restart once so it picks the key up without any typing. */
       tw12Gui.envRestartFor = tw12Gui.app;
-      tw12GuiStatus('Gemini key initialized from .env — restarting the app to pick it up…');
+      tw12GuiStatus('Gemini key initialized from Engine settings/.env — restarting the app to pick it up…');
       tw12GuiRestart();
       return;
     }
     if (st.waiting_for_setup) {
-      tw12GuiStatus('Waiting on first-run setup — ' + (st.gemini_key_from_env
-        ? 'initializing the Gemini key from .env…'
-        : 'no GEMINI_API_KEY in the server .env, so type/paste the key in the 🔑 Initialize key form below, then Save setup & continue (or set GEMINI_API_KEY in .env and recreate).'));
+      tw12GuiStatus('Waiting on first-run setup — ' + (st.gemini_key_from_engine || st.gemini_key_from_env
+        ? 'initializing the Gemini key from Engine settings…'
+        : 'no Gemini key in Engine settings or the server .env, so type/paste the key in the 🔑 Initialize key form below, then Save setup & continue (or set the Google GenAI key in Engine and Apply).'));
       const setup = tw12El('tw12GuiSetup');
       if (setup) setup.open = true;
       const keyInput = tw12El('tw12GuiSetupKey');
-      if (keyInput && !st.gemini_key_from_env &&
+      if (keyInput && !st.gemini_key_from_engine && !st.gemini_key_from_env &&
           tw12Gui.setupFocusedFor !== tw12Gui.app &&
           document.activeElement !== keyInput) {
         tw12Gui.setupFocusedFor = tw12Gui.app;
