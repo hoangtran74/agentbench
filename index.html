@@ -224,7 +224,20 @@
         .console-card { height: 300px; display: flex; flex-direction: column; }
         .console-card .console-head { flex: none; display: flex; justify-content: space-between; align-items: center; }
         .console-card #consoleBox { flex: 1; min-height: 0; overflow-y: auto; }
-        .app-viewer-full { position: fixed !important; inset: 16px; z-index: 200; overflow: auto; }
+        .app-viewer-full { position: fixed !important; inset: 0; z-index: 200; overflow: hidden;
+            background: #0d1117; padding: 14px 18px; box-sizing: border-box;
+            display: flex; flex-direction: column; }
+        .app-viewer-full > .tw12-row { flex: none; }
+        .app-viewer-full #tw12GuiPanel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        .app-viewer-full #tw12GuiPanel > h3, .app-viewer-full #tw12GuiPanel > p { flex: none; text-align: center; }
+        .app-viewer-full .tw12-gui-bar { flex: none; justify-content: center; }
+        .app-viewer-full .tw12-gui-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; }
+        .app-viewer-full .tw12-gui-img { width: auto; height: auto; max-width: 100%; max-height: 100%;
+            min-height: 0; margin: auto; object-fit: contain; }
+        .app-viewer-full #tw12GuiStatus { flex: none; text-align: center; max-width: 1100px; }
+        .app-viewer-full #tw12GuiSetup, .app-viewer-full #tw12BackendLogWrap { flex: none; width: min(1100px, 100%); margin: 4px auto; }
+        .app-viewer-full #appViewerFrame { flex: 1; min-height: 0; height: auto !important; }
         .dc-left { min-width: 0; }
         .dc-divider { cursor: col-resize; border: 0; padding: 0; background: transparent; position: relative; min-height: 200px; }
         .dc-divider::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: #30363d; border-radius: 2px; }
@@ -485,7 +498,8 @@
 @media (max-width:760px){.tw12-ide-grid{grid-template-columns:1fr}}
 /* Mark-LVIII streamed GUI: single surface (items 27-29) */
 .tw12-gui-wrap{background:#090c10;border:1px solid #30363d;border-radius:6px;padding:8px}
-.tw12-gui-img{display:block;width:100%;height:auto;min-height:180px;max-height:72vh;object-fit:contain;background:#000;border-radius:4px;cursor:default}
+.tw12-gui-img{display:block;width:100%;height:auto;min-height:180px;object-fit:contain;background:#000;border-radius:4px;cursor:default;margin:0 auto}
+.tw12-gui-wrap #tw12GuiStatus{margin-top:6px;text-align:center}
 .tw12-gui-img:focus{outline:2px solid #1f6feb;outline-offset:2px}
 .tw12-gui-img.text-cursor{cursor:text}.tw12-gui-img.pointer-cursor{cursor:pointer}
 .tw12-gui-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
@@ -1575,7 +1589,10 @@
                     <p style="margin:6px 0; font-size:13px; opacity:.85;">
                         If the active provider hits its quota / usage / rate limit or is unavailable (503/high demand), the same
                         request retries on the next configured provider below, and the switch
-                        is logged in Console only — never posted in chat, so the avatar reads only the final answer. Auth or context errors do not switch.
+                        is logged in Console only — never posted in chat, so the avatar reads only the final answer. If every
+                        selected provider limits out or is temporarily unavailable, Chat replies
+                        “All selected providers' usage limits reached or temporary unavailable. Try again later.”
+                        Auth or context errors do not switch.
                     </p>
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
                     <input id="engFailoverOrder" placeholder="genai, openai, claude, openrouter, groq, deepseek, xai, mistral, azure, ollama, custom">
@@ -1832,7 +1849,25 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 loadCharacterSheets();
             }
             if (id === 'files') showFilesView(currentFilesView || 'all');
-            if (id === 'apps') { if (typeof tw12LoadApps === 'function') tw12LoadApps(); if (typeof tw12IdeLoadScopes === 'function') tw12IdeLoadScopes(); }
+            if (id !== 'apps' && typeof tw12GuiPausePolling === 'function') {
+                /* Leaving Apps only pauses frame/status polling. The
+                   viewer, Hear/Talk audio and the backend process are
+                   untouched, and no auto-restart can fire in the
+                   background while another tab is showing. */
+                tw12GuiPausePolling();
+            }
+            if (id === 'apps') {
+                /* Returning reattaches to the SAME viewer/backend:
+                   refresh the list quietly, resume GUI polling, never
+                   re-View, Run, restart, or reset the IDE scope/editor
+                   (tw12IdeLoadScopes only on first Apps entry). */
+                if (typeof tw12LoadApps === 'function') tw12LoadApps();
+                if (typeof tw12IdeLoadScopes === 'function' && !window.__tw12IdeLoaded) {
+                    window.__tw12IdeLoaded = true;
+                    tw12IdeLoadScopes();
+                }
+                if (typeof tw12GuiResumePolling === 'function') tw12GuiResumePolling();
+            }
             if (id === 'engine') loadEngine();
         }
 
@@ -2524,9 +2559,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const cleanFinal = cleanStream(accumulated).trim();
                 const cardsHtml = imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated);
                 if (!cleanFinal && !cardsHtml) {
-                    // No final answer (e.g. every provider failed): post
-                    // nothing in chat; the switch/error record is in the
-                    // Console log section, refreshed here. Avatar silent.
+                    // No final answer (e.g. an auth/context provider
+                    // error): post nothing in chat; the switch/error
+                    // record is in the Console log section, refreshed
+                    // here. Avatar silent. (When every selected Chat
+                    // provider limits out / is temporarily unavailable,
+                    // the server streams the exact default response as
+                    // the final answer instead, so it lands in the
+                    // bubble above and is read aloud like any reply.)
                     const row = targetEl.closest ? targetEl.closest('.msg-row') : null;
                     if (row) row.remove(); else targetEl.innerHTML = '';
                     if (typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
@@ -5772,7 +5812,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (url) { const w = window.open(url, '_blank', 'noopener'); if (!w) document.getElementById('appViewerCard').classList.add('app-viewer-full'); }
             else alert('This app has no live front-end to open in a new tab.');
         }
-        function toggleAppViewerFull() { document.getElementById('appViewerCard').classList.toggle('app-viewer-full'); }
+        function toggleAppViewerFull() { if (typeof tw12TogglePreviewFull === 'function') tw12TogglePreviewFull(); }
         function toggleAppViewerMainPy() {
             const pre = document.getElementById('appViewerMainPy');
             pre.style.display = pre.style.display === 'none' ? 'block' : 'none';
@@ -7976,6 +8016,7 @@ function tw12OpenChatGeneration(mode, prompt, style, size) {
 
 /* ---- Apps resizable split + list + backends (items 8,9,16,17,30) ---- */
 let tw12Apps = [];
+let tw12AppsRenderSig = '';
 let tw12ViewedApp = null;
 let tw12BackendPolls = {};  // app name -> interval, one poller per app
 let tw12AppOps = {};        // app name -> 'starting' | 'stopping' (that row only)
@@ -8074,9 +8115,18 @@ async function tw12LoadApps() {
       delete tw12AppOps[a.name];
     }
   });
-  tw12RenderApps();
+  /* Tab switches / status polls must not reset the Apps list (scroll,
+     buttons) when nothing changed: render only on a real change. */
+  const sig = JSON.stringify(tw12Apps.map(a =>
+    [a.name, a.backend_status, a.port, a.placeholder, tw12ViewedApp === a.name,
+     tw12AppOps[a.name] || '']));
+  if (sig !== tw12AppsRenderSig) { tw12AppsRenderSig = sig; tw12RenderApps(); }
+  else tw12SyncBackendButtons();
 }
 function tw12RenderApps() {
+  const listEl = tw12El('appList');
+  const scrollParent = listEl ? listEl.closest('.tw12-apps-left') : null;
+  const savedScroll = scrollParent ? scrollParent.scrollTop : 0;
   const count = tw12El('tw12AppsCount');
   if (count) count.textContent = tw12Apps.length ? '(' + tw12Apps.length + ')' : '';
   const el = tw12El('appList');
@@ -8120,6 +8170,7 @@ function tw12RenderApps() {
       : '<span class="tw12-note">Nothing is running yet.</span>';
   }
   tw12SyncBackendButtons();
+  if (scrollParent) scrollParent.scrollTop = savedScroll;
 }
 
 async function tw12RenameApp(name) {
@@ -8156,12 +8207,23 @@ async function tw12DeleteApp(name) {
   } catch (e) { alert(e.message); }
 }
 async function tw12ViewApp(name, runBackend) {
+  /* Re-View of the app already in the viewer (tab return, picker,
+     poll completion) reattaches only: no frame reload, no Run, no
+     restart, no Hear/Talk reset. */
+  if (tw12ViewedApp === name && tw12El('appViewerCard') &&
+      tw12El('appViewerCard').style.display !== 'none' && !runBackend) {
+    if (tw12Gui.app === name) tw12GuiResumePolling();
+    else if (tw12El('tw12GuiPanel').style.display !== 'none') tw12GuiStart(name);
+    tw12LoadApps();
+    return;
+  }
   tw12ViewedApp = name;
   if (typeof viewerApp !== 'undefined') viewerApp = name;
   const empty = tw12El('tw12PreviewEmpty');
   const card = tw12El('appViewerCard');
   if (empty) empty.style.display = 'none';
-  if (card) card.style.display = 'block';
+  if (card) card.style.display =
+    card.classList.contains('app-viewer-full') ? 'flex' : 'block';
   tw12El('appViewerTitle').textContent = '▶ ' + name;
   tw12SyncPagePicker(tw12Apps.find(a => a.name === name));
   await tw12LoadApps();
@@ -8183,7 +8245,9 @@ async function tw12ViewApp(name, runBackend) {
   pre.textContent = info.main_py || '';
   const banner = tw12El('appViewerBanner');
   const guiCapable = !app.placeholder && !!(info.gui || app.gui || /mark-lviii/i.test(name));
-  tw12El('tw12GuiPanel').style.display = guiCapable ? 'block' : 'none';
+  tw12El('tw12GuiPanel').style.display = guiCapable
+    ? (card && card.classList.contains('app-viewer-full') ? 'flex' : 'block')
+    : 'none';
   frame.style.display = guiCapable ? 'none' : 'block';
   /* Single surface parity with preview: header keeps Stop/Run,
      View main.py, Open in full, Close viewer; no page picker, no
@@ -8237,17 +8301,22 @@ async function tw12ViewApp(name, runBackend) {
   /* View makes it functional: auto-start main.py for hybrid/server
      AND GUI apps (preview shows the Mark-LVIII GUI in seconds on
      View, no separate Run click needed). */
-  if (isServer &&
-      !(info.running || app.running || app.backend_status === 'running' ||
-        ['starting','installing','waiting'].includes(app.backend_status))) {
+  const alreadyAlive = info.running || app.running || app.backend_alive ||
+    app.backend_status === 'running' ||
+    ['starting','installing','waiting'].includes(app.backend_status);
+  if (isServer && !alreadyAlive) {
     tw12BackendRun(name);
-  } else if (runBackend) {
+  } else if (runBackend && !alreadyAlive) {
     tw12BackendRun(name);
   }
   if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 function tw12ClosePreview() {
   tw12ViewedApp = null;
+  const fullCard = tw12El('appViewerCard');
+  if (fullCard) fullCard.classList.remove('app-viewer-full');
+  const fullBtn0 = tw12El('tw12OpenFullBtn');
+  if (fullBtn0) fullBtn0.textContent = 'Open in full';
   tw12GuiStop();
   tw12ViewedIsServer = false;  // per-app pollers keep running for their own app
   const card = tw12El('appViewerCard');
@@ -8276,8 +8345,24 @@ function tw12OpenPreviewTab() {
 }
 function tw12TogglePreviewFull() {
   const card = tw12El('appViewerCard');
-  if (card) card.classList.toggle('app-viewer-full');
+  if (!card) return;
+  const full = card.classList.toggle('app-viewer-full');
+  /* Inline display:block would beat the full-mode flex layout. */
+  card.style.display = full ? 'flex' : 'block';
+  const guiPanel = tw12El('tw12GuiPanel');
+  if (guiPanel && guiPanel.style.display !== 'none') {
+    guiPanel.style.display = full ? 'flex' : 'block';
+  }
+  const btn = tw12El('tw12OpenFullBtn');
+  if (btn) btn.textContent = full ? 'Exit full' : 'Open in full';
+  /* Layout only: same backend/GUI/audio, just refit the frame. */
+  if (tw12Gui.app) { tw12GuiFetchFrame(true); tw12GuiCheckStatus(); }
 }
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const card = tw12El('appViewerCard');
+  if (card && card.classList.contains('app-viewer-full')) tw12TogglePreviewFull();
+});
 /* Backend run/stop/status: returns promptly as "starting backend…" and
    polls real process state; a lost start response recovers the real
    state + log instead of "Something went wrong" (items 9, 16, 17).
@@ -8285,6 +8370,14 @@ function tw12TogglePreviewFull() {
 async function tw12BackendRun(name, force) {
   name = name || tw12ViewedApp;
   if (!name || (tw12AppOps[name] && !force)) return;
+  if (!force) {
+    const cur = tw12Apps.find(a => a.name === name);
+    if (cur && (cur.running || cur.backend_alive ||
+        ['running','starting','installing','waiting'].includes(cur.backend_status))) {
+      tw12PollBackend(name);  /* already alive: reattach, never restart */
+      return;
+    }
+  }
   if (force) delete tw12AppOps[name];
   /* Run click = user gesture: create/resume AudioContext now so Hear
      is not blocked by browser autoplay policy later. */
@@ -8327,7 +8420,10 @@ function tw12ShowBackendState(name, st) {
     if (st.port) entry.port = st.port;
   }
   if (['running', 'failed', 'stopped'].includes(status0)) delete tw12AppOps[name];
-  tw12RenderApps();
+  const sig = JSON.stringify(tw12Apps.map(a =>
+    [a.name, a.backend_status, a.port, a.placeholder, tw12ViewedApp === a.name,
+     tw12AppOps[a.name] || '']));
+  if (sig !== tw12AppsRenderSig) { tw12AppsRenderSig = sig; tw12RenderApps(); }
   if (tw12ViewedApp !== name) return;
   const badge = tw12El('tw12BackendBadge');
   const banner = tw12El('tw12BackendBanner');
@@ -8335,9 +8431,10 @@ function tw12ShowBackendState(name, st) {
   const status = st.status || (st.running ? 'running' : 'stopped');
   if (badge) {
     badge.style.display = '';
-    badge.className = 'tw12-badge ' + (status === 'running' && st.port_accepts !== false ? 'running'
+    badge.className = 'tw12-badge ' + (status === 'running' &&
+      (st.port_accepts !== false || st.gui_ready) ? 'running'
       : status === 'failed' ? 'failed' : status);
-    badge.textContent = { running: '● running' + (st.port ? ' :' + st.port : ''),
+    badge.textContent = { running: '● running' + (st.gui_ready && !st.port ? ' (GUI)' : st.port ? ' :' + st.port : ''),
       starting: '◐ starting backend…', installing: '◐ installing requirements…',
       waiting: '◐ waiting for first-run setup', stopping: '◐ stopping…',
       failed: '● backend failed',
@@ -8405,7 +8502,8 @@ function tw12PollBackend(name) {
         tw12LoadApps();
         if (st.status === 'running' && tw12ViewedApp === name &&
             tw12El('tw12GuiPanel').style.display !== 'none') {
-          tw12GuiStart(name);
+          if (tw12Gui.app === name) tw12GuiResumePolling();
+          else tw12GuiStart(name);
         }
       }
     } catch (e) {
@@ -9003,10 +9101,11 @@ function tw12InitTerminal() {
    Frames are fetched with the owner header (an <img src> cannot send one)
    and shown via object URLs. Click/type/wheel/hover/drag relay to
    /gui/input with coordinates scaled to the window's natural size. */
-let tw12Gui = { app: null, timer: null, inFlight: false, objectUrl: null,
-  frameFailures: 0, frameRetryAt: 0,
+let tw12Gui = { app: null, timer: null, statusTimer: null, inFlight: false,
+  objectUrl: null, frameFailures: 0, frameRetryAt: 0, paused: false,
   naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false,
-  initializing: false, restarting: false, autoRestarted: {} };
+  initializing: false, restarting: false, autoRestarted: {},
+  envRestarted: {}, backendStarted: null };
 function tw12GuiUrl(suffix) {
   return '/api/apps/' + encodeURIComponent(tw12Gui.app) + '/gui' + suffix;
 }
@@ -9025,16 +9124,32 @@ function tw12GuiStatus(text) {
   const el = tw12El('tw12GuiStatus');
   if (el) el.textContent = text;
 }
+/* Map a displayed point to Qt window coords. object-fit: contain can
+   letterbox the frame inside the <img> box (full mode especially):
+   the displayed image is uniformly scaled and centred, so account
+   for the letterbox offsets instead of scaling X and Y separately
+   (which stretched clicks away from the point clicked). Pure math,
+   recomputed from the live rect on every event, so resize/full-mode
+   changes are always honoured. */
+function tw12GuiMapPoint(rect, naturalW, naturalH, clientX, clientY) {
+  const nw = naturalW || rect.width, nh = naturalH || rect.height;
+  const scale = Math.min(rect.width / nw, rect.height / nh) || 1;
+  const dispW = nw * scale, dispH = nh * scale;
+  const offX = (rect.width - dispW) / 2, offY = (rect.height - dispH) / 2;
+  const x = (clientX - rect.left - offX) / scale;
+  const y = (clientY - rect.top - offY) / scale;
+  return { x: Math.round(Math.max(0, Math.min(nw - 1, x))),
+           y: Math.round(Math.max(0, Math.min(nh - 1, y))) };
+}
 function tw12GuiCoords(e) {
   const img = tw12El('tw12GuiImg');
-  const rect = img.getBoundingClientRect();
-  const scaleX = (tw12Gui.naturalW || rect.width) / rect.width;
-  const scaleY = (tw12Gui.naturalH || rect.height) / rect.height;
-  return { x: Math.round((e.clientX - rect.left) * scaleX),
-           y: Math.round((e.clientY - rect.top) * scaleY) };
+  return tw12GuiMapPoint(img.getBoundingClientRect(),
+    tw12Gui.naturalW || img.naturalWidth,
+    tw12Gui.naturalH || img.naturalHeight, e.clientX, e.clientY);
 }
 async function tw12GuiFetchFrame(force) {
   if (!tw12Gui.app || tw12Gui.inFlight) return;
+  if (tw12Gui.paused && !force) return;
   /* Back off on repeated 503s instead of flooding the log every
      700ms; ↻ GUI forces an immediate retry. */
   if (!force && Date.now() < (tw12Gui.frameRetryAt || 0)) return;
@@ -9075,24 +9190,38 @@ async function tw12GuiFetchFrame(force) {
   }
   tw12Gui.inFlight = false;
 }
+function tw12GuiGuardKey(kind, st) {
+  /* One auto/env restart per backend PROCESS (app + its start time),
+     remembered in memory and sessionStorage. Tab switches, re-View
+     and GuiStart/Stop never clear it, so it cannot re-fire per tab. */
+  const started = (st && st.backend && st.backend.started) ||
+    tw12Gui.backendStarted || 'unknown';
+  return kind + ':' + tw12Gui.app + ':' + started;
+}
+function tw12GuiGuardDone(kind, st) {
+  const key = tw12GuiGuardKey(kind, st);
+  const map = kind === 'env' ? tw12Gui.envRestarted : tw12Gui.autoRestarted;
+  let done = map[key];
+  try { done = done || sessionStorage.getItem('agent-bench-gui-' + key); } catch (e) {}
+  return done;
+}
+function tw12GuiGuardMark(kind, st) {
+  const key = tw12GuiGuardKey(kind, st);
+  const map = kind === 'env' ? tw12Gui.envRestarted : tw12Gui.autoRestarted;
+  map[key] = Date.now();
+  try { sessionStorage.setItem('agent-bench-gui-' + key, String(Date.now())); } catch (e) {}
+}
 function tw12GuiMaybeAutoRestart(st) {
-  /* Stale pre-bridge backend or INITIALISING stuck >60s: restart ONCE
-     automatically instead of leaving the GUI hung behind a manual
-     banner. Guarded per app for this page session (sessionStorage, so
-     a reload mid-restart cannot loop it); the manual button stays. */
-  if (!tw12Gui.app || tw12Gui.restarting) return false;
+  /* Stale pre-bridge backend only: restart ONCE per backend process.
+     INITIALISING stuck is NOT auto-restarted (a Gemini/audio failure
+     would loop INITIALISING; a healthy Qt GUI has no listening port
+     and was restarted at 60s). Diagnosis + manual Restart instead. */
+  if (!tw12Gui.app || tw12Gui.restarting || tw12Gui.paused) return false;
   if (!(st.auto_restart_recommended || st.needs_restart_for_bridge ||
-        st.pre_bridge || st.initializing_stuck)) return false;
-  const key = 'agent-bench-gui-auto-restart:' + tw12Gui.app;
-  let done = tw12Gui.autoRestarted[tw12Gui.app];
-  try { done = done || sessionStorage.getItem(key); } catch (e) {}
-  if (done) return false;
-  tw12Gui.autoRestarted[tw12Gui.app] = Date.now();
-  try { sessionStorage.setItem(key, String(Date.now())); } catch (e) {}
-  tw12GuiStatus((st.needs_restart_for_bridge || st.pre_bridge)
-    ? '↻ Backend was started before the GUI bridge — auto-restarting it once for audio & scroll…'
-    : '↻ Still initializing after ' + Math.round(st.initializing_elapsed_sec || 0) +
-      's — auto-restarting the backend once…');
+        st.pre_bridge)) return false;
+  if (tw12GuiGuardDone('auto', st)) return false;
+  tw12GuiGuardMark('auto', st);
+  tw12GuiStatus('↻ Backend was started before the GUI bridge — auto-restarting it once for audio & scroll…');
   tw12GuiRestart();
   return true;
 }
@@ -9100,12 +9229,14 @@ async function tw12GuiCheckStatus() {
   if (!tw12Gui.app) return;
   try {
     const st = await tw12OwnerJson(tw12GuiUrl('/status'));
+    if (st.backend && st.backend.started) tw12Gui.backendStarted = st.backend.started;
     const rb = tw12El('tw12GuiRestartBanner');
     if (rb) rb.classList.toggle('show', !!(st.needs_restart_for_bridge || st.pre_bridge || st.initializing_stuck));
     const rbt = tw12El('tw12GuiRestartText');
     if (rbt) rbt.textContent = (st.needs_restart_for_bridge || st.pre_bridge)
       ? 'This backend was started before the GUI bridge (no audio/scroll yet).'
-      : 'Still initializing — the backend may be stuck connecting to Gemini/audio.';
+      : 'Still initializing — ' + (st.initializing_diagnosis ||
+          'connecting to Gemini Live/audio.');
     if (st.cursor) {
       const img = tw12El('tw12GuiImg');
       img.classList.toggle('text-cursor', st.cursor === 'text');
@@ -9147,11 +9278,14 @@ async function tw12GuiCheckStatus() {
       if (setupStatus) setupStatus.textContent =
         '✅ Running with a local model (no key).';
     }
-    if (st.setup_restart_needed && tw12Gui.envRestartFor !== tw12Gui.app) {
-      /* Key was initialized from .env while the app was already waiting:
-         restart once so it picks the key up without any typing. */
-      tw12Gui.envRestartFor = tw12Gui.app;
-      tw12GuiStatus('Gemini key initialized from Engine settings/.env — restarting the app to pick it up…');
+    if (st.setup_restart_needed && !tw12Gui.paused &&
+        !tw12GuiGuardDone('env', st)) {
+      /* Gemini key/os_system changed while this process was alive:
+         restart ONCE for this backend process so it picks it up.
+         Guard survives tab switches/re-View/GuiStart (it used to be
+         cleared by every GuiStart, looping restarts). */
+      tw12GuiGuardMark('env', st);
+      tw12GuiStatus('Gemini key initialized from Engine settings/.env — restarting the app once to pick it up…');
       tw12GuiRestart();
       return;
     }
@@ -9172,16 +9306,30 @@ async function tw12GuiCheckStatus() {
       tw12Gui.setupFocusedFor = null;
     }
     tw12Gui.initializing = !!st.initializing;
-    if (st.initializing) {
+    if (st.gui_ready && !st.initializing) {
+      tw12GuiStatus('▶ Live — main.py is really running past INITIALISING; click it, type in its command field, scroll/hover work; voice plays automatically, Talk feeds your microphone.');
+    } else if (st.initializing) {
       const secs = Math.round(st.initializing_elapsed_sec || 0);
       tw12GuiStatus((st.initializing_stuck
-        ? '⚠️ Still initializing after ' + secs + 's — '
+        ? '⚠️ Still INITIALISING after ' + secs + 's — '
         : '◐ Initializing after setup… ' + secs + 's — ') +
-        (st.initializing_diagnosis || 'connecting to Gemini/audio; see backend log below.') +
-        (st.initializing_stuck ? ' Auto-restarting once; if it stays here after that, paste the backend log.' : ''));
+        (st.initializing_diagnosis || 'connecting to Gemini Live/audio; see backend log below.') +
+        (st.initializing_stuck
+          ? ' Not auto-restarting (that loops INITIALISING) — fix the cause above, then ↻ Restart, or paste the backend log below.'
+          : ''));
       if (st.initializing_stuck) {
         const rb2 = tw12El('tw12GuiRestartBanner');
         if (rb2) rb2.classList.add('show');
+        /* Surface the actual backend log, not silent INITIALISING. */
+        const logEl = tw12El('tw12BackendLog');
+        const logWrap = tw12El('tw12BackendLogWrap');
+        const tailText = (st.backend && (st.backend.log_tail || st.backend.log)) || '';
+        if (logEl && tailText) {
+          logEl.textContent = tailText;
+          logEl.style.display = 'block';
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+        if (logWrap && tailText) { logWrap.style.display = 'block'; logWrap.open = true; }
       }
     }
     if (tw12GuiMaybeAutoRestart(st)) return;
@@ -9200,9 +9348,34 @@ async function tw12GuiCheckStatus() {
     }
   } catch (e) { tw12GuiStatus('GUI status error: ' + e.message); }
 }
+function tw12GuiPausePolling() {
+  /* Tab switch away: stop frame/status timers only. Viewer state,
+     Hear/Talk audio, guards and the backend process stay exactly as
+     they are; nothing can auto-restart in the background. */
+  if (!tw12Gui.app) return;
+  tw12Gui.paused = true;
+  if (tw12Gui.timer) clearInterval(tw12Gui.timer);
+  if (tw12Gui.statusTimer) clearInterval(tw12Gui.statusTimer);
+  tw12Gui.timer = null; tw12Gui.statusTimer = null;
+}
+function tw12GuiResumePolling() {
+  /* Tab return / re-View: reattach to the same backend/GUI. */
+  if (!tw12Gui.app) return;
+  const wasPaused = tw12Gui.paused;
+  tw12Gui.paused = false;
+  if (!tw12Gui.timer) {
+    tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 700);
+  }
+  if (!tw12Gui.statusTimer) {
+    tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 3000);
+  }
+  if (wasPaused) { tw12GuiCheckStatus(); tw12GuiFetchFrame(true); }
+}
 function tw12GuiStart(app) {
+  if (tw12Gui.app === app) { tw12GuiResumePolling(); return; }
   tw12GuiStop();
   tw12Gui.app = app;
+  tw12Gui.paused = false;
   const gt = tw12El('tw12GuiTitle');
   if (gt) gt.textContent = '🖥 ' + app + " GUI — main.py's real window, live";
   const hb = tw12El('tw12HearBtn');
@@ -9222,7 +9395,10 @@ function tw12GuiStart(app) {
 function tw12GuiStop() {
   if (tw12Gui.timer) clearInterval(tw12Gui.timer);
   if (tw12Gui.statusTimer) clearInterval(tw12Gui.statusTimer);
-  tw12Gui.timer = null; tw12Gui.statusTimer = null; tw12Gui.setupFocusedFor = null; tw12Gui.envRestartFor = null;
+  tw12Gui.timer = null; tw12Gui.statusTimer = null;
+  tw12Gui.setupFocusedFor = null; tw12Gui.paused = false;
+  /* autoRestarted/envRestarted guards deliberately NOT cleared:
+     clearing them here re-fired restarts on every View/tab return. */
   tw12Gui.app = null;
   tw12StopHear();
   tw12StopTalk();

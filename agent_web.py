@@ -1310,7 +1310,10 @@ if _WORKSPACE_SEED_NOTICE:
 # token allowance, the failure is recorded in the Console log section —
 # plainly named, with retry guidance — and is NOT posted in chat, so the
 # avatar never reads provider switching/error notices aloud; chat carries
-# only the final answer. Keys are never echoed. classify_provider_error()
+# only the final answer (on Chat surfaces, the exact all-providers-
+# exhausted default response when the whole chain limits out / is
+# temporarily unavailable — see CHAT_ALL_PROVIDERS_UNAVAILABLE_RESPONSE).
+# Keys are never echoed. classify_provider_error()
 # distinguishes quota vs rate-limit vs context-too-long from the
 # provider's own error (status code, error code/type, message);
 # format_provider_error() builds the Console-ready message. Used by every
@@ -1473,9 +1476,19 @@ def format_provider_error(e, provider: str = "", model: str = ""):
 # the avatar reads only the final answer) and shown as the last switch
 # in Engine. Exhausted providers cool down so
 # the next request starts past them. Keys are never logged or echoed.
+# Hoang (2026-12-25): for Chat, when every selected/configured provider
+# in the failover chain is usage-limit/quota/rate-limit or temporarily
+# unavailable and none succeeds, this exact default IS the chat response
+# (the final assistant answer, persisted in the session and read aloud
+# like any final answer). The detailed provider/switch/error record
+# stays Console-only; no provider names or errors are posted in chat.
+# Auth/invalid-model/context errors do not get this default.
 _PROVIDER_COOLDOWN_UNTIL = {}
 _LAST_PROVIDER_SWITCH = None
 FAILOVER_KINDS = ("quota", "rate_limit", "unavailable")
+CHAT_ALL_PROVIDERS_UNAVAILABLE_RESPONSE = (
+    "All selected providers' usage limits reached or temporary "
+    "unavailable. Try again later.")
 
 
 def _provider_configured(prov: str) -> bool:
@@ -3766,8 +3779,24 @@ def list_apps_info() -> list:
         running = _is_running(name)
         _state = BACKEND_STATES.get(name) or {}
         _phase = _state.get("phase")
+        # GUI apps (Mark-LVIII Qt window) never listen on a port, so a
+        # live process stuck at phase "waiting" with a ready marker in
+        # this run's log is running, not initializing forever.
+        _gui_ready = False
+        if running and _phase in ("starting", "waiting"):
+            try:
+                _log = _tail(os.path.join(
+                    WORKSPACE_DIR, ".twelfth", "logs", f"{name}.log"), 12000).lower()
+                _gui_ready = any(m in _log for m in (
+                    "initialised", "initialized", "sys: awake", "listening",
+                    "gemini live session", "connected to gemini",
+                    "session connected", "online."))
+            except Exception:
+                _gui_ready = False
         if kind != "server":
             backend_status = "static"
+        elif _gui_ready:
+            backend_status = "running"
         elif _phase in ("starting", "installing", "waiting", "stopping"):
             backend_status = _phase
         elif running:
@@ -3785,6 +3814,8 @@ def list_apps_info() -> list:
             "running": running,
             "backend_status": backend_status,
             "backend_alive": running,
+            "gui": bool(name.lower() == "mark-lviii" or manifest.get("gui")),
+            "gui_ready": _gui_ready,
             "port": RUNNING_APPS[name]["port"] if running else None,
             # Front-end the viewer can run live in the browser: a static
             # index.html, or (for server apps) a stored front-end page.
@@ -3991,9 +4022,17 @@ def approval_marker(ap: dict) -> str:
 def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                       require_write_approval: bool = False, extra_system: str = "",
                       depth: int = 0, approvals_out=None, media_attachments: list = None,
-                      allow_tools: bool = True):
+                      allow_tools: bool = True,
+                      chat_default_on_exhaustion: bool = False):
     # media_attachments: [{path, mime_type, data_b64}] — attached images shown
     # to the model (vision) alongside the latest user message.
+    # chat_default_on_exhaustion: Chat surfaces only (main Chat text mode
+    # and Director plain chat). When every candidate in the failover
+    # chain fails with quota/rate-limit/temporary-unavailable and no
+    # partial answer was streamed, the exact default response above is
+    # yielded as the final assistant answer (and saved like one).
+    # Delegation, Director objective/loop, clip refine and media/audio
+    # surfaces leave it off and keep their existing failure handling.
     refresh_agents()
     agent = get_agent(agent_id)
     provider, model, temp, base_url, api_key = resolve_engine(agent)
@@ -4245,6 +4284,13 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
     tried = []
     last_error = None
+    # True only when the LAST candidate also failed with a quota/
+    # rate-limit/temporary-unavailable error before any real answer or
+    # staged approval — i.e. the whole chain was tried (every earlier
+    # failure that switched was the same class) and none succeeded.
+    # A partial answer stays as the answer; an auth/invalid/context
+    # failure anywhere stops the chain and never sets this.
+    providers_exhausted = False
     for idx, cand in enumerate(candidates):
         c_provider, c_model = cand["provider"], cand["model"]
         if idx == 0 and c_provider != provider:
@@ -4278,21 +4324,37 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 _record_provider_switch(c_provider, c_model,
                                         nxt["provider"], nxt["model"], kind)
                 continue
+            providers_exhausted = (
+                kind in FAILOVER_KINDS
+                and idx == len(candidates) - 1
+                and not _real_output and not staged)
+            if providers_exhausted:
+                _mark_provider_cooldown(c_provider, kind)
             break
 
     if last_error is not None:
-        # Provider errors (quota/token/rate-limit/unavailable/auth/…)
-        # are recorded in the Console log section only — never posted
-        # in chat and never read aloud by the avatar. Chat carries only
-        # the final answer (any partial answer already streamed stays;
-        # with no answer the turn simply ends and Console shows why).
-        # Key never echoed.
+        # Provider error detail (quota/token/rate-limit/unavailable/
+        # auth/…, providers tried, switch notices) is recorded in the
+        # Console log section only — never posted in chat and never
+        # read aloud by the avatar. Chat carries only the final answer:
+        # any partial answer already streamed stays; on a Chat surface
+        # whose whole chain limited out / was temporarily unavailable
+        # the exact default response below is that final answer;
+        # otherwise (auth/invalid/context/…) the turn ends with no
+        # chat post and Console shows why. Key never echoed.
         _kind, _msg = format_provider_error(last_error, provider, model)
         if len(tried) > 1 and _kind in FAILOVER_KINDS:
             _msg += (" Auto-switch tried, in order: " + " → ".join(tried) +
                      ". All configured providers are at their limit or unavailable; "
                      "wait for a quota reset or add another provider in Engine.")
         log_console("ERROR", _redact_secrets(_msg))
+        if chat_default_on_exhaustion and providers_exhausted:
+            # The default IS the assistant reply: yielded once (the
+            # empty thinking bubble is replaced by it) and assigned to
+            # full_reply so save_to_chat / the caller's session persist
+            # exactly this text — no duplicate, nothing else appended.
+            full_reply = CHAT_ALL_PROVIDERS_UNAVAILABLE_RESPONSE
+            yield full_reply
     elif hit_limit:
         log_console("ENGINE",
                     f"Stopped after {MAX_TOOL_ROUNDS} tool rounds.")
@@ -4859,8 +4921,16 @@ def api_chat(req: ChatReq, request: _Request):
             log_console("CHAT", f"Generated {kind_label} saved to {rel} via {prov_label}")
             yield text
             return
-        yield from stream_agent_turn(req.agent_id, recent, save_to_chat=True, require_write_approval=False,
-                                     extra_system=extra_system, media_attachments=media_attachments or None)
+        # Main Chat text turn (image/video returned above; audio keeps
+        # its local-fallback/failed handling): if every selected
+        # provider limits out or is temporarily unavailable, the exact
+        # default response is the assistant reply and is persisted in
+        # this session below like any final answer.
+        yield from stream_agent_turn(
+            req.agent_id, recent, save_to_chat=True,
+            require_write_approval=False, extra_system=extra_system,
+            media_attachments=media_attachments or None,
+            chat_default_on_exhaustion=mode == "general")
         # The assistant reply was appended to CHAT_HISTORY by the turn; copy
         # it into this session (with its media mode) so the session stays whole.
         try:
@@ -6994,10 +7064,16 @@ def _director_chat_turn(session_id, message, history, owner_ok=True,
             system += ("\nTools are disabled for this turn (owner token not "
                        "entered): answer from knowledge/session only and say "
                        "so if a tool would be needed.")
+        # Director plain chat shares the Chat provider path, so it gets
+        # the same exact default when every selected provider limits
+        # out / is temporarily unavailable (persisted below like any
+        # Director reply). The fix/research loop above keeps its own
+        # status/Director Output handling.
         for chunk in stream_agent_turn(
                 "director", history, save_to_chat=False,
                 require_write_approval=not auto_approve,
-                extra_system=system, allow_tools=owner_ok):
+                extra_system=system, allow_tools=owner_ok,
+                chat_default_on_exhaustion=True):
             yield emit(chunk)
     text = "".join(collected).strip()
     if text:

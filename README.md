@@ -42,9 +42,18 @@ so the avatar reads only the final answer. The exhausted provider cools
 down (default 300s) so the next request starts past it. Auth,
 invalid-model, and context-too-long errors do not switch. Toggle or
 reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER` in
-`.env`. Provider errors — including every configured provider being at
-its limit, with the providers tried listed in order — are recorded in
-Console only, not posted in chat.
+`.env`. Provider error detail — including every configured provider
+being at its limit, with the providers tried listed in order — is
+recorded in Console only, never posted in chat. The one chat-visible
+outcome: in Chat (including Director plain chat), when every selected
+provider in the chain hits its usage/quota/rate limit or is temporarily
+unavailable and none succeeds, the assistant reply is exactly
+“All selected providers' usage limits reached or temporary unavailable.
+Try again later.” — persisted in the session and read aloud like any
+final answer, with no provider names or error detail in chat. Auth,
+invalid-model, and context errors keep the Console-only behavior with
+no such default reply; media/audio creation keeps its local-app
+fallback below.
 
 **Local-app fallback for media/audio:** if every provider hits its usage
 limit during image or video creation, generation switches to the local
@@ -380,11 +389,22 @@ app once. `os_system` is written as `linux` in Docker. Setup writes a valid
 `os_system` (`linux` in Docker; earlier `agentbench` values are repaired
 on Run/status and the app restarts), Save setup restarts atomically, and
 the GUI panel shows initializing elapsed time plus the backend-log
-diagnosis, flagging stuck after 60s. A backend started before the GUI
-bridge (display/Pulse/Xauthority) was ready, or one stuck on
-INITIALISING past 60s, is auto-restarted once by the viewer (guarded
-per app/page session so it cannot loop; the manual
-↻ Restart for audio & scroll button remains). The Xvfb display uses a real
+diagnosis, flagging stuck after 60s. Mark-LVIII is a Qt window with no
+listening port, so ready/initializing is judged by its own log marker
+(Initialised/LISTENING/Gemini Live connected) or speaker audio, never
+by the assigned backend port. A backend started before the GUI bridge
+(display/Pulse/Xauthority) was ready is auto-restarted once per backend
+process; one stuck on INITIALISING is NOT auto-restarted (that loops
+INITIALISING) — the panel names the specific cause from the backend log
+(key rejected, quota, network, audio device, display) with the last log
+lines and a manual ↻ Restart button. Only a Gemini-key/`os_system`
+change restarts a running app once; re-syncing other provider fields
+never restarts it. Switching Agent Bench tabs pauses GUI frame/status
+polling and reattaches to the same viewer/backend/audio on return —
+it never resets the viewer or restarts the app. **Open in full** fits
+the GUI frame to the viewport preserving aspect ratio, centred, with
+controls aligned below/above and click/hover coordinates mapped
+through the letterboxed displayed image (Esc or Exit full returns). The Xvfb display uses a real
 MIT-MAGIC-COOKIE Xauthority file (0600, mirrored to `$HOME/.Xauthority`),
 not an empty file, so `Xlib.xauth: warning, no xauthority details
 available` should not appear. The virtual display is spawned and

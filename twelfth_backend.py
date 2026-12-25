@@ -710,8 +710,20 @@ def register_twelfth(app, ctx):
                          if has_real_key else None)
         gemini_managed = bool(existing_hash and
                               field_hashes.get("gemini_api_key") == existing_hash)
-        result = {"setup_configured": bool(has_real_key or
-                                           config.get("local_only")),
+        # Upstream Mark-LVIII _check_config(): os_system present AND
+        # (gemini_api_key or local_only or providers.mode == pipeline);
+        # is_configured() also requires len(key) > 15. Mirror that so
+        # setup_configured/waiting_for_setup never claim ready when the
+        # Qt setup overlay is still blocking wait_for_api_key().
+        _providers = config.get("providers") if isinstance(
+            config.get("providers"), dict) else {}
+        result = {"setup_configured": bool(
+                      _valid_os_system(config.get("os_system")) and
+                      ((has_real_key and len(existing) > 15) or
+                       config.get("local_only") or
+                       str(_providers.get("mode") or "").lower() == "pipeline")),
+                  "setup_changed_fields": [],
+                  "gemini_config_changed": False,
                   "setup_source": None,
                   "setup_initialized_from_env": False,
                   "setup_initialized_from_engine": False,
@@ -726,8 +738,10 @@ def register_twelfth(app, ctx):
         if not applies or not os.path.isdir(folder):
             return result
         changed = False
+        changed_fields = []
         if _normalize_os_system(config):
             changed = True
+            changed_fields.append("os_system")
             result["setup_config_repaired"] = True
             log_console("APPS", f"Repaired {exact} config os_system to "
                                 f"{config['os_system']} (was missing/invalid)")
@@ -748,11 +762,13 @@ def register_twelfth(app, ctx):
             if current != key:
                 config[field] = key
                 changed = True
+                changed_fields.append(field)
                 wrote.append(prov)
             field_hashes[field] = hashlib.sha256(key.encode()).hexdigest()
         if wrote and config.get("local_only") and "genai" in wrote:
             config["local_only"] = False
             changed = True
+            changed_fields.append("local_only")
         if changed:
             _write_api_keys_config(folder, config)
         if wrote:
@@ -777,8 +793,25 @@ def register_twelfth(app, ctx):
                 field_hashes=field_hashes)
         existing = str(config.get("gemini_api_key") or "").strip()
         has_real_key = bool(existing) and not _is_placeholder_key(existing)
-        result["setup_configured"] = bool(has_real_key or
-                                          config.get("local_only"))
+        _providers = config.get("providers") if isinstance(
+            config.get("providers"), dict) else {}
+        result["setup_configured"] = bool(
+            _valid_os_system(config.get("os_system")) and
+            ((has_real_key and len(existing) > 15) or
+             config.get("local_only") or
+             str(_providers.get("mode") or "").lower() == "pipeline"))
+        result["setup_changed_fields"] = changed_fields
+        # Only a Gemini/os_system/local_only change can unblock or
+        # reconfigure the running Qt app. Rewriting another provider
+        # field (e.g. an older Mark whole-file config save erasing
+        # openai_api_key, re-synced here on every gui/status poll)
+        # must NEVER restart Mark -- that was a restart loop:
+        # poll -> rewrite field -> setup_restart_needed -> restart ->
+        # Mark rewrites config -> poll -> restart, so INITIALISING
+        # never cleared and tab switches appeared to restart it.
+        result["gemini_config_changed"] = bool(
+            {"gemini_api_key", "os_system", "local_only"} &
+            set(changed_fields))
         if config.get("local_only") and not has_real_key:
             result["setup_source"] = "local"
         elif has_real_key and not gemini_managed and "genai" not in wrote \
@@ -2565,40 +2598,106 @@ def register_twelfth(app, ctx):
         except Exception:
             return ""
 
+    def _redact_log_text(text):
+        text = re.sub(r"AIza[0-9A-Za-z_\-]{10,}", "[redacted-key]", text or "")
+        text = re.sub(r"(?i)(api[_-]?key|token|secret)(\s*[:=]\s*)\S+",
+                      r"\1\2[redacted]", text)
+        return text
+
+    _GUI_READY_MARKERS = ("initialised", "initialized", "sys: awake",
+                          "listening", "gemini live session",
+                          "connected to gemini", "session connected",
+                          "online.")
+
+    def gui_log_ready(name):
+        """True when THIS run's log shows the GUI app past INITIALISING.
+
+        Mark-LVIII is a Qt window: it never listens on the assigned
+        backend port, so port_accepts alone left it 'waiting /
+        initializing' forever and the >60s stuck auto-restart fired
+        on a healthy app. Ready is the app's own log state instead.
+        The log is truncated per backend start, so markers are not
+        stale from a previous run."""
+        log = tail(backend_log_path(name), 12000).lower()
+        return any(m in log for m in _GUI_READY_MARKERS)
+
+    def is_gui_app(folder, exact):
+        if exact.lower() == "mark-lviii":
+            return True
+        try:
+            manifest = json.loads(Path(folder, "app.json").read_text())
+            if isinstance(manifest, dict) and manifest.get("gui"):
+                return True
+        except Exception:
+            pass
+        try:
+            req = Path(folder, "requirements.txt").read_text(
+                errors="replace").lower()
+        except Exception:
+            req = ""
+        return ("pyqt" in req or "pyside" in req) and os.path.isfile(
+            os.path.join(folder, "config", "api_keys.json"))
+
     def diagnose_waiting(name, state):
-        raw = tail(backend_log_path(name), 6000)
+        raw = _redact_log_text(tail(backend_log_path(name), 8000))
         log = raw.lower()
         lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
         last = lines[-1][:240] if lines else ""
+        last_lines = " | ".join(lines[-3:])[:600]
         if state.get("phase") == "installing":
             return "Installing requirements into the app environment…"
-        for key, msg in (
-            ("traceback", "Backend log shows a traceback"),
-            ("permission denied", "Backend hit a permission error"),
-            ("no audio", "Backend is waiting on an audio device"),
-            ("pulseaudio", "Backend is waiting on PulseAudio/audio"),
-            ("xlib.xauth", "Xauthority cookie missing/invalid for the GUI display"),
-            ("no xauthority", "Xauthority cookie missing/invalid for the GUI display"),
-            ("connection refused", "Backend could not connect to a service it needs"),
-            ("403", "Backend log shows a 403 refusal (key/quota/permission)"),
-            ("quota", "Backend log shows a quota/usage-limit error"),
-            ("api key not valid", "Gemini rejected the API key"),
-            ("invalid api key", "Gemini rejected the API key"),
+        for keys, msg in (
+            (("api key not valid", "invalid api key", "api_key_invalid",
+              "invalid_argument", "400 bad request"),
+             "Gemini rejected the API key/config (check the Google GenAI "
+             "key in Engine, then Restart)"),
+            (("resource_exhausted", "quota", "429", "rate limit",
+              "rate_limit"),
+             "Gemini quota/rate limit hit — wait for reset or use another "
+             "key in Engine"),
+            (("model not found", "not found for api version", "404"),
+             "Gemini model not found for this key/API version"),
+            (("permission denied", "permission_denied", "403"),
+             "Permission refused (key permission, file, or device)"),
+            (("no audio", "portaudio", "sounddevice", "no default input",
+              "no default output", "invalid sample rate",
+              "error querying device"),
+             "Audio device failed to open (Pulse/ALSA bridge) — see "
+             "Audio diagnostics"),
+            (("pulseaudio", "connection to pulseaudio failed"),
+             "Backend is waiting on PulseAudio/audio"),
+            (("xlib.xauth", "no xauthority", "could not connect to display",
+              "cannot connect to x server", "qt.qpa"),
+             "GUI display/Xauthority problem — the Qt window cannot open "
+             "on the Xvfb display"),
+            (("name or service not known", "temporary failure in name",
+              "network is unreachable", "connection refused",
+              "connection reset", "timed out", "timeout", "ssl",
+              "certificate"),
+             "Network connection to Gemini failed (DNS/egress/timeout)"),
+            (("traceback",), "Backend log shows a traceback"),
+            (("wait_for_api_key", "setup overlay", "first-run setup"),
+             "Waiting on first-run setup (os_system + Gemini key in "
+             "config/api_keys.json)"),
         ):
-            if key in log:
-                return f"{msg}. Last log line: {last}" if last else msg + "."
+            if any(k in log for k in keys):
+                return (f"{msg}. Last log lines: {last_lines}"
+                        if last_lines else msg + ".")
         if any(k in log for k in ("initializing", "initialising", "starting jarvis",
                                   "connecting", "gemini live")):
-            return ("App is initializing after setup (connecting to Gemini/"
-                    "audio). Last log line: " + last) if last else \
+            return ("App is initializing after setup (connecting to Gemini "
+                    "Live/audio; no ready marker in its log yet). "
+                    "Last log lines: " + last_lines) if last_lines else \
                    "App is initializing after setup (connecting to Gemini/audio)."
         if any(k in log for k in ("api key", "api_key", "wait_for_api_key", "setup")):
             return ("Process is alive but waiting on first-run setup "
                     "(API-key/config screen) — complete the setup form, "
                     "then restart the backend.")
-        return ("Process is alive but its port is not accepting yet; "
-                "it may still be starting or waiting on a GUI/setup screen. "
-                + (f"Last log line: {last}" if last else "See the backend log."))
+        return ("Process is alive but not ready yet; it may still be "
+                "starting, connecting to Gemini Live, opening audio, or "
+                "waiting on a GUI/setup screen. "
+                + (f"Last log lines: {last_lines}" if last_lines
+                   else "See the backend log."))
 
     def backend_status(name):
         folder, exact = app_folder(name)
@@ -2611,7 +2710,9 @@ def register_twelfth(app, ctx):
         adopted = state.get("adopted_port")
         effective = adopted or assigned
         accepting = bool(alive and effective and port_accepts(effective))
-        if accepting:
+        gui_app = is_gui_app(folder, exact)
+        gui_ready = bool(alive and gui_app and gui_log_ready(exact))
+        if accepting or gui_ready:
             status = "running"
         elif state.get("phase") == "stopping":
             status = "stopping"
@@ -2631,6 +2732,7 @@ def register_twelfth(app, ctx):
                       "amber" if status in ("starting", "installing", "waiting") else
                       "red" if status == "failed" else "gray"),
             "alive": alive, "pid": proc.pid if alive else None,
+            "gui_app": gui_app, "gui_ready": gui_ready,
             "assigned_port": assigned, "adopted_port": adopted,
             "port": effective if accepting else None,
             "port_accepts": accepting,
@@ -2645,8 +2747,8 @@ def register_twelfth(app, ctx):
             "pre_bridge": needs_bridge_restart(state, alive),
             "relay_base": f"/api/twelfth/apps/{exact}/relay/",
             "relay_ws": f"/api/twelfth/apps/{exact}/relay-ws/",
-            "log_tail": tail(backend_log_path(exact), 6000),
-            "log": tail(backend_log_path(exact), 6000),
+            "log_tail": _redact_log_text(tail(backend_log_path(exact), 6000)),
+            "log": _redact_log_text(tail(backend_log_path(exact), 6000)),
             "install": {
                 "phase": state.get("phase"),
                 "started": state.get("install_started"),
@@ -2788,7 +2890,9 @@ def register_twelfth(app, ctx):
         log_path = backend_log_path(exact)
 
         def work(append, job):
-            logf = open(log_path, "ab")
+            # Fresh log per run: ready/diagnosis markers must belong to
+            # this process, not a previous INITIALISING run.
+            logf = open(log_path, "wb")
             try:
                 req_file = os.path.join(folder, "requirements.txt")
                 if install:
@@ -2892,29 +2996,41 @@ def register_twelfth(app, ctx):
                 log_console("APPS", f"Started backend {exact} (assigned port {port})")
                 # Watch: adopt a hardcoded port the app actually listens on
                 # (e.g. a dashboard on 8000 ignoring $PORT), item 27.
-                deadline = _now() + 120
-                while proc.poll() is None and _now() < deadline:
+                # GUI apps (Mark-LVIII Qt window) never listen on a port:
+                # ready is their own log marker, monitored for the whole
+                # process life so phase leaves waiting/initializing when
+                # Gemini Live connects, however long that takes. No
+                # timeout kills or restarts a live GUI backend.
+                gui_app = is_gui_app(folder, exact)
+                announced_waiting = False
+                while proc.poll() is None:
                     if port_accepts(port):
+                        if state["phase"] != "running":
+                            append(f"Backend accepting on assigned port {port}.\n")
                         state["phase"] = "running"
-                        append(f"Backend accepting on assigned port {port}.\n")
-                        break
-                    log_text = tail(log_path, 8000)
-                    for m in re.finditer(r"(?:port|listening|dashboard)[^\d]{0,30}(\d{4,5})",
-                                         log_text, re.I):
-                        cand = int(m.group(1))
-                        if cand != port and 1024 <= cand <= 65535 and port_accepts(cand):
-                            state["adopted_port"] = cand
-                            state["phase"] = "running"
-                            append(f"App ignored $PORT; adopted its listening "
-                                   f"port {cand} for the relay.\n")
-                            break
-                    if state["phase"] == "running":
-                        break
+                    elif gui_app and gui_log_ready(exact):
+                        if state["phase"] != "running":
+                            append("GUI app ready (past INITIALISING; "
+                                   "log marker seen).\n")
+                        state["phase"] = "running"
+                    else:
+                        log_text = tail(log_path, 8000)
+                        for m in re.finditer(r"(?:port|listening|dashboard)[^\d]{0,30}(\d{4,5})",
+                                             log_text, re.I):
+                            cand = int(m.group(1))
+                            if cand != port and 1024 <= cand <= 65535 and port_accepts(cand):
+                                state["adopted_port"] = cand
+                                state["phase"] = "running"
+                                append(f"App ignored $PORT; adopted its listening "
+                                       f"port {cand} for the relay.\n")
+                                break
+                        if state["phase"] != "running" and \
+                                _now() - state["started"] > 120 and \
+                                not announced_waiting:
+                            announced_waiting = True
+                            state["phase"] = "waiting"
+                            append(diagnose_waiting(exact, state) + "\n")
                     time.sleep(1)
-                else:
-                    if proc.poll() is None:
-                        state["phase"] = "waiting"
-                        append(diagnose_waiting(exact, state) + "\n")
                 code = proc.wait()
                 state.update(phase="failed" if code else "stopped", exit_code=code)
                 if running_apps.get(exact, {}).get("proc") is proc:
@@ -3393,15 +3509,22 @@ def register_twelfth(app, ctx):
         backend = backend_status(exact)
         setup = initialize_gemini_from_env(folder, exact)
         setup_configured = setup["setup_configured"]
-        waiting_for_setup = (not setup_configured and backend.get("status") in
-                             ("running", "starting", "ready", "waiting"))
+        waiting_for_setup = bool(not setup_configured and
+                                 backend.get("alive"))
         elapsed = backend.get("elapsed_sec") or 0
+        gui_ready = bool(backend.get("gui_ready") or
+                         backend.get("port_accepts"))
+        # A Qt GUI app never accepts on the assigned port; initializing
+        # ends at its log ready marker (or speaker audio flowing),
+        # not at a port that will never open.
+        audio_live = bool(audio_status(exact).get("speaker_bytes"))
         initializing = bool(setup_configured and backend.get("alive") and
-                            not backend.get("port_accepts"))
+                            not gui_ready and not audio_live)
         initializing_stuck = bool(initializing and elapsed > 60)
         stale_bridge = bool(backend.get("needs_restart_for_bridge"))
         return {"ok": True, "name": exact, "display": display,
                 "waiting_for_setup": waiting_for_setup,
+                "gui_ready": gui_ready,
                 "initializing": initializing,
                 "initializing_elapsed_sec": elapsed if initializing else None,
                 "initializing_stuck": initializing_stuck,
@@ -3415,11 +3538,13 @@ def register_twelfth(app, ctx):
                 "needs_restart_for_bridge": stale_bridge,
                 "pre_bridge": stale_bridge,
                 "bridge_at_start": backend.get("bridge_at_start"),
-                # The viewer auto-restarts ONCE on this (guarded per
-                # app/page session) instead of leaving INITIALISING
-                # behind a manual Restart banner forever.
-                "auto_restart_recommended": bool(stale_bridge
-                                                 or initializing_stuck),
+                # Auto-restart ONLY for a stale pre-bridge backend.
+                # INITIALISING stuck is surfaced with its diagnosis and
+                # a manual Restart button, never auto-restarted: a
+                # Gemini/audio failure would just loop INITIALISING,
+                # and a healthy GUI app was being restarted at 60s
+                # because it has no listening port.
+                "auto_restart_recommended": bool(stale_bridge),
                 "setup_config_repaired": setup.get("setup_config_repaired", False),
                 "os_system": setup.get("os_system"),
                 "setup_configured": setup_configured,
@@ -3428,10 +3553,12 @@ def register_twelfth(app, ctx):
                     setup["setup_initialized_from_env"],
                 "setup_initialized_from_engine":
                     setup.get("setup_initialized_from_engine", False),
+                "setup_changed_fields": setup.get("setup_changed_fields", []),
+                # Only a Gemini/os_system change in THIS poll, while
+                # the old process is alive, needs one restart to pick
+                # it up. Other provider-field re-syncs never restart.
                 "setup_restart_needed": bool(
-                    (setup["setup_initialized_from_env"] or
-                     setup.get("setup_initialized_from_engine") or
-                     setup.get("setup_config_repaired")) and
+                    setup.get("gemini_config_changed") and
                     backend.get("alive")),
                 "gemini_key_from_env": setup["gemini_key_from_env"],
                 "gemini_env_var": setup["gemini_env_var"],
@@ -4124,8 +4251,10 @@ def register_twelfth(app, ctx):
         return {"ok": True, "name": exact,
                 "config_path": rel_of(config_path),
                 "configured_keys": sorted(config),
-                "setup_configured": bool(config.get("gemini_api_key") or
-                                         config.get("local_only")),
+                "setup_configured": bool(
+                    _valid_os_system(config.get("os_system")) and
+                    (len(str(config.get("gemini_api_key") or "")) > 15 or
+                     config.get("local_only"))),
                 "setup_source": ("manual" if req.gemini_api_key else
                                  "local" if req.local_only else None),
                 "os_system": config.get("os_system"),
