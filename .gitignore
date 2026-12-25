@@ -1,3 +1,8 @@
+# Real env file holds keys/token -- never commit it. Only the empty
+# .env.example template is tracked; copy it to .env and fill that in.
+.env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.pyc

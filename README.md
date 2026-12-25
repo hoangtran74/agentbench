@@ -73,9 +73,13 @@ There are two config files for the same slots. Precedence:
 
 ### 1) `.env` (beside `docker-compose.yml`, never commit it)
 
-Fill only the providers you use; leave the rest blank. After editing,
-recreate the container (`docker compose up --build --force-recreate`) —
-a plain restart does not reload `.env`.
+A temporary sample is tracked as **`.env.example`** (empty placeholders
+only) — copy it and fill in the copy: `cp .env.example .env`. Never put
+real keys in `.env.example`, and never commit `.env` (gitignored; only
+the template is tracked). Fill only the providers you use; leave the
+rest blank. After editing, recreate the container
+(`docker compose up --build --force-recreate`) — a plain restart does
+not reload `.env`.
 
 ```env
 # --- Active provider (optional; Engine UI Apply also sets this) ---
