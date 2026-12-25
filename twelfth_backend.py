@@ -541,6 +541,23 @@ def register_twelfth(app, ctx):
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
 
+    def _valid_os_system(value):
+        return str(value or "").strip().lower() in ("windows", "mac", "linux")
+
+    def _host_os_system():
+        return ("windows" if sys.platform.startswith("win") else
+                "mac" if sys.platform == "darwin" else "linux")
+
+    def _normalize_os_system(config):
+        """Mark-LVIII only accepts windows/mac/linux. Earlier Agent Bench
+        wrote os_system="agentbench", which can leave its setup/init path
+        waiting forever; repair missing/invalid values, preserve valid."""
+        if _valid_os_system(config.get("os_system")):
+            config["os_system"] = str(config["os_system"]).strip().lower()
+            return False
+        config["os_system"] = _host_os_system()
+        return True
+
     def _write_api_keys_config(folder, config):
         config_dir = os.path.join(folder, "config")
         os.makedirs(config_dir, exist_ok=True)
@@ -585,9 +602,17 @@ def register_twelfth(app, ctx):
                   "setup_initialized_from_env": False,
                   "gemini_key_from_env": bool(env_key),
                   "gemini_env_var": env_var,
-                  "setup_applies": applies}
+                  "setup_applies": applies,
+                  "setup_config_repaired": False,
+                  "os_system": config.get("os_system")}
         if not applies or not os.path.isdir(folder):
             return result
+        if config_exists and _normalize_os_system(config):
+            _write_api_keys_config(folder, config)
+            result["setup_config_repaired"] = True
+            result["os_system"] = config["os_system"]
+            log_console("APPS", f"Repaired {exact} config os_system to "
+                                f"{config['os_system']} (was missing/invalid)")
         if config.get("local_only") and not has_real_key:
             result["setup_source"] = "local"
             return result
@@ -605,7 +630,7 @@ def register_twelfth(app, ctx):
         # Missing/empty/placeholder config, or .env changed since we
         # initialized it: write the .env key server-side.
         config["gemini_api_key"] = env_key
-        config.setdefault("os_system", "agentbench")
+        _normalize_os_system(config)
         if config.get("local_only"):
             config["local_only"] = False
         _write_api_keys_config(folder, config)
@@ -613,7 +638,8 @@ def register_twelfth(app, ctx):
         log_console("APPS", f"Gemini key for {exact} initialized from "
                             f"{env_var} in .env (value not logged)")
         result.update(setup_configured=True, setup_source="env",
-                      setup_initialized_from_env=True)
+                      setup_initialized_from_env=True,
+                      os_system=config.get("os_system"))
         return result
 
     def child_env(extra=None, scope_id="workspace"):
@@ -623,7 +649,10 @@ def register_twelfth(app, ctx):
                   "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR"):
             if os.environ.get(k):
                 env[k] = os.environ[k]
-        env.setdefault("HOME", workspace)
+        if not env.get("HOME") or not (os.path.isdir(env["HOME"]) and os.access(env["HOME"], os.W_OK)):
+            env["HOME"] = os.path.join(state_dir, "home")
+            try: os.makedirs(env["HOME"], exist_ok=True)
+            except Exception: env["HOME"] = workspace
         env.setdefault("TERM", "xterm-256color")
         env["PYTHONUNBUFFERED"] = "1"
         env["WORKSPACE_DIR"] = workspace
@@ -757,26 +786,88 @@ def register_twelfth(app, ctx):
         env.pop("PULSE_SERVER", None)
         return env
 
-    def ensure_xauthority():
-        """Real Xauthority file, 0600, owned by the running user.
+    def _xauth_cookie_file(cand, display_num=None):
+        """Create/repair one Xauthority file with a REAL cookie entry.
 
-        An empty file is valid for Xvfb started with -ac (no auth), and
-        pointing XAUTHORITY at it stops 'Xlib.xauth: warning, no
-        xauthority details available' from python-xlib/pyautogui when
-        HOME has no readable ~/.Xauthority (container bind mounts)."""
-        auth = bridge.get("xauthority")
-        if auth and os.path.isfile(auth) and os.access(auth, os.R_OK | os.W_OK):
-            return auth
-        for cand in (os.path.join(state_dir, "Xauthority"),
-                     "/tmp/agentbench-Xauthority"):
-            try:
-                Path(cand).touch(exist_ok=True)
-                os.chmod(cand, 0o600)
-                if os.access(cand, os.R_OK | os.W_OK):
-                    bridge["xauthority"] = cand
+        An empty touched file still makes python-xlib print
+        "Xlib.xauth: warning, no xauthority details available" -- it
+        has no entry for the display. Generate a MIT-MAGIC-COOKIE-1
+        entry (xauth when available, else write the binary format)
+        for :<display_num> and the local hostname, 0600, parent 0700.
+        """
+        try:
+            parent = os.path.dirname(cand) or "."
+            os.makedirs(parent, exist_ok=True)
+            try: os.chmod(parent, 0o700)
+            except Exception: pass
+            Path(cand).touch(exist_ok=True)
+            os.chmod(cand, 0o600)
+            if not os.access(cand, os.R_OK | os.W_OK):
+                return None
+            num = int(display_num if display_num is not None else 99)
+            # Already has an entry for this display?
+            if shutil.which("xauth"):
+                r = subprocess.run(["xauth", "-f", cand, "list"],
+                                   capture_output=True, text=True, timeout=5)
+                if r.returncode == 0 and f":{num}" in (r.stdout or ""):
                     return cand
-            except Exception:
-                continue
+                cookie = secrets.token_hex(16)
+                for name in (f":{num}", f"{socket.gethostname()}/unix:{num}"):
+                    subprocess.run(["xauth", "-f", cand, "add", name,
+                                    "MIT-MAGIC-COOKIE-1", cookie],
+                                   capture_output=True, timeout=5)
+                os.chmod(cand, 0o600)
+                r = subprocess.run(["xauth", "-f", cand, "list"],
+                                   capture_output=True, text=True, timeout=5)
+                if r.returncode == 0 and f":{num}" in (r.stdout or ""):
+                    return cand
+            if os.path.getsize(cand) > 0:
+                return cand
+            # Binary Xauthority fallback: family=256 (local), address=
+            # hostname, number="99", name=MIT-MAGIC-COOKIE-1, 16-byte data.
+            def field(b):
+                return struct.pack(">H", len(b)) + b
+            host = socket.gethostname().encode()
+            entry = (struct.pack(">H", 256) + field(host) +
+                     field(str(num).encode()) +
+                     field(b"MIT-MAGIC-COOKIE-1") +
+                     field(secrets.token_bytes(16)))
+            with open(cand, "ab") as fh:
+                fh.write(entry)
+            os.chmod(cand, 0o600)
+            return cand if os.path.getsize(cand) > 0 else None
+        except Exception:
+            return None
+
+    def ensure_xauthority(display_num=None):
+        """Real Xauthority cookie file, 0600, owned by running user."""
+        auth = bridge.get("xauthority")
+        if auth and display_num is None and os.path.isfile(auth) and \
+                os.path.getsize(auth) > 0 and os.access(auth, os.R_OK | os.W_OK):
+            return auth
+        candidates = []
+        for cand in (os.environ.get("XAUTHORITY"),
+                     os.path.join(pulse_runtime_dir(), "Xauthority"),
+                     os.path.join(state_dir, "Xauthority"),
+                     "/tmp/agentbench-Xauthority"):
+            if cand and cand not in candidates:
+                candidates.append(cand)
+        for cand in candidates:
+            got = _xauth_cookie_file(cand, display_num)
+            if got:
+                bridge["xauthority"] = got
+                # Some Xlib/Qt paths ignore XAUTHORITY and read
+                # $HOME/.Xauthority; mirror the cookie there when HOME
+                # is writable so no path warns / hangs on auth.
+                try:
+                    home = os.environ.get("HOME") or ""
+                    if home and os.path.isdir(home) and os.access(home, os.W_OK):
+                        dest = os.path.join(home, ".Xauthority")
+                        if os.path.realpath(dest) != os.path.realpath(got):
+                            shutil.copyfile(got, dest); os.chmod(dest, 0o600)
+                except Exception:
+                    pass
+                return got
         return None
 
     def ensure_display():
@@ -784,33 +875,35 @@ def register_twelfth(app, ctx):
             if bridge["display"]:
                 proc = bridge.get("xvfb_proc")
                 if proc is None or proc.poll() is None:
-                    ensure_xauthority()
+                    num = bridge["display"].lstrip(":").split(".")[0]
+                    ensure_xauthority(int(num) if num.isdigit() else None)
                     return bridge["display"]
                 bridge["display"] = None
             if os.environ.get("DISPLAY"):
                 bridge["display"] = os.environ["DISPLAY"]
-                existing = os.environ.get("XAUTHORITY")
-                bridge["xauthority"] = existing if (
-                    existing and os.path.isfile(existing)) else None
-                ensure_xauthority()
+                num = bridge["display"].lstrip(":").split(".")[0]
+                bridge["xauthority"] = ensure_xauthority(
+                    int(num) if num.isdigit() else None)
                 return bridge["display"]
             xvfb = shutil.which("Xvfb")
             if not xvfb:
                 return None
-            auth = ensure_xauthority()
             for num in range(99, 120):
                 sock = f"/tmp/.X11-unix/X{num}"
                 if os.path.exists(sock):
                     bridge["display"] = f":{num}"
+                    bridge["xauthority"] = ensure_xauthority(num)
                     return bridge["display"]
+                auth = ensure_xauthority(num)
+                argv = [xvfb, f":{num}", "-screen", "0", "1280x800x24",
+                        "-nolisten", "tcp"]
+                # Real cookie auth when we have a cookie file; -ac only
+                # as fallback so a missing xauth never blocks the GUI.
+                argv += ["-auth", auth] if auth else ["-ac"]
                 try:
-                    # -ac: no access control inside the container; the
-                    # Xauthority file exists so Xlib clients stay quiet.
                     proc = subprocess.Popen(
-                        [xvfb, f":{num}", "-screen", "0", "1280x800x24",
-                         "-nolisten", "tcp", "-ac"],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        start_new_session=True)
+                        argv, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, start_new_session=True)
                 except Exception:
                     return None
                 for _ in range(30):
@@ -818,7 +911,7 @@ def register_twelfth(app, ctx):
                         bridge["display"] = f":{num}"
                         bridge["xvfb_proc"] = proc
                         bridge["xauthority"] = auth
-                        log_console("APPS", f"Virtual X display {bridge['display']} ready (Xvfb).")
+                        log_console("APPS", f"Virtual X display {bridge['display']} ready (Xvfb, Xauthority cookie).")
                         return bridge["display"]
                     if proc.poll() is not None:
                         break
@@ -1298,6 +1391,10 @@ def register_twelfth(app, ctx):
                     proc.kill()
                 except Exception:
                     pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
 
     def session_cwd(scope_id, root, shell, session_id, requested=None):
         key = (session_id or "default", shell, scope_id)
@@ -2212,17 +2309,39 @@ def register_twelfth(app, ctx):
             return ""
 
     def diagnose_waiting(name, state):
-        log = tail(backend_log_path(name), 4000).lower()
-        if any(k in log for k in ("api key", "api_key", "wait_for_api_key",
-                                  "setup", "gemini")):
+        raw = tail(backend_log_path(name), 6000)
+        log = raw.lower()
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        last = lines[-1][:240] if lines else ""
+        if state.get("phase") == "installing":
+            return "Installing requirements into the app environment…"
+        for key, msg in (
+            ("traceback", "Backend log shows a traceback"),
+            ("permission denied", "Backend hit a permission error"),
+            ("no audio", "Backend is waiting on an audio device"),
+            ("pulseaudio", "Backend is waiting on PulseAudio/audio"),
+            ("xlib.xauth", "Xauthority cookie missing/invalid for the GUI display"),
+            ("no xauthority", "Xauthority cookie missing/invalid for the GUI display"),
+            ("connection refused", "Backend could not connect to a service it needs"),
+            ("403", "Backend log shows a 403 refusal (key/quota/permission)"),
+            ("quota", "Backend log shows a quota/usage-limit error"),
+            ("api key not valid", "Gemini rejected the API key"),
+            ("invalid api key", "Gemini rejected the API key"),
+        ):
+            if key in log:
+                return f"{msg}. Last log line: {last}" if last else msg + "."
+        if any(k in log for k in ("initializing", "initialising", "starting jarvis",
+                                  "connecting", "gemini live")):
+            return ("App is initializing after setup (connecting to Gemini/"
+                    "audio). Last log line: " + last) if last else \
+                   "App is initializing after setup (connecting to Gemini/audio)."
+        if any(k in log for k in ("api key", "api_key", "wait_for_api_key", "setup")):
             return ("Process is alive but waiting on first-run setup "
                     "(API-key/config screen) — complete the setup form, "
                     "then restart the backend.")
-        if state.get("phase") == "installing":
-            return "Installing requirements into the app environment…"
         return ("Process is alive but its port is not accepting yet; "
                 "it may still be starting or waiting on a GUI/setup screen. "
-                "See the backend log.")
+                + (f"Last log line: {last}" if last else "See the backend log."))
 
     def backend_status(name):
         folder, exact = app_folder(name)
@@ -2259,6 +2378,9 @@ def register_twelfth(app, ctx):
             "port": effective if accepting else None,
             "port_accepts": accepting,
             "started": state.get("started") or info.get("started"),
+            "elapsed_sec": (round(_now() - (state.get("started") or info.get("started")), 1)
+                            if (state.get("started") or info.get("started")) else None),
+            "phase": state.get("phase"),
             "exit_code": state.get("exit_code"),
             "diagnosis": diagnose_waiting(exact, state) if status == "waiting" else None,
             "relay_base": f"/api/twelfth/apps/{exact}/relay/",
@@ -2593,7 +2715,17 @@ def register_twelfth(app, ctx):
         if (r := gate(request)) is not None:
             return r
         stop_backend(name)
-        return with_owner_cookie(start_backend(name))
+        result = start_backend(name)
+        # A dying GUI process can still read alive for a moment; retry
+        # instead of returning "Already running" for the old process
+        # (which never picks up the just-saved API key).
+        for _ in range(20):
+            if not (isinstance(result, dict) and
+                    str(result.get("note") or "").startswith("Already running")):
+                break
+            time.sleep(0.5)
+            result = start_backend(name)
+        return with_owner_cookie(result)
 
     @app.get("/api/twelfth/apps/{name}/backend/status")
     def backend_status_ep(request: Request, name: str):
@@ -3001,19 +3133,33 @@ def register_twelfth(app, ctx):
         setup = initialize_gemini_from_env(folder, exact)
         setup_configured = setup["setup_configured"]
         waiting_for_setup = (not setup_configured and backend.get("status") in
-                             ("running", "starting", "ready"))
+                             ("running", "starting", "ready", "waiting"))
+        elapsed = backend.get("elapsed_sec") or 0
+        initializing = bool(setup_configured and backend.get("alive") and
+                            not backend.get("port_accepts"))
         return {"ok": True, "name": exact, "display": display,
                 "waiting_for_setup": waiting_for_setup,
+                "initializing": initializing,
+                "initializing_elapsed_sec": elapsed if initializing else None,
+                "initializing_stuck": bool(initializing and elapsed > 60),
+                "initializing_diagnosis": (backend.get("diagnosis") if initializing else None),
+                "setup_config_repaired": setup.get("setup_config_repaired", False),
+                "os_system": setup.get("os_system"),
                 "setup_configured": setup_configured,
                 "setup_source": setup["setup_source"],
                 "setup_initialized_from_env":
                     setup["setup_initialized_from_env"],
                 "setup_restart_needed": bool(
-                    setup["setup_initialized_from_env"] and
-                    backend.get("status") in ("running", "starting", "ready")),
+                    (setup["setup_initialized_from_env"] or
+                     setup.get("setup_config_repaired")) and
+                    backend.get("alive")),
                 "gemini_key_from_env": setup["gemini_key_from_env"],
                 "gemini_env_var": setup["gemini_env_var"],
                 "xauthority": bridge.get("xauthority"),
+                "xauthority_ready": bool(bridge.get("xauthority") and
+                    os.path.isfile(bridge["xauthority"]) and
+                    os.path.getsize(bridge["xauthority"]) > 0 and
+                    os.access(bridge["xauthority"], os.R_OK)),
                 "xvfb": bool(shutil.which("Xvfb")),
                 "xdotool": bool(shutil.which("xdotool")),
                 "screenshot_tools": [t for t in ("ffmpeg", "scrot", "import", "xwd")
@@ -3625,10 +3771,10 @@ def register_twelfth(app, ctx):
             pass
         if req.gemini_api_key:
             config["gemini_api_key"] = req.gemini_api_key.strip()
-            config["os_system"] = config.get("os_system", "agentbench")
+            _normalize_os_system(config)
         if req.local_only is not None:
             config["local_only"] = bool(req.local_only)
-            config.setdefault("os_system", "agentbench")
+            _normalize_os_system(config)
         if req.pipeline:
             config["pipeline"] = req.pipeline
         for k, v in (req.extra or {}).items():
@@ -3648,6 +3794,8 @@ def register_twelfth(app, ctx):
                                          config.get("local_only")),
                 "setup_source": ("manual" if req.gemini_api_key else
                                  "local" if req.local_only else None),
+                "os_system": config.get("os_system"),
+                "restart_required": True,
                 "note": "Restart the backend to pick up the new config."}
 
     # ======================================================================

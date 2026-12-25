@@ -362,7 +362,14 @@ form shows "initialized from .env" without the value; the key is never
 echoed, logged, served by Files/IDE, or committed. A key typed manually
 in the form overrides `.env` and is never overwritten by it; changing
 `GEMINI_API_KEY` in `.env` + `docker compose up --build --force-recreate`
-updates an env-initialized config on the next Run.
+updates an env-initialized config on the next Run. Setup writes a valid
+`os_system` (`linux` in Docker; earlier `agentbench` values are repaired
+on Run/status and the app restarts), Save setup restarts atomically, and
+the GUI panel shows initializing elapsed time plus the backend-log
+diagnosis, flagging stuck after 60s. The Xvfb display uses a real
+MIT-MAGIC-COOKIE Xauthority file (0600, mirrored to `$HOME/.Xauthority`),
+not an empty file, so `Xlib.xauth: warning, no xauthority details
+available` should not appear.
 
 ## Preview export and binary artifacts
 

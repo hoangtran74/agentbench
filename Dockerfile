@@ -25,7 +25,7 @@ WORKDIR /app
 # System packages the code actually probes for (shutil.which / subprocess):
 #   ffmpeg/ffprobe  movie join, clone mux, GUI x11grab screenshots
 #   git             Apps Import clone + git_deployer
-#   xvfb + xdotool  streamed GUI bridge (Mark-LVIII): display + click/type/scroll
+#   xvfb + xauth + xdotool  streamed GUI bridge (Mark-LVIII): display + click/type/scroll
 #   pulseaudio      GUI speaker/mic bridge (pactl/pacat/parec null sink/source)
 #   libasound2-plugins  ALSA "pulse" PCM plugin: without it sounddevice/
 #                   PortAudio has NO default device in Docker (Mark-LVIII
@@ -43,7 +43,7 @@ WORKDIR /app
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ffmpeg git curl ca-certificates unzip \
-      xvfb xdotool pulseaudio pulseaudio-utils alsa-utils \
+      xvfb xauth xdotool pulseaudio pulseaudio-utils alsa-utils \
       libasound2-plugins dbus espeak-ng \
       nodejs npm \
       libegl1 libgl1 libglib2.0-0 libdbus-1-3 libfontconfig1 \

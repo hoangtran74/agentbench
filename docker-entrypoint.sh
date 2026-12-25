@@ -42,13 +42,37 @@ RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/agentbench-runtime}"
 mkdir -p "$RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$RUNTIME_DIR" 2>/dev/null || true
 export HOME="${HOME:-/home/agentbench}"
+# Real MIT-MAGIC-COOKIE entry, not an empty file: python-xlib warns
+# "no xauthority details available" for an empty Xauthority, and Qt/X
+# clients can hang initializing without a cookie for the display.
+make_xauth() {
+  # $1 = command prefix runner is handled by caller via env vars
+  touch "$RUNTIME_DIR/Xauthority" 2>/dev/null || return 0
+  chmod 600 "$RUNTIME_DIR/Xauthority" 2>/dev/null || true
+  if command -v xauth >/dev/null 2>&1; then
+    cookie=$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    if [ -n "$cookie" ]; then
+      xauth -f "$RUNTIME_DIR/Xauthority" add :99 MIT-MAGIC-COOKIE-1 "$cookie" 2>/dev/null || true
+      xauth -f "$RUNTIME_DIR/Xauthority" add "$(hostname)/unix:99" MIT-MAGIC-COOKIE-1 "$cookie" 2>/dev/null || true
+    fi
+  fi
+  chmod 600 "$RUNTIME_DIR/Xauthority" 2>/dev/null || true
+  cp "$RUNTIME_DIR/Xauthority" "$HOME/.Xauthority" 2>/dev/null && chmod 600 "$HOME/.Xauthority" 2>/dev/null || true
+}
 if [ "$(id -u)" = "0" ]; then
-  # Recursive: a stale pulse/ subdir owned by root blocks the daemon
-  # socket for the app user (pa_context_connect failed).
   chown -R agentbench:agentbench "$RUNTIME_DIR" "$HOME" 2>/dev/null || true
-  runuser -u agentbench -- sh -c 'touch "$1/Xauthority" && chmod 600 "$1/Xauthority"' _ "$RUNTIME_DIR" 2>/dev/null || true
+  runuser -u agentbench -- env HOME="$HOME" RUNTIME_DIR="$RUNTIME_DIR" sh -c '
+    touch "$RUNTIME_DIR/Xauthority"; chmod 600 "$RUNTIME_DIR/Xauthority"
+    if command -v xauth >/dev/null 2>&1; then
+      cookie=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d " \n")
+      [ -n "$cookie" ] && xauth -f "$RUNTIME_DIR/Xauthority" add :99 MIT-MAGIC-COOKIE-1 "$cookie" 2>/dev/null
+      [ -n "$cookie" ] && xauth -f "$RUNTIME_DIR/Xauthority" add "$(hostname)/unix:99" MIT-MAGIC-COOKIE-1 "$cookie" 2>/dev/null
+    fi
+    chmod 600 "$RUNTIME_DIR/Xauthority"
+    cp "$RUNTIME_DIR/Xauthority" "$HOME/.Xauthority" 2>/dev/null && chmod 600 "$HOME/.Xauthority"
+  ' 2>/dev/null || true
 else
-  touch "$RUNTIME_DIR/Xauthority" 2>/dev/null && chmod 600 "$RUNTIME_DIR/Xauthority" 2>/dev/null || true
+  make_xauth
 fi
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
 export XAUTHORITY="${XAUTHORITY:-$RUNTIME_DIR/Xauthority}"

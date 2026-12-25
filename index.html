@@ -8259,9 +8259,10 @@ function tw12TogglePreviewFull() {
    polls real process state; a lost start response recovers the real
    state + log instead of "Something went wrong" (items 9, 16, 17).
    Badge is green only when alive AND its port accepts. */
-async function tw12BackendRun(name) {
+async function tw12BackendRun(name, force) {
   name = name || tw12ViewedApp;
-  if (!name || tw12AppOps[name]) return;
+  if (!name || (tw12AppOps[name] && !force)) return;
+  if (force) delete tw12AppOps[name];
   /* Run click = user gesture: create/resume AudioContext now so Hear
      is not blocked by browser autoplay policy later. */
   try {
@@ -9081,6 +9082,18 @@ async function tw12GuiCheckStatus() {
     } else if (st.setup_configured) {
       tw12Gui.setupFocusedFor = null;
     }
+    if (st.initializing) {
+      const secs = Math.round(st.initializing_elapsed_sec || 0);
+      tw12GuiStatus((st.initializing_stuck
+        ? '⚠️ Still initializing after ' + secs + 's — '
+        : '◐ Initializing after setup… ' + secs + 's — ') +
+        (st.initializing_diagnosis || 'connecting to Gemini/audio; see backend log below.') +
+        (st.initializing_stuck ? ' Use ↻ Restart for audio & scroll, or Stop then Run; paste the backend log if it stays here.' : ''));
+      if (st.initializing_stuck) {
+        const rb2 = tw12El('tw12GuiRestartBanner');
+        if (rb2) rb2.classList.add('show');
+      }
+    }
     if (st.audio) {
       const a = st.audio;
       const micEl = tw12El('tw12MicLevel'), spEl = tw12El('tw12SpeakerLevel');
@@ -9142,14 +9155,33 @@ async function tw12GuiSetup() {
   const key = tw12El('tw12GuiSetupKey').value;
   const localOnly = tw12El('tw12GuiSetupLocal').checked;
   if (!key && !localOnly) { status.textContent = 'Paste a key or tick local model.'; return; }
+  status.textContent = 'Saving setup…';
   try {
-    await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/setup',
-      tw12JsonOpts('POST', { gemini_api_key: key || null, local_only: localOnly }));
+    const saved = await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/setup',
+      tw12JsonOpts('POST', { gemini_api_key: key, local_only: localOnly }));
     tw12El('tw12GuiSetupKey').value = ''; /* never kept in the browser */
-    status.textContent = 'Setup saved — restarting the app so it picks up the key…';
-    try { await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/backend/stop', tw12JsonOpts('POST', {})); await tw12BackendRun(app); } catch (e2) { status.textContent = 'Setup saved. Restart failed: ' + e2.message + ' — press Stop then Run.'; }
-    tw12GuiCheckStatus();
+    status.textContent = '✅ Setup saved (os_system: ' + (saved.os_system || 'linux') +
+      ') — restarting the app so it picks up the key…';
+    /* Atomic restart endpoint, not stop+Run: Run was silently dropped
+       by the per-app op guard while status was "waiting", leaving the
+       old process (or no process) stuck on Initializing. */
+    delete tw12AppOps[app];
+    tw12ShowBackendState(app, { status: 'starting', message: 'Restarting after setup…' });
+    try {
+      const restarted = await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/restart',
+        tw12JsonOpts('POST', {}));
+      if (restarted && restarted.note && /^Already running/.test(restarted.note)) {
+        status.textContent = '⚠️ Setup saved, but the old process would not stop — press Stop, wait for stopped, then Run.';
+      } else {
+        status.textContent = '✅ Setup saved — app restarting; initializing progress shows above the GUI.';
+      }
+      if (restarted && restarted.backend) tw12ShowBackendState(app, restarted.backend);
+    } catch (e2) {
+      status.textContent = 'Setup saved. Restart failed: ' + e2.message + ' — press Stop, wait for stopped, then Run.';
+    }
+    tw12GuiStart(app);
     tw12PollBackend(app);
+    tw12GuiCheckStatus();
   } catch (e) { status.textContent = 'Setup failed: ' + e.message; }
 }
 function tw12GuiSendCommand() {
