@@ -213,7 +213,14 @@ plus `index.html` and the `workspace/` seed; copying only
 so a stale/unreadable workspace bind mount there crashed startup inside
 FastAPI with `OSError: [Errno 5] Input/output error: '/app/workspace'`.
 The entrypoint fixes workspace/config ownership, then drops to the
-unprivileged `agentbench` user (uid 10001). If the workspace mount is
+unprivileged `agentbench` user (uid 10001). Ownership fixing is
+top-level only by default (workspace, category dirs, app `config/`
+dirs) and the startup file count is capped/pruned — a recursive
+`chown`/full count over a workspace holding app `.venv` folders
+(30k+ files) on a bind mount used to stall startup for minutes after
+the `entrypoint workspace=... files=...` log line. For a deep fix set
+`AGENTBENCH_FIX_OWNERSHIP=background` in `.env` (runs while the app
+starts) or `=recursive` (blocking, slow on large workspaces). If the workspace mount is
 stale, startup now fails with plain recovery steps instead of a
 traceback: check the host `./workspace` folder exists, then
 `docker compose down` + `docker compose up --build` (keeps your files

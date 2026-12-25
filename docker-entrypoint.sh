@@ -59,8 +59,11 @@ make_xauth() {
   chmod 600 "$RUNTIME_DIR/Xauthority" 2>/dev/null || true
   cp "$RUNTIME_DIR/Xauthority" "$HOME/.Xauthority" 2>/dev/null && chmod 600 "$HOME/.Xauthority" 2>/dev/null || true
 }
+echo "[agentbench] entrypoint: preparing runtime/audio (fast, no recursive scan)..."
 if [ "$(id -u)" = "0" ]; then
-  chown -R agentbench:agentbench "$RUNTIME_DIR" "$HOME" 2>/dev/null || true
+  # Top-level only: a recursive chown over HOME/runtime (caches, venvs)
+  # on a bind mount can stall startup for minutes.
+  chown agentbench:agentbench "$RUNTIME_DIR" "$HOME" 2>/dev/null || true
   runuser -u agentbench -- env HOME="$HOME" RUNTIME_DIR="$RUNTIME_DIR" sh -c '
     touch "$RUNTIME_DIR/Xauthority"; chmod 600 "$RUNTIME_DIR/Xauthority"
     if command -v xauth >/dev/null 2>&1; then
@@ -102,36 +105,64 @@ ls "$WS" >/dev/null 2>&1 || fail_plain
 # One-glance diagnosis: exact workspace + seed paths and file counts.
 # An empty count here with a populated seed means the bind mount is a
 # different/empty host folder; startup seeding (missing-only) restores it.
-echo "[agentbench] entrypoint workspace=$WS files=$(find "$WS" -type f 2>/dev/null | wc -l) seed=${AGENTBENCH_SEED_WORKSPACE:-/app/seed-workspace} seed_files=$(find "${AGENTBENCH_SEED_WORKSPACE:-/app/seed-workspace}" -type f 2>/dev/null | wc -l)"
+# Counts are CAPPED and prune venv/node_modules/etc.: a workspace with
+# app .venv folders easily holds 30k+ files, and a full find/chown over
+# a Docker Desktop bind mount stalls startup for minutes (the log line
+# below used to be the last thing seen). "2000+" means populated.
+count_files_capped() {
+  n=$(find "$1" \( -name .venv -o -name node_modules -o -name __pycache__ \
+        -o -name .git -o -name .logs -o -name .twelfth \) -prune \
+        -o -type f -print 2>/dev/null | head -n 2001 | wc -l)
+  n=$(echo "$n" | tr -d ' ')
+  if [ "$n" -gt 2000 ] 2>/dev/null; then echo "2000+"; else echo "$n"; fi
+}
+SEED_DIR="${AGENTBENCH_SEED_WORKSPACE:-/app/seed-workspace}"
+echo "[agentbench] entrypoint workspace=$WS files=$(count_files_capped "$WS") seed=$SEED_DIR seed_files=$(count_files_capped "$SEED_DIR")"
 
 if [ "$(id -u)" = "0" ]; then
-  # Top-level ownership first; recursive only if the app user still
-  # cannot write (bind-mounted host files). Best-effort: Docker Desktop
-  # virtualises ownership, where chown may be a no-op or fail harmlessly.
+  echo "[agentbench] entrypoint: fixing top-level ownership only (no recursive chown; set AGENTBENCH_FIX_OWNERSHIP=background for a deep fix)..."
+  # Top-level + known category dirs only. A recursive chown (or even a
+  # full-tree find for unwritable files) over a 30k-file bind-mounted
+  # workspace hangs startup; Docker Desktop virtualises ownership so
+  # it is usually a no-op anyway. Deep files the app cannot write
+  # surface as plain per-file errors, not a silent startup hang.
   chown agentbench:agentbench "$WS" "$CFG_DIR" 2>/dev/null || true
-  # Recursive chown if ANY subdir/file is unwritable by the app user
-  # (bind-mounted host tree: top level may pass while agents/ etc. fail).
-  for dir in "$WS" "$CFG_DIR"; do
-    if [ -n "$(runuser -u agentbench -- sh -c 'find "$1" \( -type d -o -type f \) ! -writable -print -quit 2>/dev/null' _ "$dir")" ]; then
-      chown -R agentbench:agentbench "$dir" 2>/dev/null || true
-    fi
+  for sub in agents apps tools models data .logs; do
+    [ -d "$WS/$sub" ] && chown agentbench:agentbench "$WS/$sub" 2>/dev/null || true
   done
+  [ -f "$CFG_FILE" ] && chown agentbench:agentbench "$CFG_FILE" 2>/dev/null || true
   # Mark-LVIII (and any GUI app) saves its own config from inside
   # the GUI: apps/*/config must be writable by the app user, or the
   # GUI save fails ("unable to save config") and api_keys.json is
-  # left empty. Host bind-mount files may be root/host-owned, so
-  # chown those config dirs/files explicitly (best-effort; Docker
-  # Desktop virtualises ownership and may no-op harmlessly).
+  # left empty. Bounded depth, no recursion into app trees/venvs.
   if [ -d "$WS/apps" ]; then
     find "$WS/apps" -maxdepth 2 -type d -name config \
-      -exec chown -R agentbench:agentbench {} + 2>/dev/null || true
+      -exec chown agentbench:agentbench {} + 2>/dev/null || true
+    find "$WS/apps" -maxdepth 3 -path '*/config/*' -type f \
+      -exec chown agentbench:agentbench {} + 2>/dev/null || true
     find "$WS/apps" -maxdepth 3 -type f -name api_keys.json \
-      -exec chown agentbench:agentbench {} + -exec chmod 600 {} + 2>/dev/null || true
+      -exec chmod 600 {} + 2>/dev/null || true
   fi
+  # Opt-in deep ownership fix, never blocking startup by default.
+  case "${AGENTBENCH_FIX_OWNERSHIP:-}" in
+    background)
+      echo "[agentbench] entrypoint: deep ownership fix running in background (app starts now)..."
+      ( chown -R agentbench:agentbench "$WS" "$CFG_DIR" 2>/dev/null; \
+        echo "[agentbench] entrypoint: background ownership fix done" ) &
+      ;;
+    recursive|full)
+      echo "[agentbench] entrypoint: AGENTBENCH_FIX_OWNERSHIP=$AGENTBENCH_FIX_OWNERSHIP — recursive chown over $WS, this can take minutes on a large workspace..."
+      chown -R agentbench:agentbench "$WS" "$CFG_DIR" 2>/dev/null || true
+      echo "[agentbench] entrypoint: recursive ownership fix done"
+      ;;
+  esac
   runuser -u agentbench -- test -r "$WS" 2>/dev/null || fail_plain
   runuser -u agentbench -- test -w "$WS" 2>/dev/null || fail_plain
+  echo "[agentbench] entrypoint: starting app..."
   exec runuser -u agentbench -- "$@"
 fi
+
+echo "[agentbench] entrypoint: starting app..."
 
 # Already unprivileged (e.g. docker run --user): just check and go.
 test -r "$WS" && test -w "$WS" || fail_plain

@@ -326,6 +326,29 @@ def _ensure_workspace():
 _seed_empty_workspace()
 _ensure_workspace()
 
+
+def _workspace_file_count(cap=2001):
+    """Bounded count: stop past `cap` (returns cap+... as 2001).
+
+    A workspace with app venvs/node_modules holds 30k+ files; walking
+    all of it on startup and on every /api/files call over a bind
+    mount stalls for minutes. Callers only need empty vs populated
+    plus a one-glance size, so prune heavy dirs and cap the walk.
+    """
+    count = 0
+    try:
+        for root, dirs, names in os.walk(WORKSPACE_DIR):
+            dirs[:] = [d for d in dirs
+                       if d not in (".logs", ".twelfth", "__pycache__",
+                                    ".venv", "node_modules", ".git")]
+            count += len([n for n in names if n != ".gitkeep"])
+            if count >= cap:
+                return cap
+    except OSError:
+        pass
+    return count
+
+
 def _log_workspace_startup():
     """Always log workspace path + file count at startup.
 
@@ -337,16 +360,9 @@ def _log_workspace_startup():
     path/count in the log makes that checkable in one glance.
     """
     global _WORKSPACE_SEED_NOTICE
-    count = 0
-    try:
-        for root, dirs, names in os.walk(WORKSPACE_DIR):
-            dirs[:] = [d for d in dirs
-                       if d not in (".logs", ".twelfth", "__pycache__",
-                                    ".venv")]
-            count += len([n for n in names if n != ".gitkeep"])
-    except OSError:
-        pass
-    line = (f"Workspace: {WORKSPACE_DIR} ({count} file(s); "
+    count = _workspace_file_count()
+    capped = "+" if count > 2000 else ""
+    line = (f"Workspace: {WORKSPACE_DIR} ({min(count, 2000)}{capped} file(s); "
             "host bind mount ./workspace beside docker-compose.yml)")
     print("[agentbench] " + line, flush=True)
     if count == 0:
@@ -364,17 +380,6 @@ def _log_workspace_startup():
 
 _WORKSPACE_FILE_COUNT = _log_workspace_startup()
 
-def _workspace_file_count():
-    count = 0
-    try:
-        for root, dirs, names in os.walk(WORKSPACE_DIR):
-            dirs[:] = [d for d in dirs
-                       if d not in (".logs", ".twelfth", "__pycache__",
-                                    ".venv")]
-            count += len([n for n in names if n != ".gitkeep"])
-    except OSError:
-        pass
-    return count
 
 AGENTS_DIR = os.path.join(WORKSPACE_DIR, "agents")
 MODELS_DIR = os.path.join(WORKSPACE_DIR, "models")
