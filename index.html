@@ -485,7 +485,7 @@
 @media (max-width:760px){.tw12-ide-grid{grid-template-columns:1fr}}
 /* Mark-LVIII streamed GUI: single surface (items 27-29) */
 .tw12-gui-wrap{background:#090c10;border:1px solid #30363d;border-radius:6px;padding:8px}
-.tw12-gui-img{display:block;width:100%;height:auto;background:#000;border-radius:4px;cursor:default}
+.tw12-gui-img{display:block;width:100%;height:auto;max-height:72vh;object-fit:contain;background:#000;border-radius:4px;cursor:default}
 .tw12-gui-img:focus{outline:2px solid #1f6feb;outline-offset:2px}
 .tw12-gui-img.text-cursor{cursor:text}.tw12-gui-img.pointer-cursor{cursor:pointer}
 .tw12-gui-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
@@ -1352,23 +1352,42 @@
             <button type="button" class="secondary" id="tw12BackendRunBtn" onclick="tw12BackendRun()" style="display:none;">▶ Run backend</button>
             <button type="button" class="secondary" id="tw12BackendStopBtn" onclick="tw12BackendStop()" style="display:none;">■ Stop backend</button>
             <select id="tw12PagePicker" onchange="tw12OpenPage(this.value)" title="Page" style="display:none;"></select>
-            <button type="button" class="secondary" onclick="tw12ReloadPreview()">Reload</button>
-            <button type="button" class="secondary" onclick="tw12OpenPreviewTab()">Open in new tab</button>
-            <button type="button" class="secondary" onclick="tw12TogglePreviewFull()">Open in full</button>
+            <button type="button" class="secondary" id="tw12ReloadBtn" onclick="tw12ReloadPreview()">Reload</button>
+            <button type="button" class="secondary" id="tw12OpenTabBtn" onclick="tw12OpenPreviewTab()">Open in new tab</button>
+            <button type="button" class="secondary" id="tw12OpenFullBtn" onclick="tw12TogglePreviewFull()">Open in full</button>
             <button type="button" class="secondary" id="appViewerMainPyBtn" onclick="toggleAppViewerMainPy()" style="display:none;">View main.py</button>
             <button type="button" class="secondary" onclick="tw12ClosePreview()">Close viewer</button>
           </div>
           <div class="tw12-banner" id="tw12BackendBanner" role="status"></div>
-          <pre class="tw12-log" id="tw12BackendLog" style="display:none;"></pre>
+          <details id="tw12BackendLogWrap" style="display:none; margin:6px 0;">
+            <summary style="cursor:pointer; font-size:13px;">Backend log</summary>
+            <pre class="tw12-log" id="tw12BackendLog" style="display:none;"></pre>
+          </details>
 
           <!-- Mark-LVIII streamed GUI: the ONLY surface. No dashboard panel
                under it, no duplicate command inputs (item 29) — the single
-               command line is #tw12GuiCommand, and typing in the focused
-               GUI window itself also works. -->
+               command line is the GUI window's own command field. -->
           <div id="tw12GuiPanel" style="display:none;">
             <div class="tw12-banner" id="tw12GuiRestartBanner" role="alert">
               <span id="tw12GuiRestartText">This backend was started before the GUI bridge (no audio/scroll yet).</span>
               <button type="button" class="primary" onclick="tw12GuiRestart()">↻ Restart for audio &amp; scroll</button>
+            </div>
+            <h3 id="tw12GuiTitle" style="margin:8px 0 2px;">🖥 GUI — main.py's real window, live</h3>
+            <p class="tw12-note" style="margin:0 0 6px;">The app's real desktop window, streamed live.
+              Click it and type in its own command field — that is the one command line.
+              Voice plays automatically; Talk feeds your microphone.</p>
+            <div class="tw12-gui-bar">
+              <button type="button" class="secondary" id="tw12HearBtn" onclick="tw12ToggleHear()">🔊 Hear audio</button>
+              <button type="button" class="secondary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
+              <button type="button" class="secondary" onclick="tw12TestSound()">▶ Test sound</button>
+              <label for="tw12GuiVolume">Volume</label>
+              <input type="range" id="tw12GuiVolume" min="0" max="100" value="100" oninput="tw12SetGuiVolume(this.value)">
+              <button type="button" class="secondary" onclick="tw12AudioDiagnostics()">🔍 Audio diagnostics</button>
+              <span class="tw12-note" id="tw12GuiAudioStatus"></span>
+              <span class="tw12-note">Mic</span>
+              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12MicLevel" style="display:block;height:100%;width:0%;background:#3fb950;"></span></span>
+              <span class="tw12-note">Speaker</span>
+              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12SpeakerLevel" style="display:block;height:100%;width:0%;background:#58a6ff;"></span></span>
             </div>
             <div class="tw12-gui-wrap">
               <img id="tw12GuiImg" class="tw12-gui-img" tabindex="0" draggable="false"
@@ -1376,40 +1395,28 @@
               <div class="tw12-note" id="tw12GuiStatus">Waiting for the GUI window…</div>
             </div>
             <div class="tw12-gui-bar">
-              <input id="tw12GuiCommand" class="tw12-grow" placeholder="Type a command for the app, Enter sends…"
-                     onkeydown="if(event.key==='Enter') tw12GuiSendCommand()">
-              <button type="button" class="primary" onclick="tw12GuiSendCommand()">Send</button>
               <button type="button" class="secondary" onclick="tw12GuiScroll(-1)" title="Scroll up">▲ Scroll</button>
               <button type="button" class="secondary" onclick="tw12GuiScroll(1)" title="Scroll down">▼ Scroll</button>
-            </div>
-            <div class="tw12-gui-bar">
-              <button type="button" class="secondary" id="tw12HearBtn" onclick="tw12ToggleHear()">🔈 Hear audio</button>
-              <button type="button" class="secondary" onclick="tw12TestSound()">Test sound</button>
-              <button type="button" class="secondary" onclick="tw12AudioDiagnostics()">🔍 Audio diagnostics</button>
-              <label for="tw12GuiVolume">Volume</label>
-              <input type="range" id="tw12GuiVolume" min="0" max="100" value="80" oninput="tw12SetGuiVolume(this.value)">
-              <button type="button" class="secondary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
-              <span class="tw12-note" id="tw12GuiAudioStatus"></span>
-              <span class="tw12-note">Mic</span>
-              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12MicLevel" style="display:block;height:100%;width:0%;background:#3fb950;"></span></span>
-              <span class="tw12-note">Speaker</span>
-              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12SpeakerLevel" style="display:block;height:100%;width:0%;background:#58a6ff;"></span></span>
+              <button type="button" class="secondary" onclick="tw12GuiSend({type:'key',key:'Enter'})">⏎ Enter</button>
+              <button type="button" class="secondary" onclick="tw12GuiSend({type:'key',key:'Backspace'})">⌫</button>
+              <button type="button" class="secondary" onclick="tw12GuiFetchFrame()">↻ GUI</button>
             </div>
             <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
-            <details id="tw12GuiSetup" open>
-              <summary style="cursor:pointer; color:#e6edf3; font-size:14px; font-weight:600;">🔑 Initialize key — first-run setup (type or paste here)</summary>
-              <p class="tw12-note" id="tw12GuiSetupNote">If GEMINI_API_KEY is set in the server
-                .env, the key is initialized from there automatically — no typing needed.
-                A key typed here goes straight to the app's own config on this server,
-                overrides the .env key, and is never stored in the browser or shown in chat.</p>
-              <label for="tw12GuiSetupKey">Gemini API key</label>
-              <input id="tw12GuiSetupKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Click here, then type or paste (Ctrl+V) your Gemini API key…" style="width:100%; pointer-events:auto;" onkeydown="if(event.key==='Enter') tw12GuiSetup()">
-              <label class="tw12-row" style="margin:6px 0;">
-                <input type="checkbox" id="tw12GuiSetupLocal" style="width:auto; margin:0;">
-                Run with a local model instead (no key)
-              </label>
-              <button type="button" class="primary" onclick="tw12GuiSetup()">Save setup &amp; continue</button>
-              <span class="tw12-note" id="tw12GuiSetupStatus"></span>
+            <details id="tw12GuiSetup">
+              <summary id="tw12GuiSetupSummary" style="cursor:pointer; color:#e6edf3; font-size:14px; font-weight:600;">First-run setup / Gemini API key</summary>
+              <p class="tw12-note" id="tw12GuiSetupNote">Keys pull from Engine settings for all providers
+                (saved Engine Apply keys or their .env vars; Gemini from the Google GenAI slot,
+                os_system linux) — no typing needed when Engine is configured, and this
+                section then collapses to complete. A key typed here overrides Engine/.env
+                for that field, is saved only to the app's own config on this server,
+                and is never stored in the browser or shown in chat/logs.</p>
+              <label for="tw12GuiSetupKey">Gemini API key (entered here only — never paste it in chat)</label>
+              <input id="tw12GuiSetupKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="AIza…" style="width:100%; pointer-events:auto;" onkeydown="if(event.key==='Enter') tw12GuiSetup(false)">
+              <div class="tw12-row" style="margin-top:6px;">
+                <button type="button" class="primary" onclick="tw12GuiSetup(false)">Save key &amp; Run</button>
+                <button type="button" class="secondary" onclick="tw12GuiSetup(true)">No key — use a local model &amp; Run</button>
+                <span class="tw12-note" id="tw12GuiSetupStatus"></span>
+              </div>
             </details>
           </div>
 
@@ -8178,6 +8185,15 @@ async function tw12ViewApp(name, runBackend) {
   const guiCapable = !app.placeholder && !!(info.gui || app.gui || /mark-lviii/i.test(name));
   tw12El('tw12GuiPanel').style.display = guiCapable ? 'block' : 'none';
   frame.style.display = guiCapable ? 'none' : 'block';
+  /* Single surface parity with preview: header keeps Stop/Run,
+     View main.py, Open in full, Close viewer; no page picker, no
+     Reload, no open-in-new-tab around the streamed GUI. */
+  ['tw12PagePicker','tw12OpenTabBtn','tw12ReloadBtn'].forEach(id => {
+    const el = tw12El(id); if (el) el.style.display = guiCapable ? 'none' : '';
+  });
+  const fullBtn = tw12El('tw12OpenFullBtn'); if (fullBtn) fullBtn.style.display = '';
+  tw12El('appViewerMainPyBtn').style.display = info.main_py ? '' : 'none';
+  if (!guiCapable) tw12SyncPagePicker(app);
   if (guiCapable) {
     banner.textContent = '▶ Live GUI (single surface)';
     tw12GuiStart(name);
@@ -8219,9 +8235,11 @@ async function tw12ViewApp(name, runBackend) {
   }
   if (isServer) tw12PollBackend(name);
   /* View makes it functional: auto-start main.py for hybrid/server
-     apps (GUI apps keep their Run flow). Run button does the same. */
-  if (isServer && !guiCapable &&
-      !(info.running || app.running || app.backend_status === 'running')) {
+     AND GUI apps (preview shows the Mark-LVIII GUI in seconds on
+     View, no separate Run click needed). */
+  if (isServer &&
+      !(info.running || app.running || app.backend_status === 'running' ||
+        ['starting','installing','waiting'].includes(app.backend_status))) {
     tw12BackendRun(name);
   } else if (runBackend) {
     tw12BackendRun(name);
@@ -8242,6 +8260,11 @@ function tw12ClosePreview() {
 }
 function tw12ReloadPreview() {
   if (!tw12ViewedApp) return;
+  const guiPanel = tw12El('tw12GuiPanel');
+  if (guiPanel && guiPanel.style.display !== 'none' && tw12Gui.app) {
+    tw12GuiFetchFrame(); tw12GuiCheckStatus(); tw12PollBackend(tw12ViewedApp);
+    return;
+  }
   const frame = tw12El('appViewerFrame');
   if (frame && frame.style.display !== 'none' && frame.src) frame.src = frame.src;
   else tw12ViewApp(tw12ViewedApp);
@@ -8336,6 +8359,11 @@ function tw12ShowBackendState(name, st) {
     const logText = st.log || st.log_tail || '';
     log.style.display = logText ? 'block' : 'none';
     if (logText) { log.textContent = logText; log.scrollTop = log.scrollHeight; }
+    const wrap = tw12El('tw12BackendLogWrap');
+    if (wrap) {
+      wrap.style.display = logText ? 'block' : 'none';
+      if (status === 'failed') wrap.open = true;
+    }
   }
   if (st.needs_restart_for_bridge || st.pre_bridge) {
     const rb = tw12El('tw12GuiRestartBanner');
@@ -9021,7 +9049,7 @@ async function tw12GuiFetchFrame() {
     };
     img.src = url;
     if (!tw12Gui.initializing) {
-      tw12GuiStatus('Live — click the window, type, scroll. One command line below, nothing else.');
+      tw12GuiStatus('▶ Live — main.py is really running; real desktop GUI streamed above. Click it, type in its command field, scroll/hover work; voice plays automatically, Talk feeds your microphone.');
     }
   } catch (e) {
     tw12GuiStatus('GUI stream error: ' + e.message +
@@ -9072,6 +9100,22 @@ async function tw12GuiCheckStatus() {
       img.title = st.tooltip || '';
     }
     const setupStatus = tw12El('tw12GuiSetupStatus');
+    const setupBox = tw12El('tw12GuiSetup');
+    const setupSummary = tw12El('tw12GuiSetupSummary');
+    if (setupSummary) setupSummary.textContent = st.waiting_for_setup
+      ? '⚠ First-run setup needed — no GUI will appear until this is done.'
+      : st.setup_configured
+        ? 'First-run setup / Gemini API key — complete (' +
+          (st.setup_source === 'engine' ? 'Gemini key from Engine settings' :
+           st.setup_source === 'env' ? 'Gemini key from .env' :
+           st.setup_source === 'manual' ? 'Gemini key saved' :
+           st.setup_source === 'local' ? 'local pipeline engine' :
+           'Gemini key saved') + ')'
+        : 'First-run setup / Gemini API key';
+    if (setupBox && st.setup_configured && !st.waiting_for_setup &&
+        document.activeElement !== tw12El('tw12GuiSetupKey')) {
+      setupBox.open = false;
+    }
     if (st.setup_source === 'engine' || st.setup_source === 'env') {
       const fromEngine = st.setup_source === 'engine';
       if (setupStatus) setupStatus.textContent =
@@ -9101,7 +9145,7 @@ async function tw12GuiCheckStatus() {
     if (st.waiting_for_setup) {
       tw12GuiStatus('Waiting on first-run setup — ' + (st.gemini_key_from_engine || st.gemini_key_from_env
         ? 'initializing the Gemini key from Engine settings…'
-        : 'no Gemini key in Engine settings or the server .env, so type/paste the key in the 🔑 Initialize key form below, then Save setup & continue (or set the Google GenAI key in Engine and Apply).'));
+        : 'no Gemini key in Engine settings or the server .env, so type/paste the key in the 🔑 Initialize key form below, then Save key & Run (or set the Google GenAI key in Engine and Apply).'));
       const setup = tw12El('tw12GuiSetup');
       if (setup) setup.open = true;
       const keyInput = tw12El('tw12GuiSetupKey');
@@ -9138,7 +9182,7 @@ async function tw12GuiCheckStatus() {
           a.state === 'mic-live' ? '🎤 Mic live — ' :
           a.state === 'no-pulse' ? '⚠️ No audio — ' : '👂 Listening — ') +
           (a.hint || '') + (tw12Audio.hearing ? '' :
-            ' Tap Hear audio if you hear nothing.'));
+            ' Tap Hear if you hear nothing.'));
       }
     }
   } catch (e) { tw12GuiStatus('GUI status error: ' + e.message); }
@@ -9146,6 +9190,12 @@ async function tw12GuiCheckStatus() {
 function tw12GuiStart(app) {
   tw12GuiStop();
   tw12Gui.app = app;
+  const gt = tw12El('tw12GuiTitle');
+  if (gt) gt.textContent = '🖥 ' + app + " GUI — main.py's real window, live";
+  const hb = tw12El('tw12HearBtn');
+  if (hb && !tw12Audio.hearing) hb.textContent = '🔊 Hear ' + app + ' audio';
+  const tb = tw12El('tw12TalkBtn');
+  if (tb && !tw12Audio.talking) tb.textContent = '🎤 Talk to ' + app;
   tw12GuiBind();
   tw12GuiCheckStatus();
   tw12GuiFetchFrame();
@@ -9153,6 +9203,7 @@ function tw12GuiStart(app) {
   tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 3000);
   /* Speaker audio should just play after a bridge restart (item 29):
      start Hear automatically when the browser allows it. */
+  tw12Audio.hearOptOut = false;
   if (tw12Store('agent-bench-gui-hear', true)) tw12StartHear(true);
 }
 function tw12GuiStop() {
@@ -9184,13 +9235,16 @@ async function tw12GuiRestart() {
   tw12PollBackend(app);
   tw12GuiStart(app);
 }
-async function tw12GuiSetup() {
+async function tw12GuiSetup(localOnly) {
   const app = tw12Gui.app || tw12ViewedApp;
   if (!app) return;
   const status = tw12El('tw12GuiSetupStatus');
-  const key = tw12El('tw12GuiSetupKey').value;
-  const localOnly = tw12El('tw12GuiSetupLocal').checked;
-  if (!key && !localOnly) { status.textContent = 'Paste a key or tick local model.'; return; }
+  const key = tw12El('tw12GuiSetupKey').value.trim();
+  if (!localOnly && key.length <= 15) {
+    status.textContent = 'Enter the full Gemini API key, or choose “No key — use a local model”.';
+    return;
+  }
+  tw12El('tw12GuiSetupKey').value = ''; /* cleared before sending, never kept */
   status.textContent = 'Saving setup…';
   try {
     const saved = await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/setup',
@@ -9220,16 +9274,6 @@ async function tw12GuiSetup() {
     tw12GuiCheckStatus();
   } catch (e) { status.textContent = 'Setup failed: ' + e.message; }
 }
-function tw12GuiSendCommand() {
-  const input = tw12El('tw12GuiCommand');
-  const text = input.value;
-  if (!text) return;
-  input.value = '';
-  /* Routed to the app's actual editable field even when Qt focus sits on
-     the container; UTF-8-safe queueing is server-side (item 28). */
-  tw12GuiSend({ type: 'command', text });
-  tw12GuiAudioStatus('Typed command sent — this bypasses listening; reply appears in the window above' + (tw12Audio.hearing ? ' and Hear.' : '. Tap Hear audio to hear it.'));
-}
 function tw12GuiScroll(dir) {
   tw12GuiSend({ type: 'key', key: dir < 0 ? 'PageUp' : 'PageDown' });
 }
@@ -9249,6 +9293,7 @@ function tw12GuiBind() {
   });
   img.addEventListener('pointerdown', e => {
     img.focus();
+    if (!tw12Audio.hearing && !tw12Audio.hearOptOut) tw12StartHear(true);
     tw12Gui.dragging = true;
     const c = tw12GuiCoords(e);
     tw12GuiSend({ type: 'press', x: c.x, y: c.y, button: e.button === 2 ? 'right' : 'left' });
@@ -9279,6 +9324,7 @@ function tw12GuiBind() {
     if (text) { e.preventDefault(); tw12GuiSend({ type: 'text', text }); }
   });
   img.addEventListener('keydown', e => {
+    if (!tw12Audio.hearing && !tw12Audio.hearOptOut) tw12StartHear(true);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') return; /* paste event types it */
     if (e.key === 'Tab') return; /* keep keyboard navigation usable */
     e.preventDefault();
@@ -9292,7 +9338,7 @@ function tw12GuiBind() {
 }
 /* Speaker PCM tee + Talk mic relay (item 29). Stream is s16le PCM;
    sample rate from X-Sample-Rate (default 22050). */
-let tw12Audio = { ctx: null, gain: null, abort: null, hearing: false,
+let tw12Audio = { ctx: null, gain: null, abort: null, hearing: false, hearOptOut: false, hearReplayedFor: null,
   talkStream: null, talkRecorder: null, talking: false };
 function tw12GuiAudioStatus(text) {
   const el = tw12El('tw12GuiAudioStatus');
@@ -9318,17 +9364,20 @@ async function tw12StartHear(auto) {
       tw12Audio.gain = tw12Audio.ctx.createGain();
       tw12Audio.gain.connect(tw12Audio.ctx.destination);
     }
-    tw12Audio.gain.gain.value = (tw12Store('agent-bench-gui-volume', 80)) / 100;
+    tw12Audio.gain.gain.value = (tw12Store('agent-bench-gui-volume', 100)) / 100;
     tw12Audio.abort = new AbortController();
-    const res = await ownerFetch('/api/apps/' + encodeURIComponent(app) + '/audio/stream',
+    const replay = tw12Audio.hearReplayedFor !== app;
+    tw12Audio.hearReplayedFor = app;
+    const res = await ownerFetch('/api/apps/' + encodeURIComponent(app) +
+      '/audio/stream' + (replay ? '?replay=90' : ''),
       { signal: tw12Audio.abort.signal });
     if (!res.ok || !res.body) throw new Error('Audio stream HTTP ' + res.status);
     const rate = parseInt(res.headers.get('X-Sample-Rate') || '22050', 10) || 22050;
     tw12Audio.hearing = true;
     tw12Save('agent-bench-gui-hear', true);
     const btn = tw12El('tw12HearBtn');
-    if (btn) btn.textContent = '🔊 Hearing audio (tap to mute)';
-    tw12GuiAudioStatus('Playing the app speaker…');
+    if (btn) btn.textContent = '🔇 Stop audio';
+    tw12GuiAudioStatus(replay ? 'Replaying the last ~90s (startup briefing), then live…' : 'Playing the app speaker…');
     const reader = res.body.getReader();
     let carry = new Uint8Array(0);
     let nextAt = tw12Audio.ctx.currentTime + 0.1;
@@ -9358,7 +9407,7 @@ async function tw12StartHear(auto) {
   }
   tw12Audio.hearing = false;
   const btn = tw12El('tw12HearBtn');
-  if (btn) btn.textContent = '🔈 Hear audio';
+  if (btn) btn.textContent = '🔊 Hear ' + (tw12Gui.app || '') + ' audio';
 }
 function tw12StopHear() {
   tw12Audio.hearing = false;
@@ -9367,11 +9416,13 @@ function tw12StopHear() {
 function tw12ToggleHear() {
   if (tw12Audio.hearing) {
     tw12StopHear();
+    tw12Audio.hearOptOut = true; /* explicit opt-out honoured this run */
     tw12Save('agent-bench-gui-hear', false);
     tw12GuiAudioStatus('Muted.');
     const btn = tw12El('tw12HearBtn');
-    if (btn) btn.textContent = '🔈 Hear audio';
+    if (btn) btn.textContent = '🔊 Hear ' + (tw12Gui.app || '') + ' audio';
   } else {
+    tw12Audio.hearOptOut = false;
     tw12StartHear(false);
   }
 }
@@ -9384,7 +9435,7 @@ async function tw12TestSound() {
     if (ctx.state === 'suspended') await ctx.resume();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    gain.gain.value = (tw12Store('agent-bench-gui-volume', 80)) / 100 * 0.2;
+    gain.gain.value = (tw12Store('agent-bench-gui-volume', 100)) / 100 * 0.2;
     osc.frequency.value = 880;
     osc.connect(gain); gain.connect(ctx.destination);
     osc.start(); osc.stop(ctx.currentTime + 0.25);
@@ -9416,7 +9467,7 @@ async function tw12AudioDiagnostics() {
       (d.audio.capture_error ? ' · ' + d.audio.capture_error : ''));
     lines.push('', 'Browser Hear: ' + (tw12Audio.hearing ? 'on' : 'off — tap Hear audio') +
       ' · AudioContext ' + (tw12Audio.ctx ? tw12Audio.ctx.state : 'not created') +
-      ' · volume ' + tw12Store('agent-bench-gui-volume', 80) + '%');
+      ' · volume ' + tw12Store('agent-bench-gui-volume', 100) + '%');
     pre.textContent = lines.join('\n');
   } catch (e) { pre.textContent = 'Audio diagnostics failed: ' + e.message; }
 }
@@ -9425,14 +9476,14 @@ async function tw12ToggleTalk() {
   const app = tw12Gui.app || tw12ViewedApp;
   if (!app) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    tw12GuiAudioStatus('Microphone is not available in this browser/frame. Type a command instead — typing bypasses listening.');
+    tw12GuiAudioStatus('Microphone blocked in this embedded frame — open Agent Bench in a full window to Talk, or type in the GUI command field.');
     return;
   }
   try {
     tw12Audio.talkStream = await navigator.mediaDevices.getUserMedia(
       { audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    tw12GuiAudioStatus('Mic blocked (' + e.message + '). Allow microphone for this site, open Agent Bench in a full window, or type instead.');
+    tw12GuiAudioStatus('Microphone blocked (' + e.message + ') — allow microphone for this site or open Agent Bench in a full window; typing in the GUI command field still works.');
     return;
   }
   /* Raw s16le 16k PCM to the server (WebM chunks played as PCM were
@@ -9469,8 +9520,8 @@ async function tw12ToggleTalk() {
   src.connect(proc); proc.connect(tw12Audio.talkCtx.destination);
   tw12Audio.talking = true;
   const btn = tw12El('tw12TalkBtn');
-  if (btn) { btn.textContent = '⏹ Stop talking'; btn.classList.add('recording'); }
-  tw12GuiAudioStatus('Talking — speak now; mic meter should move. The app leaves listening when it hears you.');
+  if (btn) { btn.textContent = '⏹ Stop microphone'; btn.classList.add('recording'); }
+  tw12GuiAudioStatus('🎤 Microphone live — ' + app + ' is hearing you…');
   if (!tw12Audio.hearing) tw12StartHear(false);
 }
 function tw12StopTalk() {
@@ -9484,7 +9535,7 @@ function tw12StopTalk() {
   const meter = tw12El('tw12MicLevel');
   if (meter) meter.style.width = '0%';
   const btn = tw12El('tw12TalkBtn');
-  if (btn) { btn.textContent = '🎤 Talk'; btn.classList.remove('recording'); }
+  if (btn) { btn.textContent = '🎤 Talk to ' + (tw12Gui.app || tw12ViewedApp || ''); btn.classList.remove('recording'); }
 }
 
 /* ---- Mode wiring + init ---- */
@@ -9504,7 +9555,7 @@ function tw12Init() {
   tw12RefreshOwnerBtn();
   tw12CheckOwnerGate();
   const vol = tw12El('tw12GuiVolume');
-  if (vol) vol.value = tw12Store('agent-bench-gui-volume', 80);
+  if (vol) vol.value = tw12Store('agent-bench-gui-volume', 100);
   /* Wrap setMediaMode once: Story panel + auto-assigned fresh session
      (items 14, 15) without rewriting the existing function. Deliberate
      session clicks (openSession) are untouched and still continue. */

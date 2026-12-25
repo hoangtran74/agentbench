@@ -3515,8 +3515,8 @@ def register_twelfth(app, ctx):
         else:
             state, hint = "listening", (
                 "Listening — no mic input yet. Tap Talk and allow the "
-                "microphone, or type a command below (typing bypasses "
-                "listening). If it stays listening after Talk, check "
+                "microphone, or type in the GUI command field (typing "
+                "bypasses listening). If it stays listening after Talk, check "
                 "the mic level meter moves when you speak.")
         return {"sample_rate": b["sample_rate"], "mic_rate": b["mic_rate"],
                 "channels": b["channels"], "format": b["format"],
@@ -3643,7 +3643,7 @@ def register_twelfth(app, ctx):
             "Cache-Control": "no-store"})
 
     @app.get("/api/twelfth/apps/{name}/gui/audio/stream")
-    async def speaker_stream(request: Request, name: str):
+    async def speaker_stream(request: Request, name: str, replay: int = 0):
         """Live speaker PCM stream for Hear (not a one-shot snapshot)."""
         if (r := gate(request)) is not None:
             return r
@@ -3653,6 +3653,11 @@ def register_twelfth(app, ctx):
 
         async def gen():
             seq = b["speaker_seq"]
+            if replay:  # briefing replay: start up to `replay` seconds back
+                back = int(replay) * b["sample_rate"] * 2
+                with audio_lock:
+                    seq = max(b["speaker_seq"] - len(b["speaker"]),
+                              b["speaker_seq"] - back)
             idle = 0
             while True:
                 if await request.is_disconnected():
