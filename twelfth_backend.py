@@ -400,8 +400,35 @@ def register_twelfth(app, ctx):
     audio_lock = threading.Lock()
     bridge = {"display": None, "xauthority": None, "xvfb_proc": None,
               "pulse": False, "pulse_error": None, "pulse_checked": 0,
+              "display_ready_at": None, "pulse_ready_at": None,
               "capture_app": None, "lock": threading.Lock(),
               "pulse_lock": threading.RLock()}
+
+    def bridge_snapshot():
+        """What GUI-bridge pieces were ready at this moment.
+
+        Recorded when a backend process starts. A backend launched
+        before the display/Pulse bridge existed (pre-bridge) keeps the
+        env it was born with -- no audio/scroll -- however healthy the
+        bridge is now, so status can name it stale instead of leaving
+        the GUI on INITIALISING behind a manual Restart banner.
+        """
+        auth = bridge.get("xauthority")
+        return {"display": bool(bridge.get("display")),
+                "pulse": bool(bridge.get("pulse")),
+                "xauthority": bool(auth and os.path.isfile(auth)
+                                   and os.path.getsize(auth) > 0)}
+
+    def needs_bridge_restart(state, alive):
+        """True when a live backend predates a now-ready bridge piece."""
+        if not alive:
+            return False
+        snap = (state or {}).get("bridge_at_start")
+        if not isinstance(snap, dict):
+            return False
+        now = bridge_snapshot()
+        return any(now[k] and not snap.get(k)
+                   for k in ("display", "pulse", "xauthority"))
 
     # -- token gate ---------------------------------------------------------
     def owner_token():
@@ -877,13 +904,15 @@ def register_twelfth(app, ctx):
                 if proc is None or proc.poll() is None:
                     num = bridge["display"].lstrip(":").split(".")[0]
                     ensure_xauthority(int(num) if num.isdigit() else None)
-                    return bridge["display"]
+                    bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
+                return bridge["display"]
                 bridge["display"] = None
             if os.environ.get("DISPLAY"):
                 bridge["display"] = os.environ["DISPLAY"]
                 num = bridge["display"].lstrip(":").split(".")[0]
                 bridge["xauthority"] = ensure_xauthority(
                     int(num) if num.isdigit() else None)
+                bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
                 return bridge["display"]
             xvfb = shutil.which("Xvfb")
             if not xvfb:
@@ -893,7 +922,8 @@ def register_twelfth(app, ctx):
                 if os.path.exists(sock):
                     bridge["display"] = f":{num}"
                     bridge["xauthority"] = ensure_xauthority(num)
-                    return bridge["display"]
+                    bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
+                return bridge["display"]
                 auth = ensure_xauthority(num)
                 argv = [xvfb, f":{num}", "-screen", "0", "1280x800x24",
                         "-nolisten", "tcp"]
@@ -912,6 +942,7 @@ def register_twelfth(app, ctx):
                         bridge["xvfb_proc"] = proc
                         bridge["xauthority"] = auth
                         log_console("APPS", f"Virtual X display {bridge['display']} ready (Xvfb, Xauthority cookie).")
+                        bridge["display_ready_at"] = bridge.get("display_ready_at") or _now()
                         return bridge["display"]
                     if proc.poll() is not None:
                         break
@@ -1033,6 +1064,7 @@ def register_twelfth(app, ctx):
             bridge["pulse"] = True
             bridge["pulse_error"] = None
             bridge["pulse_checked"] = _now()
+            bridge["pulse_ready_at"] = bridge.get("pulse_ready_at") or _now()
             return True
         except Exception as e:
             bridge["pulse"] = False
@@ -2383,6 +2415,9 @@ def register_twelfth(app, ctx):
             "phase": state.get("phase"),
             "exit_code": state.get("exit_code"),
             "diagnosis": diagnose_waiting(exact, state) if status == "waiting" else None,
+            "bridge_at_start": state.get("bridge_at_start"),
+            "needs_restart_for_bridge": needs_bridge_restart(state, alive),
+            "pre_bridge": needs_bridge_restart(state, alive),
             "relay_base": f"/api/twelfth/apps/{exact}/relay/",
             "relay_ws": f"/api/twelfth/apps/{exact}/relay-ws/",
             "log_tail": tail(backend_log_path(exact), 6000),
@@ -2616,6 +2651,7 @@ def register_twelfth(app, ctx):
                                  "AGENTBENCH_APP": exact}, scope_id)
                 logf.write(f"[agentbench] starting main.py on assigned port {port}\n".encode())
                 logf.flush()
+                state["bridge_at_start"] = bridge_snapshot()
                 proc = subprocess.Popen(
                     [venv_python(scope_id), "-u", "main.py"], cwd=folder, env=env,
                     stdout=logf, stderr=subprocess.STDOUT,
@@ -3137,12 +3173,28 @@ def register_twelfth(app, ctx):
         elapsed = backend.get("elapsed_sec") or 0
         initializing = bool(setup_configured and backend.get("alive") and
                             not backend.get("port_accepts"))
+        initializing_stuck = bool(initializing and elapsed > 60)
+        stale_bridge = bool(backend.get("needs_restart_for_bridge"))
         return {"ok": True, "name": exact, "display": display,
                 "waiting_for_setup": waiting_for_setup,
                 "initializing": initializing,
                 "initializing_elapsed_sec": elapsed if initializing else None,
-                "initializing_stuck": bool(initializing and elapsed > 60),
-                "initializing_diagnosis": (backend.get("diagnosis") if initializing else None),
+                "initializing_stuck": initializing_stuck,
+                # backend diagnosis is only filled for status "waiting";
+                # an INITIALISING GUI in its first seconds (status
+                # "starting") still deserves the log diagnosis.
+                "initializing_diagnosis": (
+                    (backend.get("diagnosis")
+                     or diagnose_waiting(exact, backend))
+                    if initializing else None),
+                "needs_restart_for_bridge": stale_bridge,
+                "pre_bridge": stale_bridge,
+                "bridge_at_start": backend.get("bridge_at_start"),
+                # The viewer auto-restarts ONCE on this (guarded per
+                # app/page session) instead of leaving INITIALISING
+                # behind a manual Restart banner forever.
+                "auto_restart_recommended": bool(stale_bridge
+                                                 or initializing_stuck),
                 "setup_config_repaired": setup.get("setup_config_repaired", False),
                 "os_system": setup.get("os_system"),
                 "setup_configured": setup_configured,

@@ -373,7 +373,11 @@ updates an env-initialized config on the next Run. Setup writes a valid
 `os_system` (`linux` in Docker; earlier `agentbench` values are repaired
 on Run/status and the app restarts), Save setup restarts atomically, and
 the GUI panel shows initializing elapsed time plus the backend-log
-diagnosis, flagging stuck after 60s. The Xvfb display uses a real
+diagnosis, flagging stuck after 60s. A backend started before the GUI
+bridge (display/Pulse/Xauthority) was ready, or one stuck on
+INITIALISING past 60s, is auto-restarted once by the viewer (guarded
+per app/page session so it cannot loop; the manual
+↻ Restart for audio & scroll button remains). The Xvfb display uses a real
 MIT-MAGIC-COOKIE Xauthority file (0600, mirrored to `$HOME/.Xauthority`),
 not an empty file, so `Xlib.xauth: warning, no xauthority details
 available` should not appear.

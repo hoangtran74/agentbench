@@ -1367,7 +1367,7 @@
                GUI window itself also works. -->
           <div id="tw12GuiPanel" style="display:none;">
             <div class="tw12-banner" id="tw12GuiRestartBanner" role="alert">
-              <span>This backend was started before the GUI bridge (no audio/scroll yet).</span>
+              <span id="tw12GuiRestartText">This backend was started before the GUI bridge (no audio/scroll yet).</span>
               <button type="button" class="primary" onclick="tw12GuiRestart()">↻ Restart for audio &amp; scroll</button>
             </div>
             <div class="tw12-gui-wrap">
@@ -8337,7 +8337,7 @@ function tw12ShowBackendState(name, st) {
     log.style.display = logText ? 'block' : 'none';
     if (logText) { log.textContent = logText; log.scrollTop = log.scrollHeight; }
   }
-  if (st.needs_restart_for_bridge) {
+  if (st.needs_restart_for_bridge || st.pre_bridge) {
     const rb = tw12El('tw12GuiRestartBanner');
     if (rb) rb.classList.add('show');
   }
@@ -8976,7 +8976,8 @@ function tw12InitTerminal() {
    and shown via object URLs. Click/type/wheel/hover/drag relay to
    /gui/input with coordinates scaled to the window's natural size. */
 let tw12Gui = { app: null, timer: null, inFlight: false, objectUrl: null,
-  naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false };
+  naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false,
+  initializing: false, restarting: false, autoRestarted: {} };
 function tw12GuiUrl(suffix) {
   return '/api/apps/' + encodeURIComponent(tw12Gui.app) + '/gui' + suffix;
 }
@@ -9019,7 +9020,9 @@ async function tw12GuiFetchFrame() {
       tw12Gui.objectUrl = url;
     };
     img.src = url;
-    tw12GuiStatus('Live — click the window, type, scroll. One command line below, nothing else.');
+    if (!tw12Gui.initializing) {
+      tw12GuiStatus('Live — click the window, type, scroll. One command line below, nothing else.');
+    }
   } catch (e) {
     tw12GuiStatus('GUI stream error: ' + e.message +
       ' — is the backend running? Run it above, or restart for the bridge.');
@@ -9031,12 +9034,37 @@ async function tw12GuiFetchFrame() {
   }
   tw12Gui.inFlight = false;
 }
+function tw12GuiMaybeAutoRestart(st) {
+  /* Stale pre-bridge backend or INITIALISING stuck >60s: restart ONCE
+     automatically instead of leaving the GUI hung behind a manual
+     banner. Guarded per app for this page session (sessionStorage, so
+     a reload mid-restart cannot loop it); the manual button stays. */
+  if (!tw12Gui.app || tw12Gui.restarting) return false;
+  if (!(st.auto_restart_recommended || st.needs_restart_for_bridge ||
+        st.pre_bridge || st.initializing_stuck)) return false;
+  const key = 'agent-bench-gui-auto-restart:' + tw12Gui.app;
+  let done = tw12Gui.autoRestarted[tw12Gui.app];
+  try { done = done || sessionStorage.getItem(key); } catch (e) {}
+  if (done) return false;
+  tw12Gui.autoRestarted[tw12Gui.app] = Date.now();
+  try { sessionStorage.setItem(key, String(Date.now())); } catch (e) {}
+  tw12GuiStatus((st.needs_restart_for_bridge || st.pre_bridge)
+    ? '↻ Backend was started before the GUI bridge — auto-restarting it once for audio & scroll…'
+    : '↻ Still initializing after ' + Math.round(st.initializing_elapsed_sec || 0) +
+      's — auto-restarting the backend once…');
+  tw12GuiRestart();
+  return true;
+}
 async function tw12GuiCheckStatus() {
   if (!tw12Gui.app) return;
   try {
     const st = await tw12OwnerJson(tw12GuiUrl('/status'));
     const rb = tw12El('tw12GuiRestartBanner');
-    if (rb) rb.classList.toggle('show', !!(st.needs_restart_for_bridge || st.pre_bridge));
+    if (rb) rb.classList.toggle('show', !!(st.needs_restart_for_bridge || st.pre_bridge || st.initializing_stuck));
+    const rbt = tw12El('tw12GuiRestartText');
+    if (rbt) rbt.textContent = (st.needs_restart_for_bridge || st.pre_bridge)
+      ? 'This backend was started before the GUI bridge (no audio/scroll yet).'
+      : 'Still initializing — the backend may be stuck connecting to Gemini/audio.';
     if (st.cursor) {
       const img = tw12El('tw12GuiImg');
       img.classList.toggle('text-cursor', st.cursor === 'text');
@@ -9082,18 +9110,20 @@ async function tw12GuiCheckStatus() {
     } else if (st.setup_configured) {
       tw12Gui.setupFocusedFor = null;
     }
+    tw12Gui.initializing = !!st.initializing;
     if (st.initializing) {
       const secs = Math.round(st.initializing_elapsed_sec || 0);
       tw12GuiStatus((st.initializing_stuck
         ? '⚠️ Still initializing after ' + secs + 's — '
         : '◐ Initializing after setup… ' + secs + 's — ') +
         (st.initializing_diagnosis || 'connecting to Gemini/audio; see backend log below.') +
-        (st.initializing_stuck ? ' Use ↻ Restart for audio & scroll, or Stop then Run; paste the backend log if it stays here.' : ''));
+        (st.initializing_stuck ? ' Auto-restarting once; if it stays here after that, paste the backend log.' : ''));
       if (st.initializing_stuck) {
         const rb2 = tw12El('tw12GuiRestartBanner');
         if (rb2) rb2.classList.add('show');
       }
     }
+    if (tw12GuiMaybeAutoRestart(st)) return;
     if (st.audio) {
       const a = st.audio;
       const micEl = tw12El('tw12MicLevel'), spEl = tw12El('tw12SpeakerLevel');
@@ -9131,7 +9161,8 @@ function tw12GuiStop() {
 }
 async function tw12GuiRestart() {
   const app = tw12Gui.app || tw12ViewedApp;
-  if (!app) return;
+  if (!app || tw12Gui.restarting) return;
+  tw12Gui.restarting = true;
   const rb = tw12El('tw12GuiRestartBanner');
   if (rb) rb.classList.remove('show');
   tw12ShowBackendState(app, { status: 'starting', message: 'Restarting for audio & scroll…' });
@@ -9143,8 +9174,9 @@ async function tw12GuiRestart() {
       await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/backend/stop',
         tw12JsonOpts('POST', {}));
       await tw12BackendRun(app);
-    } catch (e2) { alert('Restart failed: ' + e2.message); return; }
+    } catch (e2) { tw12Gui.restarting = false; alert('Restart failed: ' + e2.message); return; }
   }
+  tw12Gui.restarting = false;
   tw12PollBackend(app);
   tw12GuiStart(app);
 }
