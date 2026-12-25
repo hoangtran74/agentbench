@@ -1,0 +1,11 @@
+{
+  "name": "General Assistant",
+  "role": "Helpful hybrid AI assistant with access to local workspace files and live web news.",
+  "tools": [],
+  "model_profile": "",
+  "avatar_icon": "🐱",
+  "avatar_color": "#bc4c00",
+  "avatar_character": "cat",
+  "avatar_color_name": "orange",
+  "avatar_accessory": "none"
+}

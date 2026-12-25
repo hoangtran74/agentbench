@@ -1,0 +1,36 @@
+{
+ "character_sheets": [
+  {
+   "id": 139,
+   "path": "profile-sheet-139.webp",
+   "name": "profile-sheet-139.webp",
+   "voice_name": "Dudu - male",
+   "audio_profile_id": "vp-1797383367310-zd0zor",
+   "audio_profile_name": "Dudu - male",
+   "attributes": "",
+   "profile_attrs": {
+    "clothing": "",
+    "other": "",
+    "scars": "",
+    "tattoos": ""
+   },
+   "prompt": "this is Dudu the Tiger"
+  },
+  {
+   "id": 143,
+   "path": "profile-sheet-143.webp",
+   "name": "profile-sheet-143.webp",
+   "voice_name": "Bubu voice",
+   "audio_profile_id": "vp-1797558513282-m9j6oe",
+   "audio_profile_name": "Bubu voice",
+   "attributes": "Clothing / outer wrap: wearing white tang top, green hawaii skirt, and tiger beanie \u00b7 Other attributes: blue butterfly necklace",
+   "profile_attrs": {
+    "clothing": "wearing white tang top, green hawaii skirt, and tiger beanie",
+    "other": "blue butterfly necklace",
+    "scars": "",
+    "tattoos": ""
+   },
+   "prompt": "Bubu the Pig"
+  }
+ ]
+}

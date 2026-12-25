@@ -99,6 +99,10 @@ fi
 # Daemon spawn attempted; now point clients (app, GUI apps, pactl) at it.
 export PULSE_SERVER="unix:$RUNTIME_DIR/pulse/native"
 ls "$WS" >/dev/null 2>&1 || fail_plain
+# One-glance diagnosis: exact workspace + seed paths and file counts.
+# An empty count here with a populated seed means the bind mount is a
+# different/empty host folder; startup seeding (missing-only) restores it.
+echo "[agentbench] entrypoint workspace=$WS files=$(find "$WS" -type f 2>/dev/null | wc -l) seed=${AGENTBENCH_SEED_WORKSPACE:-/app/seed-workspace} seed_files=$(find "${AGENTBENCH_SEED_WORKSPACE:-/app/seed-workspace}" -type f 2>/dev/null | wc -l)"
 
 if [ "$(id -u)" = "0" ]; then
   # Top-level ownership first; recursive only if the app user still

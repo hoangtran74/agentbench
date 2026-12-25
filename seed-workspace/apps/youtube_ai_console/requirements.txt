@@ -1,0 +1,13 @@
+streamlit
+feedparser
+edge-tts
+Pillow
+numpy
+google-genai
+anthropic
+google-auth-oauthlib
+google-api-python-client
+moviepy
+plotly
+google-auth
+requests

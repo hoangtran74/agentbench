@@ -67,11 +67,13 @@ COPY workspace ./workspace
 # Seed copy OUTSIDE the workspace mount: compose bind-mounts host
 # ./workspace over /app/workspace, shadowing builtin apps; the server
 # seeds missing builtins (youtube_ai_console etc.) from here.
-COPY workspace/apps ./seed-apps
-# Full seed OUTSIDE the mount: an empty host ./workspace bind mount
-# shadows ./workspace above, so startup seeds agents/tools/apps/data
-# from here when the live workspace has no files (missing-only).
-COPY workspace ./seed-workspace
+COPY seed-workspace/apps ./seed-apps
+# Full seed OUTSIDE the mount, from the tracked seed-workspace/ tree --
+# NOT from host ./workspace. Copying ./workspace here mirrored whatever
+# the host folder held at build time, so building while the local
+# workspace was empty baked an EMPTY seed and startup had nothing to
+# restore. seed-workspace/ is independent of the bind-mounted folder.
+COPY seed-workspace ./seed-workspace
 
 # Non-root runtime. /app/workspace and /app/.agentbench must stay writable:
 # workspace files/apps and Engine-applied keys (engine_config.json, 0600)

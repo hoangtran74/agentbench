@@ -221,6 +221,13 @@ log and Console. If you expected previous files instead, you are
 probably running compose from a different folder — run it from the
 repo root whose `./workspace` holds your files, then
 `docker compose up --build --force-recreate` (never `down -v`).
+The image seed comes from the tracked `seed-workspace/` tree, not from
+your host `./workspace` at build time, so rebuilding while the local
+workspace is empty still restores agents/tools/apps/data missing-only
+(existing files are never overwritten or deleted). If `git status`
+shows tracked `workspace/` files as deleted and the folder is empty,
+`git restore -- workspace` also brings them back; check `git status`
+first so you do not discard edits you meant to keep.
 Startup always logs `Workspace: /app/workspace (N file(s); host bind
 mount ./workspace beside docker-compose.yml)` in the server log and
 Console. `--force-recreate` preserves that bind mount and the config

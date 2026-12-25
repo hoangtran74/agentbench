@@ -204,31 +204,39 @@ def _seed_empty_workspace():
     /app/seed-workspace (outside the mount); when the live workspace
     has no meaningful files, copy the seed in missing-only.
 
-    A workspace with any real file is left completely alone here, so
-    user edits/deletions are never overwritten or resurrected; missing
+    A populated workspace is left completely alone here, so user
+    edits/deletions are never overwritten or resurrected; missing
     builtin apps in a populated workspace are handled separately by
     seed_builtin_apps(). Secret/runtime files are never copied.
+
+    "Effectively empty" is judged by the core categories, not by any
+    single stray file: one runtime-generated data file (or a leftover
+    placeholder) in an otherwise empty bind mount used to suppress
+    seeding forever, so every later recreate still showed an empty
+    workspace. If agents/, apps/ and tools/ hold no files, seed
+    missing-only and preserve whatever stray files are present.
     """
     global _WORKSPACE_SEED_NOTICE
     try:
-        meaningful = []
-        if os.path.isdir(WORKSPACE_DIR):
-            for root, dirs, names in os.walk(WORKSPACE_DIR):
-                dirs[:] = [d for d in dirs if d not in (".logs", ".twelfth")]
-                for name in names:
-                    if name not in (".gitkeep", ".write-probe"):
-                        meaningful.append(os.path.join(root, name))
-                        break
-                if meaningful:
-                    break
-        if meaningful:
+        def _category_has_files(cat):
+            base = os.path.join(WORKSPACE_DIR, cat)
+            if not os.path.isdir(base):
+                return False
+            for root, dirs, names in os.walk(base):
+                dirs[:] = [d for d in dirs if d not in
+                           (".logs", ".twelfth", "__pycache__", ".venv")]
+                if any(n not in (".gitkeep", ".write-probe") for n in names):
+                    return True
+            return False
+        if any(_category_has_files(c) for c in ("agents", "apps", "tools")):
             return 0
         seed_dir = ""
         for cand in (os.environ.get("AGENTBENCH_SEED_WORKSPACE") or "",
                      os.path.join(BASE_DIR, "seed-workspace"),
                      os.path.join(BASE_DIR, "workspace")):
             if cand and os.path.isdir(cand) and \
-                    os.path.realpath(cand) != os.path.realpath(WORKSPACE_DIR):
+                    os.path.realpath(cand) != os.path.realpath(WORKSPACE_DIR) and \
+                    any(names for _r, _d, names in os.walk(cand)):
                 seed_dir = cand
                 break
         if not seed_dir:
@@ -255,11 +263,15 @@ def _seed_empty_workspace():
                 src = os.path.join(root, name)
                 dest = os.path.join(dest_root, name)
                 if os.path.islink(src) or os.path.exists(dest):
-                    continue  # missing-only: never overwrite
-                shutil.copy2(src, dest)
-                copied += 1
+                    continue  # missing-only: never overwrite/delete
+                try:
+                    shutil.copy2(src, dest)
+                    copied += 1
+                except OSError as exc:
+                    print(f"[agentbench] seed copy skipped {src}: {exc}",
+                          flush=True)
         _WORKSPACE_SEED_NOTICE = (
-            f"WARNING: workspace {WORKSPACE_DIR} was empty (the compose "
+            f"WARNING: workspace {WORKSPACE_DIR} was effectively empty (the compose "
             f"bind mount shadows the image seed), so {copied} seed "
             "file(s) (agents/tools/apps/data) were copied in; existing "
             "files are never overwritten. If you expected your previous "
@@ -351,6 +363,18 @@ def _log_workspace_startup():
     return count
 
 _WORKSPACE_FILE_COUNT = _log_workspace_startup()
+
+def _workspace_file_count():
+    count = 0
+    try:
+        for root, dirs, names in os.walk(WORKSPACE_DIR):
+            dirs[:] = [d for d in dirs
+                       if d not in (".logs", ".twelfth", "__pycache__",
+                                    ".venv")]
+            count += len([n for n in names if n != ".gitkeep"])
+    except OSError:
+        pass
+    return count
 
 AGENTS_DIR = os.path.join(WORKSPACE_DIR, "agents")
 MODELS_DIR = os.path.join(WORKSPACE_DIR, "models")
@@ -7217,7 +7241,7 @@ def api_get_files():
     return {"files": files, "categories": CATEGORIES,
             "workspace_seed_notice": _WORKSPACE_SEED_NOTICE,
             "workspace_path": WORKSPACE_DIR,
-            "workspace_file_count": _WORKSPACE_FILE_COUNT,
+            "workspace_file_count": _workspace_file_count(),
             "folders": sorted(folders), "folder_meta": folder_meta, "meta": meta,
             "media_folders": media_folders, "media_assignments": media_assignments}
 

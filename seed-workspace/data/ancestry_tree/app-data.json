@@ -1,0 +1,275 @@
+{
+  "app": "ancestry_tree",
+  "title": "Family Ancestry Tree",
+  "version": 1,
+  "updated_at": "2026-12-17T00:00:00Z",
+  "sideFilter": "both",
+  "currentView": "tree",
+  "note": "Seed data (sample family). The app autosaves edits here via the parent app-data endpoint/postMessage; readable/editable in Files. Credential-like keys are never saved.",
+  "people": {
+    "p1": {
+      "id": "p1",
+      "side": "paternal",
+      "name": "Arthur Pendelton",
+      "birthDate": "1945",
+      "deathDate": "2018",
+      "location": "Boston, MA",
+      "gender": "Male",
+      "maritalStatus": "Married",
+      "marriageDate": "1968",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "p2",
+      "parentIds": [],
+      "childrenIds": [
+        "p3",
+        "p5"
+      ]
+    },
+    "p2": {
+      "id": "p2",
+      "side": "paternal",
+      "name": "Clara Hughes",
+      "birthDate": "1948",
+      "deathDate": "",
+      "location": "Boston, MA",
+      "gender": "Female",
+      "maritalStatus": "Married",
+      "marriageDate": "1968",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "p1",
+      "parentIds": [],
+      "childrenIds": [
+        "p3",
+        "p5"
+      ]
+    },
+    "p3": {
+      "id": "p3",
+      "side": "paternal",
+      "name": "David Pendelton",
+      "birthDate": "1971",
+      "deathDate": "",
+      "location": "Chicago, IL",
+      "gender": "Male",
+      "maritalStatus": "Married",
+      "marriageDate": "1998",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "p4",
+      "parentIds": [
+        "p1",
+        "p2"
+      ],
+      "childrenIds": [
+        "p6",
+        "p7"
+      ]
+    },
+    "p4": {
+      "id": "p4",
+      "side": "paternal",
+      "name": "Elena Rostova",
+      "birthDate": "1973",
+      "deathDate": "",
+      "location": "Chicago, IL",
+      "gender": "Female",
+      "maritalStatus": "Married",
+      "marriageDate": "1998",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "p3",
+      "parentIds": [],
+      "childrenIds": [
+        "p6",
+        "p7"
+      ]
+    },
+    "p5": {
+      "id": "p5",
+      "side": "paternal",
+      "name": "Sarah Pendelton",
+      "birthDate": "1975",
+      "deathDate": "",
+      "location": "Seattle, WA",
+      "gender": "Female",
+      "maritalStatus": "Single",
+      "marriageDate": "",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": null,
+      "parentIds": [
+        "p1",
+        "p2"
+      ],
+      "childrenIds": []
+    },
+    "p6": {
+      "id": "p6",
+      "side": "paternal",
+      "name": "Maya Pendelton",
+      "birthDate": "2001",
+      "deathDate": "",
+      "location": "Chicago, IL",
+      "gender": "Female",
+      "maritalStatus": "Single",
+      "marriageDate": "",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": null,
+      "parentIds": [
+        "p3",
+        "p4"
+      ],
+      "childrenIds": []
+    },
+    "p7": {
+      "id": "p7",
+      "side": "paternal",
+      "name": "Leo Pendelton",
+      "birthDate": "2004",
+      "deathDate": "",
+      "location": "Chicago, IL",
+      "gender": "Male",
+      "maritalStatus": "Single",
+      "marriageDate": "",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": null,
+      "parentIds": [
+        "p3",
+        "p4"
+      ],
+      "childrenIds": []
+    },
+    "m1": {
+      "id": "m1",
+      "side": "maternal",
+      "name": "Victor Rostov",
+      "birthDate": "1944",
+      "deathDate": "2012",
+      "location": "Minneapolis, MN",
+      "gender": "Male",
+      "maritalStatus": "Married",
+      "marriageDate": "1970",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "m2",
+      "parentIds": [],
+      "childrenIds": [
+        "m3",
+        "m5"
+      ]
+    },
+    "m2": {
+      "id": "m2",
+      "side": "maternal",
+      "name": "Nadia Volkova",
+      "birthDate": "1949",
+      "deathDate": "",
+      "location": "Minneapolis, MN",
+      "gender": "Female",
+      "maritalStatus": "Married",
+      "marriageDate": "1970",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "m1",
+      "parentIds": [],
+      "childrenIds": [
+        "m3",
+        "m5"
+      ]
+    },
+    "m3": {
+      "id": "m3",
+      "side": "maternal",
+      "name": "Elena Rostova",
+      "birthDate": "1973",
+      "deathDate": "",
+      "location": "Chicago, IL",
+      "gender": "Female",
+      "maritalStatus": "Married",
+      "marriageDate": "1998",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "m4",
+      "parentIds": [
+        "m1",
+        "m2"
+      ],
+      "childrenIds": [
+        "m6"
+      ]
+    },
+    "m4": {
+      "id": "m4",
+      "side": "maternal",
+      "name": "David Pendelton",
+      "birthDate": "1971",
+      "deathDate": "",
+      "location": "Chicago, IL",
+      "gender": "Male",
+      "maritalStatus": "Married",
+      "marriageDate": "1998",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": "m3",
+      "parentIds": [],
+      "childrenIds": [
+        "m6"
+      ]
+    },
+    "m5": {
+      "id": "m5",
+      "side": "maternal",
+      "name": "Alexei Rostov",
+      "birthDate": "1977",
+      "deathDate": "",
+      "location": "Denver, CO",
+      "gender": "Male",
+      "maritalStatus": "Single",
+      "marriageDate": "",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": null,
+      "parentIds": [
+        "m1",
+        "m2"
+      ],
+      "childrenIds": []
+    },
+    "m6": {
+      "id": "m6",
+      "side": "maternal",
+      "name": "Maya Pendelton",
+      "birthDate": "2001",
+      "deathDate": "",
+      "location": "Chicago, IL",
+      "gender": "Female",
+      "maritalStatus": "Single",
+      "marriageDate": "",
+      "notes": "",
+      "photo": "",
+      "jointPhoto": "",
+      "spouseId": null,
+      "parentIds": [
+        "m3",
+        "m4"
+      ],
+      "childrenIds": []
+    }
+  }
+}
