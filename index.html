@@ -236,7 +236,7 @@
         .app-viewer-full .tw12-gui-img { width: auto; height: auto; max-width: 100%; max-height: 100%;
             min-height: 0; margin: auto; object-fit: contain; }
         .app-viewer-full #tw12GuiStatus { flex: none; text-align: center; max-width: 1100px; }
-        .app-viewer-full #tw12GuiSetup, .app-viewer-full #tw12BackendLogWrap { flex: none; width: min(1100px, 100%); margin: 4px auto; }
+        .app-viewer-full #tw12GuiSetupNote, .app-viewer-full #tw12BackendLogWrap { flex: none; width: min(1100px, 100%); margin: 4px auto; }
         .app-viewer-full #appViewerFrame { flex: 1; min-height: 0; height: auto !important; }
         .dc-left { min-width: 0; }
         .dc-divider { cursor: col-resize; border: 0; padding: 0; background: transparent; position: relative; min-height: 200px; }
@@ -1416,22 +1416,10 @@
               <button type="button" class="secondary" onclick="tw12GuiFetchFrame(true)">↻ GUI</button>
             </div>
             <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
-            <details id="tw12GuiSetup">
-              <summary id="tw12GuiSetupSummary" style="cursor:pointer; color:#e6edf3; font-size:14px; font-weight:600;">First-run setup / Gemini API key</summary>
-              <p class="tw12-note" id="tw12GuiSetupNote">Keys pull from Engine settings for all providers
-                (saved Engine Apply keys or their .env vars; Gemini from the Google GenAI slot,
-                os_system linux) — no typing needed when Engine is configured, and this
-                section then collapses to complete. A key typed here overrides Engine/.env
-                for that field, is saved only to the app's own config on this server,
-                and is never stored in the browser or shown in chat/logs.</p>
-              <label for="tw12GuiSetupKey">Gemini API key (entered here only — never paste it in chat)</label>
-              <input id="tw12GuiSetupKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="AIza…" style="width:100%; pointer-events:auto;" onkeydown="if(event.key==='Enter') tw12GuiSetup(false)">
-              <div class="tw12-row" style="margin-top:6px;">
-                <button type="button" class="primary" onclick="tw12GuiSetup(false)">Save key &amp; Run</button>
-                <button type="button" class="secondary" onclick="tw12GuiSetup(true)">No key — use a local model &amp; Run</button>
-                <span class="tw12-note" id="tw12GuiSetupStatus"></span>
-              </div>
-            </details>
+            <!-- No separate external key input (Hoang, Dec 25): manual
+                 entry happens in the app GUI itself above. This is a
+                 status/instruction line only -- no input, no buttons. -->
+            <p class="tw12-note" id="tw12GuiSetupNote" style="display:none;"></p>
           </div>
 
           <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin"
@@ -9243,40 +9231,32 @@ async function tw12GuiCheckStatus() {
       img.classList.toggle('pointer-cursor', st.cursor === 'pointer');
       img.title = st.tooltip || '';
     }
-    const setupStatus = tw12El('tw12GuiSetupStatus');
-    const setupBox = tw12El('tw12GuiSetup');
-    const setupSummary = tw12El('tw12GuiSetupSummary');
-    if (setupSummary) setupSummary.textContent = st.waiting_for_setup
-      ? '⚠ First-run setup needed — no GUI will appear until this is done.'
-      : st.setup_configured
-        ? 'First-run setup / Gemini API key — complete (' +
+    /* Manual key entry is in the app GUI itself (Hoang, Dec 25) --
+       there is deliberately NO separate external key input/form.
+       This note only says where to type and whether config saving
+       is blocked; the streamed GUI above is the one input surface. */
+    const setupNote = tw12El('tw12GuiSetupNote');
+    if (setupNote) {
+      let note = '';
+      if (st.setup_config_error) {
+        note = '⚠️ Unable to save config: ' + st.setup_config_error +
+          ' Fix that, then ↻ Restart and enter the key in the GUI above.';
+      } else if (st.waiting_for_setup) {
+        note = (st.gemini_key_from_engine || st.gemini_key_from_env)
+          ? '🔑 Initializing the Gemini key from Engine settings…'
+          : '🔑 Enter the key in the GUI itself: click the initialize / ' +
+            'API-key field in the window above, type or paste the key, ' +
+            'then click \u25b8 INITIALISE SYSTEMS in the GUI. There is no separate form. ' +
+            '(Or set the Google GenAI key in Engine and Apply.)';
+      } else if (st.setup_configured) {
+        note = '✅ Setup complete (' +
           (st.setup_source === 'engine' ? 'Gemini key from Engine settings' :
            st.setup_source === 'env' ? 'Gemini key from .env' :
-           st.setup_source === 'manual' ? 'Gemini key saved' :
            st.setup_source === 'local' ? 'local pipeline engine' :
-           'Gemini key saved') + ')'
-        : 'First-run setup / Gemini API key';
-    if (setupBox && st.setup_configured && !st.waiting_for_setup &&
-        document.activeElement !== tw12El('tw12GuiSetupKey')) {
-      setupBox.open = false;
-    }
-    if (st.setup_source === 'engine' || st.setup_source === 'env') {
-      const fromEngine = st.setup_source === 'engine';
-      if (setupStatus) setupStatus.textContent =
-        '✅ Gemini key initialized from ' + (fromEngine
-          ? 'Engine settings (Google GenAI slot; all configured providers synced)'
-          : '.env (' + (st.gemini_env_var || 'GEMINI_API_KEY') + ')') +
-        ' — no typing needed. Type a different key only to override it.';
-      const keyInput = tw12El('tw12GuiSetupKey');
-      if (keyInput) keyInput.placeholder =
-        'Initialized from ' + (fromEngine ? 'Engine settings' : '.env') +
-        ' — type/paste only to override…';
-    } else if (st.setup_source === 'manual') {
-      if (setupStatus) setupStatus.textContent =
-        '✅ Gemini key configured manually (overrides Engine settings/.env).';
-    } else if (st.setup_source === 'local') {
-      if (setupStatus) setupStatus.textContent =
-        '✅ Running with a local model (no key).';
+           'Gemini key saved from the GUI') + ').';
+      }
+      setupNote.textContent = note;
+      setupNote.style.display = note ? 'block' : 'none';
     }
     if (st.setup_restart_needed && !tw12Gui.paused &&
         !tw12GuiGuardDone('env', st)) {
@@ -9290,20 +9270,18 @@ async function tw12GuiCheckStatus() {
       return;
     }
     if (st.waiting_for_setup) {
-      tw12GuiStatus('Waiting on first-run setup — ' + (st.gemini_key_from_engine || st.gemini_key_from_env
-        ? 'initializing the Gemini key from Engine settings…'
-        : 'no Gemini key in Engine settings or the server .env, so type/paste the key in the 🔑 Initialize key form below, then Save key & Run (or set the Google GenAI key in Engine and Apply).'));
-      const setup = tw12El('tw12GuiSetup');
-      if (setup) setup.open = true;
-      const keyInput = tw12El('tw12GuiSetupKey');
-      if (keyInput && !st.gemini_key_from_engine && !st.gemini_key_from_env &&
-          tw12Gui.setupFocusedFor !== tw12Gui.app &&
-          document.activeElement !== keyInput) {
-        tw12Gui.setupFocusedFor = tw12Gui.app;
-        keyInput.focus();
+      tw12GuiStatus(st.setup_config_error
+        ? '⚠️ Unable to save config — ' + st.setup_config_error
+        : 'Waiting on first-run setup — ' + (st.gemini_key_from_engine || st.gemini_key_from_env
+          ? 'initializing the Gemini key from Engine settings…'
+          : 'click the initialize / API-key field in the GUI above, type or paste the key there, then click \u25b8 INITIALISE SYSTEMS in the GUI.'));
+      /* Focus the streamed GUI (not any external input) so typing and
+         paste relay straight into Mark's own initialize field. */
+      const img = tw12El('tw12GuiImg');
+      if (img && document.activeElement !== img &&
+          !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) {
+        img.focus({ preventScroll: true });
       }
-    } else if (st.setup_configured) {
-      tw12Gui.setupFocusedFor = null;
     }
     tw12Gui.initializing = !!st.initializing;
     if (st.gui_ready && !st.initializing) {
@@ -9396,7 +9374,7 @@ function tw12GuiStop() {
   if (tw12Gui.timer) clearInterval(tw12Gui.timer);
   if (tw12Gui.statusTimer) clearInterval(tw12Gui.statusTimer);
   tw12Gui.timer = null; tw12Gui.statusTimer = null;
-  tw12Gui.setupFocusedFor = null; tw12Gui.paused = false;
+  tw12Gui.paused = false;
   /* autoRestarted/envRestarted guards deliberately NOT cleared:
      clearing them here re-fired restarts on every View/tab return. */
   tw12Gui.app = null;
@@ -9423,45 +9401,6 @@ async function tw12GuiRestart() {
   tw12Gui.restarting = false;
   tw12PollBackend(app);
   tw12GuiStart(app);
-}
-async function tw12GuiSetup(localOnly) {
-  const app = tw12Gui.app || tw12ViewedApp;
-  if (!app) return;
-  const status = tw12El('tw12GuiSetupStatus');
-  const key = tw12El('tw12GuiSetupKey').value.trim();
-  if (!localOnly && key.length <= 15) {
-    status.textContent = 'Enter the full Gemini API key, or choose “No key — use a local model”.';
-    return;
-  }
-  tw12El('tw12GuiSetupKey').value = ''; /* cleared before sending, never kept */
-  status.textContent = 'Saving setup…';
-  try {
-    const saved = await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/setup',
-      tw12JsonOpts('POST', { gemini_api_key: key, local_only: localOnly }));
-    tw12El('tw12GuiSetupKey').value = ''; /* never kept in the browser */
-    status.textContent = '✅ Setup saved (os_system: ' + (saved.os_system || 'linux') +
-      ') — restarting the app so it picks up the key…';
-    /* Atomic restart endpoint, not stop+Run: Run was silently dropped
-       by the per-app op guard while status was "waiting", leaving the
-       old process (or no process) stuck on Initializing. */
-    delete tw12AppOps[app];
-    tw12ShowBackendState(app, { status: 'starting', message: 'Restarting after setup…' });
-    try {
-      const restarted = await tw12OwnerJson('/api/apps/' + encodeURIComponent(app) + '/gui/restart',
-        tw12JsonOpts('POST', {}));
-      if (restarted && restarted.note && /^Already running/.test(restarted.note)) {
-        status.textContent = '⚠️ Setup saved, but the old process would not stop — press Stop, wait for stopped, then Run.';
-      } else {
-        status.textContent = '✅ Setup saved — app restarting; initializing progress shows above the GUI.';
-      }
-      if (restarted && restarted.backend) tw12ShowBackendState(app, restarted.backend);
-    } catch (e2) {
-      status.textContent = 'Setup saved. Restart failed: ' + e2.message + ' — press Stop, wait for stopped, then Run.';
-    }
-    tw12GuiStart(app);
-    tw12PollBackend(app);
-    tw12GuiCheckStatus();
-  } catch (e) { status.textContent = 'Setup failed: ' + e.message; }
 }
 function tw12GuiScroll(dir) {
   tw12GuiSend({ type: 'key', key: dir < 0 ? 'PageUp' : 'PageDown' });

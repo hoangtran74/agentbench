@@ -3471,6 +3471,60 @@ GUI bridge. Owner token required, same as Import.</p>
 """
 
 
+# Empty template only -- NO real key ever goes in the repo. The
+# tracked copy lives at seed-workspace/apps/Mark-LVIII/config/
+# api_keys.json; the runtime copy at apps/Mark-LVIII/config/
+# api_keys.json is gitignored/dockerignored and seeded missing-only
+# from this template, then written by Mark's GUI / Engine key-pull.
+MARK_LVIII_CONFIG_TEMPLATE = {
+    "os_system": "linux",
+    "gemini_api_key": "",
+    "local_only": False,
+}
+
+
+def seed_mark_lviii_config_template():
+    """Seed apps/Mark-LVIII/config/api_keys.json missing-only.
+
+    Hoang asked for the file in the repo; only the empty template
+    structure is pushed (no real keys/secrets -- the runtime file is
+    gitignored). If the runtime file is missing (fresh clone, config
+    dir not in upstream git), create it from the template so Mark's
+    GUI initialize field has a writable file to save into. An
+    existing file -- empty, invalid, or holding a real key -- is
+    NEVER overwritten here (empty/invalid repair is
+    initialize_gemini_from_env's job, preserving manual keys)."""
+    try:
+        if not os.path.isdir(APPS_DIR):
+            return
+        for entry in os.listdir(APPS_DIR):
+            if entry.lower() != "mark-lviii":
+                continue
+            folder = os.path.join(APPS_DIR, entry)
+            if not os.path.isdir(folder):
+                continue
+            config_dir = os.path.join(folder, "config")
+            config_path = os.path.join(config_dir, "api_keys.json")
+            if os.path.exists(config_path):
+                return  # missing-only: never overwrite a runtime config
+            os.makedirs(config_dir, exist_ok=True)
+            tmp = config_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(MARK_LVIII_CONFIG_TEMPLATE, f, indent=2)
+                f.write("\n")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, config_path)
+            log_console("APPS", "Seeded Mark-LVIII config template "
+                                "(empty api_keys.json, missing-only; "
+                                "enter the key in the GUI or Engine).")
+            return
+    except Exception as e:  # never block the apps list on seeding
+        log_console("APPS", f"Mark-LVIII config template seed failed: {e}")
+
+
 def seed_mark_lviii_placeholder():
     """Show Mark-LVIII in Apps on localhost even before it is cloned.
 
@@ -3745,6 +3799,7 @@ def seed_builtin_apps():
 
 def list_apps_info() -> list:
     seed_mark_lviii_placeholder()
+    seed_mark_lviii_config_template()
     seed_builtin_apps()
     _seed_youtube_console_files()
     _migrate_youtube_streamlit_headless()
@@ -7849,7 +7904,6 @@ try:
         ("/api/twelfth/apps/{name}/gui/status", "/api/apps/{name}/gui/status"),
         ("/api/twelfth/apps/{name}/gui/screenshot", "/api/apps/{name}/gui/frame"),
         ("/api/twelfth/apps/{name}/gui/input", "/api/apps/{name}/gui/input"),
-        ("/api/twelfth/apps/{name}/gui/setup", "/api/apps/{name}/gui/setup"),
         ("/api/twelfth/apps/{name}/gui/audio/stream", "/api/apps/{name}/audio/stream"),
         ("/api/twelfth/apps/{name}/gui/audio/status", "/api/apps/{name}/audio/status"),
         ("/api/twelfth/apps/{name}/gui/audio/test-tone", "/api/apps/{name}/audio/test"),

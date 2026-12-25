@@ -116,6 +116,18 @@ if [ "$(id -u)" = "0" ]; then
       chown -R agentbench:agentbench "$dir" 2>/dev/null || true
     fi
   done
+  # Mark-LVIII (and any GUI app) saves its own config from inside
+  # the GUI: apps/*/config must be writable by the app user, or the
+  # GUI save fails ("unable to save config") and api_keys.json is
+  # left empty. Host bind-mount files may be root/host-owned, so
+  # chown those config dirs/files explicitly (best-effort; Docker
+  # Desktop virtualises ownership and may no-op harmlessly).
+  if [ -d "$WS/apps" ]; then
+    find "$WS/apps" -maxdepth 2 -type d -name config \
+      -exec chown -R agentbench:agentbench {} + 2>/dev/null || true
+    find "$WS/apps" -maxdepth 3 -type f -name api_keys.json \
+      -exec chown agentbench:agentbench {} + -exec chmod 600 {} + 2>/dev/null || true
+  fi
   runuser -u agentbench -- test -r "$WS" 2>/dev/null || fail_plain
   runuser -u agentbench -- test -w "$WS" 2>/dev/null || fail_plain
   exec runuser -u agentbench -- "$@"

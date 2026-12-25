@@ -2,3 +2,8 @@
 __pycache__/
 *.pyc
 *.muse-github-snapshot-sync.json
+# Runtime app config may hold real keys (entered in the GUI / pulled
+# from Engine) -- never commit it. Only the empty seed template is
+# tracked; it is seeded missing-only into apps/Mark-LVIII/config/.
+**/config/api_keys.json
+!seed-workspace/apps/Mark-LVIII/config/api_keys.json

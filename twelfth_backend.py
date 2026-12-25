@@ -218,13 +218,6 @@ class GuiInput(BaseModel):
     shift: bool = False
 
 
-class SetupReq(BaseModel):
-    gemini_api_key: str | None = None
-    local_only: bool | None = None
-    pipeline: str | None = None
-    extra: dict = Field(default_factory=dict)
-
-
 class AppDataReq(BaseModel):
     data: dict = Field(default_factory=dict)
 
@@ -597,14 +590,85 @@ def register_twelfth(app, ctx):
         return True
 
     def _write_api_keys_config(folder, config):
+        """Atomically write config/api_keys.json (0600), creating the
+        config dir. Hoang: "unable to save config" + an empty file --
+        a plain open('w') truncates first, so a failed save leaves an
+        empty file and Mark hangs INITIALISING with no setup field.
+        Write a temp file in the same dir, fsync, then os.replace, so
+        the config is never empty/half-written. A read-only existing
+        file in a writable dir is replaced (new file owned by the app
+        user, so Mark's own GUI save can write it afterwards); a
+        read-only dir falls back to a direct write if the file itself
+        is writable. Raises OSError with the path/reason (never a key
+        value) when neither works, for a plain setup_config_error."""
         config_dir = os.path.join(folder, "config")
         os.makedirs(config_dir, exist_ok=True)
+        # Best effort: a host-owned config dir from the bind mount may
+        # be read-only for the container user; chmod helps when we own
+        # it, and the entrypoint chowns apps/*/config as root.
+        try:
+            os.chmod(config_dir, 0o700)
+        except OSError:
+            pass
         config_path = os.path.join(config_dir, "api_keys.json")
-        tmp = config_path + ".tmp"
-        Path(tmp).write_text(json.dumps(config, indent=2))
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, config_path)
+        payload = json.dumps(config, indent=2) + "\n"
+        tmp = f"{config_path}.tmp-{os.getpid()}"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, config_path)
+        except OSError as atomic_err:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            # Dir not writable for rename/temp, but the existing file
+            # may be: direct write as a fallback (still complete
+            # payload in one write, then fsync).
+            try:
+                with open(config_path, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            except OSError:
+                raise OSError(
+                    f"cannot write {config_path} ({atomic_err.strerror or atomic_err}); "
+                    "the config folder/file is not writable by the app "
+                    "user -- check host ./workspace permissions, then "
+                    "recreate (docker compose up --build "
+                    "--force-recreate, never down -v)") from atomic_err
+        try:
+            os.chmod(config_path, 0o600)
+        except OSError:
+            pass
         return config_path
+
+    def _config_file_state(config_path):
+        """missing | empty | invalid | ok -- an empty/invalid
+        api_keys.json must be repaired to valid JSON before Mark
+        starts, or its GUI initialize field never appears and it
+        hangs on INITIALISING (Hoang, Dec 25)."""
+        if not os.path.isfile(config_path):
+            return "missing", {}
+        try:
+            raw = Path(config_path).read_text(encoding="utf-8")
+        except OSError:
+            return "invalid", {}
+        if not raw.strip():
+            return "empty", {}
+        try:
+            loaded = json.loads(raw)
+        except Exception:
+            return "invalid", {}
+        if not isinstance(loaded, dict):
+            return "invalid", {}
+        return "ok", loaded
 
     # Engine provider -> (config field, env vars). Mark-LVIII reads
     # gemini_api_key; the other fields are written too so the app
@@ -686,15 +750,8 @@ def register_twelfth(app, ctx):
         env_key = gemini[0] if gemini and gemini[1] == "env" else ""
         env_var = gemini[2] if gemini else None
         config_path = os.path.join(folder, "config", "api_keys.json")
-        config = {}
-        config_exists = os.path.isfile(config_path)
-        if config_exists:
-            try:
-                loaded = json.loads(Path(config_path).read_text())
-                if isinstance(loaded, dict):
-                    config = loaded
-            except Exception:
-                config = {}
+        config_state, config = _config_file_state(config_path)
+        config_exists = config_state != "missing"
         applies = (exact.lower() == "mark-lviii" or
                    (config_exists and "gemini_api_key" in config))
         source_record = _load_setup_source(exact)
@@ -711,15 +768,17 @@ def register_twelfth(app, ctx):
         gemini_managed = bool(existing_hash and
                               field_hashes.get("gemini_api_key") == existing_hash)
         # Upstream Mark-LVIII _check_config(): os_system present AND
-        # (gemini_api_key or local_only or providers.mode == pipeline);
-        # is_configured() also requires len(key) > 15. Mirror that so
-        # setup_configured/waiting_for_setup never claim ready when the
-        # Qt setup overlay is still blocking wait_for_api_key().
+        # (gemini_api_key or local_only or providers.mode == pipeline).
+        # Mirror that so setup_configured/waiting_for_setup never
+        # claim ready when the Qt INITIALISATION REQUIRED overlay is
+        # still blocking wait_for_api_key(); confirming in that
+        # overlay writes the config and releases the wait in the
+        # same process, no restart needed.
         _providers = config.get("providers") if isinstance(
             config.get("providers"), dict) else {}
         result = {"setup_configured": bool(
                       _valid_os_system(config.get("os_system")) and
-                      ((has_real_key and len(existing) > 15) or
+                      (has_real_key or
                        config.get("local_only") or
                        str(_providers.get("mode") or "").lower() == "pipeline")),
                   "setup_changed_fields": [],
@@ -734,11 +793,40 @@ def register_twelfth(app, ctx):
                   "engine_providers_configured": sorted(provider_keys),
                   "setup_applies": applies,
                   "setup_config_repaired": False,
+                  "setup_config_error": None,
+                  "config_file_state": config_state,
+                  "config_writable": None,
                   "os_system": config.get("os_system")}
         if not applies or not os.path.isdir(folder):
             return result
         changed = False
         changed_fields = []
+        if config_state != "ok":
+            # Empty/invalid/missing api_keys.json: repair to valid
+            # JSON (os_system + any Engine keys below) BEFORE Mark
+            # starts, so its own GUI initialize field appears instead
+            # of hanging INITIALISING on an empty file. Manual entry
+            # then happens in the GUI itself; there is no separate
+            # external key input.
+            changed = True
+            changed_fields.append("config_file")
+            result["setup_config_repaired"] = True
+            log_console("APPS", f"Repaired {exact} config/api_keys.json "
+                                f"(was {config_state}); valid JSON written "
+                                "so the GUI initialize field can save")
+        elif not os.access(config_path, os.W_OK):
+            # Existing valid config the app user cannot write: Mark's
+            # GUI save would fail ("unable to save config"). Rewrite
+            # it atomically (same content) so the file is owned by /
+            # writable by the app user; if the dir is not writable
+            # either, the write below surfaces a plain error.
+            try:
+                os.chmod(config_path, 0o600)
+            except OSError:
+                pass
+            if not os.access(config_path, os.W_OK):
+                changed = True
+                changed_fields.append("config_writable")
         if _normalize_os_system(config):
             changed = True
             changed_fields.append("os_system")
@@ -769,13 +857,27 @@ def register_twelfth(app, ctx):
             config["local_only"] = False
             changed = True
             changed_fields.append("local_only")
+        write_error = None
         if changed:
-            _write_api_keys_config(folder, config)
-        if wrote:
+            try:
+                _write_api_keys_config(folder, config)
+            except OSError as exc:
+                write_error = str(exc)
+                result["setup_config_error"] = write_error
+                log_console("APPS", f"Unable to save config for {exact}: "
+                                    f"{write_error}")
+        result["config_writable"] = bool(
+            os.path.isfile(config_path) and os.access(config_path, os.W_OK))
+        if result["config_writable"]:
+            result["config_file_state"] = _config_file_state(config_path)[0]
+        if wrote and not write_error:
             gemini_source = gemini[1] if gemini else "engine"
-            _save_setup_source(
-                exact, gemini_source,
-                gemini[0] if gemini else "", field_hashes=field_hashes)
+            try:
+                _save_setup_source(
+                    exact, gemini_source,
+                    gemini[0] if gemini else "", field_hashes=field_hashes)
+            except OSError:
+                pass
             log_console("APPS", f"API keys for {exact} initialized from "
                                 f"Engine settings ({', '.join(wrote)}; "
                                 "values not logged)")
@@ -786,20 +888,27 @@ def register_twelfth(app, ctx):
         # later Engine change is recognised as ours to update.
         elif provider_keys and field_hashes != \
                 (source_record.get("field_hashes") or {}):
-            _save_setup_source(
-                exact, (gemini[1] if gemini else
-                        source_record.get("source") or "engine"),
-                gemini[0] if gemini else existing,
-                field_hashes=field_hashes)
+            try:
+                _save_setup_source(
+                    exact, (gemini[1] if gemini else
+                            source_record.get("source") or "engine"),
+                    gemini[0] if gemini else existing,
+                    field_hashes=field_hashes)
+            except OSError:
+                pass
         existing = str(config.get("gemini_api_key") or "").strip()
         has_real_key = bool(existing) and not _is_placeholder_key(existing)
         _providers = config.get("providers") if isinstance(
             config.get("providers"), dict) else {}
         result["setup_configured"] = bool(
             _valid_os_system(config.get("os_system")) and
-            ((has_real_key and len(existing) > 15) or
+            (has_real_key or
              config.get("local_only") or
              str(_providers.get("mode") or "").lower() == "pipeline"))
+        if write_error and config_state != "ok":
+            # Values exist only in memory; nothing was saved, so do
+            # not claim setup complete (plain error above instead).
+            result["setup_configured"] = False
         result["setup_changed_fields"] = changed_fields
         # Only a Gemini/os_system/local_only change can unblock or
         # reconfigure the running Qt app. Rewriting another provider
@@ -810,6 +919,7 @@ def register_twelfth(app, ctx):
         # Mark rewrites config -> poll -> restart, so INITIALISING
         # never cleared and tab switches appeared to restart it.
         result["gemini_config_changed"] = bool(
+            not write_error and
             {"gemini_api_key", "os_system", "local_only"} &
             set(changed_fields))
         if config.get("local_only") and not has_real_key:
@@ -1838,7 +1948,7 @@ def register_twelfth(app, ctx):
                  "client_secrets.json") or \
                 os.path.basename(full).startswith(".env"):
             return _err(403, "Secret config files are never served; "
-                             "set keys via .env / Engine / the setup form.")
+                             "set keys via .env / Engine / the app GUI itself.")
         if os.path.getsize(full) > MAX_TEXT_BYTES:
             return _err(413, f"File is larger than {MAX_TEXT_BYTES // 1024} KB; "
                              "open it from Files/download instead.")
@@ -2691,8 +2801,8 @@ def register_twelfth(app, ctx):
                    "App is initializing after setup (connecting to Gemini/audio)."
         if any(k in log for k in ("api key", "api_key", "wait_for_api_key", "setup")):
             return ("Process is alive but waiting on first-run setup "
-                    "(API-key/config screen) — complete the setup form, "
-                    "then restart the backend.")
+                    "(API-key/config screen) — enter the key in the "
+                    "GUI itself and click INITIALISE SYSTEMS there.")
         return ("Process is alive but not ready yet; it may still be "
                 "starting, connecting to Gemini Live, opening audio, or "
                 "waiting on a GUI/setup screen. "
@@ -3546,6 +3656,9 @@ def register_twelfth(app, ctx):
                 # because it has no listening port.
                 "auto_restart_recommended": bool(stale_bridge),
                 "setup_config_repaired": setup.get("setup_config_repaired", False),
+                "setup_config_error": setup.get("setup_config_error"),
+                "config_file_state": setup.get("config_file_state"),
+                "config_writable": setup.get("config_writable"),
                 "os_system": setup.get("os_system"),
                 "setup_configured": setup_configured,
                 "setup_source": setup["setup_source"],
@@ -4209,57 +4322,6 @@ def register_twelfth(app, ctx):
             Path(pairing_path(exact)).write_text(json.dumps(record))
             return _err(403, "Pairing key does not match.")
         return {"ok": True, "paired": True}
-
-    @app.post("/api/twelfth/apps/{name}/gui/setup")
-    def gui_setup(request: Request, name: str, req: SetupReq):
-        """First-run setup form: writes config/api_keys.json (0600).
-        The key value is never logged or echoed back."""
-        if (r := gate(request)) is not None:
-            return r
-        folder, exact = app_folder(name)
-        if not os.path.isdir(folder):
-            return _err(404, f"apps/{exact}/ does not exist.")
-        config_dir = os.path.join(folder, "config")
-        os.makedirs(config_dir, exist_ok=True)
-        config_path = os.path.join(config_dir, "api_keys.json")
-        config = {}
-        try:
-            config = json.loads(Path(config_path).read_text())
-        except Exception:
-            pass
-        if req.gemini_api_key:
-            config["gemini_api_key"] = req.gemini_api_key.strip()
-            _normalize_os_system(config)
-        if req.local_only is not None:
-            config["local_only"] = bool(req.local_only)
-            _normalize_os_system(config)
-        if req.pipeline:
-            config["pipeline"] = req.pipeline
-        for k, v in (req.extra or {}).items():
-            if re.match(r"^[A-Za-z0-9_.-]{1,64}$", k):
-                config[k] = v
-        _write_api_keys_config(folder, config)
-        if req.gemini_api_key:
-            _fh = dict(_load_setup_source(exact).get("field_hashes") or {})
-            _fh.pop("gemini_api_key", None)
-            _save_setup_source(exact, "manual", req.gemini_api_key.strip(),
-                               field_hashes=_fh)
-        elif req.local_only:
-            _save_setup_source(exact, "local")
-        log_console("APPS", f"Setup config written for {exact} "
-                            f"(keys: {', '.join(sorted(config))}; values not logged)")
-        return {"ok": True, "name": exact,
-                "config_path": rel_of(config_path),
-                "configured_keys": sorted(config),
-                "setup_configured": bool(
-                    _valid_os_system(config.get("os_system")) and
-                    (len(str(config.get("gemini_api_key") or "")) > 15 or
-                     config.get("local_only"))),
-                "setup_source": ("manual" if req.gemini_api_key else
-                                 "local" if req.local_only else None),
-                "os_system": config.get("os_system"),
-                "restart_required": True,
-                "note": "Restart the backend to pick up the new config."}
 
     # ======================================================================
     # Per-app data folder (item 31) + script delivery (item 32)

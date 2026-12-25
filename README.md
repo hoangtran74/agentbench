@@ -379,15 +379,26 @@ Google GenAI slot (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), plus
 `openai_api_key`, `anthropic_api_key`, `openrouter_api_key`,
 `groq_api_key`, `deepseek_api_key`, `xai_api_key`, `mistral_api_key`,
 `azure_openai_api_key` and `custom_ai_api_key` when configured. No key
-typing is needed in the 🔑 Initialize key form; the form shows
-"initialized from Engine settings" without any value, and keys are
+typing is needed. There is deliberately **no separate external key
+input**: manual entry happens in Mark-LVIII's own GUI
+(INITIALISATION REQUIRED overlay — click its GEMINI API KEY field in
+the streamed window, type/paste, click ▸ INITIALISE SYSTEMS; that
+writes the config and releases the wait in the same process, no
+restart). The viewer only shows a status line ("initialized from
+Engine settings" / where to type) without any value, and keys are
 never echoed, logged, served by Files/IDE, or committed. A value typed
-manually in the form overrides Engine/.env for that field and is never
+manually in the GUI overrides Engine/.env for that field and is never
 overwritten; changing a key in Engine (Apply) or `.env` updates an
 Engine-initialized config on the next Run/status and restarts a waiting
 app once. `os_system` is written as `linux` in Docker. Setup writes a valid
 `os_system` (`linux` in Docker; earlier `agentbench` values are repaired
-on Run/status and the app restarts), Save setup restarts atomically, and
+on Run/status). An empty/invalid/missing `config/api_keys.json` is
+repaired to valid JSON before Mark starts (atomic temp-file replace,
+config dir created, 0600; a read-only file in a writable dir is
+replaced so the GUI save can write it, and the entrypoint chowns
+`apps/*/config` to the app user) — a failed save is shown plainly as
+"Unable to save config: …" in the viewer/Console instead of hanging
+on INITIALISING with an empty file, and
 the GUI panel shows initializing elapsed time plus the backend-log
 diagnosis, flagging stuck after 60s. Mark-LVIII is a Qt window with no
 listening port, so ready/initializing is judged by its own log marker
