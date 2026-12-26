@@ -414,7 +414,7 @@ class MainWindow(QMainWindow):
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
         self._codejob_sig.connect(self._show_code_job)
-        self._reconfig_sig.connect(self._show_setup)
+        self._reconfig_sig.connect(self._prompt_reconfig)
         self._camera_sig.connect(self._show_camera_frame)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
@@ -3210,31 +3210,66 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_state_chip"):
             self._state_chip.set_state(state)
 
-    def _check_config(self) -> bool:
+    def _config_shape(self) -> dict:
+        """Setup-relevant config shape, values never included.
+
+        Logged while INITIALISING waits so a paste names the exact
+        trap (os/key/local/providers) without ever printing a key."""
         d = _read_full_config()
-        if str(d.get("os_system") or "").strip().lower() not in (
-                "windows", "mac", "linux"):
-            return False
         providers = d.get("providers") if isinstance(d.get("providers"), dict) else {}
-        key = d.get("gemini_api_key")
-        key = key.strip() if isinstance(key, str) else ""
-        # Only an explicit true counts: the string "false" is truthy
-        # in Python and used to pass setup while disabling Gemini.
+        key = ""
+        for field in ("gemini_api_key", "google_api_key",
+                      "google_genai_api_key", "genai_api_key",
+                      "gemini_key", "api_key", "GEMINI_API_KEY",
+                      "GOOGLE_API_KEY"):
+            value = d.get(field)
+            if isinstance(value, str) and value.strip():
+                key = "".join(value.split()).strip("\"'")
+                break
         local = d.get("local_only")
         local = local if isinstance(local, bool) else \
             str(local or "").strip().lower() in ("true", "yes", "on", "1")
+        return {"os_system": str(d.get("os_system") or "").strip().lower() or None,
+                "key_present": bool(key), "local_only": local,
+                "providers_mode": str(providers.get("mode") or "").strip().lower() or None}
+
+    def _check_config(self) -> bool:
+        shape = self._config_shape()
+        if shape["os_system"] not in ("windows", "mac", "linux"):
+            return False
+        providers_mode = shape["providers_mode"]
+        key = shape["key_present"]
+        local = shape["local_only"]
         # A Gemini key, or a choice to run without one: a local engine needs no key.
-        return bool(key or local
-                    or str(providers.get("mode") or "").strip().lower() == "pipeline")
+        return bool(key or local or providers_mode == "pipeline")
+
+    def _hide_setup_overlays(self):
+        for w in self._popups():
+            if type(w).__name__ == "SetupOverlay":
+                try:
+                    w.hide()
+                except RuntimeError:
+                    pass
+        self._overlay = None
+
+    def _prompt_reconfig(self):
+        """Auth-error reconfig: show setup AND restart the config poll.
+
+        The poll timer only started when setup was waiting at window
+        construction; after a configured start it never ran, so a
+        fallback/Files config save during reconfig could never
+        release INITIALISING (only submitting in the overlay could)."""
+        self._ready = False
+        self._show_setup()
+        if not self._config_poll_tmr.isActive():
+            self._config_poll_tmr.start(1000)
 
     def _poll_config_ready(self):
         """Config set outside the GUI while setup was waiting: release
         the wait in this same process, no restart, GUI never asks."""
         if self._ready:
             self._config_poll_tmr.stop()
-            if self._overlay:
-                self._overlay.hide()
-                self._overlay = None
+            self._hide_setup_overlays()
             return
         if not self._check_config():
             # Fallback to the GUI itself: setup must stay reachable.
@@ -3257,9 +3292,7 @@ class MainWindow(QMainWindow):
             return
         self._config_poll_tmr.stop()
         self._ready = True
-        if self._overlay:
-            self._overlay.hide()
-            self._overlay = None
+        self._hide_setup_overlays()
         try:
             from core import gemini as _gemini
             _gemini.api_key(refresh=True)
@@ -3274,8 +3307,17 @@ class MainWindow(QMainWindow):
             f"{self._assistant_name} online. (config file set)")
 
     def _show_setup(self):
-        ov = SetupOverlay(self.centralWidget())
-        ov.done.connect(self._on_setup_done)
+        # Reuse a live overlay: reconfig used to stack a second one
+        # over the first and _on_setup_done hid only the newest.
+        ov = self._overlay
+        if ov is None:
+            for w in self._popups():
+                if type(w).__name__ == "SetupOverlay":
+                    ov = w
+                    break
+        if ov is None:
+            ov = SetupOverlay(self.centralWidget())
+            ov.done.connect(self._on_setup_done)
         self._show_popup(ov, 460, 440)
         self._overlay = ov
         key_input = getattr(ov, "_key_input", None)
@@ -3301,9 +3343,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(400, self._open_providers)
         self._config_poll_tmr.stop()
         self._ready = True
-        if self._overlay:
-            self._overlay.hide()
-            self._overlay = None
+        self._hide_setup_overlays()
         self._apply_state("LISTENING")
         self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")

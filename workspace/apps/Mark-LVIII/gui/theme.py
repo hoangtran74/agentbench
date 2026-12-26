@@ -82,7 +82,15 @@ def _read_full_config() -> dict:
     plain utf-8 + json.loads rejects the whole file, leaving the
     setup check waiting on a config that is actually set."""
     try:
-        data = json.loads(API_FILE.read_text(encoding="utf-8-sig"))
+        raw = API_FILE.read_bytes()
+        # A Windows editor may save UTF-16; utf-8-sig alone rejects
+        # the whole file and setup waits on a config that is set.
+        text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") \
+            else raw.decode("utf-8-sig")
+        data = json.loads(text)
+        if isinstance(data, dict) and isinstance(data.get("config"), dict) \
+                and "gemini_api_key" not in data and "os_system" not in data:
+            data = data["config"]
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}

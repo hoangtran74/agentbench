@@ -9296,7 +9296,13 @@ function tw12GuiPairBanner(text) {
 }
 function tw12GuiSetupFallbackShow(show) {
   const panel = tw12El('tw12GuiSetupFallback');
+  const wasShown = !!(panel && panel.classList.contains('show'));
   if (panel) panel.classList.toggle('show', !!show);
+  /* The panel sits below the streamed GUI; first appearance must
+     not be below the fold while INITIALISING stays on screen. */
+  if (show && !wasShown && panel) {
+    panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
   if (!show) {
     const form = tw12El('tw12GuiSetupFallbackForm');
     const openRow = tw12El('tw12GuiSetupFallbackOpenRow');
@@ -9342,7 +9348,10 @@ async function tw12GuiSetupFallbackSave(localOnly) {
       'Config saved — GUI leaves INITIALISING within ~1s.';
     tw12GuiStatus('✓ Fallback setup saved — Mark re-reads config and ' +
       'leaves INITIALISING without a restart…');
-    tw12Gui.setupWaitingSince = 0;
+    /* Keep the panel visible until setup actually releases: resetting
+       the wait clock hid it for another ~8s after a save that did
+       not release, exactly when it is needed again. */
+    tw12Gui.setupWaitingSince = Date.now() - 8000;
     setTimeout(() => { tw12GuiCheckStatus(); tw12GuiFetchFrame(true); }, 1500);
   } catch (e) {
     /* Keep the typed key in place on refusal; show the real error. */
@@ -9611,7 +9620,10 @@ async function tw12GuiCheckStatus() {
          polls every 6s, so the second waiting poll), and never
          steals focus from the GUI or its own key field. */
       if (!tw12Gui.setupWaitingSince) tw12Gui.setupWaitingSince = Date.now();
-      const waitedMs = Date.now() - tw12Gui.setupWaitingSince;
+      /* Backend wait time counts too: opening the viewer after the
+         GUI already waited minutes must not restart the 8s clock. */
+      const waitedMs = Math.max(Date.now() - tw12Gui.setupWaitingSince,
+        (st.setup_waiting_elapsed_sec || 0) * 1000);
       const dismissed = tw12Gui.setupFallbackDismissedFor &&
         tw12Gui.setupFallbackDismissedFor ===
           (tw12Gui.backendStarted || 'current');

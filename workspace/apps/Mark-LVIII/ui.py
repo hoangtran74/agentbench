@@ -264,9 +264,20 @@ class JarvisUI:
         # opened. Polling only the _ready flag left INITIALISING up
         # forever behind a correct config file. The window's own
         # 1s poll hides the overlay; this is the belt to its braces.
+        if not self._win._ready:
+            # Shape only, never a key value: a backend-log paste then
+            # names the exact trap instead of silent INITIALISING.
+            try:
+                print(f"[JARVIS] Waiting for setup: "
+                      f"{self._win._config_shape()} "
+                      f"(config/api_keys.json)", flush=True)
+            except Exception:
+                pass
         while not self._win._ready:
             if self._win._check_config():
                 self._win._ready = True
+                print("[JARVIS] Setup config set — leaving INITIALISING.",
+                      flush=True)
                 break
             time.sleep(0.5)
 

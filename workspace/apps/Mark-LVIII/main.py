@@ -326,8 +326,20 @@ def _render_prompt(template: str, values: dict) -> str:
 
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8-sig") as f:
-        return json.load(f)["gemini_api_key"]
+    raw = API_CONFIG_PATH.read_bytes()
+    text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") \
+        else raw.decode("utf-8-sig")
+    cfg = json.loads(text)
+    if isinstance(cfg, dict) and isinstance(cfg.get("config"), dict) \
+            and "gemini_api_key" not in cfg:
+        cfg = cfg["config"]
+    for field in ("gemini_api_key", "google_api_key",
+                  "google_genai_api_key", "genai_api_key", "gemini_key",
+                  "api_key", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        value = cfg.get(field) if isinstance(cfg, dict) else None
+        if isinstance(value, str) and value.strip():
+            return "".join(value.split()).strip("\"'")
+    return ""
 
 
 def _gemini_usable() -> bool:
@@ -3083,12 +3095,21 @@ def main():
 
     def runner():
         ui.wait_for_api_key()
-        jarvis = JarvisLive(ui)
-        holder["jarvis"] = jarvis
+        print("[JARVIS] Setup complete — starting engine...", flush=True)
         try:
+            jarvis = JarvisLive(ui)
+            holder["jarvis"] = jarvis
             asyncio.run(jarvis.run())
         except KeyboardInterrupt:
             print("\n🔴 Shutting down...")
+        except BaseException:
+            # Never silent INITIALISING: name the engine-start failure.
+            traceback.print_exc()
+            try:
+                ui.write_log("ERR: Engine failed to start — see backend log.")
+                ui.set_state("SLEEPING")
+            except Exception:
+                pass
 
     threading.Thread(target=runner, daemon=True).start()
     ui.root.mainloop()

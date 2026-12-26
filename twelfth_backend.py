@@ -839,12 +839,33 @@ def register_twelfth(app, ctx):
         block each left it stuck INITIALISING behind a file that
         looked set. Manual real values are preserved (stripped)."""
         changed = []
-        raw_key = config.get("gemini_api_key")
-        key = raw_key.strip().strip('"').strip("'").strip() \
-            if isinstance(raw_key, str) else ""
-        if _is_placeholder_key(key):
-            key = ""
-        if "gemini_api_key" in config and config["gemini_api_key"] != key:
+        # Adopt a key stored under an alias field (hand-edited config:
+        # google_api_key / api_key / GEMINI_API_KEY / providers.*).
+        # Mark reads only gemini_api_key, so an alias key left setup
+        # waiting forever behind a file that looked set. Whitespace
+        # inside a pasted key (line wrap) is removed too.
+        def _clean_key(value):
+            if not isinstance(value, str):
+                return ""
+            cleaned = "".join(value.split()).strip('"').strip("'")
+            return "" if _is_placeholder_key(cleaned) else cleaned
+        key = _clean_key(config.get("gemini_api_key"))
+        if not key:
+            aliases = ("google_api_key", "google_genai_api_key",
+                       "genai_api_key", "gemini_key", "api_key",
+                       "GEMINI_API_KEY", "GOOGLE_API_KEY")
+            for field in aliases:
+                key = _clean_key(config.get(field))
+                if key:
+                    break
+            if not key and isinstance(config.get("providers"), dict):
+                prov = config["providers"]
+                for field in ("gemini_api_key",) + aliases:
+                    key = _clean_key(prov.get(field))
+                    if key:
+                        break
+        if config.get("gemini_api_key") != key and \
+                ("gemini_api_key" in config or key):
             config["gemini_api_key"] = key
             changed.append("gemini_api_key")
         if "local_only" in config:
@@ -854,8 +875,15 @@ def register_twelfth(app, ctx):
                 changed.append("local_only")
         if "providers" in config and \
                 not isinstance(config.get("providers"), dict):
-            config["providers"] = {}
+            mode = str(config.get("providers") or "").strip().lower()
+            config["providers"] = ({"mode": "pipeline"}
+                                    if mode == "pipeline" else {})
             changed.append("providers")
+        elif isinstance(config.get("providers"), dict):
+            mode = str(config["providers"].get("mode") or "").strip().lower()
+            if config["providers"].get("mode") != (mode or None) and mode:
+                config["providers"]["mode"] = mode
+                changed.append("providers")
         return changed
 
     _config_error_logged = set()
@@ -1008,16 +1036,33 @@ def register_twelfth(app, ctx):
             # utf-8-sig: a config saved by a Windows editor carries a
             # BOM; plain utf-8 + json.loads rejects it, which used to
             # classify a good manual key as "invalid" and repair it
-            # away. Mark's own readers use utf-8-sig for the same file.
-            raw = Path(config_path).read_text(encoding="utf-8-sig")
-        except OSError:
+            # away. UTF-16 (also a Windows-editor save) likewise.
+            blob = Path(config_path).read_bytes()
+            raw = blob.decode("utf-16") if blob[:2] in (b"\xff\xfe", b"\xfe\xff") \
+                else blob.decode("utf-8-sig")
+        except (OSError, UnicodeDecodeError):
             return "invalid", {}
         if not raw.strip():
             return "empty", {}
         try:
             loaded = json.loads(raw)
         except Exception:
-            return "invalid", {}
+            # Salvage the setup fields from a hand-edited file with a
+            # trailing comma/comment instead of repairing the manual
+            # key away to an empty template (INITIALISING forever).
+            salvaged = {}
+            for field in ("gemini_api_key", "google_api_key", "api_key",
+                          "GEMINI_API_KEY", "GOOGLE_API_KEY", "os_system"):
+                m = re.search(r'"' + field + r'"\s*:\s*"([^"]*)"', raw)
+                if m:
+                    salvaged[field] = m.group(1)
+            m = re.search(r'"local_only"\s*:\s*(true|false)', raw, re.I)
+            if m:
+                salvaged["local_only"] = m.group(1).lower() == "true"
+            return "invalid", salvaged
+        if isinstance(loaded, dict) and isinstance(loaded.get("config"), dict) \
+                and "gemini_api_key" not in loaded and "os_system" not in loaded:
+            loaded = loaded["config"]
         if not isinstance(loaded, dict):
             return "invalid", {}
         return "ok", loaded
@@ -1356,17 +1401,20 @@ def register_twelfth(app, ctx):
             result["setup_reason"] = "config_unwritable"
         elif not result["os_system_valid"]:
             result["setup_reason"] = "invalid_os_system"
-        elif _pipeline and not str(_pipe_cfg.get("llm") or "").strip():
+        elif _pipeline and not str(_pipe_cfg.get("llm") or "").strip() \
+                and (not has_real_key or _config_bool(config.get("local_only"))):
             # Mark passes setup on pipeline mode alone, then finds no
             # local engine and never leaves INITIALISING/SLEEPING.
+            # (With a usable Gemini key it falls back to Live instead.)
             result["setup_reason"] = "pipeline_incomplete"
         elif not has_real_key and not _config_bool(config.get("local_only")) \
                 and not _pipeline:
             result["setup_reason"] = (
                 "engine_key_not_written" if gemini else "missing_gemini_key")
-        elif has_real_key and _config_bool(config.get("local_only")):
-            # Key present but Gemini disabled by local_only: setup
-            # passes, the live session never starts.
+        elif has_real_key and _config_bool(config.get("local_only")) \
+                and not (_pipeline and str(_pipe_cfg.get("llm") or "").strip()):
+            # Key present but Gemini disabled by local_only and no
+            # complete local pipeline: setup passes, no session starts.
             result["setup_reason"] = "local_only_with_key"
         else:
             result["setup_reason"] = None
@@ -3760,7 +3808,7 @@ def register_twelfth(app, ctx):
                 # applied while pip ran must be in config before
                 # main.py reads it, else Mark opens in setup mode
                 # despite Engine having the key.
-                initialize_gemini_from_env(folder, exact)
+                _setup_now = initialize_gemini_from_env(folder, exact)
                 env = child_env({"PORT": port, "HOST": "127.0.0.1",
                                  "AGENTBENCH_APP": exact}, scope_id)
                 state["gui_started"] = _now()
@@ -3774,6 +3822,19 @@ def register_twelfth(app, ctx):
                                 os.path.abspath(_cfg_path) +
                                 " (host: workspace/apps/" + exact +
                                 "/config/api_keys.json)\n").encode())
+                    # Shape only, never a key value: still-INITIALISING
+                    # pastes then name os/key/local/providers exactly.
+                    logf.write(("[agentbench] GUI setup: configured=" +
+                                str(bool(_setup_now.get("setup_configured"))) +
+                                " reason=" + str(_setup_now.get("setup_reason")) +
+                                " os_system=" + str(_setup_now.get("os_system")) +
+                                " key_present=" +
+                                str(bool(_setup_now.get("gemini_key_present"))) +
+                                " local_only=" +
+                                str(bool(_setup_now.get("local_only"))) +
+                                " providers_mode=" +
+                                str(_setup_now.get("providers_mode")) +
+                                "\n").encode())
                     logf.flush()
                 logf.flush()
                 state["bridge_at_start"] = bridge_snapshot()
@@ -4381,6 +4442,16 @@ def register_twelfth(app, ctx):
             else:
                 config["gemini_api_key"] = key
                 config["local_only"] = False
+                # Choosing a Gemini key here must actually release to
+                # Gemini: an incomplete pipeline mode passes Mark's
+                # setup check but has no engine to start.
+                prov = config.get("providers")
+                if isinstance(prov, dict) and \
+                        str(prov.get("mode") or "").lower() == "pipeline":
+                    pipe = prov.get("pipeline") if isinstance(
+                        prov.get("pipeline"), dict) else {}
+                    if not str(pipe.get("llm") or "").strip():
+                        prov["mode"] = "gemini"
             try:
                 _write_api_keys_config(folder, config)
             except OSError as exc:
@@ -4424,18 +4495,25 @@ def register_twelfth(app, ctx):
         # requirements BEFORE Popen(main.py), so during a long install
         # (Mark 1481s) there is no GUI process to initialise yet.
         # Say that plainly instead of a silent/stale INITIALISING.
-        waiting_for_setup = bool(not setup_configured and
-                                 backend.get("alive") and not installing)
         gui_started = backend.get("gui_started")
         elapsed = (round(_now() - gui_started, 1) if gui_started
                    else backend.get("elapsed_sec") or 0)
         gui_ready = bool(backend.get("gui_ready") or
                          backend.get("port_accepts"))
+        # setup_configured mirrors Mark's _check_config, but pipeline
+        # mode alone / local_only+key pass that check with no engine
+        # to start: INITIALISING with the fallback panel hidden
+        # because waiting_for_setup was false. Those reasons wait too.
+        waiting_for_setup = bool(
+            backend.get("alive") and not installing and not gui_ready and
+            (not setup_configured or setup.get("setup_reason") in
+             ("pipeline_incomplete", "local_only_with_key")))
         # A Qt GUI app never accepts on the assigned port; initializing
         # ends at its log ready marker (or speaker audio flowing),
         # not at a port that will never open.
         audio_live = bool(audio_status(exact).get("speaker_bytes"))
-        initializing = bool(setup_configured and backend.get("alive") and
+        initializing = bool(setup_configured and not waiting_for_setup and
+                            backend.get("alive") and
                             not installing and
                             not gui_ready and not audio_live)
         phase_plain = ("installing" if installing else
@@ -4447,6 +4525,7 @@ def register_twelfth(app, ctx):
         stale_bridge = bool(backend.get("needs_restart_for_bridge"))
         return {"ok": True, "name": exact, "display": display,
                 "waiting_for_setup": waiting_for_setup,
+                "setup_waiting_elapsed_sec": elapsed if waiting_for_setup else None,
                 "installing": installing,
                 "install": backend.get("install") or {},
                 "phase": phase_plain,
