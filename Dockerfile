@@ -62,18 +62,10 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 # copied, not just agent_web.py, or registration fails at startup with
 # "No module named 'twelfth_backend' / 'thirteenth_video'".
 COPY *.py index.html docker-entrypoint.sh ./
-# Workspace seed (agents, tools, apps, data). A compose/bind/named volume
-# mounted at /app/workspace replaces this on first use with your own files.
-# No COPY workspace: host folder at build time can be empty/stale/secret-bearing;
-# seed-workspace below is canonical and seeds missing-only at startup.
-# Seed copy OUTSIDE the workspace mount: compose bind-mounts host
-# ./workspace over /app/workspace, shadowing builtin apps; the server
-# seeds missing builtins (youtube_ai_console etc.) from here.
-# Full seed OUTSIDE the mount, from the tracked seed-workspace/ tree --
-# NOT from host ./workspace. Copying ./workspace here mirrored whatever
-# the host folder held at build time, so building while the local
-# workspace was empty baked an EMPTY seed and startup had nothing to
-# restore. seed-workspace/ is independent of the bind-mounted folder.
+# Workspace seed ONLY: tracked seed-workspace/ -> /app/seed-workspace,
+# outside the /app/workspace bind mount. Never COPY workspace (host
+# folder can be empty/stale/secret-bearing); startup seeds missing-only
+# from seed-workspace into the live workspace.
 COPY seed-workspace ./seed-workspace
 
 # Non-root runtime. /app/workspace and /app/.agentbench must stay writable:
