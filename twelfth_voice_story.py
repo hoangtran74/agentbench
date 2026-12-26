@@ -761,8 +761,16 @@ def register_voice_story(app, ctx):
         url = C(spec["url_env"]) or _clean_env(spec["url_env"])
         sha = C(spec["sha256_env"]) or _clean_env(spec["sha256_env"]) \
             or spec["pinned_sha256"]
+        runner_key = ("zipvoice_runner" if "ZipVoice" in spec["name"]
+                      else "maya1_runner")
+        runner_ok = callable(C(runner_key))
+        missing = ([] if files else ["model files in " + spec["cache_rel"]]) + \
+            ([] if runner_ok else [runner_key.upper().replace("_RUNNER", "_RUNNER_CMD") + " runner command"])
         return {"name": spec["name"], "cache_rel": spec["cache_rel"],
                 "cached": bool(files), "files": files,
+                "runner_configured": runner_ok,
+                "configured": bool(files and runner_ok),
+                "missing": missing,
                 "approx_size": spec.get("approx_size"),
                 "download_url_configured": bool(url),
                 "sha256": sha,
@@ -792,13 +800,16 @@ def register_voice_story(app, ctx):
                   "will be used.", 503, **status)
         if not url.lower().startswith("https://"):
             return err("Model download URL must be https://.", 400)
+        if not status["sha256"]:
+            return err(f"Set {spec['sha256_env']} before provisioning; "
+                       "unverified model downloads are refused.", 503, **status)
         cache = safe_path(spec["cache_rel"])
         os.makedirs(cache, exist_ok=True)
         dest = os.path.join(cache, os.path.basename(
             urllib.request.urlparse(url).path) or "model.bin")
         tmp = dest + ".part"
         try:
-            with urllib.request.urlopen(url, timeout=120) as resp, \
+            with urllib.request.urlopen(url, timeout=3600) as resp, \
                     open(tmp, "wb") as f:
                 shutil.copyfileobj(resp, f, length=1024 * 1024)
         except Exception as e:
@@ -888,7 +899,12 @@ def register_voice_story(app, ctx):
         os.makedirs(out_dir, exist_ok=True)
         takes_wanted = max(1, min(int(req.takes or 3), 8))
         try:
-            takes = runner(text, sample_full, out_dir, takes_wanted) or []
+            try:
+                takes = runner(text, sample_full, out_dir, takes_wanted,
+                               sample_text=prof.get("sample_text", ""),
+                               language=prof.get("language", "")) or []
+            except TypeError:
+                takes = runner(text, sample_full, out_dir, takes_wanted) or []
         except Exception as e:
             return err(f"ZipVoice cloning failed plainly: {e}. No default "
                        "voice was substituted.", 502)
@@ -898,7 +914,8 @@ def register_voice_story(app, ctx):
                 scored.append({**t, "score": score_take(t, text),
                                "transcript_exact": verify_transcript(
                                    text, t.get("transcript") or "")})
-        usable = [t for t in scored if t["score"] >= 0]
+        usable = [t for t in scored if t["score"] >= 0
+                  and t.get("transcript_exact")]
         if not usable:
             return err("No ZipVoice take verified word-for-word against "
                        "the requested text, so none was kept. Try again "

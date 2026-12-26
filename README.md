@@ -304,9 +304,15 @@ sample locally (full ZipVoice, several scored takes, transcript verified
 word-for-word) and never substitute a default voice. Maya1 in Audio
 "Speak with" is expressive voice *design* from a description with emotion
 tags, running on CPU; it cannot clone a sample and never replaces a
-profile. Both provision model files into a local cache on first use
-(ZipVoice; Maya1 Q4 GGUF ~2.3 GB + SNAC decoder), pinned by size/SHA-256
-where the provisioning code records them; expect minutes per clip on CPU.
+profile. Neither model is baked into the image and no download URL/hash is
+invented: configure a local runner command + model dir
+(`ZIPVOICE_RUNNER_CMD`/`ZIPVOICE_MODEL_DIR`, `MAYA1_RUNNER_CMD`/
+`MAYA1_MODEL_DIR` in `.env`, see `.env.example` and `voice_runners.py`
+for the request/result JSON protocol), or provision a single model file
+from a https URL *with* its SHA-256 (`*_MODEL_URL` + `*_MODEL_SHA256`;
+unverified downloads are refused). Unconfigured, clone/style speak
+fails plainly with the missing pieces named — never a substitute
+voice. Expect minutes per clip on CPU.
 A 10–30s voice sample clones closer than a ~3s one.
 
 **Voice styles from a text description:** Audio → Create a voice profile →

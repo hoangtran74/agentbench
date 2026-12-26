@@ -436,6 +436,14 @@ PROVIDER_SLOTS = {
                    "env_key": "", "env_url": "OLLAMA_BASE_URL",
                    "default_url": "http://host.docker.internal:11434",
                    "default_model": "llama3.1", "key_required": False},
+    "together":   {"label": "Together AI", "kind": "openai_compat",
+                   "env_key": "TOGETHER_API_KEY", "env_url": "TOGETHER_BASE_URL",
+                   "default_url": "https://api.together.xyz/v1",
+                   "default_model": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "key_required": True},
+    "lmstudio":   {"label": "LM Studio (Local)", "kind": "openai_compat",
+                   "env_key": "", "env_url": "LM_STUDIO_BASE_URL",
+                   "default_url": "http://host.docker.internal:1234/v1",
+                   "default_model": "", "key_required": False},
     "custom":     {"label": "Custom (OpenAI-compatible)", "kind": "openai_compat",
                    "env_key": "CUSTOM_AI_API_KEY", "env_url": "CUSTOM_AI_BASE_URL",
                    "default_url": "",
@@ -595,6 +603,11 @@ ENGINE_CONFIG = {
         else 300,
 }
 ENGINE_CONFIG["keys"]["ollama"] = "ollama"  # local, no real key needed
+ENGINE_CONFIG["keys"]["lmstudio"] = "lm-studio"  # local, no real key needed
+if not ENGINE_CONFIG["keys"].get("genai") and clean_env("GOOGLE_API_KEY"):
+    ENGINE_CONFIG["keys"]["genai"] = clean_env("GOOGLE_API_KEY")
+if not ENGINE_CONFIG["keys"].get("custom") and clean_env("CUSTOM_API_KEY"):
+    ENGINE_CONFIG["keys"]["custom"] = clean_env("CUSTOM_API_KEY")
 if clean_env("CUSTOM_AI_MODEL"):
     ENGINE_CONFIG["models"]["custom"] = clean_env("CUSTOM_AI_MODEL")
 if ENGINE_CONFIG["provider"] not in VALID_PROVIDERS:
@@ -668,7 +681,7 @@ def _save_engine_config_file() -> bool:
                        "failover_order": ENGINE_CONFIG["failover_order"],
                        "urls": ENGINE_CONFIG["urls"],
                        "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
-                                if k != "ollama" and v}}, f)
+                                if k not in ("ollama", "lmstudio") and v}}, f)
         os.replace(tmp, ENGINE_CONFIG_PATH)
         try:
             os.chmod(ENGINE_CONFIG_PATH, 0o600)
@@ -2156,21 +2169,22 @@ def _run_speech_job(job_id: str):
         full = safe_path(rel)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         audio_bytes = None
-        # 1. edge-tts (offline library, no key needed) if installed.
+        # 1. edge-tts (online service, no key needed) if installed.
         try:
             import edge_tts  # type: ignore
             import asyncio
 
             async def _edge():
-                comm = edge_tts.Communicate(text, voice="en-US-AriaNeural")
+                comm = edge_tts.Communicate(text, voice={"aria":"en-US-AriaNeural","helio":"en-US-GuyNeural"}.get(voice_id,"en-US-AriaNeural"))
                 chunks = []
                 async for c in comm.stream():
                     if c["type"] == "audio":
                         chunks.append(c["data"])
                 return b"".join(chunks)
             audio_bytes = asyncio.run(_edge())
-        except ImportError:
-            pass
+        except Exception as _e:
+            log_console("AUDIO", f"edge-tts failed, falling through: {_e}")
+            audio_bytes = None
         # 2. gTTS if installed.
         if not audio_bytes:
             try:
@@ -2179,8 +2193,9 @@ def _run_speech_job(job_id: str):
                 buf = io.BytesIO()
                 gTTS(text=text, lang="en").write_to_fp(buf)
                 audio_bytes = buf.getvalue()
-            except ImportError:
-                pass
+            except Exception as _e:
+                log_console("AUDIO", f"gTTS failed, falling through: {_e}")
+                audio_bytes = None
         # 3. Gemini TTS when a key is configured. On usage limit, switch
         # to the local voice_studio path (espeak below) instead of failing.
         _speech_local_note = ""
@@ -7912,11 +7927,21 @@ try:
         "story_in_chat_sessions": True,
         "owner_token": _owner_token_value(),
         "engine_keys": lambda: dict(ENGINE_CONFIG.get("keys") or {}),
+        "require_owner": lambda req: (None if owner_token_ok(req)
+                                      else owner_gate_response()),
+        "MEDIA_FOLDERS": MEDIA_FOLDERS,
+        "MEDIA_ASSIGNMENTS": MEDIA_ASSIGNMENTS,
+        "save_media_folders": _save_media_folders_locked,
         "engine_provider": lambda: ENGINE_CONFIG.get("provider", ""),
         # Quota/token errors in Story are named plainly in its notice.
         "format_provider_error": lambda e: format_provider_error(
             e, ENGINE_CONFIG.get("provider", ""), ENGINE_CONFIG.get("model", ""))[1],
     }
+    try:
+        from voice_runners import make_voice_runners
+        _tw12_ctx.update(make_voice_runners(clean_env, WORKSPACE_DIR, log_console))
+    except Exception as _ve:
+        log_console("AUDIO", f"Voice runner wiring failed: {_ve}")
     _register_twelfth(app, _tw12_ctx)
     _register_voice_story(app, _tw12_ctx)
     # Frontend-contract aliases for the /api/twelfth/* routes.

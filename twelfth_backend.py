@@ -382,18 +382,32 @@ def register_twelfth(app, ctx):
     engine_keys_fn = ctx.get("engine_keys")
     engine_provider_fn = ctx.get("engine_provider")
 
-    state_dir = os.path.join(workspace, ".twelfth")
+    legacy_state_dir = os.path.join(workspace, ".twelfth")
     # Venvs + pip wheel cache live OUTSIDE the bind-mounted workspace when
     # AGENTBENCH_STATE_DIR is set (compose: named volume /app/state).
     # pip unpacks thousands of small files; on a Docker Desktop bind
     # mount (Windows host) that took >700s for Mark-LVIII, and the old
     # workspace venv is left untouched (one reinstall into the fast
     # volume, then hash-skip on every later Run/recreate).
-    fast_state_dir = clean_env("AGENTBENCH_STATE_DIR") or state_dir
+    fast_state_dir = clean_env("AGENTBENCH_STATE_DIR") or legacy_state_dir
+    # Logs/registry/setup sidecars also live on the fast state volume,
+    # not the bind-mounted workspace (slow + 30k-file growth there).
+    state_dir = fast_state_dir
     venvs_dir = os.path.join(fast_state_dir, "venvs")
     pip_cache_dir = os.path.join(fast_state_dir, "pip-cache")
     os.makedirs(apps_dir, exist_ok=True)
     os.makedirs(state_dir, exist_ok=True)
+    if os.path.realpath(state_dir) != os.path.realpath(legacy_state_dir) \
+            and os.path.isdir(legacy_state_dir):
+        import shutil as _sh
+        for _n in os.listdir(legacy_state_dir):
+            _src = os.path.join(legacy_state_dir, _n)
+            _dst = os.path.join(state_dir, _n)
+            try:
+                if os.path.isfile(_src) and not os.path.exists(_dst):
+                    _sh.copy2(_src, _dst)
+            except OSError:
+                pass
     os.makedirs(os.path.join(state_dir, "logs"), exist_ok=True)
     os.makedirs(venvs_dir, exist_ok=True)
     os.makedirs(pip_cache_dir, exist_ok=True)
@@ -772,7 +786,8 @@ def register_twelfth(app, ctx):
         "xai": ("xai_api_key", ("XAI_API_KEY",)),
         "mistral": ("mistral_api_key", ("MISTRAL_API_KEY",)),
         "azure": ("azure_openai_api_key", ("AZURE_OPENAI_API_KEY",)),
-        "custom": ("custom_ai_api_key", ("CUSTOM_AI_API_KEY",)),
+        "together": ("together_api_key", ("TOGETHER_API_KEY",)),
+        "custom": ("custom_ai_api_key", ("CUSTOM_AI_API_KEY", "CUSTOM_API_KEY")),
     }
 
     def _engine_provider_keys():
@@ -886,7 +901,10 @@ def register_twelfth(app, ctx):
                   "config_file_state": config_state,
                   "config_writable": None,
                   "config_dir_writable": None,
-                  "os_system": config.get("os_system")}
+                  "os_system": config.get("os_system"),
+                  "gemini_key_present": has_real_key,
+                  "os_system_valid": _valid_os_system(config.get("os_system")),
+                  "setup_reason": None}
         if not applies or not os.path.isdir(folder):
             return result
         # Repair + prove writability on every Run/status/clone, not
@@ -1035,6 +1053,22 @@ def register_twelfth(app, ctx):
             not write_error and
             {"gemini_api_key", "os_system", "local_only"} &
             set(changed_fields))
+        result["gemini_key_present"] = has_real_key
+        result["os_system_valid"] = _valid_os_system(config.get("os_system"))
+        # Plain why-stuck-in-setup, never a key value. Setup mode is
+        # upstream _check_config(): valid os_system AND (real Gemini
+        # key OR local_only OR pipeline). The seeded template has an
+        # empty key + local_only=false, so a fresh clone is in setup
+        # until Engine/.env supplies a key or the GUI save lands.
+        if result["setup_config_error"]:
+            result["setup_reason"] = "config_unwritable"
+        elif not result["os_system_valid"]:
+            result["setup_reason"] = "invalid_os_system"
+        elif not has_real_key and not config.get("local_only"):
+            result["setup_reason"] = (
+                "engine_key_not_written" if gemini else "missing_gemini_key")
+        else:
+            result["setup_reason"] = None
         if config.get("local_only") and not has_real_key:
             result["setup_source"] = "local"
         elif has_real_key and not gemini_managed and "genai" not in wrote \
@@ -3279,6 +3313,11 @@ def register_twelfth(app, ctx):
                             append("Requirements installed; hash stamp saved "
                                    "so the next Run skips pip.\n")
                 state["phase"] = "starting"
+                # Re-pull Engine/.env keys after a long install: a key
+                # applied while pip ran must be in config before
+                # main.py reads it, else Mark opens in setup mode
+                # despite Engine having the key.
+                initialize_gemini_from_env(folder, exact)
                 env = child_env({"PORT": port, "HOST": "127.0.0.1",
                                  "AGENTBENCH_APP": exact}, scope_id)
                 state["gui_started"] = _now()
@@ -3877,6 +3916,9 @@ def register_twelfth(app, ctx):
                 "config_dir_writable": setup.get("config_dir_writable"),
                 "os_system": setup.get("os_system"),
                 "setup_configured": setup_configured,
+                "setup_reason": setup.get("setup_reason"),
+                "gemini_key_present": setup.get("gemini_key_present"),
+                "os_system_valid": setup.get("os_system_valid"),
                 "setup_source": setup["setup_source"],
                 "setup_initialized_from_env":
                     setup["setup_initialized_from_env"],
@@ -3888,7 +3930,7 @@ def register_twelfth(app, ctx):
                 # it up. Other provider-field re-syncs never restart.
                 "setup_restart_needed": bool(
                     setup.get("gemini_config_changed") and
-                    backend.get("alive")),
+                    backend.get("alive") and gui_started and not installing),
                 "gemini_key_from_env": setup["gemini_key_from_env"],
                 "gemini_env_var": setup["gemini_env_var"],
                 "gemini_key_from_engine":

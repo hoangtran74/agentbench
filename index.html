@@ -9336,12 +9336,16 @@ async function tw12GuiCheckStatus() {
         note = '⚠️ Unable to save config: ' + st.setup_config_error +
           ' Fix that, then ↻ Restart and enter the key in the GUI above.';
       } else if (st.waiting_for_setup) {
-        note = (st.gemini_key_from_engine || st.gemini_key_from_env)
-          ? '🔑 Initializing the Gemini key from Engine settings…'
-          : '🔑 Enter the key in the GUI itself: click the initialize / ' +
+        note = (st.setup_reason === 'missing_gemini_key'
+          ? '🔑 Setup mode because no Gemini key is in config yet (seeded template is empty, local_only=false) and Engine/.env has none. '
+          : st.setup_reason === 'engine_key_not_written'
+          ? '🔑 Setup mode: Engine has a Gemini key but it has not landed in config — check Unable-to-save above / restart. '
+          : '') + ((st.gemini_key_from_engine || st.gemini_key_from_env)
+          ? 'Initializing the Gemini key from Engine settings…'
+          : 'Enter the key in the GUI itself: click the initialize / ' +
             'API-key field in the window above, type or paste the key, ' +
             'then click \u25b8 INITIALISE SYSTEMS in the GUI. There is no separate form. ' +
-            '(Or set the Google GenAI key in Engine and Apply.)';
+            '(Or set the Google GenAI key in Engine and Apply.)');
       }
       setupNote.textContent = note;
       setupNote.style.display = note ? 'block' : 'none';

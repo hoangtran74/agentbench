@@ -6,7 +6,7 @@
 #           -v agentbench-config:/app/.agentbench \
 #           agent-bench
 # Or simply: docker compose up --build
-FROM python:3.12-slim-bookworm
+FROM python:3.12.3-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -42,7 +42,7 @@ WORKDIR /app
 # runtime into the workspace/config volumes, never baked into the image.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ffmpeg git curl ca-certificates unzip \
+      ffmpeg git curl ca-certificates unzip scrot brightnessctl imagemagick \
       xvfb xauth xdotool pulseaudio pulseaudio-utils alsa-utils \
       libasound2-plugins dbus espeak-ng \
       nodejs npm \
