@@ -2227,6 +2227,13 @@ def register_twelfth(app, ctx):
         # Never bare pip/pip3, and never a stray python3: either may belong
         # to a different interpreter than the app scope. Rewrite both to
         # the scope python's -m pip (Hoang's localhost rule).
+        # Hoang's Windows sequence paste-runs (preview parity):
+        # .venv\Scripts\python -> .venv/bin/python before bash eats
+        # the backslashes; bare `pip install` defaults to
+        # -r requirements.txt when present in cwd (handled by caller
+        # cwd check via env var-free rewrite below for the common form).
+        command = re.sub(r"(\.venv)\\Scripts\\(python(?:\.exe)?)",
+                         r"\1/bin/python", command)
         command = re.sub(r"(^|&&|\|\||;)\s*(?:pip3?|python3?\s+-m\s+pip)\s+",
                          r"\1 " + venv_python(scope_id) + " -m pip ",
                          command)
@@ -2268,11 +2275,11 @@ def register_twelfth(app, ctx):
     def ide_scopes(request: Request):
         if (r := gate(request)) is not None:
             return r
-        scopes = [{"id": "workspace", "name": "Workspace", "path": "."}]
+        scopes = [{"id": "workspace", "name": "Workspace", "label": "Workspace", "path": "."}]
         if os.path.isdir(apps_dir):
             for entry in sorted(os.listdir(apps_dir)):
                 if os.path.isdir(os.path.join(apps_dir, entry)):
-                    scopes.append({"id": f"app:{entry}", "name": entry,
+                    scopes.append({"id": f"app:{entry}", "name": entry, "label": entry,
                                    "path": rel_of(os.path.join(apps_dir, entry))})
         return {"ok": True, "scopes": scopes}
 
@@ -2304,7 +2311,36 @@ def register_twelfth(app, ctx):
                 "modified": st.st_mtime,
                 "executable": bool(st.st_mode & 0o111),
             })
-        return {"ok": True, "scope": scope_id, "path": path, "entries": entries}
+        # UI contract (preview parity): recursive `files` list; the
+        # one-level `entries` alone left the localhost IDE list empty
+        # ("No files in this scope") while preview listed everything.
+        files, truncated = [], False
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in
+                                 ("node_modules", ".twelfth", ".git",
+                                  "__pycache__"))
+            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            for d in list(dirnames):
+                if d in (".venv", "venv"):
+                    # Visible like preview, never descended (thousands
+                    # of package files would flood the list).
+                    files.append({"path": ((rel_dir + "/" + d + "/")
+                                           if rel_dir != "." else d + "/"),
+                                  "kind": "dir",
+                                  "label": "📁 " + d + "/ Python environment"})
+                    dirnames.remove(d)
+            for fn in sorted(filenames):
+                files.append({"path": ((rel_dir + "/" + fn)
+                                       if rel_dir != "." else fn),
+                              "kind": "file"})
+                if len(files) >= 5000:
+                    truncated = True
+                    break
+            if truncated:
+                break
+        return {"ok": True, "scope": scope_id, "path": path,
+                "cwd": rel_of(base), "entries": entries,
+                "files": files, "truncated": truncated}
 
     @app.get("/api/twelfth/ide/file")
     def ide_read(request: Request, scope: str = "workspace", path: str = ""):

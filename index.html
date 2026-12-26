@@ -1507,6 +1507,9 @@
           <b id="tw12IdePath" style="font-family:monospace; font-size:13px;">No file open</b>
           <span class="tw12-row">
             <span class="tw12-note" id="tw12IdeSaveState"></span>
+            <button type="button" class="secondary" onclick="tw12IdeCreate()">＋ New</button>
+            <button type="button" class="secondary" onclick="tw12IdeRename()">Rename</button>
+            <button type="button" class="secondary" onclick="tw12IdeDelete()">Delete</button>
             <button type="button" class="secondary" onclick="tw12IdeRunFile()">▶ Run file</button>
             <button type="button" class="primary" onclick="tw12IdeSave()">Save</button>
           </span>
@@ -8809,7 +8812,7 @@ async function tw12IdeLoadFiles() {
     box.innerHTML = files.length ? files.map(f => {
       const path = typeof f === 'string' ? f : f.path;
       return '<button type="button" class="tw12-ide-file' + (path === tw12Ide.path ? ' active' : '') +
-        '" onclick="tw12IdeOpenFile(\'' + tw12Esc(path) + '\')">' + tw12Esc(path) + '</button>';
+        '" onclick="tw12IdeOpenFile(\'' + tw12Esc(path) + '\')">' + tw12Esc(f.label || path) + '</button>';
     }).join('') : '<span class="tw12-note">No files in this scope.</span>';
     const note = tw12El('tw12IdeScopeNote');
     if (note) note.textContent = data.cwd ? 'cwd: ' + data.cwd : '';
@@ -8864,14 +8867,56 @@ async function tw12IdeSave() {
     tw12El('tw12IdeSaveState').textContent = 'Save failed: ' + e.message;
   }
 }
-function tw12IdeRunFile() {
+async function tw12IdeRunFile() {
   if (!tw12Ide.path) { alert('Open a file first.'); return; }
-  const p = tw12Ide.path;
-  const cmd = /\.py$/i.test(p) ? 'python3 ' + p
-    : /\.ps1$/i.test(p) ? 'pwsh -File ' + p
-    : /\.sh$/i.test(p) ? 'bash ' + p
-    : /\.js$/i.test(p) ? 'node ' + p : './' + p;
-  tw12TermRun(cmd);
+  const command = 'run ' + tw12Ide.path;
+  tw12TermPrint(tw12TermPromptText() + ' ' + command);
+  tw12ShowJob('running', command);
+  try {
+    const data = await tw12OwnerJson('/api/ide/run-file',
+      tw12JsonOpts('POST', { scope: tw12Ide.scope, path: tw12Ide.path }));
+    const jobId = data.job_id || (data.job && data.job.id);
+    if (jobId) tw12PollJob(jobId, command, 600);
+    else tw12FinishJob(data.job || data, command, 600);
+  } catch (e) {
+    tw12ShowJob('failed', command);
+    tw12TermPrint('Run file failed: ' + e.message);
+  }
+}
+async function tw12IdeCreate() {
+  const path = prompt('New file path (end with / for a folder):');
+  if (!path) return;
+  const kind = path.endsWith('/') ? 'dir' : 'file';
+  try {
+    await tw12OwnerJson('/api/ide/create', tw12JsonOpts('POST',
+      { scope: tw12Ide.scope, path: path.replace(/\/$/, ''), kind }));
+    await tw12IdeLoadFiles();
+    if (kind === 'file') tw12IdeOpenFile(path);
+  } catch (e) { alert('Create failed: ' + e.message); }
+}
+async function tw12IdeRename() {
+  if (!tw12Ide.path) { alert('Open a file first.'); return; }
+  const next = prompt('Rename to:', tw12Ide.path);
+  if (!next || next === tw12Ide.path) return;
+  try {
+    await tw12OwnerJson('/api/ide/rename', tw12JsonOpts('POST',
+      { scope: tw12Ide.scope, path: tw12Ide.path, new_path: next }));
+    tw12Ide.path = next;
+    tw12El('tw12IdePath').textContent = next;
+    await tw12IdeLoadFiles();
+  } catch (e) { alert('Rename failed: ' + e.message); }
+}
+async function tw12IdeDelete() {
+  if (!tw12Ide.path) { alert('Open a file first.'); return; }
+  if (!confirm('Delete ' + tw12Ide.path + '?')) return;
+  try {
+    await tw12OwnerJson('/api/ide/delete', tw12JsonOpts('POST',
+      { scope: tw12Ide.scope, path: tw12Ide.path }));
+    tw12Ide.path = null;
+    tw12El('tw12IdePath').textContent = 'No file open';
+    tw12El('tw12IdeEditor').value = '';
+    await tw12IdeLoadFiles();
+  } catch (e) { alert('Delete failed: ' + e.message); }
 }
 async function tw12IdeInstallRequirements() {
   /* Dedicated endpoint: creates the scope venv, runs python -m pip with
