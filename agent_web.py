@@ -4958,7 +4958,11 @@ def index():
     # split/Import/Web IDE, Engine slots), not a stale cached page.
     return FileResponse(os.path.join(BASE_DIR, "index.html"), headers={
         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-        "Pragma": "no-cache", "Expires": "0"})
+        "Pragma": "no-cache", "Expires": "0",
+        # Mic is captured by the browser on the Windows host, never
+        # inside Docker. Allow it for this origin explicitly; a
+        # parent frame still controls embedded use.
+        "Permissions-Policy": "microphone=(self), autoplay=(self)"})
 
 
 @app.post("/api/chat")

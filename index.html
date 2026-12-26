@@ -662,6 +662,10 @@
 
                         <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Voice: OFF</button>
                         <select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
+                        <select class="mic-device-select" style="width:auto;max-width:220px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device" title="Microphone for Mark Talk, host mic and recording. Chat dictation uses the browser/Windows default input."></select>
+                        <select class="mic-language-select" style="width:auto;" onchange="onMicLanguageChange(this.value)" aria-label="Dictation language" title="Language you speak into Chat/avatar dictation"></select>
+                        <button type="button" class="secondary" onclick="testMicrophone('micDiagStatus')">Test mic</button>
+                        <span class="voice-status" id="micDiagStatus" role="status"></span>
                         <span class="voice-status" id="chatVoiceStatus"></span>
                         <button type="button" class="secondary" onclick="clearChat()">Clear Chat</button>
                     </div>
@@ -781,8 +785,9 @@
                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">
                             <button type="button" class="primary" id="hostMicEnableBtn" onclick="enableHostMicrophone()">Enable host microphone</button>
                             <button type="button" class="secondary" id="hostMicDisableBtn" onclick="disableHostMicrophone()" style="display:none;">Turn off</button>
-                            <select id="hostMicDevice" style="max-width:260px;"></select>
-                            <button type="button" class="secondary" onclick="refreshHostMicDevices()">Refresh devices</button>
+                            <select id="hostMicDevice" class="mic-device-select" style="max-width:260px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device"></select>
+                            <button type="button" class="secondary" onclick="refreshMicDevices()">Refresh devices</button>
+                            <button type="button" class="secondary" onclick="testMicrophone('hostMicStatus')">Test mic</button>
                         </div>
                         <div class="host-mic-meter"><div id="hostMicLevel"></div></div>
                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">
@@ -1416,6 +1421,8 @@
             <div class="tw12-gui-bar" id="tw12GuiAudioBar">
               <button type="button" class="secondary" id="tw12HearBtn" onclick="tw12ToggleHear()">🔊 Hear audio</button>
               <button type="button" class="primary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
+              <select class="mic-device-select" style="width:auto;max-width:220px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device for Talk"></select>
+              <button type="button" class="secondary" onclick="testMicrophone('tw12GuiAudioStatus')">Test mic</button>
               <button type="button" class="secondary" id="tw12TestSoundBtn" onclick="tw12TestSound()">🔔 Test sound</button>
               <button type="button" class="secondary" id="tw12AudioDiagBtn" onclick="tw12AudioDiagnostics()">🔍 Audio diagnostics</button>
               <label class="tw12-note">Volume
@@ -1475,7 +1482,7 @@
                  waits without releasing INITIALISING. -->
           </div>
 
-          <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin"
+          <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin" allow="microphone; autoplay; clipboard-write"
                   style="width:100%; height:560px; border:1px solid #30363d; border-radius:6px; margin-top:8px; background:#fff;"></iframe>
 
           <!-- ancestry_tree dead-frame fallback (items 31,32): only shown
@@ -1991,25 +1998,152 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (!window.isSecureContext)
                 return 'microphone needs a secure page — open Agent Bench at http://localhost:8000 (or HTTPS), not a LAN IP/hostname';
             if (name === 'NotAllowedError' || name === 'SecurityError')
-                return 'microphone permission blocked — allow microphone for this site in the browser address bar, then tap again (' + msg + ')';
+                return 'microphone permission blocked for ' + location.origin + ' — allow microphone for this exact site in the browser address bar; on Windows also enable Privacy → Microphone for desktop apps, then tap again (' + msg + ')';
             if (name === 'NotFoundError' || name === 'OverconstrainedError')
                 return 'selected microphone not found — check the input device in browser/OS settings (' + msg + ')';
             if (name === 'NotReadableError' || name === 'AbortError')
                 return 'microphone is busy or muted by the OS/another app — close other mic users and check the OS input mute (' + msg + ')';
             return msg;
         }
+        function micSavedDevice() {
+            let saved = '';
+            try { saved = localStorage.getItem('agent-bench-host-mic') || ''; } catch (e) {}
+            /* Windows Chrome pseudo-devices follow the Windows
+               default/communications defaults, which can be a silent
+               webcam/virtual input. Never pin Talk/host to them. */
+            if (saved === 'default' || saved === 'communications') {
+                try { localStorage.removeItem('agent-bench-host-mic'); } catch (e) {}
+                return '';
+            }
+            return saved;
+        }
+        function micTrackLabel(track) {
+            return (track && track.label) || 'browser default microphone';
+        }
+        async function refreshMicDevices() {
+            const selects = document.querySelectorAll('.mic-device-select');
+            if (!selects.length) return [];
+            let mics = [];
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                mics = devices.filter(d => d.kind === 'audioinput' &&
+                    d.deviceId && d.deviceId !== 'default' &&
+                    d.deviceId !== 'communications');
+            } catch (e) {}
+            const saved = micSavedDevice();
+            const html = '<option value="">Browser / Windows default mic</option>' +
+                mics.map((d, i) => '<option value="' + escapeHtml(d.deviceId) + '">' +
+                    escapeHtml(d.label || ('Microphone ' + (i + 1) +
+                        ' (allow mic to see name)')) + '</option>').join('');
+            selects.forEach(sel => {
+                sel.innerHTML = html;
+                sel.value = [...sel.options].some(o => o.value === saved) ? saved : '';
+            });
+            return mics;
+        }
+        async function refreshHostMicDevices() { return refreshMicDevices(); }
+        function onMicDeviceChange(value) {
+            const deviceId = (value === 'default' || value === 'communications')
+                ? '' : (value || '');
+            try {
+                if (deviceId) localStorage.setItem('agent-bench-host-mic', deviceId);
+                else localStorage.removeItem('agent-bench-host-mic');
+            } catch (e) {}
+            document.querySelectorAll('.mic-device-select').forEach(sel => {
+                if ([...sel.options].some(o => o.value === deviceId)) sel.value = deviceId;
+            });
+            const status = document.getElementById('micDiagStatus');
+            if (status) status.textContent = deviceId
+                ? 'Mic device saved for Mark Talk / host mic / recording. Chat dictation still uses the browser/Windows default input.'
+                : 'Using browser / Windows default mic.';
+            if (typeof hostMicStream !== 'undefined' && hostMicStream)
+                enableHostMicrophone();
+            else if (typeof tw12Audio !== 'undefined' && tw12Audio.talking &&
+                     typeof tw12ToggleTalk === 'function') {
+                tw12StopTalk();
+                setTimeout(() => tw12ToggleTalk(), 350);
+            }
+        }
+        function renderMicLanguageControls() {
+            const saved = (() => { try {
+                return localStorage.getItem('agent-bench-mic-language') || '';
+            } catch (e) { return ''; } })();
+            const opts = [['', '🎤 Auto language'], ['en-US', '🎤 English (US)'],
+                ['vi-VN', '🎤 Vietnamese'], ['en-GB', '🎤 English (UK)'],
+                ['es-ES', '🎤 Spanish'], ['fr-FR', '🎤 French'],
+                ['de-DE', '🎤 German'], ['ja-JP', '🎤 Japanese'],
+                ['ko-KR', '🎤 Korean'], ['zh-CN', '🎤 Chinese']];
+            document.querySelectorAll('.mic-language-select').forEach(sel => {
+                sel.innerHTML = opts.map(([v, label]) =>
+                    '<option value="' + v + '">' + label + '</option>').join('');
+                sel.value = opts.some(([v]) => v === saved) ? saved : '';
+            });
+        }
+        function onMicLanguageChange(value) {
+            try {
+                if (value) localStorage.setItem('agent-bench-mic-language', value);
+                else localStorage.removeItem('agent-bench-mic-language');
+            } catch (e) {}
+            renderMicLanguageControls();
+            const status = document.getElementById('micDiagStatus');
+            if (status) status.textContent = 'Dictation language: ' +
+                (value || ('auto (' + micRecognitionLocale() + ')')) + '.';
+        }
+        async function micPermissionState() {
+            try {
+                if (!navigator.permissions || !navigator.permissions.query) return 'unknown';
+                const r = await navigator.permissions.query({ name: 'microphone' });
+                return r.state || 'unknown';
+            } catch (e) { return 'unknown'; }
+        }
+        /* One mic consumer at a time, across BOTH scripts. A leftover
+           host/Talk/recorder stream on Windows (Bluetooth HFP,
+           exclusive-mode drivers, different processing constraints)
+           makes SpeechRecognition fail audio-capture/no-speech or
+           gives the next consumer a live-but-silent track. */
+        async function releaseMicConsumers(except) {
+            let waited = false;
+            if (except !== 'chat' && typeof recognition !== 'undefined' && recognition) {
+                try { recognition.stop(); } catch (e) {}
+                waited = true;
+            }
+            if (except !== 'avatar' && typeof vaRecognition !== 'undefined' && vaRecognition) {
+                try { vaRecognition.stop(); } catch (e) {}
+                waited = true;
+            }
+            if (except !== 'host' && typeof hostMicStream !== 'undefined' &&
+                hostMicStream && typeof disableHostMicrophone === 'function')
+                disableHostMicrophone();
+            if (except !== 'mark' && typeof tw12Audio !== 'undefined' &&
+                tw12Audio.talking && typeof tw12StopTalk === 'function')
+                tw12StopTalk();
+            if (except !== 'record' && typeof mediaRecorder !== 'undefined' &&
+                mediaRecorder && mediaRecorder.state === 'recording') {
+                try { mediaRecorder.stop(); } catch (e) {}
+            }
+            /* Recognition stop() is async; starting the next consumer
+               immediately races the device release on Windows. */
+            if (waited) await new Promise(r => setTimeout(r, 400));
+        }
+        function stopAllMicRecognition() {
+            try { if (typeof recognition !== 'undefined' && recognition) recognition.stop(); } catch (e) {}
+            try { if (typeof vaRecognition !== 'undefined' && vaRecognition) vaRecognition.stop(); } catch (e) {}
+        }
         async function getMicStream(opts) {
             opts = opts || {};
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
                 throw new Error(micErrorText({ name: 'NotSupportedError',
                     message: 'getUserMedia unavailable (insecure context or embedded frame without microphone permission)' }));
-            let savedDevice = opts.deviceId || '';
-            if (!savedDevice && opts.useSavedDevice !== false) {
-                try { savedDevice = localStorage.getItem('agent-bench-host-mic') || ''; } catch (e) {}
-            }
+            const hasExplicitDevice =
+                Object.prototype.hasOwnProperty.call(opts, 'deviceId');
+            let savedDevice = hasExplicitDevice ? (opts.deviceId || '') : '';
+            if (!hasExplicitDevice && opts.useSavedDevice !== false)
+                savedDevice = micSavedDevice();
+            if (savedDevice === 'default' || savedDevice === 'communications')
+                savedDevice = '';
             const processing = opts.processing === false ? false : {
-                echoCancellation: !!opts.echoCancellation,
-                noiseSuppression: !!opts.noiseSuppression,
+                echoCancellation: opts.echoCancellation !== false,
+                noiseSuppression: opts.noiseSuppression !== false,
                 autoGainControl: opts.autoGainControl !== false };
             const attempts = [];
             const add = audio => {
@@ -2020,7 +2154,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 add(Object.assign({ deviceId: { exact: savedDevice } },
                                   processing || {}));
                 add({ deviceId: { exact: savedDevice } });
-                add({ deviceId: { ideal: savedDevice } });
             }
             if (processing) add(processing);
             add(true);
@@ -2029,24 +2162,86 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 try {
                     const stream = await navigator.mediaDevices.getUserMedia({ audio });
                     const track = stream.getAudioTracks()[0];
-                    if (!track || track.readyState !== 'live')
+                    if (!track || track.readyState !== 'live') {
+                        stream.getTracks().forEach(t => t.stop());
                         throw new Error('microphone track ended immediately');
+                    }
+                    if (track.muted) {
+                        /* Live-but-muted exact device: fall through to
+                           the browser default instead of claiming live
+                           silence. track.enabled cannot unmute OS mute. */
+                        const label = micTrackLabel(track);
+                        stream.getTracks().forEach(t => t.stop());
+                        const err = new Error('microphone muted by browser/OS: ' + label);
+                        err.name = 'NotReadableError';
+                        throw err;
+                    }
                     track.enabled = true;
                     return stream;
                 } catch (err) {
                     lastErr = err;
-                    /* Permission refusal will not change across retries
-                       and re-asking can re-prompt; device/constraint
-                       failures are exactly what the fallbacks fix. */
                     if (err && (err.name === 'NotAllowedError' ||
                                 err.name === 'SecurityError')) break;
                 }
             }
             throw lastErr || new Error('microphone unavailable');
         }
-        function stopAllMicRecognition() {
-            try { if (typeof recognition !== 'undefined' && recognition) recognition.stop(); } catch (e) {}
-            try { if (typeof vaRecognition !== 'undefined' && vaRecognition) vaRecognition.stop(); } catch (e) {}
+        async function testMicrophone(statusId) {
+            const status = document.getElementById(statusId || 'micDiagStatus');
+            const say = text => { if (status) status.textContent = text; };
+            await releaseMicConsumers('test');
+            say('Testing mic on ' + location.origin + ' — speak now…');
+            let stream = null, ctx = null;
+            try {
+                stream = await getMicStream();
+                const track = stream.getAudioTracks()[0];
+                const label = micTrackLabel(track);
+                await refreshMicDevices();
+                ctx = new (window.AudioContext || window.webkitAudioContext)();
+                if (ctx.state === 'suspended') await ctx.resume();
+                const src = ctx.createMediaStreamSource(stream);
+                const analyser = ctx.createAnalyser();
+                analyser.fftSize = 512;
+                src.connect(analyser);
+                const buf = new Uint8Array(analyser.fftSize);
+                let peak = 0;
+                const until = Date.now() + 2500;
+                while (Date.now() < until) {
+                    analyser.getByteTimeDomainData(buf);
+                    for (const v of buf) peak = Math.max(peak, Math.abs(v - 128) / 128);
+                    await new Promise(r => setTimeout(r, 80));
+                }
+                const perm = await micPermissionState();
+                if (peak >= 0.01) {
+                    say('✅ Mic works: ' + label + ' · peak ' + peak.toFixed(2) +
+                        ' · permission ' + perm + ' · ' + location.origin +
+                        '. If Chat dictation still fails, set this same mic as the Windows/Chrome default input; if Mark still fails, tap Talk and check KB sent.');
+                } else {
+                    say('⚠️ Mic open but silent: ' + label + ' · permission ' + perm +
+                        ' · ' + location.origin + '. Pick another mic in the device list, unmute it, and on Windows check Settings → System → Sound → Input plus Privacy → Microphone (desktop apps on).');
+                }
+            } catch (err) {
+                const perm = await micPermissionState();
+                say('⚠️ Mic test failed on ' + location.origin +
+                    ' (permission ' + perm + '): ' + micErrorText(err) +
+                    ' On Windows also check Privacy → Microphone for desktop apps.');
+            } finally {
+                if (stream) stream.getTracks().forEach(t => t.stop());
+                if (ctx) { try { ctx.close(); } catch (e) {} }
+            }
+        }
+        /* Dictation preflight: SpeechRecognition has no deviceId API
+           and uses the browser/Windows default input, so prime that
+           exact path for permission + label, then release it before
+           recognition starts. */
+        async function primeDictationMic() {
+            const stream = await getMicStream({ useSavedDevice: false });
+            const track = stream.getAudioTracks()[0];
+            const label = micTrackLabel(track);
+            stream.getTracks().forEach(t => t.stop());
+            await refreshMicDevices();
+            await new Promise(r => setTimeout(r, 250));
+            return label;
         }
         let agentVoiceAudio = null;      // HTMLAudioElement for server/profile speech
         let agentVoiceSeq = 0;           // invalidates stale speech jobs on stop/new
@@ -2322,53 +2517,64 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             vaCaption('');
         }
         let vaRecognition=null;
-        function vaTalkToggle(){
+        async function vaTalkToggle(forcedLocale, retried){
             if(vaRecognition){try{vaRecognition.stop();}catch(e){} return;}
             const SpeechRec=window.SpeechRecognition||window.webkitSpeechRecognition;
             if(!SpeechRec){
                 vaSetState('idle','⚠️ Mic talk needs Chrome/Edge speech recognition here.');
                 return;
             }
+            if(!window.isSecureContext){
+                vaSetState('idle','⚠️ Mic needs http://localhost:8000 (or HTTPS), not a LAN IP/hostname.');
+                return;
+            }
             stopSpeaking();  // barge-in: talking interrupts reading at once
+            await releaseMicConsumers('avatar');
+            let micLabel='';
+            try{ micLabel=await primeDictationMic(); }
+            catch(e){ vaSetState('idle','⚠️ Mic: '+micErrorText(e)); return; }
             const btn=document.getElementById('vaTalkBtn');
-            vaRecognition=new SpeechRec();
-            vaRecognition.lang=micRecognitionLocale();
-            vaRecognition.interimResults=true;
-            vaRecognition.continuous=false;
-            let finalText='';
-            vaRecognition.onstart=()=>{vaSetState('listening'); vaExpression('neutral'); vaCaption('');
+            const rec=new SpeechRec();
+            vaRecognition=rec;
+            rec.lang=forcedLocale||micRecognitionLocale();
+            rec.interimResults=true;
+            rec.continuous=false;
+            let finalText='', retryLocale='';
+            rec.onstart=()=>{vaSetState('listening','👂 Listening ('+rec.lang+', '+micLabel+')…'); vaExpression('neutral'); vaCaption('');
                 if(btn){btn.classList.add('recording'); btn.textContent='⏹ Stop listening';}};
-            vaRecognition.onresult=(event)=>{
+            rec.onresult=(event)=>{
                 let interim='';
-                for(const r of event.results){ if(r.isFinal)finalText+=r[0].transcript; else interim+=r[0].transcript; }
+                for(let i=event.resultIndex;i<event.results.length;i++){
+                    const r=event.results[i];
+                    if(r.isFinal)finalText+=r[0].transcript; else interim+=r[0].transcript;
+                }
                 vaCaption(finalText||interim);
             };
-            vaRecognition.onerror=(event)=>{
+            rec.onerror=(event)=>{
                 const code=(event&&event.error)||'error';
-                if(code==='language-not-supported'&&vaRecognition.lang!=='en-US'){
-                    vaRecognition.lang='en-US';
-                    vaSetState('listening','👂 Listening (en-US)…');
-                    try{vaRecognition.start(); return;}catch(e){}
+                if(code==='language-not-supported'&&rec.lang!=='en-US'&&!retried){
+                    retryLocale='en-US'; return;
                 }
                 vaSetState('idle','⚠️ Mic: '+(code==='not-allowed'||code==='service-not-allowed'
-                    ?'permission blocked — allow microphone for this site'
-                    :code==='no-speech'?'no speech heard — tap Talk and speak'
-                    :code==='audio-capture'?'no microphone captured — check browser/OS input device'
+                    ?'permission blocked for '+location.origin+' — allow microphone for this site; on Windows check Privacy → Microphone'
+                    :code==='no-speech'?'no speech heard on '+micLabel+' ('+rec.lang+') — check Windows/Chrome default input and dictation language'
+                    :code==='audio-capture'?'no microphone captured — Windows/Chrome default input ('+micLabel+') is silent/unavailable; run Test mic'
                     :code==='network'?'speech recognition network unavailable in this browser/window'
                     :code));
             };
-            vaRecognition.onend=()=>{
-                vaRecognition=null;
+            rec.onend=()=>{
+                if(vaRecognition===rec)vaRecognition=null;
                 if(btn){btn.classList.remove('recording'); btn.textContent='🎤 Talk to me';}
+                if(retryLocale){vaTalkToggle(retryLocale,true); return;}
                 const text=finalText.trim();
                 if(text){
                     const input=document.getElementById('chatInput-auto');
                     if(input){input.value=text; vaSetState('thinking'); sendChat('auto'); return;}
                 }
-                if(vaState==='listening')vaSetState('idle');
+                if(vaState==='listening')vaSetState('idle','⚠️ Mic: nothing heard on '+micLabel+' ('+rec.lang+')');
             };
-            try{vaRecognition.start();}
-            catch(e){vaRecognition=null; vaSetState('idle','⚠️ Mic could not start: '+e.message);}
+            try{rec.start();}
+            catch(e){if(vaRecognition===rec)vaRecognition=null; vaSetState('idle','⚠️ Mic could not start: '+e.message);}
         }
         function vaStartTextSync(text,estMs){
             vaExpression(vaExpressionFor(text)); vaCaption(text);
@@ -2631,13 +2837,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 `<button type="button" class="secondary" onclick="stopSpeaking()">⏹ Stop</button></div>`;
         }
 
-        function toggleMic(targetInputId, btnId, autoSend) {
+        async function toggleMic(targetInputId, btnId, autoSend, forcedLocale, retried) {
             const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
             const btn = document.getElementById(btnId);
             if (recognition) {
                 try { recognition.stop(); } catch (e) {}
-                recognition = null;
-                if (btn) btn.classList.remove('recording');
                 return;
             }
             if (!SpeechRec) {
@@ -2648,33 +2852,36 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 alert('Microphone dictation needs a secure page — open Agent Bench at http://localhost:8000 (or HTTPS), not a LAN IP/hostname.');
                 return;
             }
-            /* One mic consumer at a time: avatar Talk and chat dictation
-               running together made both fail with audio-capture. */
-            try { if (vaRecognition) vaRecognition.stop(); } catch (e) {}
+            await releaseMicConsumers('chat');
             stopSpeaking();  // barge-in
-            recognition = new SpeechRec();
-            /* USER's language, never the selected reply voice's
-               nationality — Dudu (vi-VN) as TTS voice silently broke
-               English dictation when this followed vaLocaleFor(). */
-            recognition.lang = micRecognitionLocale();
-            recognition.interimResults = true;
-            recognition.continuous = false;
-            recognition.maxAlternatives = 1;
-            let finalText = '', settled = false;
+            let micLabel = '';
+            try { micLabel = await primeDictationMic(); }
+            catch (e) {
+                if (typeof vaSetState==='function') vaSetState('idle', '⚠️ Mic: ' + micErrorText(e));
+                else alert('Microphone: ' + micErrorText(e));
+                return;
+            }
+            const rec = new SpeechRec();
+            recognition = rec;
+            rec.lang = forcedLocale || micRecognitionLocale();
+            rec.interimResults = true;
+            rec.continuous = false;
+            rec.maxAlternatives = 1;
+            let finalText = '', settled = false, retryLocale = '';
             const micBase = (document.getElementById(targetInputId) || {}).value || '';
             const finish = () => {
                 if (btn) btn.classList.remove('recording');
-                recognition = null;
-                if (typeof vaSetState==='function' && vaState==='listening') vaSetState('idle');
+                if (recognition === rec) recognition = null;
             };
-            recognition.onstart = () => {
+            rec.onstart = () => {
                 if (btn) btn.classList.add('recording');
                 if (typeof vaSetState==='function')
-                    vaSetState('listening', '👂 Listening (' + recognition.lang + ')…');
+                    vaSetState('listening', '👂 Listening (' + rec.lang + ', ' + micLabel + ')…');
             };
-            recognition.onresult = (event) => {
+            rec.onresult = (event) => {
                 let interim = '';
-                for (const r of event.results) {
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const r = event.results[i];
                     if (r.isFinal) finalText += r[0].transcript;
                     else interim += r[0].transcript;
                 }
@@ -2682,44 +2889,48 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (el && (finalText || interim))
                     el.value = micBase + (micBase ? ' ' : '') + (finalText || interim);
             };
-            recognition.onnomatch = () => {
+            rec.onnomatch = () => {
+                settled = true;
                 if (typeof vaSetState==='function')
-                    vaSetState('idle', '⚠️ Mic: speech not recognised — tap 🎤 and speak again');
+                    vaSetState('idle', '⚠️ Mic: speech not recognised on ' + micLabel +
+                        ' (' + rec.lang + ') — check dictation language beside Test mic');
             };
-            recognition.onerror = (event) => {
+            rec.onerror = (event) => {
                 const code = (event && event.error) || 'error';
-                if (code === 'language-not-supported' && recognition.lang !== 'en-US') {
-                    recognition.lang = 'en-US';
-                    try { recognition.start(); return; } catch (e) {}
+                if (code === 'language-not-supported' && rec.lang !== 'en-US' && !retried) {
+                    retryLocale = 'en-US';
+                    return;
                 }
                 settled = true;
                 const text = code === 'not-allowed' || code === 'service-not-allowed'
-                    ? 'microphone permission blocked — allow microphone for this site in the browser address bar'
-                    : code === 'no-speech' ? 'no speech heard — tap 🎤 and speak'
-                    : code === 'audio-capture' ? 'no microphone captured — check the browser/OS input device and mute'
+                    ? 'microphone permission blocked for ' + location.origin + ' — allow microphone for this exact site; on Windows check Privacy → Microphone for desktop apps'
+                    : code === 'no-speech' ? 'no speech heard on ' + micLabel + ' (' + rec.lang + ') — set that mic as Windows/Chrome default input and check dictation language'
+                    : code === 'audio-capture' ? 'no microphone captured — Windows/Chrome default input (' + micLabel + ') silent/unavailable; run Test mic and pick the working device'
                     : code === 'network' ? 'speech recognition network unavailable in this browser/window — try Chrome/Edge in a full window'
                     : code;
                 if (typeof vaSetState==='function') vaSetState('idle', '⚠️ Mic: ' + text);
                 else alert('Microphone: ' + text);
-                finish();
             };
-            recognition.onend = () => {
+            rec.onend = () => {
+                const wasCurrent = recognition === rec;
+                finish();
+                if (retryLocale) {
+                    toggleMic(targetInputId, btnId, autoSend, retryLocale, true);
+                    return;
+                }
                 const el = document.getElementById(targetInputId);
                 const text = finalText.trim();
                 if (text && el) {
                     el.value = el.value.trim();
-                    finish();
                     if (autoSend) sendChat();
                     return;
                 }
-                if (!settled && typeof vaSetState==='function' && vaState==='listening')
-                    vaSetState('idle', '⚠️ Mic: nothing heard — tap 🎤 and speak');
-                finish();
+                if (wasCurrent && !settled && typeof vaSetState==='function' && vaState==='listening')
+                    vaSetState('idle', '⚠️ Mic: nothing heard on ' + micLabel + ' (' + rec.lang + ')');
             };
-            try { recognition.start(); }
+            try { rec.start(); }
             catch (e) {
-                recognition = null;
-                if (btn) btn.classList.remove('recording');
+                finish();
                 alert('Microphone could not start: ' + e.message);
             }
         }
@@ -5928,43 +6139,46 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         // --- Host microphone ---
-        async function refreshHostMicDevices() {
-            const sel = document.getElementById('hostMicDevice');
-            if (!sel) return;
-            try {
-                const devices = await navigator.mediaDevices.enumerateDevices();
-                const mics = devices.filter(d => d.kind === 'audioinput');
-                sel.innerHTML = mics.length ? mics.map((d, i) => `<option value="${d.deviceId}">${escapeHtml(d.label || 'Microphone ' + (i + 1))}</option>`).join('')
-                    : '<option value="">No microphone found</option>';
-                const saved = localStorage.getItem('agent-bench-host-mic');
-                if (saved && [...sel.options].some(o => o.value === saved)) sel.value = saved;
-            } catch (e) { sel.innerHTML = '<option value="">Microphones unavailable</option>'; }
-        }
         function hostMicDiagHtml() {
-            return `⚠️ <b>BLOCKED BY THIS WINDOW</b> — this page runs inside an embedded preview window, and that outer window has not passed microphone access through to embedded pages, so Chrome refuses the microphone instantly with no prompt and no entry in Chrome's site lists. A page cannot set the <code>allow</code> attribute on its own parent frame. The embedding page needs: <code>&lt;iframe … allow="microphone"&gt;</code> (and a reload after adding it). Workarounds that work now: open this page in a full window and try Enable again, or record a clip on your device and upload it as a reference file in the Audio input. <button type="button" class="secondary" onclick="askParentForMicrophone()">Ask parent window to allow microphone</button> <button type="button" class="secondary" onclick="window.open(location.href, '_blank', 'noopener')">Open outside this iframe</button>`;
+            if (window.top !== window.self) {
+                return `⚠️ <b>BLOCKED BY THIS WINDOW</b> — this page runs inside an embedded preview window, and that outer window has not passed microphone access through to embedded pages, so Chrome refuses the microphone instantly with no prompt and no entry in Chrome's site lists. A page cannot set the <code>allow</code> attribute on its own parent frame. The embedding page needs: <code>&lt;iframe … allow="microphone"&gt;</code> (and a reload after adding it). Workarounds that work now: open this page in a full window and try Enable again, or record a clip on your device and upload it as a reference file in the Audio input. <button type="button" class="secondary" onclick="askParentForMicrophone()">Ask parent window to allow microphone</button> <button type="button" class="secondary" onclick="window.open(location.href, '_blank', 'noopener')">Open outside this iframe</button>`;
+            }
+            return `⚠️ <b>Microphone blocked on Windows/browser for ${escapeHtml(location.origin)}</b> — this is not Docker: the browser on Windows owns the mic. Allow microphone for this exact site in the address bar (localhost and 127.0.0.1 are separate sites), then check Windows Settings → Privacy &amp; security → Microphone: microphone access on and desktop apps allowed. Also set the working mic under Settings → System → Sound → Input. Then tap Enable again.`;
         }
         function askParentForMicrophone() {
+            if (window.top === window.self) return;
             try { window.parent.postMessage({ type: 'muse:request-permissions', request: 'microphone' }, '*'); } catch (e) {}
             try { window.parent.postMessage({ type: 'request-microphone-access' }, '*'); } catch (e) {}
             document.getElementById('hostMicStatus').innerText = 'Asked the parent window to allow the microphone — if it grants it, enable again.';
         }
+        let hostMicStarting = false;
         async function enableHostMicrophone() {
+            if (hostMicStarting) return;
+            hostMicStarting = true;
             const status = document.getElementById('hostMicStatus');
             const diag = document.getElementById('hostMicDiag');
             diag.style.display = 'none';
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                status.innerText = 'Microphone is unavailable on this page (insecure context or no media support).';
-                return;
-            }
-            askParentForMicrophone();
-            const deviceId = document.getElementById('hostMicDevice').value;
-            let stream;
             try {
-                stream = await getMicStream({ deviceId });
-            } catch (err) {
-                if (!stream) {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    status.innerText = 'Microphone is unavailable on this page (insecure context or no media support). Open http://localhost:8000.';
+                    return;
+                }
+                /* Create/resume AudioContext in the click gesture,
+                   before the permission await can make it suspended. */
+                hostMicCtx = hostMicCtx || new (window.AudioContext || window.webkitAudioContext)();
+                if (hostMicCtx.state === 'suspended') {
+                    try { await hostMicCtx.resume(); } catch (e) {}
+                }
+                await releaseMicConsumers('host');
+                if (hostMicStream) disableHostMicrophone();
+                askParentForMicrophone();
+                const deviceId = document.getElementById('hostMicDevice').value;
+                let stream;
+                try {
+                    stream = await getMicStream({ deviceId });
+                } catch (err) {
                     if (err && err.name === 'NotAllowedError') {
-                        status.innerText = 'BLOCKED BY THIS WINDOW — microphone access was refused without a prompt.';
+                        status.innerText = 'Microphone permission blocked for ' + location.origin + '.';
                         diag.innerHTML = hostMicDiagHtml();
                         diag.style.display = 'block';
                     } else if (err && err.name === 'NotFoundError') {
@@ -5974,39 +6188,74 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     }
                     return;
                 }
-            }
-            hostMicStream = stream;
-            localStorage.setItem('agent-bench-host-mic', deviceId || '');
-            status.innerText = '● Host microphone live' + (stream.getAudioTracks()[0] && stream.getAudioTracks()[0].label ? ' — ' + stream.getAudioTracks()[0].label : '') + ' — input level below.';
-            refreshHostMicDevices();
-            document.getElementById('hostMicEnableBtn').style.display = 'none';
-            document.getElementById('hostMicDisableBtn').style.display = '';
-            document.getElementById('hostMicClipBtn').disabled = false;
-            try {
-                hostMicCtx = new (window.AudioContext || window.webkitAudioContext)();
+                hostMicStream = stream;
+                const track = stream.getAudioTracks()[0];
+                const actualId = track && track.getSettings
+                    ? (track.getSettings().deviceId || '') : '';
+                try {
+                    if (deviceId && actualId &&
+                        actualId !== 'default' && actualId !== 'communications')
+                        localStorage.setItem('agent-bench-host-mic', actualId);
+                    else if (!deviceId)
+                        localStorage.removeItem('agent-bench-host-mic');
+                } catch (e) {}
+                status.innerText = '● Host microphone live — ' + micTrackLabel(track) +
+                    ' — speak and watch the input level below.';
+                await refreshMicDevices();
+                document.getElementById('hostMicEnableBtn').style.display = 'none';
+                document.getElementById('hostMicDisableBtn').style.display = '';
+                document.getElementById('hostMicClipBtn').disabled = false;
+                if (track) {
+                    track.onmute = () => {
+                        status.innerText = '⚠️ Host microphone muted by browser/OS — unmute ' + micTrackLabel(track) + '.';
+                    };
+                    track.onended = () => {
+                        status.innerText = '⚠️ Host microphone ended (device unplugged/muted) — tap Enable again.';
+                        disableHostMicrophone();
+                    };
+                }
                 if (hostMicCtx.state === 'suspended') await hostMicCtx.resume();
+                if (hostMicCtx.state !== 'running') {
+                    status.innerText = '⚠️ Microphone open (' + micTrackLabel(track) +
+                        ') but browser audio is suspended — tap Enable host microphone again.';
+                    return;
+                }
                 const src = hostMicCtx.createMediaStreamSource(stream);
                 hostMicAnalyser = hostMicCtx.createAnalyser();
                 hostMicAnalyser.fftSize = 256;
                 src.connect(hostMicAnalyser);
                 const buf = new Uint8Array(hostMicAnalyser.frequencyBinCount);
+                let peakSeen = 0;
+                const started = Date.now();
                 hostMicLevelTimer = setInterval(() => {
                     hostMicAnalyser.getByteTimeDomainData(buf);
                     let peak = 0;
                     for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+                    peakSeen = Math.max(peakSeen, peak);
                     document.getElementById('hostMicLevel').style.width = Math.min(100, peak * 1.6) + '%';
+                    if (peakSeen < 2 && Date.now() - started > 5000) {
+                        status.innerText = '⚠️ Host microphone open but silent — ' +
+                            micTrackLabel(track) + '. Pick another mic above or run Test mic; check Windows Sound → Input and mic mute.';
+                    }
                 }, 100);
-            } catch (e) {}
+            } finally {
+                hostMicStarting = false;
+            }
         }
         function disableHostMicrophone() {
             if (hostMicLevelTimer) { clearInterval(hostMicLevelTimer); hostMicLevelTimer = null; }
             if (hostMicStream) { hostMicStream.getTracks().forEach(t => t.stop()); hostMicStream = null; }
             if (hostMicCtx) { try { hostMicCtx.close(); } catch (e) {} hostMicCtx = null; }
-            document.getElementById('hostMicLevel').style.width = '0%';
-            document.getElementById('hostMicStatus').innerText = 'Host microphone off.';
-            document.getElementById('hostMicEnableBtn').style.display = '';
-            document.getElementById('hostMicDisableBtn').style.display = 'none';
-            document.getElementById('hostMicClipBtn').disabled = true;
+            const level = document.getElementById('hostMicLevel');
+            if (level) level.style.width = '0%';
+            const status = document.getElementById('hostMicStatus');
+            if (status) status.innerText = 'Host microphone off.';
+            const enable = document.getElementById('hostMicEnableBtn');
+            if (enable) enable.style.display = '';
+            const disable = document.getElementById('hostMicDisableBtn');
+            if (disable) disable.style.display = 'none';
+            const clip = document.getElementById('hostMicClipBtn');
+            if (clip) clip.disabled = true;
         }
         function recordHostMicClip() {
             if (!hostMicStream) { alert('Enable the host microphone first.'); return; }
@@ -7128,6 +7377,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 alert('Microphone recording is not available in this browser.');
                 return;
             }
+            await releaseMicConsumers('record');
             let stream;
             try {
                 stream = await getMicStream();
@@ -7315,6 +7565,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             });
         })();
         renderAgentVoiceControls();
+        renderMicLanguageControls();
+        refreshMicDevices();
+        if (navigator.mediaDevices && navigator.mediaDevices.addEventListener)
+            navigator.mediaDevices.addEventListener('devicechange', refreshMicDevices);
         showTab('chat', document.querySelectorAll('nav button')[0]);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderFlow(); updateRouteLine(); } });
     </script>
@@ -10143,23 +10397,46 @@ async function tw12AudioDiagnostics() {
     lines.push('', 'Browser Hear: ' + (tw12Audio.hearing ? 'on' : 'off — tap Hear audio') +
       ' · AudioContext ' + (tw12Audio.ctx ? tw12Audio.ctx.state : 'not created') +
       ' · volume ' + tw12Store('agent-bench-gui-volume', 100) + '%');
+    const talkTrack = tw12Audio.talkStream &&
+      tw12Audio.talkStream.getAudioTracks()[0];
+    lines.push('Browser Talk: ' + (tw12Audio.talking ? 'on' : 'off — tap Talk') +
+      ' · device ' + (talkTrack ? (talkTrack.label || 'default') +
+        (talkTrack.muted ? ' (MUTED)' : '') : 'none') +
+      ' · Talk AudioContext ' + (tw12Audio.talkCtx ? tw12Audio.talkCtx.state : 'not created') +
+      ' · origin ' + location.origin +
+      ' · secure ' + window.isSecureContext);
     pre.textContent = lines.join('\n');
   } catch (e) { pre.textContent = 'Audio diagnostics failed: ' + e.message; }
 }
 async function tw12ToggleTalk() {
   if (tw12Audio.talking) { tw12StopTalk(); return; }
+  if (tw12Audio.talkStarting) return;
   const app = tw12Gui.app || tw12ViewedApp;
   if (!app) return;
-  stopAllMicRecognition();
+  tw12Audio.talkStarting = true;
+  /* Create/resume the AudioContext synchronously in the click:
+     creating it after the permission await left it suspended on
+     Windows Chrome, so onaudioprocess never fired while the status
+     claimed "Microphone live" with a flat meter and zero bytes. */
+  const AC = window.AudioContext || window.webkitAudioContext;
   try {
-    /* Saved host-mic device first, plain-audio fallbacks after:
-       exact-device + echo/noise processing constraints were a
-       silent-failure layer (stale deviceId, gated quiet speech).
-       Mark/Gemini does its own echo handling; send raw voice. */
-    tw12Audio.talkStream = await getMicStream(
-      { echoCancellation: false, noiseSuppression: false,
-        autoGainControl: true });
+    tw12Audio.talkCtx = new AC();
+    if (tw12Audio.talkCtx.state === 'suspended')
+      tw12Audio.talkCtx.resume().catch(() => {});
   } catch (e) {
+    tw12Audio.talkStarting = false;
+    tw12GuiAudioStatus('🎤 Web Audio unavailable: ' + e.message);
+    return;
+  }
+  try {
+    await releaseMicConsumers('mark');
+    tw12Audio.talkStream = await getMicStream(
+      { echoCancellation: true, noiseSuppression: true,
+        autoGainControl: true });
+    await refreshMicDevices();
+  } catch (e) {
+    tw12Audio.talkStarting = false;
+    if (tw12Audio.talkCtx) { try { tw12Audio.talkCtx.close(); } catch (err) {} tw12Audio.talkCtx = null; }
     tw12GuiAudioStatus('🎤 Microphone unavailable: ' + micErrorText(e) +
       ' Typing in the GUI command field still works.');
     return;
@@ -10178,18 +10455,26 @@ async function tw12ToggleTalk() {
   }
   /* Raw s16le 16k PCM to the server (WebM chunks played as PCM were
      garbage to the app, which then stayed in listening mode). */
-  const AC = window.AudioContext || window.webkitAudioContext;
-  tw12Audio.talkCtx = new AC();
-  if (tw12Audio.talkCtx.state === 'suspended') await tw12Audio.talkCtx.resume();
+  if (tw12Audio.talkCtx.state === 'suspended') {
+    try { await tw12Audio.talkCtx.resume(); } catch (e) {}
+  }
+  if (tw12Audio.talkCtx.state !== 'running') {
+    tw12Audio.talkStarting = false;
+    tw12StopTalk();
+    tw12GuiAudioStatus('🎤 Browser audio suspended — tap Talk again (the click must start the mic).');
+    return;
+  }
   const src = tw12Audio.talkCtx.createMediaStreamSource(tw12Audio.talkStream);
+  tw12Audio.talkSrc = src;
   const proc = tw12Audio.talkCtx.createScriptProcessor(4096, 1, 1);
   tw12Audio.talkProc = proc;
   let queue = Promise.resolve();
-  let failures = 0, heardPeak = 0, pending = 0, ackedBytes = 0,
+  let failures = 0, heardPeak = 0, pending = 0, ackedBytes = 0, processCalls = 0,
       serverLevel = 0, lastAckStatus = 0, silentWarned = false;
   const talkStarted = Date.now();
   proc.onaudioprocess = e => {
     if (!tw12Audio.talking) return;
+    processCalls += 1;
     const input = e.inputBuffer.getChannelData(0);
     const inRate = tw12Audio.talkCtx.sampleRate, outRate = 16000;
     const ratio = inRate / outRate;
@@ -10255,7 +10540,25 @@ async function tw12ToggleTalk() {
      feeding the mic back through the speakers. */
   const mute = tw12Audio.talkCtx.createGain();
   mute.gain.value = 0;
+  tw12Audio.talkMute = mute;
   tw12Audio.talking = true;
+  tw12Audio.talkStarting = false;
+  /* Watchdog OUTSIDE onaudioprocess: if the context/capture never
+     runs, the in-callback silent warning can never fire either. */
+  setTimeout(() => {
+    if (!tw12Audio.talking) return;
+    if (!processCalls) {
+      tw12GuiAudioStatus('🎤 Mic capture not running (' + tw12Audio.talkLabel +
+        ', AudioContext ' + (tw12Audio.talkCtx ? tw12Audio.talkCtx.state : 'closed') +
+        ') — tap Stop microphone, then Talk again; or run Test mic.');
+    } else if (heardPeak < 0.01) {
+      tw12GuiAudioStatus('🎤 Microphone open but silent (' + tw12Audio.talkLabel +
+        ') — pick another mic in the device list, unmute it, check Windows Sound → Input. Mic meter should move when you speak.');
+    } else if (!ackedBytes) {
+      tw12GuiAudioStatus('🎤 Mic heard locally (' + tw12Audio.talkLabel +
+        ') but server has not acked bytes — check Audio diagnostics / backend log.');
+    }
+  }, 6000);
   src.connect(proc); proc.connect(mute); mute.connect(tw12Audio.talkCtx.destination);
   const btn = tw12El('tw12TalkBtn');
   if (btn) { btn.textContent = '⏹ Stop microphone'; btn.classList.add('recording'); }
@@ -10264,6 +10567,9 @@ async function tw12ToggleTalk() {
 }
 function tw12StopTalk() {
   tw12Audio.talking = false;
+  tw12Audio.talkStarting = false;
+  if (tw12Audio.talkSrc) { try { tw12Audio.talkSrc.disconnect(); } catch (e) {} tw12Audio.talkSrc = null; }
+  if (tw12Audio.talkMute) { try { tw12Audio.talkMute.disconnect(); } catch (e) {} tw12Audio.talkMute = null; }
   if (tw12Audio.talkProc) { try { tw12Audio.talkProc.disconnect(); } catch (e) {} tw12Audio.talkProc = null; }
   if (tw12Audio.talkCtx) { try { tw12Audio.talkCtx.close(); } catch (e) {} tw12Audio.talkCtx = null; }
   if (tw12Audio.talkStream) {

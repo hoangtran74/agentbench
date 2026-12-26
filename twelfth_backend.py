@@ -1970,9 +1970,11 @@ def register_twelfth(app, ctx):
                 # A suspended null sink/monitor delivers no frames to
                 # the virtual source even though every device exists.
                 _pactl("suspend-sink", dev, "0")
-            _pactl("set-source-mute", "agentbench_mic", "0")
-            _pactl("set-source-volume", "agentbench_mic", "100%")
-            _pactl("suspend-source", "agentbench_mic", "0")
+            for _src in ("agentbench_mic", "agentbench_mic_sink.monitor",
+                         "agentbench_null.monitor"):
+                _pactl("set-source-mute", _src, "0")
+                _pactl("set-source-volume", _src, "100%")
+                _pactl("suspend-source", _src, "0")
             bridge["pulse"] = True
             bridge["pulse_error"] = None
             bridge["pulse_checked"] = _now()
@@ -5298,6 +5300,22 @@ def register_twelfth(app, ctx):
         # only re-run when the feed process needs (re)starting —
         # calling it per ~85ms chunk blocked the event loop on pactl.
         proc = b.get("play_proc")
+        writer = b.get("mic_writer")
+        if proc is not None and proc.poll() is None and writer is not None \
+                and not writer.is_alive():
+            # Writer died (pacat stdin error) while pacat lingered:
+            # queued PCM would never reach Mark. Restart the feed.
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            proc = None
+            b["play_proc"] = None
+        if proc is not None and proc.poll() is None \
+                and _now() - bridge.get("pulse_checked", 0) > 10:
+            # Re-assert bridge devices/unmute while Talk feeds; a
+            # suspended/muted monitor source is silent Mark input.
+            ensure_pulse()
         if proc is None or proc.poll() is not None:
             if not ensure_pulse():
                 b["mic_error"] = ("PulseAudio not running: "
@@ -5323,6 +5341,10 @@ def register_twelfth(app, ctx):
                             audio=audio_status(exact))
             b["play_proc"] = proc
             b["mic_error"] = None
+            with audio_lock:
+                # Drop stale queued speech from a dead feed; replaying
+                # seconds-old audio into a fresh pacat confuses Mark.
+                b["mic_feed_buf"] = bytearray()
             log_console("APPS", f"Mic feed started for {exact} "
                                 "(pacat -> agentbench_mic_sink -> "
                                 "agentbench_mic source).")
