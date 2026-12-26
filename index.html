@@ -3436,6 +3436,24 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     ' language. Pick a 🌐 real server country voice ' +
                     'for the actual accent.');
         }
+        /* Latency (Hoang: voice delay 3s): a short first chunk
+           starts speaking fast; later chunks are larger and are
+           synthesized (prefetched) while the current one plays,
+           so there is no silent gap between chunks either. */
+        function speechChunksFast(clean) {
+            const chunks = speechChunks(clean, 420);
+            if (chunks.length && chunks[0].length > 160) {
+                const first = chunks[0];
+                let cut = Math.max(first.lastIndexOf('. ', 160),
+                    first.lastIndexOf(', ', 160),
+                    first.lastIndexOf(' ', 160));
+                if (cut < 60) cut = 160;
+                else cut += 1;
+                chunks.splice(0, 1, first.slice(0, cut).trim(),
+                    first.slice(cut).trim());
+            }
+            return chunks.filter(Boolean);
+        }
         async function speakServer(clean, seq, pick) {
             const profileId = pick.startsWith('profile:') ? pick.slice(8) : '';
             const server = vaParseServerPick(pick);
@@ -3459,9 +3477,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 : profileId ? '🎙️ Cloning your voice profile'
                 : '🔊 Preparing voice') + ' · ' + accent + ' accent…';
             agentVoiceStatus(preparing);
-            for (const chunk of speechChunks(clean, 900)) {
-                if (seq !== agentVoiceSeq) return;
-                let job = null;
+            const chunks = speechChunksFast(clean);
+            const prepareChunk = async (chunk) => {
                 if (isStyle || profileId) {
                     const url = isStyle ? '/api/voice/maya1/speak' : '/api/voice/clone-speak';
                     const body = isStyle
@@ -3477,8 +3494,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok || data.error || !data.audio_url)
                         throw new Error(data.error || ('Speech failed: HTTP ' + res.status));
-                    job = { status: 'ready', audio_url: data.audio_url };
-                } else {
+                    return { status: 'ready', audio_url: data.audio_url };
+                }
                 const res = await fetch('/api/speech', { method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ text: chunk, profile_id: '',
@@ -3489,21 +3506,39 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         locale: accent, accent_locale: accent }) });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || data.error || !data.job_id) throw new Error(data.error || ('Speech failed: HTTP ' + res.status));
-                for (let i = 0; i < 180; i++) {
-                    if (seq !== agentVoiceSeq) return;
-                    await new Promise(r => setTimeout(r, 2000));
+                if (data.status === 'ready' && data.audio_url) return data;
+                /* Poll immediately, then fast: the old fixed 2s
+                   wait before the first check WAS most of the 3s
+                   voice delay. */
+                const t0 = Date.now();
+                let job = null;
+                while (Date.now() - t0 < 360000) {
                     const jr = await fetch(`/api/speech/jobs/${encodeURIComponent(data.job_id)}`);
                     job = await jr.json().catch(() => ({}));
                     if (job.status === 'ready' || job.status === 'failed' || job.status === 'error') break;
+                    await new Promise(r => setTimeout(r,
+                        Date.now() - t0 < 4000 ? 120 : 400));
                 }
-                }
-                if (!job || job.status !== 'ready' || !job.audio_url) throw new Error((job && job.error) || 'Speech generation did not finish.');
+                if (!job || job.status !== 'ready' || !job.audio_url)
+                    throw new Error((job && job.error) || 'Speech generation did not finish.');
+                return job;
+            };
+            let pending = chunks.length ? prepareChunk(chunks[0]) : null;
+            for (let i = 0; i < chunks.length; i++) {
                 if (seq !== agentVoiceSeq) return;
+                const chunk = chunks[i];
+                const job = await pending;
+                if (seq !== agentVoiceSeq) return;
+                /* Prefetch next chunk while this one plays. */
+                pending = (i + 1 < chunks.length)
+                    ? prepareChunk(chunks[i + 1]) : null;
+                if (pending) pending.catch(() => {});
                 agentVoiceStatus(job.voice_label
                     ? '🔊 Reading aloud · ' + job.voice_label + '…'
                     : '🔊 Reading aloud · ' + accent + ' accent…');
                 await new Promise((resolve, reject) => {
                     agentVoiceAudio = new Audio(job.audio_url);
+                    agentVoiceAudio.preload = 'auto';
                     agentVoiceAudio.crossOrigin = 'anonymous';
                     agentVoiceAudio.onplay = () => vaStartAudioSync(agentVoiceAudio, chunk);
                     agentVoiceAudio.onended = () => { vaSetTalking(false); resolve(); };
@@ -8259,7 +8294,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     clearInterval(timer);
                     agentBubble.innerHTML = `<div class="actual-video-status"><span class="error">Speech generation timed out after 5 minutes.</span></div><button type="button" class="secondary" onclick="speakChat(${JSON.stringify(text)})">Retry speech</button>`;
                 }
-            }, 2000);
+            }, 250);
         }
 
         loadAgents();

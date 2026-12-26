@@ -2424,18 +2424,56 @@ def _fetch_azure_voice_records(key, region):
     return records
 
 
+_VOICE_CATALOG_REFRESHING = {"on": False}
+
+
+def _refresh_voice_catalog_bg():
+    with _VOICE_CATALOG_LOCK:
+        if _VOICE_CATALOG_REFRESHING["on"]:
+            return
+        _VOICE_CATALOG_REFRESHING["on"] = True
+
+    def _run():
+        try:
+            get_voice_catalog(force=True)
+        except Exception:
+            pass
+        finally:
+            with _VOICE_CATALOG_LOCK:
+                _VOICE_CATALOG_REFRESHING["on"] = False
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def get_voice_catalog(force=False):
     """Merged server voice catalog: live Edge (+ optional Azure) over
     the bundled catalog, cached 24h; bundled alone when offline. The
-    returned dict names its source plainly (live|bundled)."""
+    returned dict names its source plainly (live|bundled).
+
+    Latency (Hoang, Dec 26: voice delay 3s): never block speech on
+    the live catalog fetch (up to 10s). Empty/stale cache returns
+    the bundled (or stale) catalog immediately and refreshes live
+    in the background; only force=True fetches synchronously."""
     now = time.time()
     with _VOICE_CATALOG_LOCK:
         cache = _VOICE_CATALOG_CACHE
         ttl = VOICE_CATALOG_TTL_SECONDS if cache["ok"] \
             else VOICE_CATALOG_RETRY_SECONDS
-        if not force and cache["voices"] is not None \
-                and now - cache["fetched_epoch"] < ttl:
-            return dict(cache)
+        fresh = cache["voices"] is not None \
+            and now - cache["fetched_epoch"] < ttl
+        snapshot = dict(cache)
+    if not force:
+        if fresh:
+            return snapshot
+        _refresh_voice_catalog_bg()
+        if snapshot["voices"] is not None:
+            return snapshot
+        voices = sorted(bundled_voice_records(),
+                        key=lambda r: (r["locale"], r["provider"],
+                                       r["gender"], r["voice_id"]))
+        return {"voices": voices, "fetched_epoch": 0.0,
+                "fetched_at": "", "source": "bundled",
+                "error": "", "ok": False,
+                "azure_configured": bool(azure_speech_config()[0])}
     merged = {(r["provider"], r["voice_id"]): r
               for r in bundled_voice_records()}
     errors = []
@@ -2661,7 +2699,9 @@ def _edge_synthesize(text, voice_id):
             if c["type"] == "audio":
                 chunks.append(c["data"])
         return b"".join(chunks)
-    return asyncio.run(_run()) or None
+    # Bounded: a hung Edge socket must fall through to the next
+    # labelled provider instead of adding unbounded voice delay.
+    return asyncio.run(asyncio.wait_for(_run(), timeout=25)) or None
 
 
 def _azure_synthesize(text, voice_id, locale):
@@ -2741,6 +2781,18 @@ def espeak_voice_for(locale):
 VOICE_PROFILES_REL = "data/voice_profiles.json"
 SPEECH_JOBS = {}
 SPEECH_JOBS_LOCK = threading.Lock()
+# Latency cache: identical text+voice+locale+gender replays the
+# already-synthesized clip instantly (test voice, greetings,
+# repeated replies) instead of re-synthesizing for seconds.
+SPEECH_CACHE = {}
+SPEECH_CACHE_MAX = 200
+
+
+def _speech_cache_key(text, server_voice, voice_id, locale, gender):
+    import hashlib
+    raw = "\x1f".join([text or "", server_voice or "",
+                       voice_id or "", locale or "", gender or ""])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 AUDIO_EXTS = (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus", ".webm")
 
 
@@ -3161,6 +3213,14 @@ def _run_speech_job(job_id: str):
                         if provider_used == "edge-tts" else
                         job.get("edge_locale", ""),
                         "exact_locale_voice": tier_used == "exact"})
+            if job.get("cache_key"):
+                SPEECH_CACHE[job["cache_key"]] = {
+                    "audio_path": rel, "voice_label": voice_label,
+                    "voice_name": voice_name_used,
+                    "voice_locale": voice_locale_used,
+                    "tier": tier_used}
+                while len(SPEECH_CACHE) > SPEECH_CACHE_MAX:
+                    SPEECH_CACHE.pop(next(iter(SPEECH_CACHE)))
         record_outcome(job.get("agent_id", "tts"), "audio")
         log_console("AUDIO", f"Speech ready: {rel} ({voice_label})")
     except Exception as e:
@@ -7072,8 +7132,28 @@ def api_speech(req: SpeechReq):
            "edge_voice": edge_voice, "edge_locale": edge_locale,
            "agent_id": "tts", "audio_path": None, "error": None,
            "created_at": datetime.now().strftime("%H:%M:%S")}
+    cache_key = _speech_cache_key(text, server_voice, voice_id,
+                                  locale, gender)
+    job["cache_key"] = cache_key
     with SPEECH_JOBS_LOCK:
+        cached = SPEECH_CACHE.get(cache_key)
         SPEECH_JOBS[job_id] = job
+    if cached and os.path.isfile(safe_path(cached["audio_path"])):
+        with SPEECH_JOBS_LOCK:
+            job.update({"status": "ready",
+                        "audio_path": cached["audio_path"],
+                        "voice_label": cached["voice_label"],
+                        "voice_name": cached["voice_name"],
+                        "voice_locale": cached["voice_locale"],
+                        "tier": cached["tier"], "cached": True})
+        return {"job_id": job_id, "status": "ready", "cached": True,
+                "audio_url": f"/api/preview/{cached['audio_path']}",
+                "voice_label": cached["voice_label"],
+                "locale": locale, "accent_locale": locale,
+                "voice_name": cached["voice_name"],
+                "voice_locale": cached["voice_locale"],
+                "tier": cached["tier"], "gender": gender,
+                "server_voice": server_voice}
     log_console("AUDIO", f"Speech job {job_id} started ({voice_label})")
     thread = threading.Thread(target=_run_speech_job, args=(job_id,), daemon=True)
     thread.start()
