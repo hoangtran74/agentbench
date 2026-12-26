@@ -700,6 +700,10 @@ CHAT_SESSION_MODES = ("general", "image", "video", "audio", "story", "director")
 CHAT_SESSIONS_FILE = "data/chat_sessions.json"
 CHAT_SESSIONS = {}  # id -> session dict
 CHAT_SESSIONS_LOCK = threading.Lock()
+# Preview-export files wrap sessions as {"sessions": [...],
+# "unassigned_messages": [...]}; keep any unassigned messages so a
+# save never silently drops them.
+CHAT_UNASSIGNED_MESSAGES = []
 
 
 def _mode_for_media_mode(media_mode: str) -> str:
@@ -716,8 +720,12 @@ def _save_chat_sessions_locked():
         full = _sessions_path()
         os.makedirs(os.path.dirname(full), exist_ok=True)
         tmp = full + ".tmp"
+        payload = list(CHAT_SESSIONS.values())
+        if CHAT_UNASSIGNED_MESSAGES:
+            payload = {"sessions": payload,
+                       "unassigned_messages": CHAT_UNASSIGNED_MESSAGES}
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(list(CHAT_SESSIONS.values()), f, indent=2)
+            json.dump(payload, f, indent=2)
         os.replace(tmp, full)
     except Exception as e:
         log_console("CHAT", f"Could not save chat sessions: {e}")
@@ -761,20 +769,41 @@ def _load_chat_sessions():
             return
         with open(full, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if not isinstance(data, list):
+        # Accept both shapes: the repo's bare list and the preview
+        # export's {"sessions": [...], "unassigned_messages": [...]}
+        # (the seeded workspace ships the latter). Rejecting the dict
+        # shape silently hid every seeded/imported session — Director
+        # included — and the first new submit then overwrote the file
+        # with only itself, losing the rest.
+        if isinstance(data, dict):
+            rows = data.get("sessions")
+            unassigned = data.get("unassigned_messages")
+        else:
+            rows, unassigned = data, []
+        if not isinstance(rows, list):
             return
         with CHAT_SESSIONS_LOCK:
             CHAT_SESSIONS.clear()
-            for sess in data:
+            CHAT_UNASSIGNED_MESSAGES[:] = (
+                unassigned if isinstance(unassigned, list) else [])
+            for sess in rows:
                 if not isinstance(sess, dict) or not sess.get("id"):
                     continue
-                sess.setdefault("mode", "general")
+                if sess.get("mode") not in CHAT_SESSION_MODES:
+                    sess["mode"] = "general"
                 sess.setdefault("title_locked", False)
                 sess.setdefault("folder_id", None)
-                sess.setdefault("messages", [])
+                if not isinstance(sess.get("messages"), list):
+                    sess["messages"] = []
                 for m in sess.get("messages", []):
-                    if isinstance(m, dict) and not m.get("id"):
+                    if not isinstance(m, dict):
+                        continue
+                    if not m.get("id"):
                         m["id"] = f"msg-{uuid.uuid4().hex[:12]}"
+                    # Preview exports call the assistant "agent"; the
+                    # repo (history, rendering) expects "assistant".
+                    if m.get("role") == "agent":
+                        m["role"] = "assistant"
                 for part in _split_mixed_session(sess):
                     CHAT_SESSIONS[part["id"]] = part
     except Exception as e:
@@ -965,10 +994,12 @@ def _load_chat_folders():
             return
         with open(full, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, list):
+        # Bare list (repo) or {"folders": [...]} (preview export/seed).
+        rows = data.get("folders") if isinstance(data, dict) else data
+        if isinstance(rows, list):
             with CHAT_FOLDERS_LOCK:
                 CHAT_FOLDERS.clear()
-                for row in data:
+                for row in rows:
                     if isinstance(row, dict) and row.get("id") and row.get("name"):
                         CHAT_FOLDERS.append(row)
     except Exception as e:

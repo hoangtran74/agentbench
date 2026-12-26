@@ -2806,7 +2806,9 @@ def register_twelfth(app, ctx):
         last = lines[-1][:240] if lines else ""
         last_lines = " | ".join(lines[-3:])[:600]
         if state.get("phase") == "installing":
-            return "Installing requirements into the app environment…"
+            return ("Installing requirements — main.py/GUI has not started yet; "
+                    "it starts after install finishes, then INITIALISING "
+                    "runs until its ready marker.")
         for keys, msg in (
             (("api key not valid", "invalid api key", "api_key_invalid",
               "invalid_argument", "400 bad request"),
@@ -2901,6 +2903,8 @@ def register_twelfth(app, ctx):
             "elapsed_sec": (round(_now() - (state.get("started") or info.get("started")), 1)
                             if (state.get("started") or info.get("started")) else None),
             "phase": state.get("phase"),
+            "installing": state.get("phase") == "installing",
+            "gui_started": state.get("gui_started"),
             "exit_code": state.get("exit_code"),
             "diagnosis": diagnose_waiting(exact, state) if status == "waiting" else None,
             "bridge_at_start": state.get("bridge_at_start"),
@@ -3174,6 +3178,10 @@ def register_twelfth(app, ctx):
                 state["phase"] = "starting"
                 env = child_env({"PORT": port, "HOST": "127.0.0.1",
                                  "AGENTBENCH_APP": exact}, scope_id)
+                state["gui_started"] = _now()
+                append("Install finished/skipped — starting main.py now; "
+                       "INITIALISING runs from here until the app's "
+                       "ready marker.\n")
                 logf.write(f"[agentbench] starting main.py on assigned port {port}\n".encode())
                 logf.flush()
                 state["bridge_at_start"] = bridge_snapshot()
@@ -3221,7 +3229,7 @@ def register_twelfth(app, ctx):
                                        f"port {cand} for the relay.\n")
                                 break
                         if state["phase"] != "running" and \
-                                _now() - state["started"] > 120 and \
+                                _now() - (state.get("gui_started") or state["started"]) > 120 and \
                                 not announced_waiting:
                             announced_waiting = True
                             state["phase"] = "waiting"
@@ -3705,9 +3713,17 @@ def register_twelfth(app, ctx):
         backend = backend_status(exact)
         setup = initialize_gemini_from_env(folder, exact)
         setup_configured = setup["setup_configured"]
+        installing = bool(backend.get("installing")
+                          or backend.get("phase") == "installing")
+        # Install blocks GUI init by design: start_backend installs
+        # requirements BEFORE Popen(main.py), so during a long install
+        # (Mark 1481s) there is no GUI process to initialise yet.
+        # Say that plainly instead of a silent/stale INITIALISING.
         waiting_for_setup = bool(not setup_configured and
-                                 backend.get("alive"))
-        elapsed = backend.get("elapsed_sec") or 0
+                                 backend.get("alive") and not installing)
+        gui_started = backend.get("gui_started")
+        elapsed = (round(_now() - gui_started, 1) if gui_started
+                   else backend.get("elapsed_sec") or 0)
         gui_ready = bool(backend.get("gui_ready") or
                          backend.get("port_accepts"))
         # A Qt GUI app never accepts on the assigned port; initializing
@@ -3715,11 +3731,21 @@ def register_twelfth(app, ctx):
         # not at a port that will never open.
         audio_live = bool(audio_status(exact).get("speaker_bytes"))
         initializing = bool(setup_configured and backend.get("alive") and
+                            not installing and
                             not gui_ready and not audio_live)
+        phase_plain = ("installing" if installing else
+                       "ready" if gui_ready or audio_live else
+                       "waiting_for_setup" if waiting_for_setup else
+                       "initializing" if initializing else
+                       backend.get("status") or "stopped")
         initializing_stuck = bool(initializing and elapsed > 60)
         stale_bridge = bool(backend.get("needs_restart_for_bridge"))
         return {"ok": True, "name": exact, "display": display,
                 "waiting_for_setup": waiting_for_setup,
+                "installing": installing,
+                "install": backend.get("install") or {},
+                "phase": phase_plain,
+                "gui_started": gui_started,
                 "gui_ready": gui_ready,
                 "initializing": initializing,
                 "initializing_elapsed_sec": elapsed if initializing else None,

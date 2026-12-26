@@ -161,6 +161,12 @@
         .session-menu button { background: transparent; border: none; color: #e6edf3; text-align: left; padding: 7px 10px; cursor: pointer; border-radius: 4px; font-size: 13px; }
         .session-menu button:hover { background: #30363d; }
         .session-menu button.danger { color: #f85149; }
+        /* Director chat: same left session list as Chat/Media Studio,
+           sized to its card instead of the full viewport. */
+        .dir-chat-layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 12px; align-items: start; }
+        .dir-session-sidebar { position: static; height: auto; max-height: 560px; margin-right: 0; }
+        .dir-session-sidebar .session-rows { max-height: 420px; }
+        @media (max-width: 680px) { .dir-chat-layout { grid-template-columns: 1fr; } }
         /* Session list: resizable divider, project-folder sections (tenth batch) */
         .dc-layout { grid-template-columns: var(--session-width, 252px) 6px minmax(0, 1fr) 8px var(--flow-width, 350px); }
         .session-resizer { width: 8px; cursor: col-resize; background: transparent; border: none; padding: 0; }
@@ -542,12 +548,16 @@
             <div class="card">
                 <h3>🧭 Director chat</h3>
                 <p style="color:#8b949e; font-size:14px;">Chat with the Director like a chat agent — multi-turn, remembers this session. Ask a question, or say <b>research …</b>, <b>troubleshoot …</b>, <b>fix …</b> (paste an error log) and it runs the research → reproduce → proposed diff → your Approve/Reject → backup → verify loop right in the conversation. <b>build an agent/app …</b> builds it. Owner token required for tools/code-running. A new session is created only when you send the first message.</p>
-                <div style="display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;">
-                    <div style="min-width:200px; max-width:260px; flex:0 1 240px;">
-                        <button type="button" class="primary" style="width:100%;" onclick="newDirectorChat()">➕ New Director chat</button>
-                        <div id="dirChatSessions" style="margin-top:8px; font-size:13px; color:#8b949e;">No Director chats yet.</div>
-                    </div>
-                    <div style="flex:1; min-width:280px;">
+                <div class="dir-chat-layout">
+                    <aside class="session-sidebar dir-session-sidebar" aria-label="Director sessions">
+                        <div class="session-head"><h3>🧭 Director sessions</h3><span id="dirChatSessionCount"></span></div>
+                        <div class="session-tools">
+                            <button type="button" class="primary" style="width:100%;" onclick="newDirectorChat()">➕ New chat</button>
+                            <input id="dirChatSessionSearch" placeholder="Search sessions…" oninput="renderDirectorChatSessions()">
+                        </div>
+                        <div id="dirChatSessions" class="session-rows">Loading Director sessions…</div>
+                    </aside>
+                    <div style="min-width:0;">
                         <div id="dirChatBox" style="max-height:420px; overflow:auto; border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
                         <div style="display:flex; gap:8px; margin-top:8px; align-items:flex-start;">
                             <textarea id="dirChatInput" rows="2" style="margin:0; flex:1;" placeholder="Message the Director… e.g. fix: paste traceback, or research: how does X work?" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendDirectorChat();}"></textarea>
@@ -1786,7 +1796,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (id === 'director-agents') {
                 document.getElementById('director').classList.add('active');
                 document.getElementById('agents').classList.add('active');
-                loadAgents(); renderFlow(); loadDirectorChatSessions();
+                // Session list first and on its own: a failure in the
+                // agents/flow loads must never leave it unloaded.
+                loadDirectorChatSessions();
+                loadAgents(); renderFlow();
             } else if (document.getElementById(panelId)) {
                 document.getElementById(panelId).classList.add('active');
             }
@@ -3090,6 +3103,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // --- Director chat agent (multi-turn; session created on first submit) ---
         let dirChatSessionId = null;
         let dirChatFresh = true;
+        let dirChatSessionsList = [];
         function dirChatBubble(role, html) {
             const box = document.getElementById('dirChatBox');
             const row = document.createElement('div');
@@ -3110,17 +3124,83 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.getElementById('dirChatInput').focus();
             loadDirectorChatSessions();
         }
+        function renderDirectorChatSessions() {
+            const host = document.getElementById('dirChatSessions');
+            if (!host) return;
+            const count = document.getElementById('dirChatSessionCount');
+            if (count) count.innerText = dirChatSessionsList.length
+                ? `${dirChatSessionsList.length} session${dirChatSessionsList.length > 1 ? 's' : ''}` : '';
+            const q = ((document.getElementById('dirChatSessionSearch') || {}).value || '').toLowerCase();
+            const list = dirChatSessionsList.filter(s =>
+                !q || (s.title || '').toLowerCase().includes(q));
+            host.innerHTML = list.length ? list.map(s => `
+                <div class="session-row ${s.id === dirChatSessionId ? 'active' : ''}" data-session-id="${s.id}"
+                     onclick="openDirectorChat('${s.id}')">
+                    <span class="session-title" title="${escapeHtml(s.title || 'Director chat')}">${s.id === dirChatSessionId ? '● ' : ''}${escapeHtml(s.title || 'Director chat')}</span>
+                    <button type="button" class="session-menu-btn" aria-label="Options for the Director session ${escapeHtml(s.title || 'Director chat')}" aria-haspopup="true" onclick="event.stopPropagation(); openDirectorSessionMenu(event, '${s.id}')">⋯</button>
+                </div>`).join('')
+                : '<div style="color:#8b949e; font-size:13px; padding:8px;">No Director sessions yet — send a message and it appears here.</div>';
+        }
         async function loadDirectorChatSessions() {
             const host = document.getElementById('dirChatSessions');
             if (!host) return;
             try {
                 const res = await fetch('/api/chat/sessions?mode=director');
-                const data = await res.json();
-                const sessions = data.sessions || [];
-                host.innerHTML = sessions.length ? sessions.map(s =>
-                  `<div style="margin:4px 0;"><button type="button" class="secondary" style="width:100%; text-align:left; ${s.id === dirChatSessionId ? 'border-color:#58a6ff;' : ''}" onclick="openDirectorChat('${s.id}')">${escapeHtml(s.title || 'Director chat')} <span style="color:#8b949e;">(${s.message_count})</span></button></div>`).join('')
-                  : 'No Director chats yet.';
-            } catch (e) { host.textContent = 'Could not load Director chats.'; }
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
+                dirChatSessionsList = data.sessions || [];
+                renderDirectorChatSessions();
+            } catch (e) {
+                host.innerHTML = `<div style="color:#f85149; font-size:13px; padding:8px;">Could not load Director sessions (${escapeHtml(e.message)}). <button type="button" class="secondary" onclick="loadDirectorChatSessions()">↻ Retry</button></div>`;
+            }
+        }
+        function closeDirectorSessionMenu() {
+            const m = document.getElementById('dirSessionMenu');
+            if (m) m.remove();
+        }
+        function openDirectorSessionMenu(ev, id) {
+            closeDirectorSessionMenu();
+            const menu = document.createElement('div');
+            menu.className = 'session-menu';
+            menu.id = 'dirSessionMenu';
+            menu.innerHTML = `<button type="button" onclick="renameDirectorSessionUI('${id}')">Rename</button>
+                <button type="button" class="danger" onclick="deleteDirectorSessionUI('${id}')">Delete</button>`;
+            document.body.appendChild(menu);
+            const r = ev.currentTarget.getBoundingClientRect();
+            menu.style.left = Math.min(r.left, window.innerWidth - 180) + 'px';
+            menu.style.top = Math.min(r.bottom + 4, window.innerHeight - 140) + 'px';
+            ev.stopPropagation();
+            setTimeout(() => document.addEventListener('click', closeDirectorSessionMenu, { once: true }), 0);
+        }
+        async function renameDirectorSessionUI(id) {
+            closeDirectorSessionMenu();
+            const sess = dirChatSessionsList.find(s => s.id === id);
+            const name = prompt('Rename session:', sess ? (sess.title || '') : '');
+            if (name === null || !name.trim()) return;
+            const res = await fetch(`/api/chat/sessions/${encodeURIComponent(id)}/rename`,
+                { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ title: name.trim() }) });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) { alert(data.error || ('HTTP ' + res.status)); return; }
+            loadDirectorChatSessions();
+        }
+        async function deleteDirectorSessionUI(id) {
+            closeDirectorSessionMenu();
+            const sess = dirChatSessionsList.find(s => s.id === id);
+            if (!confirm(`Delete the Director session "${sess ? (sess.title || id) : id}"? This cannot be undone.`)) return;
+            const res = await fetch(`/api/chat/sessions/${encodeURIComponent(id)}?save_artifacts=false`,
+                { method: 'DELETE' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) { alert(data.error || ('HTTP ' + res.status)); return; }
+            if (dirChatSessionId === id) {
+                // Deleting the open session lands on a fresh empty
+                // state; no replacement is created until a prompt is
+                // submitted.
+                dirChatSessionId = null;
+                dirChatFresh = true;
+                document.getElementById('dirChatBox').innerHTML = '';
+            }
+            loadDirectorChatSessions();
         }
         async function openDirectorChat(id) {
             const res = await fetch('/api/chat/sessions/' + encodeURIComponent(id));
@@ -3130,9 +3210,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             dirChatFresh = false;
             document.getElementById('dirChatBox').innerHTML = '';
             for (const m of (data.messages || [])) {
-                if (m.role === 'assistant' && !cleanStream(m.content || '').trim()
+                const isAssistant = (m.role === 'assistant' || m.role === 'agent');
+                if (isAssistant && !cleanStream(m.content || '').trim()
                         && !directorLoopCardsHtml(m.content || '')) continue;
-                dirChatBubble(m.role, m.role === 'assistant'
+                dirChatBubble(m.role, isAssistant
                     ? renderMarkdown(cleanStream(m.content || '')) + directorLoopCardsHtml(m.content || '') + (cleanStream(m.content || '').trim() ? messageVoiceBarHtml(cleanStream(m.content || '')) : '')
                     : renderMarkdown(m.content || ''));
             }
@@ -3155,11 +3236,18 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         auto_approve: document.getElementById('dirChatAutoApprove').checked,
                         target: document.getElementById('dirChatTarget').value }) });
                 const assigned = res.headers.get('X-Chat-Session');
-                if (assigned) { dirChatSessionId = assigned; dirChatFresh = false; }
+                if (assigned) {
+                    dirChatSessionId = assigned; dirChatFresh = false;
+                    // The session was created on this submit and the
+                    // user message is already persisted: list it now,
+                    // titled from the prompt, not after a long stream.
+                    loadDirectorChatSessions();
+                }
                 if (!res.ok) {
                     const data = await res.json().catch(() => ({}));
                     bubble.innerHTML = renderMarkdown('⚠️ ' + (data.error || ('Director chat failed: HTTP ' + res.status + ' — owner token may be required (🔑 Owner).')));
                     input.value = message;
+                    loadDirectorChatSessions();
                     return;
                 }
                 const reader = res.body.getReader();
@@ -6969,6 +7057,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         loadAgents();
+        loadDirectorChatSessions();
         loadEngine();
         loadRefineStyles();
         applyDirectorOutputState();
@@ -8412,7 +8501,8 @@ function tw12ShowBackendState(name, st) {
   const installNote = status === 'installing'
     ? 'Installing requirements' +
       (install.elapsed != null ? ' — ' + Math.round(install.elapsed) + 's elapsed' : '') +
-      (install.message ? ': ' + install.message : '… live pip output in log below.')
+      (install.message ? ': ' + install.message : '… live pip output in log below.') +
+      ' GUI (main.py) starts after install finishes.'
     : '';
   const note = installNote || st.message || st.error ||
     (status === 'failed' ? 'The backend exited — see its log below.' : '');
@@ -9073,7 +9163,7 @@ function tw12InitTerminal() {
 let tw12Gui = { app: null, timer: null, statusTimer: null, inFlight: false,
   objectUrl: null, frameFailures: 0, frameRetryAt: 0, paused: false,
   naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false,
-  initializing: false, restarting: false, autoRestarted: {},
+  initializing: false, installing: false, restarting: false, autoRestarted: {},
   envRestarted: {}, backendStarted: null };
 function tw12GuiUrl(suffix) {
   return '/api/apps/' + encodeURIComponent(tw12Gui.app) + '/gui' + suffix;
@@ -9120,6 +9210,10 @@ async function tw12GuiFetchFrame(force) {
   if (document.hidden && !force) return; /* no polling flood in bg tab */
   if (!tw12Gui.app || tw12Gui.inFlight) return;
   if (tw12Gui.paused && !force) return;
+  /* Install blocks GUI init: main.py has not started yet, so there
+     is no GUI frame to fetch and a desktop/stale frame must not
+     read as INITIALISING or Live. Status poll says so plainly. */
+  if (tw12Gui.installing && !force) return;
   /* Back off on repeated 503s instead of flooding the log every
      700ms; ↻ GUI forces an immediate retry. */
   if (!force && Date.now() < (tw12Gui.frameRetryAt || 0)) return;
@@ -9143,7 +9237,7 @@ async function tw12GuiFetchFrame(force) {
     img.src = url;
     tw12Gui.frameFailures = 0;
     tw12Gui.frameRetryAt = 0;
-    if (!tw12Gui.initializing) {
+    if (!tw12Gui.initializing && !tw12Gui.installing) {
       tw12GuiStatus('▶ Live — main.py is really running; real desktop GUI streamed above. Click it, type in its command field, scroll/hover work; voice plays automatically, Talk feeds your microphone.');
     }
   } catch (e) {
@@ -9208,6 +9302,23 @@ async function tw12GuiCheckStatus() {
       ? 'This backend was started before the GUI bridge (no audio/scroll yet).'
       : 'Still initializing — ' + (st.initializing_diagnosis ||
           'connecting to Gemini Live/audio.');
+    tw12Gui.installing = !!st.installing;
+    if (st.installing) {
+      const ins = st.install || {};
+      const secs = Math.round(ins.elapsed || 0);
+      if (rb) rb.classList.remove('show');
+      tw12GuiStatus('◐ Installing requirements — ' + secs + 's elapsed' +
+        (ins.message ? ': ' + ins.message : '') +
+        '. GUI (main.py) has not started yet; it starts after install ' +
+        'finishes, then INITIALISING runs until its ready marker.');
+      return;
+    }
+    if (st.phase === 'starting') {
+      tw12GuiStatus('◐ Preparing app environment — checking/installing ' +
+        'requirements first; GUI (main.py) starts after that, then ' +
+        'INITIALISING runs until its ready marker.');
+      return;
+    }
     if (st.cursor) {
       const img = tw12El('tw12GuiImg');
       img.classList.toggle('text-cursor', st.cursor === 'text');
