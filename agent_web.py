@@ -2258,8 +2258,14 @@ def _run_speech_job(job_id: str):
 # PATH HELPERS
 # ---------------------------------------------------------------------------
 def safe_path(rel: str) -> str:
-    """Resolve a workspace-relative path and make sure it cannot escape the workspace."""
-    rel = (rel or "").replace("\\", "/").lstrip("/")
+    """Resolve a workspace-relative path; cannot escape the workspace.
+
+    Every spelling of the one live file resolves to the same copy
+    (Hoang, Dec 26: apps/Mark-LVIII/config vs
+    apps/workspace/apps/Mark-LVIII/config): clean_parts collapses
+    host/container/nested-duplicate prefixes before joining, so a
+    save through any spelling never creates a second tree."""
+    rel = "/".join(clean_parts(rel))
     root = os.path.realpath(WORKSPACE_DIR)
     full = os.path.realpath(os.path.join(root, rel))
     if full != root and not full.startswith(root + os.sep):
@@ -2271,16 +2277,36 @@ def clean_parts(path: str) -> list:
     parts = [p for p in (path or "").replace("\\", "/").split("/") if p not in ("", ".")]
     if ".." in parts:
         raise ValueError("'..' is not allowed in paths.")
-    # Localhost path parity: the same file is apps/<app>/... in the
-    # workspace, workspace/apps/<app>/... on the host beside
-    # docker-compose.yml, /app/workspace/apps/<app>/... in the
-    # container. Accept every spelling and resolve to the live
-    # workspace copy -- never create data/workspace/... instead.
-    if parts[:2] == ["app", "workspace"]:
-        parts = parts[2:]
-    elif parts[:1] == ["workspace"] and \
-            len(parts) > 1 and parts[1] in CATEGORIES:
-        parts = parts[1:]
+    # Localhost path parity -- ONE live copy, every spelling:
+    #   apps/Mark-LVIII/config/api_keys.json            (workspace)
+    #   workspace/apps/Mark-LVIII/config/api_keys.json  (host)
+    #   /app/workspace/apps/Mark-LVIII/config/...       (container)
+    #   apps/workspace/apps/Mark-LVIII/config/...       (nested dup:
+    #     a category prefix applied twice used to create
+    #     workspace/apps/workspace/apps/... as a second tree, so a
+    #     key saved through one spelling was invisible to Mark
+    #     reading the other -- Hoang, Dec 26)
+    # Collapse redundant prefixes repeatedly; a real app literally
+    # named "workspace" with its own apps/ subfolder on disk is
+    # preserved (the nested path exists and the canonical app does
+    # not), so only the duplicate-tree spelling is folded.
+    while True:
+        if parts[:2] == ["app", "workspace"] and len(parts) > 2 \
+                and parts[2] in CATEGORIES:
+            parts = parts[2:]
+        elif parts[:1] == ["workspace"] and len(parts) > 1 \
+                and parts[1] in CATEGORIES:
+            parts = parts[1:]
+        elif len(parts) > 3 and parts[0] in CATEGORIES \
+                and parts[1] == "workspace" and parts[2] == parts[0]:
+            nested = os.path.join(WORKSPACE_DIR, *parts)
+            canonical = os.path.join(WORKSPACE_DIR, parts[0], *parts[3:])
+            if os.path.exists(nested) and not os.path.exists(
+                    os.path.join(WORKSPACE_DIR, parts[0], parts[3])):
+                break  # a real apps/workspace app, not a duplicate
+            parts = [parts[0]] + parts[3:]
+        else:
+            break
     return parts
 
 
@@ -3648,6 +3674,57 @@ def seed_mark_lviii_config_template():
                 break
         config_dir = os.path.join(folder, "config")
         config_path = os.path.join(config_dir, "api_keys.json")
+        # Nested-duplicate adoption (Hoang, Dec 26): a save through
+        # the apps/workspace/apps/... spelling used to land in a
+        # second tree Mark never reads. If that duplicate holds a
+        # configured config and the one live copy does not, adopt it
+        # into the live path (atomic, 0600, values never logged);
+        # the duplicate file is left untouched, and a configured
+        # live copy always wins.
+        def _configured(path):
+            try:
+                data = json.loads(open(path, encoding="utf-8-sig").read())
+            except Exception:
+                return False
+            if not isinstance(data, dict):
+                return False
+            key = str(data.get("gemini_api_key") or "").strip()
+            local = data.get("local_only")
+            local = local if isinstance(local, bool) else \
+                str(local or "").strip().lower() in ("true", "yes", "on", "1")
+            providers = data.get("providers") \
+                if isinstance(data.get("providers"), dict) else {}
+            return bool((key and "your" not in key.lower()
+                         and "placeholder" not in key.lower())
+                        or local
+                        or str(providers.get("mode") or "").lower() == "pipeline")
+        if not _configured(config_path):
+            app_base = os.path.basename(folder)
+            for dup in (
+                    os.path.join(APPS_DIR, "workspace", "apps", app_base,
+                                 "config", "api_keys.json"),
+                    os.path.join(WORKSPACE_DIR, "workspace", "apps",
+                                 app_base, "config", "api_keys.json"),
+                    os.path.join(folder, "workspace", "apps", app_base,
+                                 "config", "api_keys.json")):
+                if os.path.isfile(dup) and _configured(dup):
+                    os.makedirs(config_dir, exist_ok=True)
+                    payload = open(dup, encoding="utf-8-sig").read()
+                    tmp = config_path + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        f.write(payload)
+                    try:
+                        os.chmod(tmp, 0o600)
+                    except OSError:
+                        pass
+                    os.replace(tmp, config_path)
+                    log_console(
+                        "APPS",
+                        "Adopted Mark-LVIII config from the nested "
+                        "duplicate path into the one live "
+                        "workspace/apps/Mark-LVIII/config/api_keys.json "
+                        "(duplicate left untouched; value not logged).")
+                    break
         if os.path.exists(config_path):
             try:  # tighten only; content/manual key never touched
                 os.chmod(config_path, 0o600)

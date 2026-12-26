@@ -33,11 +33,16 @@ and preview share the same workspace structure/features
 (`agents/ models/ tools/ apps/ data/`); media and sessions stay in
 the preview and are not seeded to localhost. A populated localhost
 workspace still receives missing structure/builtin-app files
-missing-only. Path spellings all resolve to the live copy:
+missing-only. Path spellings all resolve to the one live copy:
 `apps/Mark-LVIII/config/api_keys.json` (workspace-relative) =
 `workspace/apps/Mark-LVIII/config/api_keys.json` (host, beside
 `docker-compose.yml`) = `/app/workspace/apps/Mark-LVIII/config/api_keys.json`
-(container).
+(container; `pwd` inside the app is `/app/workspace/apps/Mark-LVIII`).
+The nested-duplicate spelling `apps/workspace/apps/Mark-LVIII/config/...`
+also folds to the same live file in Files and the Web IDE (workspace
+and app scopes) instead of creating a second tree; if an older nested
+duplicate config holds the key and the live copy does not, startup
+adopts it into the live path (duplicate left untouched, live wins).
 Owner-authenticated Files/Web IDE can edit/save/delete that live
 config (atomic save, invalid JSON refused, 0600); unauthenticated
 callers and app static/relay routes never receive secret configs.

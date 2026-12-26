@@ -692,19 +692,39 @@ def register_twelfth(app, ctx):
                 return os.path.realpath(os.path.join(apps_dir, entry)), f"app:{entry}"
         return os.path.realpath(exact), f"app:{name}"
 
+    _CATEGORIES = ("agents", "models", "tools", "apps", "data")
+
     def inside(root, rel):
         rel = (rel or "").replace("\\", "/").lstrip("/")
         parts = [x for x in rel.split("/") if x not in ("", ".")]
-        # Accept host/container spellings of the live workspace
-        # path (workspace/apps/... == /app/workspace/apps/... ==
-        # apps/...; in an app scope, apps/<app>/config/... too).
-        if parts[:2] == ["app", "workspace"]:
-            parts = parts[2:]
-        elif parts[:1] == ["workspace"] and len(parts) > 1:
-            parts = parts[1:]
-        if os.path.realpath(root) != os.path.realpath(workspace) and \
-                parts[:2] == ["apps", os.path.basename(root)]:
-            parts = parts[2:]
+        if ".." in parts:
+            raise ValueError("'..' is not allowed in paths.")
+        # ONE live copy, every spelling (Hoang, Dec 26):
+        # apps/Mark-LVIII/config/... == workspace/apps/... ==
+        # /app/workspace/apps/... == apps/workspace/apps/... (the
+        # nested-duplicate spelling that created a second tree).
+        # In an app scope, config/... and Mark-LVIII/config/... too.
+        app_name = os.path.basename(os.path.realpath(root))
+        in_app_scope = os.path.realpath(root) != os.path.realpath(workspace)
+        while True:
+            if parts[:2] == ["app", "workspace"] and len(parts) > 2 \
+                    and parts[2] in _CATEGORIES:
+                parts = parts[2:]
+            elif parts[:1] == ["workspace"] and len(parts) > 1 \
+                    and parts[1] in _CATEGORIES:
+                parts = parts[1:]
+            elif len(parts) > 3 and parts[0] in _CATEGORIES \
+                    and parts[1] == "workspace" and parts[2] == parts[0]:
+                parts = [parts[0]] + parts[3:]
+            elif in_app_scope and len(parts) > 2 \
+                    and parts[0] == "apps" \
+                    and parts[1].lower() == app_name.lower():
+                parts = parts[2:]
+            elif in_app_scope and len(parts) > 1 \
+                    and parts[0].lower() == app_name.lower():
+                parts = parts[1:]
+            else:
+                break
         rel = "/".join(parts)
         full = os.path.realpath(os.path.join(root, rel))
         if full != root and not full.startswith(root + os.sep):
