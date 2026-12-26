@@ -9,6 +9,43 @@ import json, os, re, shlex, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 
+# Windows-only distributions (Mark-LVIII lists plain `pywin32` with no
+# marker): no Linux build exists, so pip install -r dies on Linux.
+# Skip those lines via a filtered copy; requirements.txt untouched.
+_WINDOWS_ONLY_DISTS = {
+    "pywin32", "pypiwin32", "pywin32-ctypes", "pywinpty", "winpty",
+    "windows-curses", "comtypes", "pywinauto", "win32-setctime",
+    "win32ctypes", "pywin32-system32",
+}
+
+
+def _filter_requirements(req_file):
+    """(path_to_install, skipped_specs) for this platform."""
+    req_file = Path(req_file)
+    if sys.platform == "win32" or not req_file.exists():
+        return str(req_file), []
+    skipped, out = [], []
+    for raw in req_file.read_text(encoding="utf-8",
+                                  errors="replace").splitlines():
+        s = raw.strip()
+        name = re.sub(r"[-_.]+", "-",
+                      re.split(r"[<>=!~\[ ;]", s)[0]).lower() if s else ""
+        if s and not s.startswith(("#", "-")) \
+                and name in _WINDOWS_ONLY_DISTS:
+            skipped.append(s)
+            out.append(f"# skipped on {sys.platform} (Windows-only): {s}")
+        else:
+            out.append(raw)
+    if not skipped:
+        return str(req_file), []
+    filtered = req_file.parent / ".agentbench-requirements.filtered.txt"
+    try:
+        filtered.write_text("\n".join(out) + "\n", encoding="utf-8")
+        return str(filtered), skipped
+    except Exception:
+        return str(req_file), []
+
+
 def _base():
     p = Path.cwd() / "deployments"
     p.mkdir(parents=True, exist_ok=True)
@@ -332,7 +369,13 @@ def run(**kwargs):
                         results.append(_cmd([sys.executable, "-m", "venv", ".venv"], cwd=target, timeout=180))
                     py = _venv_python(target)
                     if (target / "requirements.txt").exists():
-                        results.append(_cmd([py, "-m", "pip", "install", "-r", "requirements.txt"], cwd=target, timeout=t))
+                        install_file, skipped = _filter_requirements(
+                            target / "requirements.txt")
+                        r = _cmd([py, "-m", "pip", "install", "-r",
+                                  install_file], cwd=target, timeout=t)
+                        if skipped:
+                            r["skipped_windows_only"] = skipped
+                        results.append(r)
                     elif (target / "pyproject.toml").exists() or (target / "setup.py").exists():
                         results.append(_cmd([py, "-m", "pip", "install", "-e", "."], cwd=target, timeout=t))
                 if det.get("node"):

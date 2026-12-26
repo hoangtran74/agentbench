@@ -28,3 +28,7 @@ workspace/data/audio/
 # Derived local config/home beside the code (Docker: /app/.agentbench volume)
 .agentbench/
 .home/
+
+# Generated platform-filtered requirements copy (Windows-only lines
+# commented out on Linux); regenerated per install, never tracked.
+**/.agentbench-requirements.filtered.txt

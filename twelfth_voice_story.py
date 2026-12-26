@@ -61,6 +61,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -76,6 +77,48 @@ from pydantic import BaseModel
 # ---------------------------------------------------------------------------
 
 TWELFTH_SESSION_MODES = ("general", "image", "video", "audio", "story")
+
+# Windows-only distributions (Mark-LVIII lists plain `pywin32` with no
+# marker): no Linux build exists, so pip install -r dies on Linux.
+# Skip those lines via a filtered copy; requirements.txt untouched.
+# Keep in sync with twelfth_backend.WINDOWS_ONLY_DISTS.
+WINDOWS_ONLY_DISTS = {
+    "pywin32", "pypiwin32", "pywin32-ctypes", "pywinpty", "winpty",
+    "windows-curses", "comtypes", "pywinauto", "win32-setctime",
+    "win32ctypes", "pywin32-system32",
+}
+
+
+def filter_requirements_file(req_file):
+    """(path_to_install, skipped) -- see twelfth_backend twin."""
+    if sys.platform == "win32":
+        return req_file, []
+    try:
+        with open(req_file, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except Exception:
+        return req_file, []
+    skipped, out = [], []
+    for raw in lines:
+        s = raw.strip()
+        name = re.sub(r"[-_.]+", "-",
+                      re.split(r"[<>=!~\[ ;]", s)[0]).lower() if s else ""
+        if s and not s.startswith(("#", "-")) \
+                and name in WINDOWS_ONLY_DISTS:
+            skipped.append(s)
+            out.append(f"# skipped on {sys.platform} (Windows-only): {s}")
+        else:
+            out.append(raw)
+    if not skipped:
+        return req_file, []
+    filtered = os.path.join(os.path.dirname(os.path.abspath(req_file)),
+                            ".agentbench-requirements.filtered.txt")
+    try:
+        with open(filtered, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+        return filtered, skipped
+    except Exception:
+        return req_file, []
 
 VOICE_IMPORT_EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".webm", ".flac", ".aac")
 VOICE_IMPORT_MAX_BYTES = 6 * 1024 * 1024  # item 18: <= 6 MB
@@ -1784,9 +1827,15 @@ def register_voice_story(app, ctx):
                     subprocess.run([shutil.which("python3") or "python3",
                                     "-m", "venv", venv], check=True,
                                    timeout=300, env=minimal_env())
+                install_file, skipped = filter_requirements_file(
+                    os.path.join(root, "requirements.txt"))
+                if skipped:
+                    job_log(job, f"Skipping Windows-only requirement(s) "
+                                 f"on {sys.platform}: "
+                                 + ", ".join(skipped))
                 job_log(job, "Installing requirements.txt…")
                 proc = subprocess.run(
-                    [py, "-m", "pip", "install", "-r", "requirements.txt"],
+                    [py, "-m", "pip", "install", "-r", install_file],
                     cwd=root, capture_output=True, text=True, timeout=900,
                     env=minimal_env())
                 job_log(job, (proc.stdout + proc.stderr)[-2000:])

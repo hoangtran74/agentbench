@@ -20,3 +20,4 @@ workspace/data/audio
 **/config/api_keys.json
 **/client_secrets.json
 **/token.json
+**/.agentbench-requirements.filtered.txt

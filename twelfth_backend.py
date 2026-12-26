@@ -85,6 +85,80 @@ INSTALL_RE = re.compile(
 # Hoang to re-run it by hand.
 PIP_INSTALL_RE = re.compile(r"(?:^|[\s;&|])(?:\S*/)?python3?\s+-m\s+pip\s+install\b"
                             r"|(?:^|[\s;&|])pip3?\s+install\b", re.I)
+# Distributions that only exist for Windows. Upstream apps (Mark-LVIII)
+# list e.g. plain `pywin32` in requirements.txt with no environment
+# marker, so `python -m pip install -r requirements.txt` on Linux dies
+# with "No matching distribution found for pywin32" and the whole app
+# install fails. On non-Windows these lines are skipped (and logged),
+# never handed to pip; on Windows they install as before.
+WINDOWS_ONLY_DISTS = {
+    "pywin32", "pypiwin32", "pywin32-ctypes", "pywinpty", "winpty",
+    "windows-curses", "comtypes", "pywinauto", "win32-setctime",
+    "win32ctypes", "pywin32-system32",
+}
+
+
+def _dist_name(spec):
+    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec or "")
+    return re.sub(r"[-_.]+", "-", m.group(1)).lower() if m else ""
+
+
+def requirement_applies_here(spec):
+    """False for Windows-only dists / false environment markers here."""
+    line = (spec or "").split("#", 1)[0].strip()
+    if not line or line.startswith("-"):
+        return True
+    if sys.platform != "win32" and _dist_name(line) in WINDOWS_ONLY_DISTS:
+        return False
+    if ";" in line:
+        marker = line.split(";", 1)[1].strip()
+        try:
+            from packaging.markers import Marker
+            return bool(Marker(marker).evaluate())
+        except Exception:
+            # No packaging / unparseable marker: only honour the plain
+            # Windows-platform forms pip itself would skip on Linux.
+            if sys.platform != "win32" and re.search(
+                    r"(sys_platform|platform_system|os_name)\s*==\s*"
+                    r"['\"](win32|Windows|nt)['\"]", marker):
+                return False
+    return True
+
+
+def filter_requirements_file(req_file):
+    """(path_to_install, skipped_specs) for a requirements.txt.
+
+    Unchanged file when nothing is platform-inapplicable. Otherwise a
+    filtered copy beside the original (so relative -r/-e paths still
+    resolve), with Windows-only lines commented out, not deleted --
+    the app's own requirements.txt is never modified.
+    """
+    try:
+        lines = Path(req_file).read_text(
+            encoding="utf-8", errors="replace").splitlines()
+    except Exception:
+        return req_file, []
+    skipped, out = [], []
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped and not stripped.startswith(("#", "-")) \
+                and not requirement_applies_here(stripped):
+            skipped.append(stripped)
+            out.append(f"# skipped on {sys.platform} (Windows-only): "
+                       f"{stripped}")
+        else:
+            out.append(raw)
+    if not skipped:
+        return req_file, []
+    filtered = os.path.join(os.path.dirname(os.path.abspath(req_file)),
+                            ".agentbench-requirements.filtered.txt")
+    try:
+        Path(filtered).write_text("\n".join(out) + "\n", encoding="utf-8")
+        return filtered, skipped
+    except Exception:
+        return req_file, []
+
+
 JOB_TIMEOUT_EXIT = 124
 JOB_CANCELLED_EXIT = 130
 BINARY_EXTS = {
@@ -2583,13 +2657,28 @@ def register_twelfth(app, ctx):
                     "--no-input", "--prefer-binary", "--progress-bar", "off",
                     "--timeout", "30", "--retries", "3"]
             if req.packages:
-                argv += req.packages
+                kept = [p for p in req.packages
+                        if requirement_applies_here(p)]
+                dropped = [p for p in req.packages if p not in kept]
+                if dropped:
+                    append(f"Skipping Windows-only package(s) on "
+                           f"{sys.platform}: " + ", ".join(dropped)
+                           + " (no Linux distribution).\n")
+                if not kept:
+                    append("Nothing to install for this platform.\n")
+                    return 0
+                argv += kept
             else:
                 req_file = inside(root, req.requirements or "requirements.txt")
                 if not os.path.isfile(req_file):
                     append(f"No requirements file at {req_file} and no packages given.\n")
                     return 1
-                argv += ["-r", req_file]
+                install_file, skipped = filter_requirements_file(req_file)
+                if skipped:
+                    append(f"Skipping Windows-only requirement(s) on "
+                           f"{sys.platform}: " + ", ".join(skipped)
+                           + " (requirements.txt unchanged).\n")
+                argv += ["-r", install_file]
             append("$ " + " ".join(argv) + "\n")
             # Live output + deadline enforced even while pip is silent;
             # an interrupted attempt resumes once automatically (installed
@@ -3143,10 +3232,24 @@ def register_twelfth(app, ctx):
             "from importlib.metadata import version,PackageNotFoundError\n"
             "try:\n from packaging.requirements import Requirement\n"
             "except Exception:\n Requirement=None\n"
+            # Windows-only dists (pywin32 in Mark-LVIII) and false
+            # environment markers are not 'missing' on Linux: pip
+            # cannot install them here, so counting them missing
+            # re-ran a doomed install on every Run.
+            f"WINONLY={sorted(WINDOWS_ONLY_DISTS)!r}\n"
             "missing=[]\n"
             "for raw in open(sys.argv[1]):\n"
             " line=raw.split('#',1)[0].strip()\n"
             " if not line or line.startswith('-'): continue\n"
+            " name=re.sub(r'[-_.]+','-',re.split(r'[<>=!~\\[ ;]',line)[0]).lower()\n"
+            " if sys.platform!='win32' and name in WINONLY: continue\n"
+            " if ';' in line:\n"
+            "  marker=line.split(';',1)[1].strip()\n"
+            "  try:\n"
+            "   from packaging.markers import Marker\n"
+            "   if not Marker(marker).evaluate(): continue\n"
+            "  except Exception:\n"
+            "   if sys.platform!='win32' and re.search(r\"(sys_platform|platform_system|os_name)\\s*==\\s*['\\\"](win32|Windows|nt)['\\\"]\",marker): continue\n"
             " line=line.split(';',1)[0].strip()\n"
             " try:\n"
             "  if Requirement:\n"
@@ -3188,9 +3291,28 @@ def register_twelfth(app, ctx):
                 raw_lines = []
             if not any(l.strip().startswith("-") for l in raw_lines):
                 specs = [l.strip() for l in missing.splitlines() if l.strip()]
+        # Windows-only requirements (Mark-LVIII's pywin32) have no
+        # Linux distribution: filter them out before pip sees them,
+        # in both the missing-only specs and the full -r file.
+        install_file, skipped = filter_requirements_file(req_file)
+        if specs:
+            kept = [s for s in specs if requirement_applies_here(s)]
+            skipped = skipped or [s for s in specs if s not in kept]
+            specs = kept
+            if not specs:
+                append("Only Windows-only requirements were missing ("
+                       + ", ".join(skipped)
+                       + f") — skipped on {sys.platform}, nothing to "
+                         "install.\n")
+                return 0
+        if skipped:
+            append(f"Skipping Windows-only requirement(s) on "
+                   f"{sys.platform}: " + ", ".join(skipped)
+                   + " (no Linux distribution; the app's "
+                     "requirements.txt is unchanged).\n")
         argv = [py, "-m", "pip", "install", "--disable-pip-version-check",
                 "--no-input", "--prefer-binary", "--progress-bar", "off",
-                "--timeout", "30", "--retries", "3"] + (specs or ["-r", req_file])
+                "--timeout", "30", "--retries", "3"] + (specs or ["-r", install_file])
         if specs:
             append(f"Installing only missing requirements ({len(specs)}): "
                    + ", ".join(specs) + "\n")

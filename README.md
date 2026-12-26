@@ -388,7 +388,13 @@ never listed (e.g. `plotly` in youtube_ai_console) is appended to
 `requirements.txt` and installed into the app environment on that Run,
 instead of the app dying on `ModuleNotFoundError`. A matching
 requirements hash stamp no longer skips pip when packages are actually
-missing from the app environment.
+missing from the app environment. Windows-only distributions listed
+without a platform marker (e.g. Mark-LVIII's `pywin32`, which has no
+Linux build and made pip fail with "No matching distribution found for
+pywin32") are skipped on Linux — logged in the install output, filtered
+into a generated `.agentbench-requirements.filtered.txt` copy, with the
+app's own `requirements.txt` unchanged — and do not count as missing on
+later Runs.
 
 ## youtube_ai_console file layout
 
