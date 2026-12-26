@@ -76,9 +76,14 @@ API_FILE   = CONFIG_DIR / "api_keys.json"
 
 
 def _read_full_config() -> dict:
-    """Read api_keys.json config dict. Returns {} on any error."""
+    """Read api_keys.json config dict. Returns {} on any error.
+
+    utf-8-sig: a config saved by a Windows editor carries a BOM and
+    plain utf-8 + json.loads rejects the whole file, leaving the
+    setup check waiting on a config that is actually set."""
     try:
-        return json.loads(API_FILE.read_text(encoding="utf-8"))
+        data = json.loads(API_FILE.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 

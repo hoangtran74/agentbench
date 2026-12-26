@@ -73,7 +73,7 @@ def _read_for_write() -> dict:
     last = None
     for _ in range(3):
         try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError) as e:
             last = e
@@ -102,7 +102,7 @@ def load_api_keys() -> dict:
         return {}
     for attempt in range(3):
         try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
             return data if isinstance(data, dict) else {}
         except Exception as e:
             if attempt == 2:

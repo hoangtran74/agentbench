@@ -776,17 +776,60 @@ def register_twelfth(app, ctx):
         return ("windows" if sys.platform.startswith("win") else
                 "mac" if sys.platform == "darwin" else "linux")
 
+    def _config_bool(value):
+        """Real boolean from a hand-edited config value.
+
+        Mark's own _check_config() tests truthiness, so the string
+        "false" for local_only used to pass setup while disabling
+        Gemini -- INITIALISING/SLEEPING with a correct-looking file.
+        Only an explicit true spelling counts."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        return str(value or "").strip().lower() in (
+            "true", "yes", "on", "1")
+
     def _normalize_os_system(config):
-        """Mark-LVIII only accepts windows/mac/linux. Earlier Agent Bench
-        wrote os_system="agentbench", which can leave its setup/init path
-        waiting forever; repair missing/invalid values, preserve valid."""
-        if _valid_os_system(config.get("os_system")):
-            canon = str(config["os_system"]).strip().lower()
-            changed = config.get("os_system") != canon
-            config["os_system"] = canon
-            return changed
-        config["os_system"] = _host_os_system()
-        return True
+        """os_system must name the OS Mark is RUNNING on (linux in
+        Docker), not merely be a valid spelling: a config copied from
+        a Windows host kept os_system="windows" here, so Mark took
+        Windows branches inside the Linux container. Earlier Agent
+        Bench also wrote os_system="agentbench", which left its
+        setup/init path waiting forever."""
+        host = _host_os_system()
+        changed = config.get("os_system") != host
+        config["os_system"] = host
+        return changed
+
+    def _normalize_config_shape(config):
+        """Canonicalise the fields Mark's setup check reads, in place.
+
+        Returns the list of fields changed. A Files-content 200 only
+        proves Agent Bench can serve the file; Mark reads it directly
+        and tested raw truthiness, so a placeholder key, a string
+        "false" local_only, a non-string key, or a non-dict providers
+        block each left it stuck INITIALISING behind a file that
+        looked set. Manual real values are preserved (stripped)."""
+        changed = []
+        raw_key = config.get("gemini_api_key")
+        key = raw_key.strip().strip('"').strip("'").strip() \
+            if isinstance(raw_key, str) else ""
+        if _is_placeholder_key(key):
+            key = ""
+        if "gemini_api_key" in config and config["gemini_api_key"] != key:
+            config["gemini_api_key"] = key
+            changed.append("gemini_api_key")
+        if "local_only" in config:
+            local = _config_bool(config.get("local_only"))
+            if config["local_only"] is not local:
+                config["local_only"] = local
+                changed.append("local_only")
+        if "providers" in config and \
+                not isinstance(config.get("providers"), dict):
+            config["providers"] = {}
+            changed.append("providers")
+        return changed
 
     _config_error_logged = set()
 
@@ -935,7 +978,11 @@ def register_twelfth(app, ctx):
         if not os.path.isfile(config_path):
             return "missing", {}
         try:
-            raw = Path(config_path).read_text(encoding="utf-8")
+            # utf-8-sig: a config saved by a Windows editor carries a
+            # BOM; plain utf-8 + json.loads rejects it, which used to
+            # classify a good manual key as "invalid" and repair it
+            # away. Mark's own readers use utf-8-sig for the same file.
+            raw = Path(config_path).read_text(encoding="utf-8-sig")
         except OSError:
             return "invalid", {}
         if not raw.strip():
@@ -1064,7 +1111,7 @@ def register_twelfth(app, ctx):
         result = {"setup_configured": bool(
                       _valid_os_system(config.get("os_system")) and
                       (has_real_key or
-                       config.get("local_only") or
+                       _config_bool(config.get("local_only")) or
                        str(_providers.get("mode") or "").lower() == "pipeline")),
                   "setup_changed_fields": [],
                   "gemini_config_changed": False,
@@ -1085,6 +1132,10 @@ def register_twelfth(app, ctx):
                   "os_system": config.get("os_system"),
                   "gemini_key_present": has_real_key,
                   "os_system_valid": _valid_os_system(config.get("os_system")),
+                  "local_only": _config_bool(config.get("local_only")),
+                  "providers_mode": str(
+                      _providers.get("mode") or "").strip().lower() or None,
+                  "config_mtime": None,
                   "setup_reason": None}
         if not applies or not os.path.isdir(folder):
             return result
@@ -1136,8 +1187,26 @@ def register_twelfth(app, ctx):
             changed_fields.append("os_system")
             result["setup_config_repaired"] = True
             log_console("APPS", f"Repaired {exact} config os_system to "
-                                f"{config['os_system']} (was missing/invalid)")
+                                f"{config['os_system']} (the OS Mark is "
+                                "running on here)")
+        shape_changed = _normalize_config_shape(config)
+        if shape_changed:
+            changed = True
+            changed_fields.extend(shape_changed)
+            result["setup_config_repaired"] = True
+            log_console("APPS", f"Repaired {exact} config shape "
+                                f"({', '.join(shape_changed)}; values "
+                                "not logged)")
         result["os_system"] = config.get("os_system")
+        result["local_only"] = _config_bool(config.get("local_only"))
+        _prov = config.get("providers") if isinstance(
+            config.get("providers"), dict) else {}
+        result["providers_mode"] = str(
+            _prov.get("mode") or "").strip().lower() or None
+        try:
+            result["config_mtime"] = os.path.getmtime(config_path)
+        except OSError:
+            result["config_mtime"] = None
         # Write every Engine provider key into its field, unless that
         # field holds a manually entered value we did not write.
         wrote = []
@@ -1157,7 +1226,7 @@ def register_twelfth(app, ctx):
                 changed_fields.append(field)
                 wrote.append(prov)
             field_hashes[field] = hashlib.sha256(key.encode()).hexdigest()
-        if wrote and config.get("local_only") and "genai" in wrote:
+        if wrote and _config_bool(config.get("local_only")) and "genai" in wrote:
             config["local_only"] = False
             changed = True
             changed_fields.append("local_only")
@@ -1215,7 +1284,7 @@ def register_twelfth(app, ctx):
         result["setup_configured"] = bool(
             _valid_os_system(config.get("os_system")) and
             (has_real_key or
-             config.get("local_only") or
+             _config_bool(config.get("local_only")) or
              str(_providers.get("mode") or "").lower() == "pipeline"))
         if write_error:
             # Values exist only in memory; nothing was saved, so do
@@ -1241,16 +1310,28 @@ def register_twelfth(app, ctx):
         # key OR local_only OR pipeline). The seeded template has an
         # empty key + local_only=false, so a fresh clone is in setup
         # until Engine/.env supplies a key or the GUI save lands.
+        _pipeline = result.get("providers_mode") == "pipeline"
+        _pipe_cfg = _prov.get("pipeline") if isinstance(
+            _prov.get("pipeline"), dict) else {}
         if result["setup_config_error"]:
             result["setup_reason"] = "config_unwritable"
         elif not result["os_system_valid"]:
             result["setup_reason"] = "invalid_os_system"
-        elif not has_real_key and not config.get("local_only"):
+        elif _pipeline and not str(_pipe_cfg.get("llm") or "").strip():
+            # Mark passes setup on pipeline mode alone, then finds no
+            # local engine and never leaves INITIALISING/SLEEPING.
+            result["setup_reason"] = "pipeline_incomplete"
+        elif not has_real_key and not _config_bool(config.get("local_only")) \
+                and not _pipeline:
             result["setup_reason"] = (
                 "engine_key_not_written" if gemini else "missing_gemini_key")
+        elif has_real_key and _config_bool(config.get("local_only")):
+            # Key present but Gemini disabled by local_only: setup
+            # passes, the live session never starts.
+            result["setup_reason"] = "local_only_with_key"
         else:
             result["setup_reason"] = None
-        if config.get("local_only") and not has_real_key:
+        if _config_bool(config.get("local_only")) and not has_real_key:
             result["setup_source"] = "local"
         elif has_real_key and not gemini_managed and "genai" not in wrote \
                 and existing != (gemini[0] if gemini else None):
@@ -4182,17 +4263,21 @@ def register_twelfth(app, ctx):
 
     _setup_pending = {}
 
-    def _setup_restart_pending(exact, setup, backend, gui_started, installing):
-        # One-shot signal stranded configured files with a waiting
-        # process when a poll/restart was lost. Keep pending until a
-        # backend started after the change time.
-        if setup.get("gemini_config_changed"):
+    def _setup_restart_pending(exact, setup, backend, gui_started,
+                               installing, gui_ready=False):
+        # A GUI still WAITING for setup re-reads its config file and
+        # releases itself (Mark polls _check_config while not ready),
+        # so restarting it would only re-enter INITIALISING. Restart
+        # is only for a process already past setup whose live session
+        # must pick up a changed key/os. Keep pending until a backend
+        # started after the change time.
+        if setup.get("gemini_config_changed") and gui_ready:
             _setup_pending[exact] = _now()
         since = _setup_pending.get(exact)
         if not since:
             return False
         started = gui_started or backend.get("started") or 0
-        if started > since:
+        if started > since or not gui_ready:
             _setup_pending.pop(exact, None)
             return False
         return bool(backend.get("alive") and gui_started and not installing)
@@ -4281,6 +4366,12 @@ def register_twelfth(app, ctx):
                 "setup_reason": setup.get("setup_reason"),
                 "gemini_key_present": setup.get("gemini_key_present"),
                 "os_system_valid": setup.get("os_system_valid"),
+                "local_only": setup.get("local_only"),
+                "providers_mode": setup.get("providers_mode"),
+                "config_mtime": setup.get("config_mtime"),
+                "config_newer_than_gui": bool(
+                    setup.get("config_mtime") and gui_started and
+                    setup["config_mtime"] > gui_started),
                 "setup_source": setup["setup_source"],
                 "setup_initialized_from_env":
                     setup["setup_initialized_from_env"],
@@ -4291,7 +4382,8 @@ def register_twelfth(app, ctx):
                 # the old process is alive, needs one restart to pick
                 # it up. Other provider-field re-syncs never restart.
                 "setup_restart_needed": _setup_restart_pending(
-                    exact, setup, backend, gui_started, installing),
+                    exact, setup, backend, gui_started, installing,
+                    gui_ready=bool(gui_ready or audio_live)),
                 "gemini_key_from_env": setup["gemini_key_from_env"],
                 "gemini_env_var": setup["gemini_env_var"],
                 "gemini_key_from_engine":

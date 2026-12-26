@@ -449,8 +449,15 @@ class MainWindow(QMainWindow):
 
         self._overlay: SetupOverlay | None = None
         self._ready = self._check_config()
+        # While waiting for setup, re-read the config file: it may be
+        # set outside this GUI (Engine key-pull, a Files/Web IDE edit)
+        # after the window opened. Checking only once at construction
+        # left INITIALISING up forever behind a correct config file.
+        self._config_poll_tmr = QTimer(self)
+        self._config_poll_tmr.timeout.connect(self._poll_config_ready)
         if not self._ready:
             self._show_setup()
+            self._config_poll_tmr.start(1000)
 
         sc_mute = QShortcut(QKeySequence("F4"), self)
         sc_mute.activated.connect(self._toggle_mute)
@@ -3205,12 +3212,49 @@ class MainWindow(QMainWindow):
 
     def _check_config(self) -> bool:
         d = _read_full_config()
-        if not d.get("os_system"):
+        if str(d.get("os_system") or "").strip().lower() not in (
+                "windows", "mac", "linux"):
             return False
         providers = d.get("providers") if isinstance(d.get("providers"), dict) else {}
+        key = d.get("gemini_api_key")
+        key = key.strip() if isinstance(key, str) else ""
+        # Only an explicit true counts: the string "false" is truthy
+        # in Python and used to pass setup while disabling Gemini.
+        local = d.get("local_only")
+        local = local if isinstance(local, bool) else \
+            str(local or "").strip().lower() in ("true", "yes", "on", "1")
         # A Gemini key, or a choice to run without one: a local engine needs no key.
-        return bool(d.get("gemini_api_key") or d.get("local_only")
-                    or str(providers.get("mode") or "").lower() == "pipeline")
+        return bool(key or local
+                    or str(providers.get("mode") or "").strip().lower() == "pipeline")
+
+    def _poll_config_ready(self):
+        """Config set outside the GUI while setup was waiting: release
+        the wait in this same process, no restart, GUI never asks."""
+        if self._ready:
+            self._config_poll_tmr.stop()
+            if self._overlay:
+                self._overlay.hide()
+                self._overlay = None
+            return
+        if not self._check_config():
+            return
+        self._config_poll_tmr.stop()
+        self._ready = True
+        if self._overlay:
+            self._overlay.hide()
+            self._overlay = None
+        try:
+            from core import gemini as _gemini
+            _gemini.api_key(refresh=True)
+        except Exception:
+            pass
+        self._apply_state("LISTENING")
+        cfg = _read_full_config()
+        self._assistant_name = cfg.get("assistant_name", "JARVIS") or "JARVIS"
+        os_name = str(cfg.get("os_system") or "").strip().lower()
+        self._log.append_log(
+            f"SYS: Initialised. OS={os_name.upper()}. "
+            f"{self._assistant_name} online. (config file set)")
 
     def _show_setup(self):
         ov = SetupOverlay(self.centralWidget())
@@ -3235,6 +3279,7 @@ class MainWindow(QMainWindow):
             pass
         if not key:
             QTimer.singleShot(400, self._open_providers)
+        self._config_poll_tmr.stop()
         self._ready = True
         if self._overlay:
             self._overlay.hide()

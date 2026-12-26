@@ -9497,9 +9497,14 @@ async function tw12GuiCheckStatus() {
         ? '⚠️ Unable to save config — ' + st.setup_config_error
         : (st.gemini_key_from_engine || st.gemini_key_from_env)
           ? 'Key found in Engine settings — initializing…'
-          : 'Waiting for setup in the GUI above — click its API-key ' +
-            'field, type or paste the key, then click ' +
-            '\u25b8 INITIALISE SYSTEMS in the GUI.');
+          : 'Waiting for setup in the GUI above (' +
+            (st.setup_reason || 'config not set') +
+            '; os_system=' + (st.os_system || 'unset') +
+            ', key ' + (st.gemini_key_present ? 'present' : 'missing') +
+            ', local_only=' + !!st.local_only +
+            ') — click its API-key field, type or paste the key, ' +
+            'then click \u25b8 INITIALISE SYSTEMS in the GUI. ' +
+            'Setting config/api_keys.json in Files also releases it.');
       /* Focus the streamed GUI (not any external input) so typing and
          paste relay straight into Mark's own initialize field. */
       const img = tw12El('tw12GuiImg');

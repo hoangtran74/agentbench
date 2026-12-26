@@ -259,8 +259,16 @@ class JarvisUI:
         self._win._log_sig.emit(text)
 
     def wait_for_api_key(self):
+        # Re-read the config while waiting: it may be set outside the
+        # GUI (Engine key-pull, Files/Web IDE edit) after the window
+        # opened. Polling only the _ready flag left INITIALISING up
+        # forever behind a correct config file. The window's own
+        # 1s poll hides the overlay; this is the belt to its braces.
         while not self._win._ready:
-            time.sleep(0.1)
+            if self._win._check_config():
+                self._win._ready = True
+                break
+            time.sleep(0.5)
 
     def show_content(self, title: str, text: str):
         """Thread-safe: display content in the panel below the HUD."""
