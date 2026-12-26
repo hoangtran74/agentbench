@@ -20,8 +20,9 @@ workspace/data/audio/
 # Runtime app configs may hold real keys -- never commit them. Only
 # the empty Mark-LVIII template in workspace/ is tracked; once Mark's
 # GUI / Engine key-pull fills it in, do NOT commit that change.
+
 **/config/api_keys.json
-!workspace/apps/Mark-LVIII/config/api_keys.json
+workspace/apps/Mark-LVIII/config/api_keys.json
 **/client_secrets.json
 **/token.json
 
