@@ -10,8 +10,13 @@
 # when /app/workspace was also on PYTHONPATH — it no longer is).
 set -u
 
-WS="${AGENTBENCH_WORKSPACE:-/app/workspace}"
-CFG_FILE="${AGENTBENCH_ENGINE_CONFIG:-/app/.agentbench/engine_config.json}"
+# Dir paths derive from this script's location (the build/app dir,
+# /app in Docker) unless env overrides them -- no hardcoded host or
+# preview path.
+APP_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+WS="${AGENTBENCH_WORKSPACE:-$APP_DIR/workspace}"
+CFG_FILE="${AGENTBENCH_ENGINE_CONFIG:-$APP_DIR/.agentbench/engine_config.json}"
+STATE_DIR="${AGENTBENCH_STATE_DIR:-$APP_DIR/state}"
 CFG_DIR=$(dirname "$CFG_FILE")
 
 fail_plain() {
@@ -35,13 +40,13 @@ fail_plain() {
 }
 
 # A stale bind mount fails here, plainly, instead of mid-import.
-mkdir -p "$WS" "$CFG_DIR" "${AGENTBENCH_STATE_DIR:-/app/state}" 2>/dev/null || fail_plain
+mkdir -p "$WS" "$CFG_DIR" "$STATE_DIR" 2>/dev/null || fail_plain
 # PulseAudio/Xauthority runtime: private dir owned by the app user, or
 # pa_context_connect() fails and Xlib warns about xauthority details.
-RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/agentbench-runtime}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}/agentbench-runtime}"
 mkdir -p "$RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$RUNTIME_DIR" 2>/dev/null || true
-export HOME="${HOME:-/home/agentbench}"
+export HOME="${HOME:-$APP_DIR/.home}"
 # Real MIT-MAGIC-COOKIE entry, not an empty file: python-xlib warns
 # "no xauthority details available" for an empty Xauthority, and Qt/X
 # clients can hang initializing without a cookie for the display.
@@ -163,7 +168,7 @@ if [ "$(id -u)" = "0" ]; then
   # workspace hangs startup; Docker Desktop virtualises ownership so
   # it is usually a no-op anyway. Deep files the app cannot write
   # surface as plain per-file errors, not a silent startup hang.
-  chown agentbench:agentbench "$WS" "$CFG_DIR" "${AGENTBENCH_STATE_DIR:-/app/state}" 2>/dev/null || true
+  chown agentbench:agentbench "$WS" "$CFG_DIR" "$STATE_DIR" 2>/dev/null || true
   for sub in agents apps tools models data .logs; do
     [ -d "$WS/$sub" ] && chown agentbench:agentbench "$WS/$sub" 2>/dev/null || true
   done

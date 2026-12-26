@@ -9,8 +9,17 @@ import sys
 # "OSError: [Errno 5] Input/output error: '/app/workspace'". Strip the
 # workspace (and any unreadable path entry) before importing anything
 # else. Only the app code directory belongs on sys.path (added below).
+def _derive_dir(env_name, *parts):
+    """Dir path for THIS build environment: env override wins, else
+    derived from this file's directory (Docker /app, repo checkout, or
+    preview build dir) -- never a hardcoded preview/host path."""
+    override = (os.environ.get(env_name) or "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), *parts)
+
 def _sanitize_sys_path():
-    ws = os.path.realpath(os.environ.get("AGENTBENCH_WORKSPACE", "/app/workspace"))
+    ws = os.path.realpath(_derive_dir("AGENTBENCH_WORKSPACE", "workspace"))
     kept = []
     for entry in sys.path:
         if entry:
@@ -182,7 +191,7 @@ def api_owner_gate(request: _Request):
 # ---------------------------------------------------------------------------
 # WORKSPACE LAYOUT
 # ---------------------------------------------------------------------------
-WORKSPACE_DIR = os.environ.get("AGENTBENCH_WORKSPACE", "/app/workspace")
+WORKSPACE_DIR = _derive_dir("AGENTBENCH_WORKSPACE", "workspace")
 
 CATEGORIES = {
     "agents": "Sub-agent definitions. One <id>.json per agent (name, role, tools, model_profile).",
@@ -576,8 +585,8 @@ else:
 # API serves workspace files, so a key must never live there), mode 0600.
 # Env vars still win over the saved file. Override the location with
 # AGENTBENCH_ENGINE_CONFIG (e.g. a mounted volume path in Docker).
-ENGINE_CONFIG_PATH = clean_env("AGENTBENCH_ENGINE_CONFIG") or os.path.join(
-    os.path.expanduser("~"), ".agentbench", "engine_config.json")
+ENGINE_CONFIG_PATH = _derive_dir(
+    "AGENTBENCH_ENGINE_CONFIG", ".agentbench", "engine_config.json")
 
 def _load_saved_engine_config():
     try:

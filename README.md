@@ -12,9 +12,12 @@ python3 -m pip install -r requirements.txt
 python3 agent_web.py        # http://localhost:8000
 ```
 
-Workspace defaults to `/app/workspace` (Docker layout); set
-`AGENTBENCH_WORKSPACE=/path/to/workspace` to use a local runtime
-folder. **One workspace tree and one Docker root only: tracked
+Dir paths derive from the build environment, never a hardcoded
+preview/host path: workspace is `$AGENTBENCH_WORKSPACE` or
+`<app dir>/workspace` (`/app/workspace` in Docker, `./workspace` in a
+repo checkout), Engine config is `$AGENTBENCH_ENGINE_CONFIG` or
+`<app dir>/.agentbench/engine_config.json`, state is
+`$AGENTBENCH_STATE_DIR` (Docker volume `/app/state`). **One workspace tree and one Docker root only: tracked
 `workspace/` in the repo, `/app/workspace` in Docker.** Host
 `./workspace` beside `docker-compose.yml` is bind-mounted to
 `/app/workspace`; the Dockerfile copies the same tree to

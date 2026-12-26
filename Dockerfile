@@ -10,12 +10,9 @@ FROM python:3.12.3-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    AGENTBENCH_WORKSPACE=/app/workspace \
-    AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
     AGENTBENCH_STATE_DIR=/app/state \
     APP_PORT_RANGE=8100-8110 \
     PYTHONPATH=/app \
-    XDG_RUNTIME_DIR=/tmp/agentbench-runtime \
     HOME=/home/agentbench
 
 WORKDIR /app

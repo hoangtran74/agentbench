@@ -24,3 +24,7 @@ workspace/data/audio/
 !workspace/apps/Mark-LVIII/config/api_keys.json
 **/client_secrets.json
 **/token.json
+
+# Derived local config/home beside the code (Docker: /app/.agentbench volume)
+.agentbench/
+.home/

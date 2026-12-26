@@ -38,6 +38,7 @@ import io
 import json
 import math
 import os
+import tempfile
 import re
 import secrets
 import selectors
@@ -1202,9 +1203,11 @@ def register_twelfth(app, ctx):
         # --user run, older image) silently broke Pulse: makedirs
         # succeeded, chmod failed, daemon could not create its socket.
         # Verify writability for THIS user and fall back to a per-uid dir.
+        _tmp = tempfile.gettempdir()
         candidates = [os.environ.get("XDG_RUNTIME_DIR"),
-                      "/tmp/agentbench-runtime",
-                      f"/tmp/agentbench-runtime-{os.getuid()}",
+                      os.path.join(_tmp, "agentbench-runtime"),
+                      os.path.join(_tmp,
+                                   f"agentbench-runtime-{os.getuid()}"),
                       os.path.join(state_dir, "xdg-runtime")]
         for runtime in candidates:
             if not runtime:
@@ -1222,7 +1225,8 @@ def register_twelfth(app, ctx):
                 return runtime
             except Exception:
                 continue
-        return "/tmp/agentbench-runtime"
+        return os.path.join(tempfile.gettempdir(),
+                            "agentbench-runtime")
 
     def pulse_env():
         """Client env (pactl/parec/pacat/app): point at the bridge socket."""
@@ -1311,7 +1315,8 @@ def register_twelfth(app, ctx):
         for cand in (os.environ.get("XAUTHORITY"),
                      os.path.join(pulse_runtime_dir(), "Xauthority"),
                      os.path.join(state_dir, "Xauthority"),
-                     "/tmp/agentbench-Xauthority"):
+                     os.path.join(tempfile.gettempdir(),
+                                  "agentbench-Xauthority")):
             if cand and cand not in candidates:
                 candidates.append(cand)
         for cand in candidates:
