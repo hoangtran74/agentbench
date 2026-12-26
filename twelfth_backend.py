@@ -1957,11 +1957,35 @@ def register_twelfth(app, ctx):
                         if ":" in _ln:
                             _k, _, _v = _ln.partition(":")
                             _fields[_k.strip()] = _v.strip()
+                        # A virtual/remap source is NOT itself a monitor:
+                        # pactl prints "Monitor of Sink: n/a" for it and
+                        # names its real master only in Properties as
+                        # device.master_device = "<sink>.monitor". The
+                        # old parse read "n/a" as a wrong master and
+                        # unloaded + recreated agentbench_mic on EVERY
+                        # ensure_pulse (status polls included), killing
+                        # Mark's mic stream over and over — mic dead
+                        # while every device "existed".
+                        if "device.master_device" in _ln and "=" in _ln:
+                            _fields["device.master_device"] = (
+                                _ln.partition("=")[2].strip()
+                                .strip('"').strip("'"))
                     if _fields.get("Name") == "agentbench_mic":
-                        _master = _fields.get("Monitor of Sink")
+                        _md = _fields.get("device.master_device") or ""
+                        if _md.endswith(".monitor"):
+                            _master = _md[:-len(".monitor")]
+                        elif _md:
+                            _master = _md
+                        else:
+                            _mon = _fields.get("Monitor of Sink")
+                            _master = (_mon if _mon and _mon != "n/a"
+                                       else None)
                         _owner = _fields.get("Owner Module")
                         break
                 bridge["mic_master"] = _master
+                # Rebuild ONLY on a known wrong master. Unknown/n/a is
+                # not proof of echo routing; rebuilding on it was the
+                # mic-killing loop above.
                 if _master and _master != "agentbench_mic_sink":
                     log_console(
                         "APPS",
@@ -4877,6 +4901,7 @@ def register_twelfth(app, ctx):
                 "last_speaker_at": 0, "last_mic_at": 0,
                 "capture_error": None, "capture_stderr": "",
                 "mic_error": None, "last_capture_try": 0,
+                "last_capture_at": 0, "capture_restarts": 0,
                 "mic_feed_buf": bytearray(), "mic_feed_written": 0,
                 "mic_feed_dropped": 0, "mic_writer": None,
                 "mic_rms": 0.0, "mic_spawn_lock": threading.Lock(),
@@ -4951,6 +4976,9 @@ def register_twelfth(app, ctx):
                 "pulse_error": bridge.get("pulse_error"),
                 "capture_running": bool(b.get("capture_proc")
                                         and b["capture_proc"].poll() is None),
+                "capture_age_sec": (round(now - b["last_capture_at"], 1)
+                                    if b.get("last_capture_at") else None),
+                "capture_restarts": b.get("capture_restarts", 0),
                 "capture_error": b.get("capture_error"),
                 "mic_error": b.get("mic_error"),
                 "mic_feed_running": bool(b.get("play_proc")
@@ -4994,7 +5022,28 @@ def register_twelfth(app, ctx):
         b = audio_bucket(name)
         proc = b.get("capture_proc")
         if proc is not None and proc.poll() is None:
-            return True
+            # Alive is not capturing: a parec bound to a suspended /
+            # recreated monitor delivers no frames at all (not even
+            # silence), so Hear streams keepalive silence while Mark
+            # visibly speaks. The monitor normally yields continuous
+            # silence frames; >6s with no chunk = stalled capture.
+            # Kill and respawn instead of trusting poll().
+            _age = _now() - b.get("last_capture_at", 0)
+            if b.get("last_capture_at") and _age > 6:
+                log_console(
+                    "APPS",
+                    f"Speaker capture stalled for {name} (parec alive, "
+                    f"no frames for {_age:.0f}s); restarting capture.")
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                b["capture_proc"] = None
+                b["capture_restarts"] = b.get("capture_restarts", 0) + 1
+                b["last_capture_try"] = 0
+                b["last_capture_at"] = 0
+            else:
+                return True
         if proc is not None and b.get("capture_stderr"):
             b["capture_error"] = ("speaker capture exited: "
                                   + b["capture_stderr"].strip()[-300:])
@@ -5027,6 +5076,7 @@ def register_twelfth(app, ctx):
             return False
         b["capture_proc"] = proc
         b["capture_error"] = None
+        b["last_capture_at"] = _now()  # grace for first frames
         bridge["capture_app"] = name
 
         def pump():
@@ -5035,6 +5085,7 @@ def register_twelfth(app, ctx):
                     chunk = proc.stdout.read(4096)
                     if not chunk:
                         break
+                    b["last_capture_at"] = _now()
                     _append_pcm(b, "speaker", chunk)
             except Exception:
                 pass
@@ -5095,11 +5146,32 @@ def register_twelfth(app, ctx):
 
         async def gen():
             seq = b["speaker_seq"]
-            if replay:  # briefing replay: start up to `replay` seconds back
-                back = int(replay) * b["sample_rate"] * 2
+            # Replay is for a startup briefing missed before Hear
+            # opened — never while Mark is speaking NOW, and never
+            # raw buffered silence: parec fills the bucket with
+            # continuous silence, so replaying 90s verbatim queued
+            # live speech behind ~90s of scheduled silence in the
+            # browser (GUI speaking, no sound). Cap the window, skip
+            # it entirely while loud audio is flowing, and start at
+            # the first loud sample in the window (0.25s pre-roll);
+            # a window with no loud sample replays nothing.
+            if replay and _now() - b.get("last_speaker_at", 0) > 2:
+                back = min(int(replay), 20) * b["sample_rate"] * 2
                 with audio_lock:
-                    seq = max(b["speaker_seq"] - len(b["speaker"]),
-                              b["speaker_seq"] - back)
+                    start = max(0, len(b["speaker"]) - back)
+                    window = bytes(b["speaker"][start:])
+                    base_seq = b["speaker_seq"] - len(b["speaker"]) + start
+                loud_at = None
+                for _i in range(0, len(window) - 1, 2):
+                    _v = window[_i] | (window[_i + 1] << 8)
+                    if _v >= 32768:
+                        _v -= 65536
+                    if abs(_v) > 328:  # ~0.01 peak, as _pcm_level
+                        loud_at = _i
+                        break
+                if loud_at is not None:
+                    preroll = b["sample_rate"] * 2 // 4
+                    seq = base_seq + max(0, loud_at - preroll)
             idle = 0
             while True:
                 if await request.is_disconnected():
@@ -5192,8 +5264,10 @@ def register_twelfth(app, ctx):
             # straight back into his mic). ensure_pulse rebuilds a
             # wrong-master source; this names the live master.
             check("mic source monitors mic sink (not speaker)",
-                  bridge.get("mic_master") == "agentbench_mic_sink",
-                  f"agentbench_mic master={bridge.get('mic_master')}",
+                  bridge.get("mic_master") in (None, "agentbench_mic_sink"),
+                  f"agentbench_mic master={bridge.get('mic_master')} "
+                  "(from device.master_device; Monitor of Sink is n/a "
+                  "for a virtual source and must not trigger rebuild)",
                   "recreate after rebuild; ensure_pulse rebuilds a "
                   "speaker-monitored mic source")
         plugin = (_glob.glob("/usr/lib/*/alsa-lib/libasound_module_pcm_pulse.so")
@@ -5237,6 +5311,16 @@ def register_twelfth(app, ctx):
               f"bytes={st.get('mic_gated_bytes', 0)} "
               "(non-silent mic PCM replaced with silence during app "
               "speech + 600ms tail so Mark cannot hear himself)")
+        check("speaker capture frames fresh (Hear source)",
+              bool(st.get("capture_running"))
+              and st.get("capture_age_sec") is not None
+              and st["capture_age_sec"] < 6,
+              f"capture_running={st.get('capture_running')} "
+              f"last frame {st.get('capture_age_sec')}s ago "
+              f"restarts={st.get('capture_restarts', 0)} "
+              f"speaker_level={st.get('speaker_level')}",
+              "stalled parec auto-restarts on status/stream; if this "
+              "keeps failing, recreate and paste diagnostics")
         # End-to-end virtual-source proof (the layer Hear cannot
         # prove): tone into agentbench_mic_sink, capture it back from
         # agentbench_mic. Skipped while Talk is feeding real speech.

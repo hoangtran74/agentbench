@@ -10297,6 +10297,11 @@ function tw12SetGuiVolume(v) {
 async function tw12StartHear(auto) {
   if (tw12Audio.hearing || !tw12Gui.app) return;
   const app = tw12Gui.app;
+  /* Claim hearing synchronously: auto-start races (View + status
+     poll + Talk) used to open parallel streams, each scheduling
+     the same PCM, and the loser overwrote hearing=false on exit. */
+  tw12Audio.hearing = true;
+  const hearGen = (tw12Audio.hearGen = (tw12Audio.hearGen || 0) + 1);
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw new Error('Web Audio unavailable in this browser.');
@@ -10304,56 +10309,112 @@ async function tw12StartHear(auto) {
     if (tw12Audio.ctx.state === 'suspended') await tw12Audio.ctx.resume();
     if (tw12Audio.ctx.state !== 'running') {
       tw12GuiAudioStatus('Browser blocked audio autoplay — tap Hear audio once.');
-      if (auto) return;
+      if (auto) { tw12Audio.hearing = false; return; }
     }
+    /* Windows audio-device switch suspends the context mid-stream;
+       resume it instead of playing into a suspended clock. */
+    tw12Audio.ctx.onstatechange = () => {
+      if (tw12Audio.hearing && tw12Audio.ctx &&
+          tw12Audio.ctx.state === 'suspended')
+        tw12Audio.ctx.resume().catch(() => {});
+    };
     if (!tw12Audio.gain) {
       tw12Audio.gain = tw12Audio.ctx.createGain();
       tw12Audio.gain.connect(tw12Audio.ctx.destination);
     }
-    tw12Audio.gain.gain.value = (tw12Store('agent-bench-gui-volume', 100)) / 100;
+    const vol = Number(tw12Store('agent-bench-gui-volume', 100));
+    tw12Audio.gain.gain.value = vol / 100;
+    if (!vol) tw12GuiAudioStatus('Hear volume is 0% — raise the volume slider.');
     tw12Audio.abort = new AbortController();
     const replay = tw12Audio.hearReplayedFor !== app;
     tw12Audio.hearReplayedFor = app;
     const res = await ownerFetch('/api/apps/' + encodeURIComponent(app) +
-      '/audio/stream' + (replay ? '?replay=90' : ''),
+      '/audio/stream' + (replay ? '?replay=20' : ''),
       { signal: tw12Audio.abort.signal });
     if (!res.ok || !res.body) throw new Error('Audio stream HTTP ' + res.status);
     const rate = parseInt(res.headers.get('X-Sample-Rate') || '22050', 10) || 22050;
-    tw12Audio.hearing = true;
     tw12Save('agent-bench-gui-hear', true);
     const btn = tw12El('tw12HearBtn');
     if (btn) btn.textContent = '🔇 Stop audio';
-    tw12GuiAudioStatus(replay ? 'Replaying the last ~90s (startup briefing), then live…' : 'Playing the app speaker…');
+    tw12GuiAudioStatus('Playing the app speaker (live)…');
     const reader = res.body.getReader();
     let carry = new Uint8Array(0);
     let nextAt = tw12Audio.ctx.currentTime + 0.1;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done || !tw12Audio.hearing) break;
-      const buf = new Uint8Array(carry.length + value.length);
-      buf.set(carry); buf.set(value, carry.length);
-      const usable = buf.length - (buf.length % 2);
-      carry = buf.slice(usable);
-      if (!usable) continue;
-      const frames = usable / 2;
-      const audioBuf = tw12Audio.ctx.createBuffer(1, frames, rate);
-      const channel = audioBuf.getChannelData(0);
-      const view = new DataView(buf.buffer, buf.byteOffset, usable);
-      for (let i = 0; i < frames; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
-      const src = tw12Audio.ctx.createBufferSource();
-      src.buffer = audioBuf;
-      src.connect(tw12Audio.gain);
-      nextAt = Math.max(nextAt, tw12Audio.ctx.currentTime + 0.05);
-      src.start(nextAt);
-      nextAt += frames / rate;
-    }
+    let scheduled = [];
+    let lastChunkAt = Date.now();
+    tw12Audio.hearLag = 0;
+    /* Stall watchdog: server sends keepalive silence ~1/s, so no
+       chunk for 6s means a dead stream, not a quiet app. Restart
+       Hear once instead of silent "hearing" forever. */
+    const watchdog = setInterval(() => {
+      if (!tw12Audio.hearing || tw12Audio.hearGen !== hearGen) {
+        clearInterval(watchdog); return;
+      }
+      if (Date.now() - lastChunkAt > 6000) {
+        clearInterval(watchdog);
+        tw12GuiAudioStatus('Hear stream stalled — restarting it…');
+        tw12StopHear();
+        setTimeout(() => { if (!tw12Audio.hearOptOut) tw12StartHear(true); }, 300);
+      }
+    }, 2000);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done || !tw12Audio.hearing || tw12Audio.hearGen !== hearGen) break;
+        lastChunkAt = Date.now();
+        const buf = new Uint8Array(carry.length + value.length);
+        buf.set(carry); buf.set(value, carry.length);
+        const usable = buf.length - (buf.length % 2);
+        carry = buf.slice(usable);
+        if (!usable) continue;
+        const frames = usable / 2;
+        const view = new DataView(buf.buffer, buf.byteOffset, usable);
+        let peak = 0;
+        for (let i = 0; i < frames; i++) {
+          const a = Math.abs(view.getInt16(i * 2, true));
+          if (a > peak) peak = a;
+        }
+        const now = tw12Audio.ctx.currentTime;
+        const lag = nextAt - now;
+        tw12Audio.hearLag = Math.max(0, lag);
+        /* Live edge wins: buffered/replayed silence must never queue
+           live speech behind it (replay=90 scheduled ~90s of silence
+           at realtime — GUI speaking, no sound). Skip silent chunks
+           while lagging, and hard-resync (stop queued sources) if
+           lag still grows past ~2.5s, e.g. hidden tab / stall. */
+        if (peak < 328 && lag > 0.35) continue;
+        if (lag > 2.5) {
+          for (const s of scheduled) { try { s.src.stop(); } catch (e) {} }
+          scheduled = [];
+          nextAt = now + 0.05;
+          tw12GuiAudioStatus('Hear resynced to live audio.');
+        }
+        const audioBuf = tw12Audio.ctx.createBuffer(1, frames, rate);
+        const channel = audioBuf.getChannelData(0);
+        for (let i = 0; i < frames; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
+        const src = tw12Audio.ctx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(tw12Audio.gain);
+        nextAt = Math.max(nextAt, tw12Audio.ctx.currentTime + 0.05);
+        src.start(nextAt);
+        nextAt += frames / rate;
+        scheduled.push({ src, end: nextAt });
+        if (scheduled.length > 40)
+          scheduled = scheduled.filter(s => s.end > now);
+      }
+    } finally { clearInterval(watchdog); }
   } catch (e) {
-    if (!auto) tw12GuiAudioStatus('Hear failed: ' + e.message);
-    else tw12GuiAudioStatus('Tap Hear audio to play the app speaker.');
+    if (tw12Audio.hearGen === hearGen) {
+      if (!auto) tw12GuiAudioStatus('Hear failed: ' + e.message);
+      else if (!tw12Audio.hearOptOut)
+        tw12GuiAudioStatus('Tap Hear audio to play the app speaker.');
+    }
   }
-  tw12Audio.hearing = false;
-  const btn = tw12El('tw12HearBtn');
-  if (btn) btn.textContent = '🔊 Hear ' + (tw12Gui.app || '') + ' audio';
+  if (tw12Audio.hearGen === hearGen) {
+    tw12Audio.hearing = false;
+    const btn = tw12El('tw12HearBtn');
+    if (btn) btn.textContent = '🔊 Hear ' + (tw12Gui.app || '') + ' audio';
+  }
 }
 function tw12StopHear() {
   tw12Audio.hearing = false;
@@ -10416,7 +10477,8 @@ async function tw12AudioDiagnostics() {
       (d.audio.mic_master || '?'));
     lines.push('', 'Browser Hear: ' + (tw12Audio.hearing ? 'on' : 'off — tap Hear audio') +
       ' · AudioContext ' + (tw12Audio.ctx ? tw12Audio.ctx.state : 'not created') +
-      ' · volume ' + tw12Store('agent-bench-gui-volume', 100) + '%');
+      ' · volume ' + tw12Store('agent-bench-gui-volume', 100) + '%' +
+      ' · hear lag ' + (tw12Audio.hearLag ? tw12Audio.hearLag.toFixed(1) + 's' : '0s'));
     const talkTrack = tw12Audio.talkStream &&
       tw12Audio.talkStream.getAudioTracks()[0];
     lines.push('Browser Talk: ' + (tw12Audio.talking ? 'on' : 'off — tap Talk') +
