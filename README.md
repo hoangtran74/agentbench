@@ -13,8 +13,13 @@ python3 agent_web.py        # http://localhost:8000
 ```
 
 Workspace defaults to `/app/workspace` (Docker layout); set
-`AGENTBENCH_WORKSPACE=/path/to/workspace` to use the repo `workspace/`
-folder locally.
+`AGENTBENCH_WORKSPACE=/path/to/workspace` to use a local runtime
+folder. **One workspace tree is tracked: `seed-workspace/`** (the
+canonical seed). `workspace/` beside `docker-compose.yml` is your live
+runtime folder — bind-mounted to `/app/workspace`, seeded missing-only
+from `seed-workspace/` on first/empty start, gitignored, and never
+pushed — so there are not two tracked copies to drift. Your files in
+`workspace/` are never overwritten or deleted by seeding.
 
 ## Engine provider slots and config files
 
@@ -208,7 +213,7 @@ docker run --rm -p 8000:8000 -p 8100-8110:8100-8110 --env-file .env \
 
 The image copies **all** root Python modules (`agent_web.py`,
 `twelfth_backend.py`, `twelfth_voice_story.py`, `thirteenth_video.py`)
-plus `index.html` and the `workspace/` seed; copying only
+plus `index.html` and the canonical `seed-workspace/` seed; copying only
 `agent_web.py`/`index.html` caused startup errors
 `No module named 'twelfth_backend' / 'thirteenth_video'`.
 `.dockerignore` keeps `.env`, `.venv`, and caches out of the image.
@@ -247,10 +252,13 @@ repo root whose `./workspace` holds your files, then
 The image seed comes from the tracked `seed-workspace/` tree, not from
 your host `./workspace` at build time, so rebuilding while the local
 workspace is empty still restores agents/tools/apps/data missing-only
-(existing files are never overwritten or deleted). If `git status`
-shows tracked `workspace/` files as deleted and the folder is empty,
-`git restore -- workspace` also brings them back; check `git status`
-first so you do not discard edits you meant to keep.
+(existing files are never overwritten or deleted). `workspace/` is
+runtime-only and gitignored: older clones may still show it as tracked
+(duplicate of the seed) — untrack it once, preserving every file on
+disk, with `git rm -r --cached workspace` (this removes only git's
+index entries, never your files; do not delete the folder). After
+that, `git status` stays clean for workspace changes and pulls never
+overwrite your live workspace.
 Startup always logs `Workspace: /app/workspace (N file(s); host bind
 mount ./workspace beside docker-compose.yml)` in the server log and
 Console. `--force-recreate` preserves that bind mount and the config

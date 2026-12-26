@@ -12,6 +12,10 @@ __pycache__/
 # tracked; it is seeded missing-only into apps/Mark-LVIII/config/.
 **/config/api_keys.json
 !seed-workspace/apps/Mark-LVIII/config/api_keys.json
-!workspace/apps/Mark-LVIII/config/api_keys.json
-workspace/.twelfth/
-workspace/.logs/
+# Single source of truth: seed-workspace/ is the ONLY tracked workspace
+# tree. workspace/ is the live runtime folder (bind-mounted to
+# /app/workspace, seeded missing-only from seed-workspace/ at startup);
+# it holds your files/sessions/apps and is never tracked or pushed, so
+# the two trees cannot drift as duplicate tracked copies. Ignoring it
+# never deletes anything on disk.
+workspace/

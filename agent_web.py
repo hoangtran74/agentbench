@@ -231,9 +231,11 @@ def _seed_empty_workspace():
         if any(_category_has_files(c) for c in ("agents", "apps", "tools")):
             return 0
         seed_dir = ""
+        # Single source: seed-workspace/ only. The live workspace/ is
+        # runtime data, never a seed source (duplicate tracked trees
+        # drifted; workspace/ is now gitignored runtime-only).
         for cand in (os.environ.get("AGENTBENCH_SEED_WORKSPACE") or "",
-                     os.path.join(BASE_DIR, "seed-workspace"),
-                     os.path.join(BASE_DIR, "workspace")):
+                     os.path.join(BASE_DIR, "seed-workspace")):
             if cand and os.path.isdir(cand) and \
                     os.path.realpath(cand) != os.path.realpath(WORKSPACE_DIR) and \
                     any(names for _r, _d, names in os.walk(cand)):
@@ -3826,17 +3828,15 @@ def seed_builtin_apps():
     Root cause of "localhost apps missing lots of features": compose
     bind-mounts host ./workspace over the image seed, so apps that only
     exist in the image/preview (youtube_ai_console, ancestry_tree, ...)
-    never reach localhost. Dockerfile also copies workspace/apps to
-    /app/seed-apps (outside the mount); copy any missing builtin from
-    there. Never overwrite an existing app with files, never resurrect
+    never reach localhost. The canonical seed-workspace/apps is copied
+    to /app/seed-workspace/apps (outside the mount); copy any missing
+    builtin from there. Never overwrite an existing app with files, never resurrect
     a deleted (tombstoned) app, never copy secret files."""
     try:
         import shutil as _sh
         seed_dir = os.environ.get("AGENTBENCH_SEED_APPS") or os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "seed-apps")
-        if not os.path.isdir(seed_dir):
-            seed_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                    "workspace", "apps")
+            os.path.dirname(os.path.abspath(__file__)),
+            "seed-workspace", "apps")
         if not os.path.isdir(seed_dir):
             return
         try:

@@ -7,7 +7,6 @@
 __pycache__
 *.pyc
 *.muse-github-snapshot-sync.json
-workspace/.logs
-workspace/.twelfth
-workspace/**/__pycache__
-workspace/**/config/api_keys.json
+# Live runtime workspace is bind-mounted, never baked into the image;
+# seed-workspace/ (canonical, tracked) is the only seed copied in.
+workspace/
