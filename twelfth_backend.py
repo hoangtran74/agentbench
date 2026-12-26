@@ -1897,34 +1897,53 @@ def register_twelfth(app, ctx):
                     return False
                 log_console("APPS", "PulseAudio daemon started "
                                     f"(runtime {runtime}).")
-            sinks = _pactl("list", "short", "sinks").stdout
+            # EXACT device names, never substrings: the old check
+            # `"agentbench_mic" in sources` matched the line for
+            # agentbench_mic_sink.monitor, so module-virtual-source
+            # was never loaded and agentbench_mic never existed.
+            # Hear still worked (speaker sink real); Mark's mic open
+            # then died in ALSA's pulse plugin with "Unable to create
+            # stream: No such entity" once PULSE_SOURCE pinned it.
+            def _names(kind):
+                out = _pactl("list", "short", kind).stdout
+                return {ln.split()[1] for ln in out.splitlines()
+                        if len(ln.split()) > 1}
+            load_errors = []
+            def _load(*args):
+                r = _pactl("load-module", *args)
+                if r.returncode != 0:
+                    load_errors.append(
+                        f"{args[0]}: {(r.stderr or r.stdout or '').strip()[-200:]}")
+                return r.returncode == 0
+            sinks = _names("sinks")
             if "agentbench_null" not in sinks:
-                _pactl("load-module", "module-null-sink",
-                       "sink_name=agentbench_null",
-                       "sink_properties=device.description=AgentBenchSpeaker")
+                _load("module-null-sink",
+                      "sink_name=agentbench_null",
+                      "sink_properties=device.description=AgentBenchSpeaker")
             if "agentbench_mic_sink" not in sinks:
-                _pactl("load-module", "module-null-sink",
-                       "sink_name=agentbench_mic_sink",
-                       "sink_properties=device.description=AgentBenchMicFeed")
-            sources = _pactl("list", "short", "sources").stdout
-            if "agentbench_mic" not in sources or \
-                    "agentbench_mic_sink.monitor" not in sources:
-                # Drop a legacy virtual source monitoring the speaker
-                # sink (feedback / app hearing itself, not the user).
-                for line in sources.splitlines():
-                    if "agentbench_mic" in line and \
-                            "agentbench_mic_sink.monitor" not in line:
-                        _pactl("unload-module", line.split()[0])
-                _pactl("load-module", "module-virtual-source",
-                       "source_name=agentbench_mic",
-                       "master=agentbench_mic_sink.monitor",
-                       "source_properties=device.description=AgentBenchMic")
-            sinks = _pactl("list", "short", "sinks").stdout
-            sources = _pactl("list", "short", "sources").stdout
+                _load("module-null-sink",
+                      "sink_name=agentbench_mic_sink",
+                      "sink_properties=device.description=AgentBenchMicFeed")
+            sources = _names("sources")
+            if "agentbench_mic" not in sources:
+                _load("module-virtual-source",
+                      "source_name=agentbench_mic",
+                      "master=agentbench_mic_sink.monitor",
+                      "source_properties=device.description=AgentBenchMic")
+            sinks = _names("sinks")
+            sources = _names("sources")
             missing = [d for d in ("agentbench_null", "agentbench_mic_sink")
                        if d not in sinks]
             if "agentbench_mic" not in sources:
                 missing.append("agentbench_mic (source)")
+            if load_errors and missing:
+                bridge["pulse"] = False
+                bridge["pulse_error"] = (
+                    "PulseAudio bridge device load failed: "
+                    + "; ".join(load_errors)
+                    + " (missing: " + ", ".join(missing) + ")")
+                log_console("APPS", bridge["pulse_error"])
+                return False
             if missing:
                 bridge["pulse"] = False
                 bridge["pulse_error"] = (
@@ -1934,8 +1953,17 @@ def register_twelfth(app, ctx):
                       "rebuild the image so pulseaudio is complete)")
                 log_console("APPS", bridge["pulse_error"])
                 return False
-            _pactl("set-default-sink", "agentbench_null")
-            _pactl("set-default-source", "agentbench_mic")
+            for _args in (("set-default-sink", "agentbench_null"),
+                          ("set-default-source", "agentbench_mic")):
+                _r = _pactl(*_args)
+                if _r.returncode != 0:
+                    bridge["pulse"] = False
+                    bridge["pulse_error"] = (
+                        f"pactl {' '.join(_args)} failed: "
+                        + ((_r.stderr or _r.stdout or "").strip()[-200:]
+                           or "device does not exist"))
+                    log_console("APPS", bridge["pulse_error"])
+                    return False
             for dev in ("agentbench_null", "agentbench_mic_sink"):
                 _pactl("set-sink-mute", dev, "0")
                 _pactl("set-sink-volume", dev, "100%")
@@ -5047,10 +5075,10 @@ def register_twelfth(app, ctx):
                     k, _, v = line.partition(":")
                     defaults[k.strip()] = v.strip()
             check("speaker sink agentbench_null",
-                  "agentbench_null" in sinks, sinks.strip()[-300:],
+                  "agentbench_null" in {ln.split()[1] for ln in sinks.splitlines() if len(ln.split()) > 1}, sinks.strip()[-300:],
                   "module-null-sink failed to load; rebuild image")
             check("mic source agentbench_mic",
-                  "agentbench_mic" in sources, sources.strip()[-300:],
+                  "agentbench_mic" in {ln.split()[1] for ln in sources.splitlines() if len(ln.split()) > 1}, sources.strip()[-300:],
                   "module-virtual-source failed; rebuild image")
             check("default sink is bridge",
                   defaults.get("Default Sink") == "agentbench_null",

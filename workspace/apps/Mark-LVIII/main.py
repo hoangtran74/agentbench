@@ -1905,47 +1905,63 @@ class JarvisLive:
                 except Exception:
                     pass
 
-        try:
-            def _open_mic(dev):
-                return sd.InputStream(
-                    samplerate=SEND_SAMPLE_RATE,
-                    channels=CHANNELS,
-                    dtype="int16",
-                    blocksize=CHUNK_SIZE,
-                    device=dev,
-                    callback=callback,
-                )
-
-            # Which microphone. resolve() returns None for "system default" and
-            # for a saved device that is no longer present — so a headset
-            # unplugged since the last run falls back to the built-in mic
-            # instead of raising on startup and taking the session with it.
-            _mic_name = get_input_device()
-            _mic_dev  = audio_devices.resolve(_mic_name, "input")
-            if _mic_dev is not None:
-                print(f"[JARVIS] 🎤 Input device: {_mic_name}")
+        _mic_retry = 0
+        while True:
             try:
-                _mic_stream = _open_mic(_mic_dev)
-            except Exception as _e:
-                # A device the picker listed but the driver will not open right
-                # now — exclusive mode, a webcam already in use, a virtual mic
-                # whose source went away. Chosen hardware failing must never
-                # mean the assistant cannot hear at all.
-                if _mic_dev is None:
-                    raise
-                print(f"[JARVIS] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
-                self.ui.write_log(
-                    f"SYS: Microphone '{_mic_name}' unavailable — using system default."
-                )
-                _mic_stream = _open_mic(None)
+                def _open_mic(dev):
+                    return sd.InputStream(
+                        samplerate=SEND_SAMPLE_RATE,
+                        channels=CHANNELS,
+                        dtype="int16",
+                        blocksize=CHUNK_SIZE,
+                        device=dev,
+                        callback=callback,
+                    )
 
-            with _mic_stream:
-                print("[JARVIS] 🎤 Mic stream open")
-                while True:
-                    await asyncio.sleep(0.1)
-        except Exception as e:
-            print(f"[JARVIS] ❌ Mic: {e}")
-            raise
+                # Which microphone. resolve() returns None for "system default" and
+                # for a saved device that is no longer present — so a headset
+                # unplugged since the last run falls back to the built-in mic
+                # instead of raising on startup and taking the session with it.
+                _mic_name = get_input_device()
+                _mic_dev  = audio_devices.resolve(_mic_name, "input")
+                if _mic_dev is not None:
+                    print(f"[JARVIS] 🎤 Input device: {_mic_name}")
+                try:
+                    _mic_stream = _open_mic(_mic_dev)
+                except Exception as _e:
+                    # A device the picker listed but the driver will not open right
+                    # now — exclusive mode, a webcam already in use, a virtual mic
+                    # whose source went away. Chosen hardware failing must never
+                    # mean the assistant cannot hear at all.
+                    if _mic_dev is None:
+                        raise
+                    print(f"[JARVIS] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
+                    self.ui.write_log(
+                        f"SYS: Microphone '{_mic_name}' unavailable — using system default."
+                    )
+                    _mic_stream = _open_mic(None)
+
+                with _mic_stream:
+                    print("[JARVIS] 🎤 Mic stream open")
+                    while True:
+                        await asyncio.sleep(0.1)
+            except Exception as e:
+                # A missing Pulse source ("No such entity") or busy
+                # device must not kill the whole session TaskGroup:
+                # Hear/playback keep working and the mic reopens by
+                # itself once the bridge source exists (Talk/ensure
+                # recreates it). Back off, log plainly, retry.
+                _mic_retry += 1
+                _wait = min(2 * _mic_retry, 10)
+                print(f"[JARVIS] ❌ Mic: {e} — retrying in {_wait}s "
+                      f"(attempt {_mic_retry})")
+                try:
+                    self.ui.write_log(
+                        "SYS: Microphone unavailable — retrying "
+                        f"in {_wait}s. Tap Talk / check audio diagnostics.")
+                except Exception:
+                    pass
+                await asyncio.sleep(_wait)
 
     async def _flush_pending_vision(self) -> bool:
         """Send a captured frame immediately after its tool response.
