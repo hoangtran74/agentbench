@@ -1,5 +1,0 @@
-{
-  "removed": true,
-  "id": "tts",
-  "reason": "Superseded by Media Studio (2026-12-18); agent pruned. File retained as tombstone only because the GitHub snapshot route cannot delete files."
-}
