@@ -17,14 +17,36 @@ workspace/.twelfth/
 workspace/data/images/
 workspace/data/videos/
 workspace/data/audio/
-# Runtime app configs may hold real keys -- never commit them. Only
-# the empty Mark-LVIII template in workspace/ is tracked; once Mark's
-# GUI / Engine key-pull fills it in, do NOT commit that change.
-
+# Runtime app configs may hold real keys -- never commit them. The
+# Mark-LVIII config is NOT tracked: startup seeds the empty template
+# at workspace/apps/Mark-LVIII/config/api_keys.json missing-only, and
+# Mark's GUI / Engine key-pull fills the live file in. (A tracked
+# template would show as modified once a real key lands -- one
+# careless `git add .` from publishing it.)
 **/config/api_keys.json
-workspace/apps/Mark-LVIII/config/api_keys.json
 **/client_secrets.json
 **/token.json
+**/client_secret*.json
+*credentials*.json
+workspace/apps/Mark-LVIII/config/certs/
+workspace/apps/Mark-LVIII/config/whatsapp_web/
+workspace/apps/Mark-LVIII/memory/long_term.json
+workspace/apps/Mark-LVIII/memory/*.db
+
+# Mark-LVIII's own packages MUST be tracked. A global gitignore
+# `core` rule (core dumps) silently skips workspace/apps/Mark-LVIII/
+# core/ on `git add .` -- that is how Mark reached the repo without
+# core/ (and gui/), and pip then died on a bogus `core` requirement.
+# These negations override any global excludes file.
+!workspace/apps/Mark-LVIII/core/
+!workspace/apps/Mark-LVIII/core/**
+!workspace/apps/Mark-LVIII/gui/
+!workspace/apps/Mark-LVIII/gui/**
+
+# Chat sessions are runtime state (they stay in the preview/local
+# workspace, not the repo). Already-tracked copy needs one local
+# `git rm --cached workspace/data/chat_sessions.json` to untrack.
+workspace/data/chat_sessions.json
 
 # Derived local config/home beside the code (Docker: /app/.agentbench volume)
 .agentbench/

@@ -328,10 +328,31 @@ _MODULE_DIST = {
     "attrs": "attrs", "dateutil": "python-dateutil",
     "telegram": "python-telegram-bot", "discord": "discord.py",
     "skimage": "scikit-image", "ndimage": "scipy", "scipy": "scipy",
+    "PyQt6": "PyQt6", "PyQt5": "PyQt5", "PySide6": "PySide6",
+    "sounddevice": "sounddevice", "psutil": "psutil", "mss": "mss",
+    "pyautogui": "pyautogui", "pyperclip": "pyperclip",
+    "qrcode": "qrcode", "send2trash": "Send2Trash",
+    "tinytuya": "tinytuya", "paho.mqtt": "paho-mqtt",
+    "openpyxl": "openpyxl",
+    "youtube_transcript_api": "youtube-transcript-api",
+    "pygetwindow": "PyGetWindow", "ddgs": "ddgs",
+    "pdfplumber": "pdfplumber", "PyPDF2": "PyPDF2",
+    "pynvml": "pynvml", "sgp4": "sgp4", "babel": "babel",
+    "av": "av", "yt_dlp": "yt-dlp", "cryptography": "cryptography",
 }
 
 
 def _dist_for_module(dotted):
+    """Known PyPI distribution for an imported module, else None.
+
+    Unknown top-level names are NOT guessed into a distribution: a
+    vendored app whose local package folder is missing (Mark-LVIII
+    imports `core.*` / `gui.*`, but core/ and gui/ never reached the
+    repo) otherwise gets a bogus `core` line appended to its
+    requirements.txt and pip kills the whole install with "No
+    matching distribution found for core". Only distributions this
+    map knows are auto-added; unknown imports are left for the app
+    to report at start (ModuleNotFoundError names the real gap)."""
     parts = dotted.split(".")
     for i in range(len(parts), 0, -1):
         hit = _MODULE_DIST.get(".".join(parts[:i]))
@@ -339,7 +360,7 @@ def _dist_for_module(dotted):
             return hit
     if parts[0] == "google" and len(parts) > 1:
         return "google-" + parts[1].replace("_", "-")
-    return parts[0].replace("_", "-")
+    return None
 
 
 def _scan_top_level_imports(folder):
@@ -409,13 +430,37 @@ def ensure_requirements_cover_imports(folder):
     the next Run's hash differs and pip installs it into the app scope.
     Returns the list of distributions added."""
     imports = _scan_top_level_imports(folder)
-    if not imports:
-        return []
     req_file = os.path.join(folder, "requirements.txt")
     existing = ""
     if os.path.isfile(req_file):
         existing = Path(req_file).read_text(encoding="utf-8",
                                             errors="replace")
+    # Self-heal: an earlier audit guessed distributions for unknown
+    # imports (Mark-LVIII got a bare `core` line appended, then pip
+    # failed the whole install). Drop bare unknown names this audit
+    # itself appended -- only lines after its own header comment,
+    # never a line the app/user wrote.
+    if existing:
+        known = {_norm_dist(d) for d in _MODULE_DIST.values()}
+        kept, in_audit_block, dropped = [], False, []
+        for raw in existing.splitlines():
+            if raw.startswith("# Added by Agent Bench import audit"):
+                in_audit_block = True
+                kept.append(raw)
+                continue
+            line = raw.strip()
+            if in_audit_block and re.fullmatch(r"[A-Za-z0-9_.-]+", line) \
+                    and _norm_dist(line) not in known:
+                dropped.append(line)
+                continue
+            if line and not line.startswith("#"):
+                in_audit_block = False
+            kept.append(raw)
+        if dropped:
+            existing = "\n".join(kept) + "\n"
+            Path(req_file).write_text(existing, encoding="utf-8")
+    if not imports:
+        return []
     listed = set()
     for raw in existing.splitlines():
         line = raw.split("#", 1)[0].strip()
@@ -424,7 +469,7 @@ def ensure_requirements_cover_imports(folder):
     added = []
     for dotted in imports:
         dist = _dist_for_module(dotted)
-        if _norm_dist(dist) not in listed and dist not in added:
+        if dist and _norm_dist(dist) not in listed and dist not in added:
             added.append(dist)
     if added:
         with open(req_file, "a", encoding="utf-8") as fh:
@@ -435,6 +480,20 @@ def ensure_requirements_cover_imports(folder):
             for dist in added:
                 fh.write(dist + "\n")
     return added
+
+
+def missing_local_packages(folder):
+    """Top-level imports that look like the app's own packages but
+    whose folder/file is absent (Mark-LVIII vendored without core/
+    and gui/). Unknown to the distribution map and imported with
+    submodules, so pip cannot fix them -- the folder must be added
+    to the app. Returns sorted package names."""
+    missing = set()
+    for dotted in _scan_top_level_imports(folder):
+        top = dotted.split(".")[0]
+        if _dist_for_module(dotted) is None and "." in dotted:
+            missing.add(top)
+    return sorted(missing)
 
 
 # --------------------------------------------------------------------------
@@ -3438,6 +3497,16 @@ def register_twelfth(app, ctx):
                         log_console("APPS", f"{exact}: import audit added "
                                             + ", ".join(added)
                                             + " to requirements.txt")
+                    _missing_local = missing_local_packages(folder)
+                    if _missing_local:
+                        append("⚠ This app imports its own package(s) "
+                               + ", ".join(_missing_local)
+                               + " but no such folder is in the app — "
+                               "pip cannot install them. Add the "
+                               "missing folder(s) to the app (e.g. "
+                               "git add workspace/apps/" + exact + "/"
+                               + _missing_local[0] + ") or the app "
+                               "will fail to start.\n")
                 if install and os.path.isfile(req_file):
                     marker, digest = requirements_marker(scope_id, req_file)
                     installed = ""
