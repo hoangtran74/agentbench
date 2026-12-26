@@ -2390,11 +2390,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const same=[...locales].filter(l=>l.split('-')[0].toLowerCase()===lang).sort();
             return same[0]||'';
         }
-        function vaPickCatalogRecord(locale,gender){
+        function vaPickCatalogRecord(locale,gender,strictGender){
             const pair=VA_BUNDLED_EDGE_VOICES[locale]||[];
             const wantMale=String(gender||'').toLowerCase().startsWith('m');
             const bundledName=wantMale?(pair[1]||''):(pair[0]||'');
-            const pool=vaCatalogVoices().filter(v=>v.locale===locale);
+            let pool=vaCatalogVoices().filter(v=>v.locale===locale);
+            /* strictGender: never present the other gender as this
+               country's male/female option. */
+            if(strictGender)pool=pool.filter(v=>(v.gender==='Male')===wantMale);
             pool.sort((a,b)=>
                 ((a.voice_id===bundledName?0:1)-(b.voice_id===bundledName?0:1))||
                 (((a.gender==='Male')===wantMale?0:1)-((b.gender==='Male')===wantMale?0:1))||
@@ -2403,20 +2406,52 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 a.voice_id.localeCompare(b.voice_id));
             return pool[0]||null;
         }
-        function vaResolveServerVoice(locale,gender){
+        function vaNearestLocaleForGender(locale,gender){
+            const loc=validMicLocale(locale)||String(locale||'');
+            const lang0=(loc.split('-')[0]||'').toLowerCase();
+            const lang={tl:'fil',iw:'he',in:'id',jw:'jv',nn:'nb',no:'nb'}[lang0]||lang0;
+            const locales=vaCatalogLocales();
+            const candidates=[];
+            for(const cand of [VA_NEAREST_OVERRIDES[loc],
+                    VA_LANGUAGE_LOCALE[lang]])
+                if(cand&&!candidates.includes(cand))candidates.push(cand);
+            for(const cand of [...locales].sort())
+                if(cand.split('-')[0].toLowerCase()===lang&&
+                        !candidates.includes(cand))candidates.push(cand);
+            for(const cand of candidates){
+                if(cand===loc)continue;
+                if(vaPickCatalogRecord(cand,gender,true))return cand;
+            }
+            return '';
+        }
+        function vaResolveServerVoice(locale,gender,strictGender){
             const loc=validMicLocale(locale)||'en-US';
-            if(vaCatalogLocales().has(loc))
-                return {tier:'exact',requestedLocale:loc,voiceLocale:loc,
-                        record:vaPickCatalogRecord(loc,gender)};
+            if(vaCatalogLocales().has(loc)){
+                const rec=vaPickCatalogRecord(loc,gender,strictGender);
+                if(rec)return {tier:'exact',requestedLocale:loc,
+                               voiceLocale:loc,record:rec};
+                const near=vaNearestLocaleForGender(loc,gender);
+                if(near)return {tier:'nearest',requestedLocale:loc,
+                                voiceLocale:near,
+                                record:vaPickCatalogRecord(near,gender,true)};
+                return {tier:'none',requestedLocale:loc,voiceLocale:'',
+                        record:null};
+            }
             const near=vaNearestLocaleFor(loc);
-            if(near)return {tier:'nearest',requestedLocale:loc,
-                            voiceLocale:near,
-                            record:vaPickCatalogRecord(near,gender)};
+            if(near){
+                const rec=vaPickCatalogRecord(near,gender,strictGender);
+                if(rec)return {tier:'nearest',requestedLocale:loc,
+                                voiceLocale:near,record:rec};
+                const nearG=vaNearestLocaleForGender(loc,gender);
+                if(nearG)return {tier:'nearest',requestedLocale:loc,
+                                 voiceLocale:nearG,
+                                 record:vaPickCatalogRecord(nearG,gender,true)};
+            }
             return {tier:'none',requestedLocale:loc,voiceLocale:'',
                     record:null};
         }
-        function vaExactRecordForCountry(country,gender){
-            const primary=vaPickCatalogRecord(country.locale,gender);
+        function vaExactRecordForCountry(country,gender,strictGender){
+            const primary=vaPickCatalogRecord(country.locale,gender,strictGender);
             if(primary)return primary;
             const lang=country.locale.split('-')[0].toLowerCase();
             const pool=vaCatalogVoices().filter(v=>v.region===country.region);
@@ -2425,7 +2460,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 ((a.split('-')[0].toLowerCase()===lang?0:1)-
                  (b.split('-')[0].toLowerCase()===lang?0:1))||
                 a.localeCompare(b));
-            return vaPickCatalogRecord(locales[0],gender);
+            for(const loc of locales){
+                const rec=vaPickCatalogRecord(loc,gender,strictGender);
+                if(rec)return rec;
+            }
+            return null;
         }
         function vaServerVoiceValue(rec){
             return 'server:voice:'+rec.provider+':'+rec.voice_id;
@@ -2471,51 +2510,83 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             exactHtml+=exact.map(rec=>opt(vaServerVoiceValue(rec),
                 vaExactVoiceLabel(rec))).join('');
-            const catalogRegions=new Set(vaCatalogVoices().map(v=>v.region));
+            /* EVERY country gets BOTH a female and a male option:
+               exact where the catalog has that gender (listed
+               above), otherwise a labelled nearest-accent voice of
+               that gender, otherwise a gendered language-only /
+               simulated option. A single-gender exact country is
+               completed the same way -- the other gender is never
+               silently substituted or missing. */
+            const exactGenders=new Map();
+            for(const v of vaCatalogVoices()){
+                if(!exactGenders.has(v.region))exactGenders.set(v.region,new Set());
+                exactGenders.get(v.region).add(v.gender);
+            }
             let nearestHtml='',languageHtml='';
+            const seenCompletion=new Set();
             for(const country of vaAllCountries()){
-                if(catalogRegions.has(country.region))continue;
-                const resolved=vaResolveServerVoice(country.locale,'female');
-                if(resolved.record){
-                    const seen=new Set();
-                    for(const gender of ['female','male']){
-                        const rec=vaPickCatalogRecord(resolved.voiceLocale,gender);
-                        if(!rec)continue;
+                const have=exactGenders.get(country.region)||new Set();
+                for(const gender of ['female','male']){
+                    const wantMale=gender==='male';
+                    if(have.has(wantMale?'Male':'Female'))continue;
+                    const resolved=vaResolveServerVoice(
+                        country.locale,gender,true);
+                    const genderWord=wantMale?'male':'female';
+                    const genderLabel=wantMale?'Male (M)':'Female (F)';
+                    if(resolved.record){
+                        const rec=resolved.record;
                         const value=vaNearestVoiceValue(country.locale,rec);
-                        if(seen.has(value))continue;
-                        seen.add(value);
+                        if(seenCompletion.has(value))continue;
+                        seenCompletion.add(value);
                         const nc=vaCountryForLocale(rec.locale);
                         nearestHtml+=opt(value,country.flag+' '+country.country+
                             ' · '+country.locale+' → nearest '+rec.locale+
                             ' ('+nc.country+') — '+vaVoiceShortName(rec)+
                             ' ('+(rec.gender==='Male'?'M':'F')+')'+
-                            (rec.provider==='azure'?' · Azure':''));
+                            (rec.provider==='azure'?' · Azure':'')+
+                            (have.size?' · no exact '+genderWord+
+                                ' voice for '+country.country:''));
+                    }else{
+                        const value='server:locale:'+country.locale+':'+gender;
+                        if(seenCompletion.has(value))continue;
+                        seenCompletion.add(value);
+                        languageHtml+=opt(value,
+                            country.flag+' '+country.country+' · '+
+                            country.locale+' — '+genderLabel+
+                            ' · language-only/simulated, no neural voice'+
+                            (have.size?' · no exact '+genderWord+
+                                ' voice for '+country.country:''));
                     }
-                }else{
-                    languageHtml+=opt('server:locale:'+country.locale,
-                        country.flag+' '+country.country+' · '+country.locale+
-                        ' — language-only/simulated, no neural voice');
                 }
             }
             const html=
                 '<optgroup label="🌐 Real server country voices — exact accent">'+
                     exactHtml+'</optgroup>'+
-                (nearestHtml?'<optgroup label="🌐 Server — nearest accent (no exact voice for country)">'+
+                (nearestHtml?'<optgroup label="🌐 Server — nearest accent, male + female (no exact voice of that gender for country)">'+
                     nearestHtml+'</optgroup>':'')+
-                (languageHtml?'<optgroup label="🌐 Server — language-only / simulated accent (no exact or nearest neural voice)">'+
+                (languageHtml?'<optgroup label="🌐 Server — language-only / simulated accent, male + female (no exact or nearest neural voice)">'+
                     languageHtml+'</optgroup>':'');
             return {html,values};
         }
         function vaCoverageCounts(){
             const locales=vaCatalogLocales();
             const regions=new Set(vaCatalogVoices().map(v=>v.region));
-            let exact=0,nearest=0,other=0;
+            let exact=0,nearest=0,other=0,exactPair=0;
+            const exactGenders=new Map();
+            for(const v of vaCatalogVoices()){
+                if(!exactGenders.has(v.region))exactGenders.set(v.region,new Set());
+                exactGenders.get(v.region).add(v.gender);
+            }
             for(const country of vaAllCountries()){
                 if(regions.has(country.region))exact++;
                 else if(vaNearestLocaleFor(country.locale))nearest++;
                 else other++;
+                const g=exactGenders.get(country.region)||new Set();
+                if(g.has('Female')&&g.has('Male'))exactPair++;
             }
-            return {total:vaAllCountries().length,exact,nearest,other,
+            const total=vaAllCountries().length;
+            return {total,exact,nearest,other,exactPair,
+                    pairCompleted:total-exactPair,
                     locales:locales.size,voices:vaCatalogVoices().length};
         }
         function vaCoverageText(){
@@ -2524,9 +2595,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 ?'live server catalog'+(vaServerCatalog.azure_configured?' (Edge + Azure)':' (Edge)')+
                  (vaServerCatalog.fetched_at?', fetched '+vaServerCatalog.fetched_at:'')
                 :'bundled offline catalog';
-            return 'Exact native server voice: '+c.exact+'/'+c.total+
-                ' countries · nearest accent: '+c.nearest+
-                ' · language-only/simulated: '+c.other+
+            return 'Male + female option for every country: '+c.total+
+                '/'+c.total+' (exact pair: '+c.exactPair+
+                ' · completed by labelled nearest/language-only: '+
+                c.pairCompleted+') · Exact native server voice: '+
+                c.exact+'/'+c.total+' countries · nearest accent: '+
+                c.nearest+' · language-only/simulated: '+c.other+
                 ' ('+c.voices+' voices, '+c.locales+' locales, '+source+')';
         }
         function vaRenderCoverage(){
@@ -2616,8 +2690,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         locale:rec?rec.locale:
                             ((m[3].match(/^([a-z]{2,3}-[A-Z]{2})-/)||[])[1]||'en-US')};
             }
-            m=pick.match(/^server:locale:(.+)$/);
-            if(m)return {kind:'locale',locale:m[1],requestedLocale:m[1]};
+            m=pick.match(/^server:locale:([^:]+)(?::(female|male))?$/);
+            if(m)return {kind:'locale',locale:m[1],requestedLocale:m[1],
+                        gender:m[2]||''};
             m=pick.match(/^server:(default|aria|helio)$/);
             if(m)return {kind:'persona',persona:m[1],
                         locale:m[1]==='helio'?'en-GB':'en-US'};
@@ -2756,7 +2831,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const country=vaAllCountries().find(c=>c.locale===locale)||
                 vaAllCountries().find(c=>c.region===vaCountryForLocale(locale).region);
             let target='',note='';
-            const exactRec=country?vaExactRecordForCountry(country,gender):null;
+            const exactRec=country?vaExactRecordForCountry(country,gender,true):null;
             if(exactRec&&exactRec.locale===locale){
                 target=vaServerVoiceValue(exactRec);
                 note='exact server voice '+(exactRec.provider==='azure'?'Azure ':'Edge ')+
@@ -2766,7 +2841,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 note='server voice '+(exactRec.provider==='azure'?'Azure ':'Edge ')+
                     exactRec.voice_id+' ('+exactRec.locale+') for this country';
             }else{
-                const resolved=vaResolveServerVoice(locale,gender);
+                const resolved=vaResolveServerVoice(locale,gender,true);
                 if(resolved.record){
                     target=vaNearestVoiceValue(locale,resolved.record);
                     note='nearest server voice '+
@@ -2774,8 +2849,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         resolved.record.voice_id+' ('+resolved.voiceLocale+
                         ') — no exact voice for '+locale;
                 }else{
-                    target='server:locale:'+locale;
-                    note='language-only/simulated server voice for '+locale+
+                    target='server:locale:'+locale+':'+gender;
+                    note='language-only/simulated '+
+                        (gender==='male'?'male (M)':'female (F)')+
+                        ' server voice for '+locale+
                         ' — no exact or nearest neural voice';
                 }
             }
@@ -2825,6 +2902,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const server=vaParseServerPick(pick);
             if(server&&server.record)
                 return server.record.gender==='Male'?'male':'female';
+            if(server&&server.kind==='locale'&&server.gender)
+                return server.gender;
             if(pick==='server:helio')return 'male';
             if(pick==='server:aria'||pick==='server:default')return 'female';
             const label=vaLabel(pick).toLowerCase();
@@ -2906,7 +2985,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             if(server&&server.kind==='locale'){
                 const c=vaCountryForLocale(server.locale);
-                return c.country+' server voice (language-only)';
+                return c.country+' '+(server.gender==='male'?'male (M) ':
+                    server.gender==='female'?'female (F) ':'')+
+                    'server voice (language-only)';
             }
             if(pick==='server:default')return 'Server default voice';
             if(pick==='server:aria')return 'Aria';
@@ -2932,13 +3013,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 groups.get(c.country).push(c);
             }
             const catalogRegions=new Set(vaCatalogVoices().map(v=>v.region));
+            const exactGenders=new Map();
+            for(const v of vaCatalogVoices()){
+                if(!exactGenders.has(v.region))exactGenders.set(v.region,new Set());
+                exactGenders.get(v.region).add(v.gender);
+            }
             const mark=c=>{
-                if(vaCatalogLocales().has(c.locale))return ' ✓ exact';
+                const g=exactGenders.get(c.region)||new Set();
+                const pair=(g.has('Female')&&g.has('Male'))
+                    ?' · F+M exact':' · F+M (completed)';
+                if(vaCatalogLocales().has(c.locale))return ' ✓ exact'+pair;
                 const country=vaAllCountries().find(x=>x.region===c.region);
                 if(country&&catalogRegions.has(c.region)&&
-                        c.locale===country.locale)return ' ✓ exact';
+                        c.locale===country.locale)return ' ✓ exact'+pair;
                 const near=vaNearestLocaleFor(c.locale);
-                return near?' → nearest '+near:' · language-only';
+                return (near?' → nearest '+near:' · language-only')+pair;
             };
             sel.innerHTML='<option value="">🌍 Auto — match voice accent</option>'+
                 [...groups.entries()].map(([country,rows])=>
@@ -2950,7 +3039,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             sel.title='Avatar country/language — all '+vaAllCountries().length+
                 ' countries/territories; selecting one switches to that '+
                 'country\u2019s real server voice (✓ exact, → nearest, or '+
-                'language-only); Auto matches the selected voice';
+                'language-only; male + female option for every country, '+
+                'keeping your current gender); Auto matches the selected voice';
         }
         function renderVoiceAvatar(){
             const box=document.getElementById('voiceAvatar'); if(!box)return;
@@ -3262,7 +3352,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 sel.value = values.has(agentVoicePick)
                     ? agentVoicePick : vaDefaultServerPick();
                 sel.title = 'Real server country voices first (exact accent, ' +
-                    'then labelled nearest); browser/device voices are ' +
+                    'then labelled nearest; male + female option for ' +
+                    'every country); browser/device voices are ' +
                     'optional and last. ' + vaCoverageText();
             });
             renderVoiceAvatar();
@@ -3392,6 +3483,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ text: chunk, profile_id: '',
                         voice_id: voiceId, server_voice: serverVoice,
+                        gender: (server && server.gender) ||
+                            (server && server.record
+                                ? server.record.gender.toLowerCase() : ''),
                         locale: accent, accent_locale: accent }) });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || data.error || !data.job_id) throw new Error(data.error || ('Speech failed: HTTP ' + res.status));
@@ -8934,6 +9028,8 @@ function tw12SpeechPayload(text) {
     return { text, voice_id: pick,
       server_voice: (server.kind === 'voice' || server.kind === 'nearest')
         ? server.provider + ':' + server.name : '',
+      gender: server.gender ||
+        (server.record ? server.record.gender.toLowerCase() : ''),
       locale, accent_locale: locale };
   }
   const locale = (prof && (prof.language || prof.locale)) ||

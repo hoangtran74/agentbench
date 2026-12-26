@@ -628,21 +628,31 @@ groups, in order: **🌐 Real server country voices — exact accent** (every
 named voice, flag + country A–Z, female and male separately, e.g.
 `🇻🇳 Vietnam · vi-VN — HoaiMyNeural (F)` / `NamMinhNeural (M)`),
 **🌐 Server — nearest accent** for countries with no exact voice (labelled,
-e.g. `🇯🇲 Jamaica · en-JM → nearest en-US (United States) — AriaNeural (F)`),
-**language-only/simulated** entries for languages with no neural voice,
+e.g. `🇯🇲 Jamaica · en-JM → nearest en-US (United States) — AriaNeural (F)` /
+`GuyNeural (M)`),
+**language-only/simulated** entries for languages with no neural voice.
+**Every country offers both a female and a male option**: exact where the
+catalog has that gender, otherwise a labelled nearest-accent voice of that
+gender, otherwise a gendered language-only/simulated option (`Female (F)` /
+`Male (M)`, espeak variant / Gemini persona of that gender). A country whose
+exact catalog voice exists for only one gender is completed the same way —
+the other gender is never silently substituted or missing.
 your saved voice profiles/styles (cloned from their exact sample, never a
 default substitute), and **🖥 Browser/device voices last** as an explicit
 optional group (they depend on this computer and are not a real country
 accent). No provider has a native voice for all 250 countries: the voice
-panel shows the honest computed coverage (exact native voice X/250
-countries · nearest accent Y · language-only/simulated Z) from the live
+panel shows the honest computed coverage (male + female option 250/250
+countries, exact pair P · completed by nearest/language-only Q; exact
+native voice X/250 countries · nearest accent Y · language-only/simulated
+Z) from the live
 catalog. The catalog is the live Edge neural voice list (unofficial,
 online, no key; cached 24h, with a bundled catalog offline). Optional
 **Azure Speech** (`AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` in `.env`,
 distinct from the Azure OpenAI slot) adds its official voices, labelled
 Azure. The avatar country select marks `✓ exact` / `→ nearest` /
 language-only; selecting a country switches to that country's real server
-voice (keeping gender where possible), except a clone profile/Maya1 style,
+voice (keeping your current gender — every country has both options),
+except a clone profile/Maya1 style,
 which keeps its exact sample/design with the country as accent locale.
 Synthesis order: exact Edge/Azure → nearest same-language neural →
 gTTS only with an explicit accent TLD → espeak language voice

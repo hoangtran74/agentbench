@@ -2503,10 +2503,14 @@ def nearest_locale_for(locale, catalog_locales):
     return same[0] if same else ""
 
 
-def _pick_catalog_record(records, locale, gender):
+def _pick_catalog_record(records, locale, gender, strict_gender=False):
     """Best record for a locale+gender: bundled persona voice first
     (Aria/Sonia/HoaiMy...), then Edge before Azure, non-multilingual
-    before multilingual, then name."""
+    before multilingual, then name. strict_gender=True returns None
+    when the locale has no voice of the requested gender (a female
+    voice is never silently presented as the male option, or the
+    reverse) -- that is what guarantees a real male AND female
+    option for every country."""
     bundled = EDGE_TTS_VOICES.get(locale, ())
     want_male = str(gender).lower().startswith("m")
     bundled_name = bundled[1] if want_male and len(bundled) > 1 else \
@@ -2519,27 +2523,78 @@ def _pick_catalog_record(records, locale, gender):
                 1 if r["multilingual"] else 0,
                 r["voice_id"])
     pool = [r for r in records if r["locale"] == locale]
+    if strict_gender:
+        pool = [r for r in pool if (r["gender"] == "Male") == want_male]
     return sorted(pool, key=sort_key)[0] if pool else None
 
 
-def resolve_server_voice(locale, gender="female", voices=None):
+def _nearest_locale_for_gender(locale, gender, voices):
+    """Nearest same-language catalog locale that actually has a
+    voice of the requested gender, or '' (curated override and
+    language default first, then sorted locales)."""
+    loc = normalize_speech_locale(locale) or ""
+    lang = loc.split("-")[0].lower()
+    lang = {"tl": "fil", "iw": "he", "in": "id", "jw": "jv",
+            "nn": "nb", "no": "nb"}.get(lang, lang)
+    locales = {r["locale"] for r in voices}
+    candidates = []
+    for cand in (NEAREST_LOCALE_OVERRIDES.get(loc),
+                 EDGE_TTS_LANGUAGE_LOCALE.get(lang)):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+    candidates += sorted(l for l in locales
+                         if l.split("-")[0].lower() == lang
+                         and l not in candidates)
+    for cand in candidates:
+        if cand == loc:
+            continue
+        if _pick_catalog_record(voices, cand, gender,
+                                strict_gender=True):
+            return cand
+    return ""
+
+
+def resolve_server_voice(locale, gender="female", voices=None,
+                         strict_gender=False):
     """Resolve a requested locale to a real server voice.
     Tier: exact (native locale voice) | nearest (same language,
     another country, labelled) | none (no neural voice for the
-    language; language-only/simulated fallbacks decide in the job)."""
+    language; language-only/simulated fallbacks decide in the job).
+    With strict_gender, an exact locale that only has the other
+    gender resolves to the nearest same-language locale with the
+    requested gender (labelled nearest), never to the wrong gender
+    presented as this country's male/female option."""
     loc = normalize_speech_locale(locale) or "en-US"
     if voices is None:
         voices = get_voice_catalog()["voices"]
     catalog_locales = {r["locale"] for r in voices}
     if loc in catalog_locales:
-        rec = _pick_catalog_record(voices, loc, gender)
-        return {"tier": "exact", "requested_locale": loc,
-                "voice_locale": loc, "record": rec}
+        rec = _pick_catalog_record(voices, loc, gender,
+                                   strict_gender=strict_gender)
+        if rec:
+            return {"tier": "exact", "requested_locale": loc,
+                    "voice_locale": loc, "record": rec}
+        near = _nearest_locale_for_gender(loc, gender, voices)
+        if near:
+            return {"tier": "nearest", "requested_locale": loc,
+                    "voice_locale": near,
+                    "record": _pick_catalog_record(
+                        voices, near, gender, strict_gender=True)}
+        return {"tier": "none", "requested_locale": loc,
+                "voice_locale": "", "record": None}
     near = nearest_locale_for(loc, catalog_locales)
     if near:
-        rec = _pick_catalog_record(voices, near, gender)
-        return {"tier": "nearest", "requested_locale": loc,
-                "voice_locale": near, "record": rec}
+        rec = _pick_catalog_record(voices, near, gender,
+                                   strict_gender=strict_gender)
+        if rec:
+            return {"tier": "nearest", "requested_locale": loc,
+                    "voice_locale": near, "record": rec}
+        near = _nearest_locale_for_gender(loc, gender, voices)
+        if near:
+            return {"tier": "nearest", "requested_locale": loc,
+                    "voice_locale": near,
+                    "record": _pick_catalog_record(
+                        voices, near, gender, strict_gender=True)}
     return {"tier": "none", "requested_locale": loc,
             "voice_locale": "", "record": None}
 
@@ -2549,6 +2604,10 @@ def speech_coverage(voices):
     catalog_locales = {r["locale"] for r in voices}
     catalog_regions = {_locale_region(l) for l in catalog_locales}
     exact = nearest = other = 0
+    exact_genders = {}
+    for r in voices:
+        exact_genders.setdefault(r["region"], set()).add(r["gender"])
+    exact_female = exact_male = exact_pair = 0
     for region, primary in COUNTRY_PRIMARY_LOCALE.items():
         if region in catalog_regions:
             exact += 1
@@ -2556,9 +2615,26 @@ def speech_coverage(voices):
             nearest += 1
         else:
             other += 1
-    return {"countries_total": len(COUNTRY_PRIMARY_LOCALE),
+        genders = exact_genders.get(region, set())
+        if "Female" in genders:
+            exact_female += 1
+        if "Male" in genders:
+            exact_male += 1
+        if {"Female", "Male"} <= genders:
+            exact_pair += 1
+    total = len(COUNTRY_PRIMARY_LOCALE)
+    return {"countries_total": total,
             "exact_countries": exact, "nearest_countries": nearest,
             "language_only_or_none_countries": other,
+            # Every country offers BOTH a female and a male option:
+            # exact where the catalog has that gender, otherwise a
+            # labelled nearest-accent or language-only/simulated
+            # option of that gender (selector completion).
+            "exact_female_countries": exact_female,
+            "exact_male_countries": exact_male,
+            "exact_pair_countries": exact_pair,
+            "male_female_option_countries": total,
+            "pair_completed_countries": total - exact_pair,
             "catalog_locales": len(catalog_locales),
             "catalog_voices": len(voices)}
 
@@ -2618,7 +2694,7 @@ def _azure_synthesize(text, voice_id, locale):
     return resp.content
 
 
-def edge_voice_for(voice_id, locale):
+def edge_voice_for(voice_id, locale, gender=""):
     """(bundled Edge voice name, locale actually used) for persona +
     accent, from the bundled catalog only. ('', '') when the language
     has no bundled neural voice -- never a silent en-US substitute."""
@@ -2628,7 +2704,8 @@ def edge_voice_for(voice_id, locale):
     if not used:
         return "", ""
     female, male = EDGE_TTS_VOICES[used]
-    return (male if voice_id == "helio" else female), used
+    want_male = gender == "male" or (not gender and voice_id == "helio")
+    return (male if want_male else female), used
 
 
 # gTTS accent TLDs: only these locales have a real gTTS accent.
@@ -2791,9 +2868,16 @@ def _run_speech_job(job_id: str):
         text = job["text"]
         voice_id = job.get("voice_id", "default")
         locale = normalize_speech_locale(job.get("locale")) or "en-US"
-        gender = "male" if voice_id == "helio" else "female"
-        gemini_voice = SPEECH_VOICES.get(
-            voice_id, SPEECH_VOICES["default"])[1]
+        gender = job.get("gender") or \
+            ("male" if voice_id == "helio" else "female")
+        # Simulated-accent persona follows the requested gender, so
+        # a language-only male option never speaks in the female
+        # persona (or the reverse).
+        gemini_voice = SPEECH_VOICES["helio"][1] if gender == "male" \
+            else SPEECH_VOICES.get(voice_id,
+                                   SPEECH_VOICES["default"])[1]
+        if gender == "female" and voice_id == "helio":
+            gemini_voice = SPEECH_VOICES["aria"][1]
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         rel = f"data/audio/chat-audio/{job_id}-{stamp}.mp3"
         full = safe_path(rel)
@@ -2834,7 +2918,9 @@ def _run_speech_job(job_id: str):
                     if alt:
                         add_attempt(alt["provider"], alt["voice_id"],
                                     vloc, "exact")
-        resolved = resolve_server_voice(locale, gender, voices)
+        resolved = resolve_server_voice(
+            locale, gender, voices,
+            strict_gender=bool(job.get("gender")))
         if not explicit_record and resolved["record"]:
             rec = resolved["record"]
             add_attempt(rec["provider"], rec["voice_id"],
@@ -2894,14 +2980,21 @@ def _run_speech_job(job_id: str):
             if not espeak:
                 return ""
             wav_tmp = full + ".tmp.wav"
-            used = espeak_voice_for(locale)
-            r = subprocess.run([espeak, "-v", used, "-w", wav_tmp, text],
-                               capture_output=True, text=True, timeout=120)
-            if r.returncode != 0 and "-" in locale:
-                used = espeak_voice_for(locale.split("-")[0])
-                r = subprocess.run(
-                    [espeak, "-v", used, "-w", wav_tmp, text],
-                    capture_output=True, text=True, timeout=120)
+            # Gendered language-only option: espeak variant f2/m2
+            # first, plain language voice only as labelled fallback.
+            variant = "+m2" if gender == "male" else "+f2"
+            bases = [espeak_voice_for(locale)]
+            if "-" in locale:
+                bases.append(espeak_voice_for(locale.split("-")[0]))
+            used = ""
+            r = None
+            for cand in [b + variant for b in bases] + bases:
+                r = subprocess.run([espeak, "-v", cand, "-w", wav_tmp,
+                                    text], capture_output=True,
+                                   text=True, timeout=120)
+                used = cand
+                if r.returncode == 0:
+                    break
             if r.returncode == 0 and os.path.isfile(wav_tmp) \
                     and os.path.getsize(wav_tmp) > 0:
                 if shutil.which("ffmpeg"):
@@ -3045,6 +3138,9 @@ def _run_speech_job(job_id: str):
                                                   provider_used)
         voice_label = (f"{provider_label} {voice_name_used} · "
                        f"{voice_locale_used} · {tier_label}")
+        if tier_used in ("language-only", "prompted"):
+            voice_label += (" · Male (M)" if gender == "male"
+                            else " · Female (F)")
         if tier_used == "nearest":
             voice_label += f" (requested {locale})"
         with SPEECH_JOBS_LOCK:
@@ -3055,6 +3151,7 @@ def _run_speech_job(job_id: str):
                         "voice_name": voice_name_used,
                         "voice_locale": voice_locale_used,
                         "tier": tier_used, "tier_label": tier_label,
+                        "gender": gender,
                         "speech_provider": provider_used,
                         "provider": provider_used,
                         "edge_voice": voice_name_used
@@ -5689,8 +5786,13 @@ class SpeechReq(BaseModel):
     # Explicit real server voice: "edge:vi-VN-HoaiMyNeural" /
     # "azure:..." (validated against the voice catalog). Also
     # accepted inside voice_id as server:voice:<name> /
-    # server:nearest:<locale>:<provider>:<name> / server:locale:<loc>.
+    # server:nearest:<locale>:<provider>:<name> /
+    # server:locale:<loc>[:female|male] (language-only option).
     server_voice: str = ""
+    # Requested gender for locale/persona picks: "female" | "male".
+    # Every country offers both; an explicit catalog voice's own
+    # gender always wins over this field.
+    gender: str = ""
     maya_description: str = ""
     emotion_tags: list = []
 
@@ -6815,7 +6917,8 @@ def api_speech(req: SpeechReq):
     """Start text-to-speech synthesis with a real server country
     voice. Accepts an explicit catalog voice (server_voice=
     "edge:vi-VN-HoaiMyNeural", or voice_id server:voice:<name> /
-    server:nearest:<locale>:<provider>:<name> / server:locale:<loc>),
+    server:nearest:<locale>:<provider>:<name> /
+    server:locale:<loc>[:female|male]),
     the Aria/Helio/default personas, and legacy locale:<loc>. Clone
     profiles and Maya1 styles are refused here (they speak from
     their exact sample/design elsewhere, never a substitute).
@@ -6851,6 +6954,7 @@ def api_speech(req: SpeechReq):
     # Parse explicit server voice selections (case-sensitive names).
     explicit_spec = (req.server_voice or "").strip()
     locale_voice = ""
+    locale_gender = ""
     nearest_locale = ""
     if raw_voice_id.startswith("server:voice:"):
         explicit_spec = explicit_spec or raw_voice_id[len("server:voice:"):]
@@ -6861,7 +6965,13 @@ def api_speech(req: SpeechReq):
         explicit_spec = explicit_spec or spec
         voice_id = "default"
     elif raw_voice_id.startswith("server:locale:"):
-        locale_voice = raw_voice_id[len("server:locale:"):]
+        rest = raw_voice_id[len("server:locale:"):]
+        locale_voice, _, locale_gender = rest.partition(":")
+        locale_gender = locale_gender.strip().lower()
+        if locale_gender and locale_gender not in ("female", "male"):
+            return JSONResponse(
+                {"error": f"Invalid voice gender '{locale_gender}' — "
+                          "use female or male."}, status_code=400)
         voice_id = "default"
     elif raw_voice_id.startswith("locale:"):
         locale_voice = raw_voice_id.split(":", 1)[1]
@@ -6908,8 +7018,15 @@ def api_speech(req: SpeechReq):
             {"error": f"Invalid accent locale '{requested_locale}' — "
                       "use a locale such as vi-VN, en-GB or en-US."},
             status_code=400)
-    gender = "male" if voice_id == "helio" else "female"
+    req_gender = (req.gender or "").strip().lower()
+    if req_gender and req_gender not in ("female", "male"):
+        return JSONResponse(
+            {"error": f"Invalid voice gender '{req.gender}' — "
+                      "use female or male."}, status_code=400)
+    gender = locale_gender or req_gender or \
+        ("male" if voice_id == "helio" else "female")
     if explicit_record:
+        gender = explicit_record["gender"].lower()
         vloc = explicit_record["locale"]
         tier = "exact" if vloc == locale else \
             ("nearest" if vloc.split("-")[0] == locale.split("-")[0]
@@ -6923,7 +7040,9 @@ def api_speech(req: SpeechReq):
         if tier == "nearest":
             voice_label += f" (requested {locale})"
     else:
-        resolved = resolve_server_voice(locale, gender)
+        resolved = resolve_server_voice(
+            locale, gender,
+            strict_gender=bool(locale_gender or req_gender))
         tier = resolved["tier"]
         rec = resolved["record"]
         voice_name = rec["voice_id"] if rec else ""
@@ -6936,16 +7055,17 @@ def api_speech(req: SpeechReq):
             if tier == "nearest":
                 voice_label += f" (requested {locale})"
         else:
-            voice_label = (f"{SPEECH_VOICES[voice_id][0]} · {locale} · "
-                           "language-only/simulated (no neural voice "
-                           "for this language)")
-    edge_voice, edge_locale = edge_voice_for(voice_id, locale)
+            voice_label = (f"{'Male' if gender == 'male' else 'Female'}"
+                           f" ({'M' if gender == 'male' else 'F'}) · "
+                           f"{locale} · language-only/simulated "
+                           "(no neural voice for this language)")
+    edge_voice, edge_locale = edge_voice_for(voice_id, locale, gender)
     job_id = uuid.uuid4().hex[:12]
     job = {"id": job_id, "status": "pending", "text": text,
            "profile_id": req.profile_id or None,
            "profile_name": profile["name"] if profile else None,
            "voice_id": voice_id, "voice_label": voice_label,
-           "server_voice": server_voice,
+           "server_voice": server_voice, "gender": gender,
            "voice_name": voice_name, "voice_locale": voice_locale,
            "tier": tier,
            "locale": locale, "accent_locale": locale,
@@ -6962,7 +7082,7 @@ def api_speech(req: SpeechReq):
             "accent_locale": locale, "edge_voice": edge_voice,
             "edge_locale": edge_locale, "voice_name": voice_name,
             "voice_locale": voice_locale, "tier": tier,
-            "server_voice": server_voice}
+            "gender": gender, "server_voice": server_voice}
 
 
 
