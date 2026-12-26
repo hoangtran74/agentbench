@@ -94,7 +94,7 @@ PIP_INSTALL_RE = re.compile(r"(?:^|[\s;&|])(?:\S*/)?python3?\s+-m\s+pip\s+instal
 WINDOWS_ONLY_DISTS = {
     "pywin32", "pypiwin32", "pywin32-ctypes", "pywinpty", "winpty",
     "windows-curses", "comtypes", "pywinauto", "win32-setctime",
-    "win32ctypes", "pywin32-system32",
+    "win32ctypes", "pywin32-system32", "pycaw", "win10toast", "wmi",
 }
 
 
@@ -109,6 +109,11 @@ def requirement_applies_here(spec):
     if not line or line.startswith("-"):
         return True
     if sys.platform != "win32" and _dist_name(line) in WINDOWS_ONLY_DISTS:
+        return False
+    # Bare `core`/`gui` lines are an app's own local packages (Mark-LVIII
+    # imports core.*/gui.*), never PyPI distributions: pip dies with
+    # "No matching distribution found for core" and kills the install.
+    if re.fullmatch(r"(core|gui)", line, re.I):
         return False
     if ";" in line:
         marker = line.split(";", 1)[1].strip()
@@ -449,8 +454,10 @@ def ensure_requirements_cover_imports(folder):
                 kept.append(raw)
                 continue
             line = raw.strip()
-            if in_audit_block and re.fullmatch(r"[A-Za-z0-9_.-]+", line) \
-                    and _norm_dist(line) not in known:
+            if re.fullmatch(r"(core|gui)", line, re.I) or (
+                    in_audit_block
+                    and re.fullmatch(r"[A-Za-z0-9_.-]+", line)
+                    and _norm_dist(line) not in known):
                 dropped.append(line)
                 continue
             if line and not line.startswith("#"):
@@ -3302,6 +3309,7 @@ def register_twelfth(app, ctx):
             " if not line or line.startswith('-'): continue\n"
             " name=re.sub(r'[-_.]+','-',re.split(r'[<>=!~\\[ ;]',line)[0]).lower()\n"
             " if sys.platform!='win32' and name in WINONLY: continue\n"
+            " if name in ('core','gui') and line.lower()==name: continue\n"
             " if ';' in line:\n"
             "  marker=line.split(';',1)[1].strip()\n"
             "  try:\n"

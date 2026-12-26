@@ -15,7 +15,7 @@ from pathlib import Path
 _WINDOWS_ONLY_DISTS = {
     "pywin32", "pypiwin32", "pywin32-ctypes", "pywinpty", "winpty",
     "windows-curses", "comtypes", "pywinauto", "win32-setctime",
-    "win32ctypes", "pywin32-system32",
+    "win32ctypes", "pywin32-system32", "pycaw", "win10toast", "wmi",
 }
 
 
@@ -31,7 +31,7 @@ def _filter_requirements(req_file):
         name = re.sub(r"[-_.]+", "-",
                       re.split(r"[<>=!~\[ ;]", s)[0]).lower() if s else ""
         if s and not s.startswith(("#", "-")) \
-                and name in _WINDOWS_ONLY_DISTS:
+                and (name in _WINDOWS_ONLY_DISTS or s.lower() in ("core", "gui")):
             skipped.append(s)
             out.append(f"# skipped on {sys.platform} (Windows-only): {s}")
         else:
