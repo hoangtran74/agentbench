@@ -506,6 +506,10 @@
 .tw12-gui-wrap{background:#090c10;border:1px solid #30363d;border-radius:6px;padding:8px}
 .tw12-gui-img{display:block;width:100%;height:auto;min-height:180px;object-fit:contain;background:#000;border-radius:4px;cursor:default;margin:0 auto}
 .tw12-gui-wrap #tw12GuiStatus{margin-top:6px;text-align:center}
+.tw12-gui-setup-fallback{display:none;margin-top:8px;padding:10px;border:1px solid #9e6a03;border-radius:6px;background:#161b22;text-align:left}
+.tw12-gui-setup-fallback.show{display:block}
+.tw12-gui-setup-fallback .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.tw12-gui-setup-fallback input[type=password]{flex:1;min-width:220px;margin:0}
 .tw12-gui-img:focus{outline:2px solid #1f6feb;outline-offset:2px}
 .tw12-gui-img.text-cursor{cursor:text}.tw12-gui-img.pointer-cursor{cursor:pointer}
 .tw12-gui-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
@@ -1404,6 +1408,37 @@
               <img id="tw12GuiImg" class="tw12-gui-img" tabindex="0" draggable="false"
                    alt="Streamed app window — click to interact, type to send keys">
               <div class="tw12-note" id="tw12GuiStatus">Waiting for the GUI window…</div>
+              <!-- Setup fallback (Hoang, Dec 26): GUI asks first. This
+                   panel only appears when first-run setup has waited
+                   without releasing INITIALISING (setup overlay not
+                   visible/reachable in the streamed frame). Saving
+                   writes the same config/api_keys.json the GUI would;
+                   Mark re-reads it within ~1s, no restart. -->
+              <div class="tw12-gui-setup-fallback" id="tw12GuiSetupFallback" role="alert">
+                <strong>Setup fallback</strong>
+                <span class="tw12-note"> — the GUI above should ask for the key itself.
+                If its INITIALISATION field is not visible or setup does not release,
+                enter it here instead; this saves the same config file and the GUI
+                leaves INITIALISING without a restart.</span>
+                <div class="row" id="tw12GuiSetupFallbackOpenRow">
+                  <button type="button" class="primary" onclick="tw12GuiSetupFallbackOpen()">🔑 Open fallback setup</button>
+                  <button type="button" class="secondary" onclick="tw12GuiSetupFallbackDismiss()">Use the GUI instead</button>
+                </div>
+                <div id="tw12GuiSetupFallbackForm" style="display:none;">
+                  <div class="row">
+                    <input type="password" id="tw12GuiSetupFallbackKey"
+                           placeholder="Gemini API key" autocomplete="off"
+                           onkeydown="if(event.key==='Enter'){event.preventDefault();tw12GuiSetupFallbackSave(false);}">
+                    <button type="button" class="primary" id="tw12GuiSetupFallbackSaveBtn"
+                            onclick="tw12GuiSetupFallbackSave(false)">▸ Initialise systems</button>
+                  </div>
+                  <div class="row">
+                    <button type="button" class="secondary" onclick="tw12GuiSetupFallbackSave(true)">No key — use a local model</button>
+                    <button type="button" class="secondary" onclick="tw12GuiSetupFallbackDismiss()">Cancel — use the GUI</button>
+                  </div>
+                  <div class="tw12-note" id="tw12GuiSetupFallbackMsg" style="margin-top:6px;"></div>
+                </div>
+              </div>
             </div>
             <div class="tw12-banner" id="tw12GuiPairBanner" role="alert">
               <span id="tw12GuiPairText">GUI window has not loaded yet.</span>
@@ -1411,11 +1446,10 @@
               <button type="button" class="secondary" onclick="tw12GuiRestart()">Restart app</button>
             </div>
             <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
-            <!-- No external setup form/key input/Save outside the GUI
-                 (Hoang): the streamed GUI above asks for the key itself
-                 unless config is already complete; manual entry is
-                 type/paste + INITIALISE SYSTEMS in that GUI. Outside it
-                 there is only the plain status line above. -->
+            <!-- GUI-first setup (Hoang): the streamed GUI asks itself
+                 unless config is complete. The fallback panel inside
+                 the GUI viewer above appears only when that setup
+                 waits without releasing INITIALISING. -->
           </div>
 
           <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin"
@@ -9234,6 +9268,7 @@ let tw12Gui = { app: null, timer: null, statusTimer: null, inFlight: false,
      pairing + frame/status polling every 8s, bounded; then a plain
      message with Re-pair (resets the bound) and Restart. */
   watchdogTimer: null, frameLoaded: false, frameLoadedAt: 0,
+  setupWaitingSince: 0, setupFallbackDismissedFor: null,
   pairAttempts: 0, pairInFlight: false, pairExhausted: false };
 function tw12GuiUrl(suffix) {
   return '/api/apps/' + encodeURIComponent(tw12Gui.app) + '/gui' + suffix;
@@ -9258,6 +9293,63 @@ function tw12GuiPairBanner(text) {
   const label = tw12El('tw12GuiPairText');
   if (label && text) label.textContent = text;
   if (banner) banner.classList.toggle('show', !!text);
+}
+function tw12GuiSetupFallbackShow(show) {
+  const panel = tw12El('tw12GuiSetupFallback');
+  if (panel) panel.classList.toggle('show', !!show);
+  if (!show) {
+    const form = tw12El('tw12GuiSetupFallbackForm');
+    const openRow = tw12El('tw12GuiSetupFallbackOpenRow');
+    const key = tw12El('tw12GuiSetupFallbackKey');
+    if (form) form.style.display = 'none';
+    if (openRow) openRow.style.display = '';
+    if (key) key.value = '';
+  }
+}
+function tw12GuiSetupFallbackOpen() {
+  const form = tw12El('tw12GuiSetupFallbackForm');
+  const openRow = tw12El('tw12GuiSetupFallbackOpenRow');
+  if (form) form.style.display = '';
+  if (openRow) openRow.style.display = 'none';
+  const key = tw12El('tw12GuiSetupFallbackKey');
+  if (key) key.focus();
+}
+function tw12GuiSetupFallbackDismiss() {
+  /* GUI-first: hide for this backend process; a new Run re-arms it. */
+  tw12Gui.setupFallbackDismissedFor = tw12Gui.backendStarted || 'current';
+  tw12GuiSetupFallbackShow(false);
+  const img = tw12El('tw12GuiImg');
+  if (img) img.focus({ preventScroll: true });
+}
+async function tw12GuiSetupFallbackSave(localOnly) {
+  const keyEl = tw12El('tw12GuiSetupFallbackKey');
+  const msg = tw12El('tw12GuiSetupFallbackMsg');
+  const btn = tw12El('tw12GuiSetupFallbackSaveBtn');
+  const key = keyEl ? keyEl.value.trim() : '';
+  if (!localOnly && !key) {
+    if (msg) msg.textContent = 'Enter a Gemini API key, or choose “No key — use a local model”.';
+    if (keyEl) keyEl.focus();
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (msg) msg.textContent = 'Saving config…';
+  try {
+    const data = await tw12OwnerJson(tw12GuiUrl('/setup-fallback'),
+      tw12JsonOpts('POST', { gemini_api_key: localOnly ? '' : key,
+                             local_only: !!localOnly }));
+    if (keyEl) keyEl.value = '';
+    if (msg) msg.textContent = data.message ||
+      'Config saved — GUI leaves INITIALISING within ~1s.';
+    tw12GuiStatus('✓ Fallback setup saved — Mark re-reads config and ' +
+      'leaves INITIALISING without a restart…');
+    tw12Gui.setupWaitingSince = 0;
+    setTimeout(() => { tw12GuiCheckStatus(); tw12GuiFetchFrame(true); }, 1500);
+  } catch (e) {
+    /* Keep the typed key in place on refusal; show the real error. */
+    if (msg) msg.textContent = 'Unable to save config — ' + e.message;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 async function tw12GuiWatchdogTick(force) {
   if (!tw12Gui.app || tw12Gui.paused || tw12Gui.restarting ||
@@ -9481,6 +9573,10 @@ async function tw12GuiCheckStatus() {
        Plain status line only (below); config already complete means
        waiting_for_setup is false and the GUI never asks. */
     tw12Gui.waitingForSetup = !!st.waiting_for_setup;
+    if (!st.waiting_for_setup) {
+      tw12Gui.setupWaitingSince = 0;
+      tw12GuiSetupFallbackShow(false);
+    }
     if (st.setup_restart_needed && !tw12Gui.paused &&
         !tw12GuiGuardDone('env', st)) {
       /* Gemini key/os_system changed while this process was alive:
@@ -9505,8 +9601,17 @@ async function tw12GuiCheckStatus() {
             ') — click its API-key field, type or paste the key, ' +
             'then click \u25b8 INITIALISE SYSTEMS in the GUI. ' +
             'Setting config/api_keys.json in Files also releases it.');
-      /* Focus the streamed GUI (not any external input) so typing and
-         paste relay straight into Mark's own initialize field. */
+      /* GUI first: focus the streamed GUI so typing/paste relay
+         into Mark's own initialize field. Fallback panel appears
+         only after setup has waited ~8s without releasing (status
+         polls every 6s, so the second waiting poll), and never
+         steals focus from the GUI or its own key field. */
+      if (!tw12Gui.setupWaitingSince) tw12Gui.setupWaitingSince = Date.now();
+      const waitedMs = Date.now() - tw12Gui.setupWaitingSince;
+      const dismissed = tw12Gui.setupFallbackDismissedFor &&
+        tw12Gui.setupFallbackDismissedFor ===
+          (tw12Gui.backendStarted || 'current');
+      tw12GuiSetupFallbackShow(waitedMs >= 8000 && !dismissed);
       const img = tw12El('tw12GuiImg');
       if (img && document.activeElement !== img &&
           !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) {
@@ -9591,6 +9696,9 @@ function tw12GuiStart(app) {
   tw12Gui.frameLoadedAt = 0;
   tw12Gui.pairAttempts = 0;
   tw12Gui.pairExhausted = false;
+  tw12Gui.setupWaitingSince = 0;
+  tw12Gui.setupFallbackDismissedFor = null;
+  tw12GuiSetupFallbackShow(false);
   tw12GuiPairBanner('');
   const gt = tw12El('tw12GuiTitle');
   if (gt) gt.textContent = '🖥 ' + app + " GUI — main.py's real window, live";

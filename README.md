@@ -433,15 +433,21 @@ Google GenAI slot (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), plus
 `openai_api_key`, `anthropic_api_key`, `openrouter_api_key`,
 `groq_api_key`, `deepseek_api_key`, `xai_api_key`, `mistral_api_key`,
 `azure_openai_api_key` and `custom_ai_api_key` when configured. No key
-typing is needed. There is deliberately **no separate external key
-input**: manual entry happens in Mark-LVIII's own GUI
-(INITIALISATION REQUIRED overlay — click its GEMINI API KEY field in
-the streamed window, type/paste, click ▸ INITIALISE SYSTEMS; that
-writes the config and releases the wait in the same process, no
-restart). Outside the GUI there is no setup form, API-key input,
-Save or No-key control — only a plain status line ("initialized
-from Engine settings" / waiting for setup in the GUI) without any
-value, and keys are never echoed, logged, served unauthenticated, or committed (owner-authenticated Files/Web IDE edit is allowed). A value typed
+typing is needed. Manual entry is **GUI-first**: it happens in
+Mark-LVIII's own GUI (INITIALISATION REQUIRED overlay — click its
+GEMINI API KEY field in the streamed window, type/paste, click
+▸ INITIALISE SYSTEMS; that writes the config and releases the wait
+in the same process, no restart), and the overlay re-shows/raises/
+focuses itself while setup waits so it cannot stay buried behind
+INITIALISING. **Fallback:** if first-run setup still waits ~8s
+without releasing (overlay not visible/reachable in the streamed
+frame), a "Setup fallback" panel appears inside the GUI viewer —
+enter the key (or "No key — use a local model") there and it writes
+the same `config/api_keys.json` atomically (0600, other fields
+preserved); Mark re-reads it within ~1s and leaves INITIALISING
+without a restart. "Use the GUI instead" dismisses the fallback for
+that run. Keys are never echoed, logged, served unauthenticated, or
+committed (owner-authenticated Files/Web IDE edit is allowed). A value typed
 manually in the GUI overrides Engine/.env for that field and is never
 overwritten; changing a key in Engine (Apply) or `.env` updates an
 Engine-initialized config on the next Run/status and restarts a waiting

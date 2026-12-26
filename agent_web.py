@@ -8216,6 +8216,8 @@ try:
         ("/api/twelfth/apps/{name}/backend/restart", "/api/apps/{name}/gui/restart"),
         ("/api/twelfth/apps/{name}/backend/status", "/api/apps/{name}/backend/status"),
         ("/api/twelfth/apps/{name}/gui/status", "/api/apps/{name}/gui/status"),
+        ("/api/twelfth/apps/{name}/gui/setup-fallback",
+         "/api/apps/{name}/gui/setup-fallback"),
         ("/api/twelfth/apps/{name}/gui/screenshot", "/api/apps/{name}/gui/frame"),
         ("/api/twelfth/apps/{name}/gui/input", "/api/apps/{name}/gui/input"),
         ("/api/twelfth/apps/{name}/gui/pairing/mint",

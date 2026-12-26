@@ -323,6 +323,13 @@ class PairReq(BaseModel):
     key: str = ""
 
 
+class GuiSetupFallbackReq(BaseModel):
+    # Fallback only (Hoang, Dec 26): the GUI asks first; this is used
+    # only when the streamed GUI setup does not release INITIALISING.
+    gemini_api_key: str = ""
+    local_only: bool = False
+
+
 # --------------------------------------------------------------------------
 # Import audit: requirements must cover what the app actually imports
 # --------------------------------------------------------------------------
@@ -4292,6 +4299,76 @@ def register_twelfth(app, ctx):
         return {"supported": True, "minted": True,
                 "paired": bool(record.get("paired_at")),
                 "attempts": record.get("attempts", 0)}
+
+    @app.post("/api/twelfth/apps/{name}/gui/setup-fallback")
+    def gui_setup_fallback(request: Request, name: str,
+                           req: GuiSetupFallbackReq):
+        """Fallback setup when the GUI itself does not release.
+
+        GUI-first (Hoang): Mark's own INITIALISATION REQUIRED overlay
+        is the normal manual entry, and config already set means it
+        never asks. This endpoint is only the viewer's fallback panel,
+        shown after setup has waited without releasing (overlay not
+        visible/reachable in the streamed frame, or config set but
+        the wait never cleared). It writes the same
+        config/api_keys.json the GUI would (atomic, 0600, other
+        fields preserved, os_system = host OS), so Mark's 1s config
+        poll releases INITIALISING in the same process -- no restart.
+        Owner-gated like every GUI-bridge route; the key is never
+        echoed, logged or returned."""
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            folder, exact = app_folder(name)
+        except ValueError as exc:
+            return _err(400, str(exc))
+        if not os.path.isdir(folder):
+            return _err(404, f"App folder not found: {exact}")
+        key = (req.gemini_api_key or "").strip().strip('"').strip("'").strip()
+        local = bool(req.local_only)
+        if not local and _is_placeholder_key(key):
+            return _err(400, "Enter a real Gemini API key, or choose "
+                             "'No key — use a local model'.")
+        with _setup_lock:
+            config_path = os.path.join(folder, "config", "api_keys.json")
+            _state, config = _config_file_state(config_path)
+            if not isinstance(config, dict):
+                config = {}
+            _normalize_os_system(config)
+            _normalize_config_shape(config)
+            if local:
+                config["local_only"] = True
+                # Keep any existing real key; local_only wins in Mark.
+            else:
+                config["gemini_api_key"] = key
+                config["local_only"] = False
+            try:
+                _write_api_keys_config(folder, config)
+            except OSError as exc:
+                return _err(500, f"Unable to save config: {exc}")
+            # Manual entry: clear our Engine/.env hash for the Gemini
+            # field so a later Engine sync never overwrites it.
+            try:
+                record = _load_setup_source(exact)
+                hashes = dict(record.get("field_hashes") or {})
+                hashes.pop("gemini_api_key", None)
+                _save_setup_source(exact, "manual", "", field_hashes=hashes)
+            except OSError:
+                pass
+        setup = initialize_gemini_from_env(folder, exact)
+        log_console("APPS", f"Fallback setup saved for {exact} "
+                            f"({'local model' if local else 'Gemini key'}; "
+                            "value not logged) -- GUI config poll "
+                            "releases INITIALISING in-process")
+        return {"ok": True, "name": exact,
+                "setup_configured": bool(setup.get("setup_configured")),
+                "setup_reason": setup.get("setup_reason"),
+                "local_only": local,
+                "gemini_key_present": bool(
+                    setup.get("gemini_key_present")),
+                "message": ("Config saved. Mark re-reads it within "
+                            "~1s and leaves INITIALISING without a "
+                            "restart; if it does not, use Restart app.")}
 
     @app.get("/api/twelfth/apps/{name}/gui/status")
     def gui_status(request: Request, name: str):

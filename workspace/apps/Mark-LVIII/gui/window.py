@@ -3237,6 +3237,23 @@ class MainWindow(QMainWindow):
                 self._overlay = None
             return
         if not self._check_config():
+            # Fallback to the GUI itself: setup must stay reachable.
+            # The overlay is shown once in __init__, before the window
+            # is sized/shown; a boot/popup layer or a resize could
+            # leave INITIALISING up with no visible key field
+            # (localhost screenshot, Dec 26). Re-show, re-fit, raise
+            # and focus it on every poll while waiting.
+            if self._overlay is None:
+                self._show_setup()
+            else:
+                if not self._overlay.isVisible():
+                    self._overlay.show()
+                self._fit_popup(self._overlay)
+                self._overlay.raise_()
+                key_input = getattr(self._overlay, "_key_input", None)
+                if key_input is not None and \
+                        QApplication.focusWidget() is not key_input:
+                    key_input.setFocus()
             return
         self._config_poll_tmr.stop()
         self._ready = True
@@ -3261,6 +3278,9 @@ class MainWindow(QMainWindow):
         ov.done.connect(self._on_setup_done)
         self._show_popup(ov, 460, 440)
         self._overlay = ov
+        key_input = getattr(ov, "_key_input", None)
+        if key_input is not None:
+            key_input.setFocus()
 
     def _on_setup_done(self, key: str, os_name: str):
         # Merged into the settings, never written over them. This used to replace
