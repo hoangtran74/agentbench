@@ -1462,36 +1462,74 @@ def register_twelfth(app, ctx):
         p = os.path.join(venv_dir(scope_id), "bin", "python")
         return p if os.path.isfile(p) else sys.executable
 
+    def sanitize_venv(venv, log=None):
+        """Isolate an app venv from Agent Bench's own packages.
+
+        Old venvs used --system-site-packages plus an
+        agentbench-parent.pth pointing at the server interpreter's
+        site-packages. pip then saw e.g. cryptography 51 /
+        google-genai 3.12 OUTSIDE the venv, and installing Mark's
+        older pinned versions tried to uninstall distributions pip
+        does not own ("Can't uninstall 'google-genai'. No files were
+        found to uninstall", same for cryptography) -- a 1481s
+        install that never cleanly lands. App requirements must
+        install into, and only into, the app venv (state volume).
+        Existing venv packages are kept; only the leak is removed.
+        Broken dist-info (no/empty RECORD) inside the venv is also
+        dropped so pip never tries that uninstall either; package
+        files stay and are overwritten by the reinstall.
+        """
+        changed = []
+        cfg = Path(venv, "pyvenv.cfg")
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="replace")
+            fixed = re.sub(r"(?im)^(include-system-site-packages\s*=\s*)true\s*$",
+                           r"\g<1>false", text)
+            if fixed != text:
+                cfg.write_text(fixed, encoding="utf-8")
+                changed.append("system site-packages disabled")
+        except Exception:
+            pass
+        for lib in Path(venv).glob("lib/python*/site-packages"):
+            pth = lib / "agentbench-parent.pth"
+            if pth.is_file():
+                try:
+                    pth.unlink()
+                    changed.append("parent site-packages path removed")
+                except Exception:
+                    pass
+            for dist in lib.glob("*.dist-info"):
+                record = dist / "RECORD"
+                try:
+                    broken = (not record.is_file()
+                              or record.stat().st_size == 0)
+                except Exception:
+                    broken = True
+                if broken:
+                    shutil.rmtree(dist, ignore_errors=True)
+                    changed.append(f"broken metadata removed: {dist.name}")
+        if changed and log:
+            log("App environment isolated from Agent Bench packages ("
+                + "; ".join(changed) + ").\n")
+        return changed
+
     def ensure_venv(scope_id, log=None):
         venv = venv_dir(scope_id)
         py = os.path.join(venv, "bin", "python")
         if os.path.isfile(py):
+            sanitize_venv(venv, log)
             return py
         if log:
-            log(f"Creating Python environment for {scope_id} …\n")
-        r = subprocess.run([sys.executable, "-m", "venv",
-                            "--system-site-packages", venv],
+            log(f"Creating Python environment for {scope_id} at {venv} …\n")
+        # NO --system-site-packages and no parent .pth: see
+        # sanitize_venv. An app that needs FastAPI etc. lists it in
+        # its own requirements.txt (import audit appends it).
+        r = subprocess.run([sys.executable, "-m", "venv", venv],
                            capture_output=True, text=True, timeout=300,
                            env=child_env(scope_id=scope_id))
         if r.returncode != 0 or not os.path.isfile(py):
             raise RuntimeError(f"venv creation failed: {(r.stderr or r.stdout)[-500:]}")
-        # A venv created from a venv interpreter does not inherit the parent
-        # venv's packages via --system-site-packages, so point it at the
-        # current interpreter's site-packages too (apps may use FastAPI etc.
-        # that Agent Bench itself runs on). App-installed packages still win
-        # because the venv's own site-packages comes first on sys.path.
-        try:
-            import site as _site
-            import sysconfig as _sysconfig
-            parents = []
-            for p in list(_site.getsitepackages()) + [_sysconfig.get_paths()["purelib"]]:
-                if p and os.path.isdir(p) and p not in parents:
-                    parents.append(p)
-            for lib in Path(venv).glob("lib/python*/site-packages"):
-                (lib / "agentbench-parent.pth").write_text(
-                    "\n".join(parents) + "\n", encoding="utf-8")
-        except Exception:
-            pass
+        sanitize_venv(venv, log)
         return py
 
     # -- background jobs (terminal / run-file / pip / import) ---------------
@@ -2951,10 +2989,14 @@ def register_twelfth(app, ctx):
                    + ", ".join(specs) + "\n")
         append("$ python " + " ".join(argv[2:]) + "\n")
 
+        output_tail = []
+
         def tee(text):
             append(text)
             logf.write(text.encode(errors="replace"))
             logf.flush()
+            output_tail.append(text)
+            del output_tail[:-200]
 
         def on_line(line):
             if line.strip():
@@ -2969,6 +3011,20 @@ def register_twelfth(app, ctx):
                 if attempt == 2:
                     tee("\n[pip install resumed automatically and completed]\n")
                 return 0
+            # Broken/foreign metadata pip cannot uninstall (google-genai,
+            # cryptography): never fail or loop on it -- retry once with
+            # --ignore-installed so the pinned version lands in the venv
+            # without touching anything outside it.
+            if (attempt == 1 and job["status"] != "cancelled"
+                    and "--ignore-installed" not in argv
+                    and "can't uninstall" in "".join(output_tail).lower()):
+                argv = argv[:4] + ["--ignore-installed"] + argv[4:]
+                job["resumed"] = True
+                tee("\n[pip could not uninstall a broken/foreign package; "
+                    "retrying with --ignore-installed]\n")
+                state["install_message"] = (
+                    "Broken package metadata — retrying install…")
+                continue
             interrupted = _is_interrupted(code, timed_out)
             if interrupted and attempt == 1 and job["status"] != "cancelled":
                 job["resumed"] = True
@@ -3087,8 +3143,10 @@ def register_twelfth(app, ctx):
                             state["install_started"] = _now()
                             state["install_skipped"] = False
                             append("Installing requirements into the app "
-                                   "environment (live pip output below; "
-                                   "wheels cached for next Run)…\n")
+                                   f"environment at {venv_dir(scope_id)} "
+                                   "(state volume, not the workspace; "
+                                   "live pip output below; wheels cached "
+                                   "for next Run)…\n")
                             logf.write(b"[agentbench] installing requirements...\n")
                             logf.flush()
                             code = run_pip_install(py, req_file, folder,

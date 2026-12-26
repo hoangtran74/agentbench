@@ -202,7 +202,8 @@ recreation. Without Compose:
 docker build -t agent-bench .
 docker run --rm -p 8000:8000 -p 8100-8110:8100-8110 --env-file .env \
   -v agentbench-workspace:/app/workspace \
-  -v agentbench-config:/app/.agentbench agent-bench
+  -v agentbench-config:/app/.agentbench \
+  -v agentbench-state:/app/state agent-bench
 ```
 
 The image copies **all** root Python modules (`agent_web.py`,
@@ -216,6 +217,8 @@ plus `index.html` and the `workspace/` seed; copying only
 `/app/workspace`. Python lists `sys.path` directories during imports,
 so a stale/unreadable workspace bind mount there crashed startup inside
 FastAPI with `OSError: [Errno 5] Input/output error: '/app/workspace'`.
+App Python environments and the pip wheel cache live on the `agentbench-state` volume at `/app/state` (`AGENTBENCH_STATE_DIR`), not in the bind-mounted workspace `.twelfth` folder. Each app venv is isolated from Agent Bench's own packages (no system site-packages): an app's pinned requirements install into its own venv only, so pip never tries to uninstall a newer system copy (e.g. `Can't uninstall 'google-genai'` / `cryptography`). Existing venvs are repaired in place on next Run; packages an app imports must be in its `requirements.txt` (the import audit appends missing ones).
+
 The entrypoint fixes workspace/config ownership, then drops to the
 unprivileged `agentbench` user (uid 10001). Ownership fixing is
 top-level only by default (workspace, category dirs, app `config/`
