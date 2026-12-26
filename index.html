@@ -3943,8 +3943,22 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         async function loadFiles() {
-            const res = await fetch('/api/files');
-            const data = await res.json();
+            let data;
+            try {
+                const res = await fetch('/api/files');
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                data = await res.json();
+            } catch (e) {
+                const msg = 'Could not list the workspace files (' + e.message + '). ' +
+                    'The files are still on disk in ./workspace - tap Refresh to retry.';
+                const list = document.getElementById('fileList');
+                if (list && !(filesState.files || []).length)
+                    list.innerHTML = '<li class="explorer-empty">' + escapeHtml(msg) + '</li>';
+                const body = document.getElementById('tw12WsDirBody');
+                if (body && !(filesState.files || []).length)
+                    body.innerHTML = '<span class="tw12-note">' + escapeHtml(msg) + '</span>';
+                return;
+            }
             filesState = {
                 files: data.files || [],
                 folders: data.folders || [],
@@ -3966,6 +3980,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 let acc = '';
                 for (const part of parts.slice(0, -1)) { acc = acc ? acc + '/' + part : part; derived.add(acc); }
             }
+            for (const cat of Object.keys(filesState.categories || {})) derived.add(cat);
             filesState.folders = [...derived].sort((a, b) => a.localeCompare(b));
             if (currentFilesView === 'audio' || currentFilesView === 'videos') {
                 renderMediaWorkspace(currentFilesView === 'videos' ? 'video' : currentFilesView);
@@ -3974,6 +3989,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             renderFilesTree();
             renderCrumbs();
             renderExplorer();
+            if (typeof tw12RenderWsDir === 'function') tw12RenderWsDir();
             if (renamingPath) renderRenameRowForFolder();
         }
 
@@ -8031,15 +8047,9 @@ function tw12WsOpenFile(file) {
   if (typeof openEditor === 'function') openEditor(file);
 }
 async function tw12RefreshWsDir() {
-  if (typeof filesState === 'undefined' || !(filesState.files || []).length) {
-    try {
-      const res = await fetch('/api/files');
-      const data = await res.json();
-      if (typeof filesState !== 'undefined') {
-        filesState.files = data.files || [];
-        filesState.folders = data.folders || [];
-      }
-    } catch (e) {}
+  if (typeof loadFiles === 'function' &&
+      (typeof currentFilesView === 'undefined' || currentFilesView === 'all')) {
+    await loadFiles();
   }
   tw12ApplyFilesCleanup();
   tw12RenderWsDir();

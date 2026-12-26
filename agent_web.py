@@ -3344,18 +3344,27 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
 # ---------------------------------------------------------------------------
 # BASIC WORKSPACE TOOLS
 # ---------------------------------------------------------------------------
+# Heavy/runtime trees never belong in a file listing: a localhost
+# workspace with app venvs + node_modules holds 30k+ files, and
+# walking/stat-ing all of it over a Windows bind mount made
+# /api/files huge and minutes-slow, so Files showed empty while
+# Apps (apps/ scan only) and Engine (static slots) listed fine.
+FILES_PRUNE_DIRS = {"__pycache__", ".venv", "node_modules", ".twelfth",
+                    ".logs", ".git", ".next", "dist", "build"}
+
 def tool_list_files(category: str = "") -> str:
     out = []
     for root, dirs, files in os.walk(WORKSPACE_DIR):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
-        for fn in files:
+        dirs[:] = sorted(d for d in dirs
+                         if not d.startswith(".")
+                         and d not in FILES_PRUNE_DIRS)
+        for fn in sorted(files):
             rel = rel_of(os.path.join(root, fn))
             if category and not rel.startswith(category.strip("/") + "/"):
                 continue
             out.append(rel)
-        if len(out) >= 500:
-            break
     out.sort()
+    out = out[:500]
     log_console("FILES", f"Listed {len(out)} file(s){' in ' + category if category else ''}")
     return json.dumps(out)
 
@@ -7644,29 +7653,42 @@ def api_custom_tools():
 
 @app.get("/api/files")
 def api_get_files():
+    """Root listing of the LIVE seeded workspace (host ./workspace).
+
+    One pruned walk: heavy/runtime trees (app venvs, node_modules,
+    .twelfth, .logs) are never descended, meta is built only for
+    listed files, and ffprobe runs only for data/ videos (capped).
+    Previously this walked/stat-ed every file in a 30k-file bind
+    mount and the file list capped out inside node_modules before
+    data/tools were reached, so localhost Files rendered empty
+    while Apps/Engine listed fine. Root category folders are
+    always reported, even when empty."""
     seed_workspace_structure()
     seed_builtin_apps()
     seed_mark_lviii_placeholder()
     seed_mark_lviii_config_template()
-    files = json.loads(tool_list_files())
+    files = []
     folders = []
     folder_meta = {}
     meta = {}
+    truncated = False
+    probes = 0
     for root, dirs, names in os.walk(WORKSPACE_DIR):
-        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".venv"))
+        dirs[:] = sorted(d for d in dirs if d not in FILES_PRUNE_DIRS)
         rel_root = os.path.relpath(root, WORKSPACE_DIR).replace(os.sep, "/")
         if rel_root != ".":
             folders.append(rel_root)
-            # A folder's timestamp is its own last-modified time; the
-            # full ISO is available on hover in the UI. Rename/move keeps
-            # every file's original timestamp (os.rename keeps mtime).
             ts = file_timestamp_info(root)
             folder_meta[rel_root] = {"timestamp": ts["timestamp"],
                                      "timestamp_display": ts["timestamp_display"],
                                      "created_at": ts["created_at"]}
-        for name in names:
+        for name in sorted(names):
             full = os.path.join(root, name)
             rel = rel_of(full)
+            if len(files) >= 10000:
+                truncated = True
+                continue
+            files.append(rel)
             try:
                 st = os.stat(full)
                 ts = file_timestamp_info(full)
@@ -7680,7 +7702,9 @@ def api_get_files():
                              "created_at": ts["created_at"],
                              "folder_id": _media_folder_id_for(
                                  media_kind_for_path(rel) or "", "workspace", rel)}
-                if media_kind_for_path(rel) == "video":
+                if media_kind_for_path(rel) == "video" and \
+                        rel.startswith("data/") and probes < 200:
+                    probes += 1
                     meta[rel].update(_ffprobe_dimensions(full) or {})
                     meta[rel]["duration"] = _ffprobe_duration(full)
                     if os.path.isfile(full + ".thumb"):
@@ -7695,10 +7719,15 @@ def api_get_files():
                         pass
             except OSError:
                 pass
+    files.sort()
+    for cat in CATEGORIES:  # root always lists, even if a dir is empty
+        if cat not in folders:
+            folders.append(cat)
     with MEDIA_FOLDERS_LOCK:
         media_folders = [dict(f) for f in MEDIA_FOLDERS]
         media_assignments = dict(MEDIA_ASSIGNMENTS)
     return {"files": files, "categories": CATEGORIES,
+            "truncated": truncated,
             "workspace_seed_notice": _WORKSPACE_SEED_NOTICE,
             "workspace_path": WORKSPACE_DIR,
             "host_workspace_path": "./workspace",
@@ -7708,7 +7737,7 @@ def api_get_files():
             "structure": sorted(CATEGORIES.keys()),
             "parity_note": ("Structure/features match preview; "
                             "media/sessions stay in preview."),
-            "workspace_file_count": _workspace_file_count(),
+            "workspace_file_count": len(files),
             "folders": sorted(folders), "folder_meta": folder_meta, "meta": meta,
             "media_folders": media_folders, "media_assignments": media_assignments}
 
