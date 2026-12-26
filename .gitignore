@@ -13,3 +13,5 @@ __pycache__/
 **/config/api_keys.json
 !seed-workspace/apps/Mark-LVIII/config/api_keys.json
 !workspace/apps/Mark-LVIII/config/api_keys.json
+workspace/.twelfth/
+workspace/.logs/

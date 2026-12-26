@@ -8,3 +8,6 @@ python-multipart==0.0.34
 ddgs==9.16.1
 edge-tts>=7.0,<8
 gTTS>=2.5,<3
+pydantic==2.14.4
+starlette==1.10.0
+websockets==17.4

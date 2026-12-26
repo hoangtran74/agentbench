@@ -608,8 +608,10 @@ def register_twelfth(app, ctx):
         wrote os_system="agentbench", which can leave its setup/init path
         waiting forever; repair missing/invalid values, preserve valid."""
         if _valid_os_system(config.get("os_system")):
-            config["os_system"] = str(config["os_system"]).strip().lower()
-            return False
+            canon = str(config["os_system"]).strip().lower()
+            changed = config.get("os_system") != canon
+            config["os_system"] = canon
+            return changed
         config["os_system"] = _host_os_system()
         return True
 
@@ -655,7 +657,7 @@ def register_twelfth(app, ctx):
                     pass
         dir_writable = False
         probe = os.path.join(
-            config_dir, f".agentbench-write-probe-{os.getpid()}")
+            config_dir, f".agentbench-write-probe-{os.getpid()}-{uuid.uuid4().hex[:8]}")
         try:
             with open(probe, "w", encoding="utf-8") as fh:
                 fh.write("ok\n")
@@ -704,7 +706,7 @@ def register_twelfth(app, ctx):
         _ensure_app_config_writable(folder)
         config_path = os.path.join(config_dir, "api_keys.json")
         payload = json.dumps(config, indent=2) + "\n"
-        tmp = f"{config_path}.tmp-{os.getpid()}"
+        tmp = f"{config_path}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write(payload)
@@ -837,7 +839,13 @@ def register_twelfth(app, ctx):
                     found[prov] = (key, "engine", None)
         return found
 
+    _setup_lock = threading.Lock()
+
     def initialize_gemini_from_env(folder, exact):
+        with _setup_lock:
+            return _initialize_gemini_locked(folder, exact)
+
+    def _initialize_gemini_locked(folder, exact):
         """Initialize config/api_keys.json from Engine settings / .env.
 
         Hoang: the Gemini key should pull from Engine settings, for
@@ -1036,7 +1044,7 @@ def register_twelfth(app, ctx):
             (has_real_key or
              config.get("local_only") or
              str(_providers.get("mode") or "").lower() == "pipeline"))
-        if write_error and config_state != "ok":
+        if write_error:
             # Values exist only in memory; nothing was saved, so do
             # not claim setup complete (plain error above instead).
             result["setup_configured"] = False
@@ -3383,6 +3391,11 @@ def register_twelfth(app, ctx):
                     running_apps.pop(exact, None)
                 append(f"Backend exited with code {code}.\n")
                 return code
+            except Exception as _we:
+                # Never leave phase installing/starting forever.
+                state.update(phase="failed", exit_code=1)
+                append(f"Backend start failed plainly: {_we}\n")
+                return 1
             finally:
                 logf.close()
 
@@ -3846,6 +3859,23 @@ def register_twelfth(app, ctx):
         env = child_env()
         return env
 
+    _setup_pending = {}
+
+    def _setup_restart_pending(exact, setup, backend, gui_started, installing):
+        # One-shot signal stranded configured files with a waiting
+        # process when a poll/restart was lost. Keep pending until a
+        # backend started after the change time.
+        if setup.get("gemini_config_changed"):
+            _setup_pending[exact] = _now()
+        since = _setup_pending.get(exact)
+        if not since:
+            return False
+        started = gui_started or backend.get("started") or 0
+        if started > since:
+            _setup_pending.pop(exact, None)
+            return False
+        return bool(backend.get("alive") and gui_started and not installing)
+
     @app.get("/api/twelfth/apps/{name}/gui/status")
     def gui_status(request: Request, name: str):
         if (r := gate(request)) is not None:
@@ -3876,8 +3906,8 @@ def register_twelfth(app, ctx):
                             not installing and
                             not gui_ready and not audio_live)
         phase_plain = ("installing" if installing else
-                       "ready" if gui_ready or audio_live else
                        "waiting_for_setup" if waiting_for_setup else
+                       "ready" if gui_ready or audio_live else
                        "initializing" if initializing else
                        backend.get("status") or "stopped")
         initializing_stuck = bool(initializing and elapsed > 60)
@@ -3928,9 +3958,8 @@ def register_twelfth(app, ctx):
                 # Only a Gemini/os_system change in THIS poll, while
                 # the old process is alive, needs one restart to pick
                 # it up. Other provider-field re-syncs never restart.
-                "setup_restart_needed": bool(
-                    setup.get("gemini_config_changed") and
-                    backend.get("alive") and gui_started and not installing),
+                "setup_restart_needed": _setup_restart_pending(
+                    exact, setup, backend, gui_started, installing),
                 "gemini_key_from_env": setup["gemini_key_from_env"],
                 "gemini_env_var": setup["gemini_env_var"],
                 "gemini_key_from_engine":

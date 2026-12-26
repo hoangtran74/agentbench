@@ -453,7 +453,10 @@ VALID_PROVIDERS = tuple(PROVIDER_SLOTS)
 OPENAI_COMPAT_PROVIDERS = tuple(
     k for k, v in PROVIDER_SLOTS.items() if v["kind"] in ("openai_compat", "ollama"))
 MAX_TOOL_ROUNDS = 20
-TOOL_TIMEOUT = int(os.environ.get("TOOL_TIMEOUT", "120") or 120)  # seconds for custom tools
+try:
+    TOOL_TIMEOUT = int(os.environ.get("TOOL_TIMEOUT", "120") or 120)
+except ValueError:
+    TOOL_TIMEOUT = 120  # seconds for custom tools
 MODEL_TIMEOUT = 120  # seconds per LLM API call
 
 # ---------------------------------------------------------------------------
@@ -612,7 +615,11 @@ if clean_env("CUSTOM_AI_MODEL"):
     ENGINE_CONFIG["models"]["custom"] = clean_env("CUSTOM_AI_MODEL")
 if ENGINE_CONFIG["provider"] not in VALID_PROVIDERS:
     ENGINE_CONFIG["provider"] = "genai"
-ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
+if clean_env("MODEL_NAME") or ENGINE_CONFIG["provider"] == "genai":
+    ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
+else:
+    ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(
+        ENGINE_CONFIG["provider"], "")
 
 
 # Engine settings applied in the UI persist outside the workspace (the Files
@@ -1546,7 +1553,7 @@ def _provider_configured(prov: str) -> bool:
     slot = PROVIDER_SLOTS.get(prov)
     if not slot or not (ENGINE_CONFIG["models"].get(prov) or "").strip():
         return False
-    if prov == "ollama":
+    if prov in ("ollama", "lmstudio"):
         return bool(ENGINE_CONFIG["urls"].get(prov))
     if prov == "custom":
         return bool(ENGINE_CONFIG["urls"].get(prov))
@@ -1563,7 +1570,7 @@ def _failover_configured(prov: str) -> bool:
     local server would mask the real quota error."""
     if not _provider_configured(prov):
         return False
-    if prov == "ollama":
+    if prov in ("ollama", "lmstudio"):
         return (prov in ENGINE_CONFIG.get("failover_order", [])
                 or prov == ENGINE_CONFIG.get("provider"))
     return True

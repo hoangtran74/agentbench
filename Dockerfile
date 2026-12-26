@@ -11,7 +11,7 @@ FROM python:3.12.3-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     AGENTBENCH_WORKSPACE=/app/workspace \
-    AGENTBENCH_SEED_APPS=/app/seed-apps \
+    AGENTBENCH_SEED_APPS=/app/seed-workspace/apps \
     AGENTBENCH_SEED_WORKSPACE=/app/seed-workspace \
     AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
     AGENTBENCH_STATE_DIR=/app/state \
@@ -36,8 +36,9 @@ WORKDIR /app
 #   nodejs + npm    Web IDE Node shell + Node app deploys
 #   Qt/EGL/PortAudio libs  imported GUI apps (PyQt, sounddevice) at runtime
 #   curl/ca-certificates/unzip  provisioning downloads, ZIP import tooling
-# PowerShell (pwsh) is NOT in Debian repos: the terminal provisions
-# pwsh 7.7.1 into its cache at runtime, or install it on the host.
+# PowerShell (pwsh) is NOT in Debian repos and is NOT provisioned in
+# this image: .ps1 in Docker fails plainly; install pwsh on the host
+# or add it to the image explicitly.
 # Playwright browsers and ZipVoice/Maya1 models likewise provision at
 # runtime into the workspace/config volumes, never baked into the image.
 RUN apt-get update \
@@ -63,11 +64,11 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY *.py index.html docker-entrypoint.sh ./
 # Workspace seed (agents, tools, apps, data). A compose/bind/named volume
 # mounted at /app/workspace replaces this on first use with your own files.
-COPY workspace ./workspace
+# No COPY workspace: host folder at build time can be empty/stale/secret-bearing;
+# seed-workspace below is canonical and seeds missing-only at startup.
 # Seed copy OUTSIDE the workspace mount: compose bind-mounts host
 # ./workspace over /app/workspace, shadowing builtin apps; the server
 # seeds missing builtins (youtube_ai_console etc.) from here.
-COPY seed-workspace/apps ./seed-apps
 # Full seed OUTSIDE the mount, from the tracked seed-workspace/ tree --
 # NOT from host ./workspace. Copying ./workspace here mirrored whatever
 # the host folder held at build time, so building while the local
