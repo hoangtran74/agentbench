@@ -2150,13 +2150,30 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const key = JSON.stringify(audio);
                 if (!attempts.some(a => JSON.stringify(a) === key)) attempts.push(audio);
             };
+            /* Echo cancellation must survive every fallback: Hear
+               plays Mark through the speakers while Talk's mic is
+               open, and the old raw exact-device / audio:true
+               fallbacks dropped processing, so Mark's voice came
+               straight back in as mic input. Degrade device choice
+               and the other processing flags before ever dropping
+               echoCancellation. */
             if (savedDevice) {
                 add(Object.assign({ deviceId: { exact: savedDevice } },
                                   processing || {}));
-                add({ deviceId: { exact: savedDevice } });
+                if (processing)
+                    add({ deviceId: { exact: savedDevice },
+                          echoCancellation: true });
+                else
+                    add({ deviceId: { exact: savedDevice } });
             }
-            if (processing) add(processing);
-            add(true);
+            if (processing) {
+                add(processing);
+                add({ echoCancellation: true, noiseSuppression: true,
+                      autoGainControl: true });
+                add({ echoCancellation: true });
+            } else {
+                add(true);
+            }
             let lastErr = null;
             for (const audio of attempts) {
                 try {
@@ -10393,7 +10410,10 @@ async function tw12AudioDiagnostics() {
     if (d.failures && d.failures.length) lines.push('', 'Failures:', ...d.failures);
     if (d.audio) lines.push('', 'State: ' + d.audio.state + ' · speaker level ' + d.audio.speaker_level +
       ' · mic level ' + d.audio.mic_level + ' · capture ' + (d.audio.capture_running ? 'running' : 'not running') +
-      (d.audio.capture_error ? ' · ' + d.audio.capture_error : ''));
+      (d.audio.capture_error ? ' · ' + d.audio.capture_error : '') +
+      ' · echo gate ' + (d.audio.mic_gated ? 'GATED now' : 'open') +
+      ' (blocked ' + (d.audio.mic_gated_chunks || 0) + ' chunks) · mic master ' +
+      (d.audio.mic_master || '?'));
     lines.push('', 'Browser Hear: ' + (tw12Audio.hearing ? 'on' : 'off — tap Hear audio') +
       ' · AudioContext ' + (tw12Audio.ctx ? tw12Audio.ctx.state : 'not created') +
       ' · volume ' + tw12Store('agent-bench-gui-volume', 100) + '%');
@@ -10522,7 +10542,15 @@ async function tw12ToggleTalk() {
       failures = 0;
       ackedBytes += body.byteLength;
       if (data.audio) serverLevel = data.audio.mic_level || 0;
-      if (Date.now() - lastAckStatus > 2000 && heardPeak >= 0.01) {
+      if (data.audio && data.audio.mic_gated &&
+          Date.now() - lastAckStatus > 2000) {
+        /* Half-duplex echo gate: server replaces mic PCM with
+           silence while the app speaks so it cannot hear itself
+           through the speakers. Say so instead of "Mic live". */
+        lastAckStatus = Date.now();
+        tw12GuiAudioStatus('🔇 Mic gated while ' + app +
+          ' speaks (echo guard) — speak after it finishes.');
+      } else if (Date.now() - lastAckStatus > 2000 && heardPeak >= 0.01) {
         lastAckStatus = Date.now();
         tw12GuiAudioStatus('🎤 Mic live — ' + tw12Audio.talkLabel +
           ' → ' + app + ' (' + Math.round(ackedBytes / 1024) +

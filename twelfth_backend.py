@@ -1940,11 +1940,43 @@ def register_twelfth(app, ctx):
                       "sink_name=agentbench_mic_sink",
                       "sink_properties=device.description=AgentBenchMicFeed")
             sources = _names("sources")
+            if "agentbench_mic" in sources:
+                # A pre-existing agentbench_mic is NOT proof of correct
+                # routing: the first bridge version created it with
+                # master=agentbench_null.monitor (the SPEAKER sink), so
+                # Mark's own voice fed straight back into his mic with
+                # no browser involved. Verify the master every ensure
+                # and rebuild the source if it monitors anything but
+                # the mic sink. Mark's mic watchdog reopens his stream
+                # if the source is recreated under him.
+                _master, _owner = None, None
+                for _block in _pactl("list", "sources").stdout.split(
+                        "Source #"):
+                    _fields = {}
+                    for _ln in _block.splitlines():
+                        if ":" in _ln:
+                            _k, _, _v = _ln.partition(":")
+                            _fields[_k.strip()] = _v.strip()
+                    if _fields.get("Name") == "agentbench_mic":
+                        _master = _fields.get("Monitor of Sink")
+                        _owner = _fields.get("Owner Module")
+                        break
+                bridge["mic_master"] = _master
+                if _master and _master != "agentbench_mic_sink":
+                    log_console(
+                        "APPS",
+                        f"Echo leak: agentbench_mic monitors {_master} "
+                        "(speaker output feeding Mark's mic); rebuilding "
+                        "it on agentbench_mic_sink.monitor.")
+                    if _owner and _owner.isdigit():
+                        _pactl("unload-module", _owner)
+                    sources = _names("sources")
             if "agentbench_mic" not in sources:
                 _load("module-virtual-source",
                       "source_name=agentbench_mic",
                       "master=agentbench_mic_sink.monitor",
                       "source_properties=device.description=AgentBenchMic")
+                bridge["mic_master"] = "agentbench_mic_sink"
             sinks = _names("sinks")
             sources = _names("sources")
             missing = [d for d in ("agentbench_null", "agentbench_mic_sink")
@@ -4848,7 +4880,23 @@ def register_twelfth(app, ctx):
                 "mic_feed_buf": bytearray(), "mic_feed_written": 0,
                 "mic_feed_dropped": 0, "mic_writer": None,
                 "mic_rms": 0.0, "mic_spawn_lock": threading.Lock(),
-                "mic_written_seen": 0, "mic_written_seen_at": 0})
+                "mic_written_seen": 0, "mic_written_seen_at": 0,
+                "mic_gated_bytes": 0, "mic_gated_chunks": 0,
+                "mic_gated_at": 0})
+
+    # Half-duplex echo gate: Hear plays Mark through the browser
+    # speakers and Talk's mic picks that back up (browser AEC alone
+    # did not stop it on Windows speakers), and the echo reaches the
+    # server AFTER Mark's own speaking gate + ~335ms tail has opened
+    # because Hear playback lags capture. So mic PCM is replaced with
+    # silence while speaker audio is flowing and for this tail after
+    # the last loud speaker chunk, then the mic reopens by itself.
+    _ECHO_GATE_TAIL = 0.6
+
+    def _echo_gate_active(b, now=None):
+        now = _now() if now is None else now
+        return bool(b.get("last_speaker_at")) and \
+            now - b["last_speaker_at"] < _ECHO_GATE_TAIL
 
     def _pcm_rms(data):
         if len(data) < 2:
@@ -4873,7 +4921,13 @@ def register_twelfth(app, ctx):
         now = _now()
         speaking = now - b["last_speaker_at"] < 2 and b["speaker_level"] > 0.01
         mic_live = now - b["last_mic_at"] < 2 and b["mic_level"] > 0.01
-        if speaking:
+        mic_gated = _echo_gate_active(b, now)
+        if mic_gated:
+            state, hint = "speaking", (
+                "Mic gated while the app speaks (echo guard) so it "
+                "cannot hear itself — speak after it finishes, or type "
+                "in the GUI command field.")
+        elif speaking:
             state, hint = "speaking", "App audio is flowing to Hear."
         elif mic_live:
             state, hint = "mic-live", "Your mic is reaching the app."
@@ -4912,6 +4966,10 @@ def register_twelfth(app, ctx):
                 "mic_too_quiet": bool(
                     b["mic_level"] > 0.01 and b.get("mic_rms", 0) < 0.005
                     and now - b["last_mic_at"] < 2),
+                "mic_gated": mic_gated,
+                "mic_gated_bytes": b.get("mic_gated_bytes", 0),
+                "mic_gated_chunks": b.get("mic_gated_chunks", 0),
+                "mic_master": bridge.get("mic_master"),
                 "state": state, "hint": hint}
 
     def _append_pcm(bucket, kind, data):
@@ -5129,6 +5187,15 @@ def register_twelfth(app, ctx):
             check("default source is bridge mic",
                   defaults.get("Default Source") == "agentbench_mic",
                   defaults.get("Default Source", "?"))
+            # Echo routing proof: the mic source must monitor the mic
+            # sink, never the speaker sink (that feeds Mark's voice
+            # straight back into his mic). ensure_pulse rebuilds a
+            # wrong-master source; this names the live master.
+            check("mic source monitors mic sink (not speaker)",
+                  bridge.get("mic_master") == "agentbench_mic_sink",
+                  f"agentbench_mic master={bridge.get('mic_master')}",
+                  "recreate after rebuild; ensure_pulse rebuilds a "
+                  "speaker-monitored mic source")
         plugin = (_glob.glob("/usr/lib/*/alsa-lib/libasound_module_pcm_pulse.so")
                   + _glob.glob("/usr/lib/alsa-lib/libasound_module_pcm_pulse.so"))
         check("ALSA pulse plugin (sounddevice route)", plugin,
@@ -5164,6 +5231,12 @@ def register_twelfth(app, ctx):
               f"age={st['mic_age_sec']}",
               "no bytes = browser mic/Talk button path; bytes but Mark "
               "silent = virtual source/default source above")
+        check("echo gate (mic muted while app speaks)", True,
+              f"gated now={st.get('mic_gated')} "
+              f"blocked chunks={st.get('mic_gated_chunks', 0)} "
+              f"bytes={st.get('mic_gated_bytes', 0)} "
+              "(non-silent mic PCM replaced with silence during app "
+              "speech + 600ms tail so Mark cannot hear himself)")
         # End-to-end virtual-source proof (the layer Hear cannot
         # prove): tone into agentbench_mic_sink, capture it back from
         # agentbench_mic. Skipped while Talk is feeding real speech.
@@ -5365,6 +5438,24 @@ def register_twelfth(app, ctx):
             return _err(400, f"mic PCM must be s16le 16000Hz mono, "
                              f"got sample-rate {_rate_hdr}")
         b = audio_bucket(exact)
+        # Echo gate (half-duplex): while the app is speaking — plus a
+        # short tail for Hear playback lag — browser mic PCM is the
+        # app's own voice coming back through the speakers, so feed
+        # silence of the same length instead (stream pacing and
+        # Mark's mic callbacks stay continuous; he just cannot hear
+        # himself). Reopens automatically once speaker audio stops;
+        # typed GUI commands are never gated. Only non-silent gated
+        # chunks are counted, so the counters name echo actually
+        # blocked, not silence replaced with silence.
+        if data and _echo_gate_active(b):
+            if _pcm_level(data) > 0.01:
+                with audio_lock:
+                    b["mic_gated_bytes"] = \
+                        b.get("mic_gated_bytes", 0) + len(data)
+                    b["mic_gated_chunks"] = \
+                        b.get("mic_gated_chunks", 0) + 1
+                    b["mic_gated_at"] = _now()
+            data = b"\x00" * len(data)
         _append_pcm(b, "mic", data)
         if not data:
             return {"ok": True, "audio": audio_status(exact)}

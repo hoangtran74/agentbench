@@ -147,8 +147,14 @@ def _pcm_level(samples) -> float:
 # drops, so /a/ reads open and /i/ or /u/ read closed. Width tracks the second —
 # F2 is high for spread vowels (/i/, /e/) and low for rounded ones (/u/, /o/).
 # Extra time beyond the device's reported output latency before the microphone
-# is trusted again: covers room decay and the speaker's own settling.
-_TAIL_MARGIN = 0.25
+# is trusted again: covers room decay and the speaker's own settling. In the
+# Agent Bench bridge the "speaker" is a null sink and the real sound comes
+# out of the browser (Hear stream) hundreds of ms later, then back in
+# through Talk/pacat — a 250 ms margin let that echo arrive after the gate
+# opened, so JARVIS heard his own last words as mic input. 450 ms covers
+# the bridge round trip; the tail still classifies rather than hard-mutes,
+# so a genuine instant reply gets through.
+_TAIL_MARGIN = 0.45
 
 # How long a sent turn may go unanswered before the session is presumed dead.
 #
@@ -1875,14 +1881,20 @@ class JarvisLive:
             # detector, which runs its model in ITS OWN thread — the cost here is
             # only a queue push, so the audio path is never slowed. When wake word
             # is off (default) or we're awake, this is a single boolean check.
+            with self._speaking_lock:
+                jarvis_speaking = self._is_speaking
+            if jarvis_speaking and self._wake_enabled and not self._awake:
+                # Never feed the wake detector our own voice: on
+                # speakers (or via the bridge Hear/Talk loop) JARVIS
+                # saying the wake word himself would self-wake.
+                _gate_drop("speaking", self._mic_last_level)
+                return
             if self._wake_enabled and not self._awake:
                 _gate_drop("wake-asleep", self._mic_last_level)
                 det = self._wake_detector
                 if det is not None:
                     det.feed(indata)
                 return
-            with self._speaking_lock:
-                jarvis_speaking = self._is_speaking
 
             # ── Barge-in ─────────────────────────────────────────────────────
             # While JARVIS talks the mic is not streamed, but it is still worth
