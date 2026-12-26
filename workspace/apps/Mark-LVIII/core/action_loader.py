@@ -160,7 +160,7 @@ class ActionRegistry:
             return f"Action '{name}' is not available."
         try:
             return _call_handler(rec.handler, parameters, ctx or {}) or "Done."
-        except Exception as e:
+        except (Exception, SystemExit) as e:
             self._logger(f"Action '{name}' crashed during run(): {e}")
             traceback.print_exc()
             return f"Tool '{name}' failed: {e}"
@@ -245,7 +245,7 @@ def discover_actions(actions_dir: Path, reserved_names: set[str] | None = None,
                 sys.modules[module_name] = module
                 try:
                     spec.loader.exec_module(module)
-                except Exception:
+                except BaseException:
                     sys.modules.pop(module_name, None)
                     raise
 
@@ -262,7 +262,7 @@ def discover_actions(actions_dir: Path, reserved_names: set[str] | None = None,
                 rec = ActionRecord(name=rec.name, file=path.name,
                                    error=f"Name '{rec.name}' already used by action '{other}' — rejected.")
 
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # MouseInfo sys.exit()s when tkinter is missing — skip that action, never kill Mark
             rec = ActionRecord(name=path.stem, file=path.name,
                                error=f"Failed to load: {e}")
             traceback.print_exc()

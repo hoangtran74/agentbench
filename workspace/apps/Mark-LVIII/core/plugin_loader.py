@@ -330,7 +330,7 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
             sys.modules[module_name] = module
             try:
                 spec.loader.exec_module(module)
-            except Exception:
+            except BaseException:
                 sys.modules.pop(module_name, None)
                 raise
 
@@ -345,7 +345,7 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
                 rec = PluginRecord(name=rec.name, file=path.name,
                                     error=f"Name '{rec.name}' already used by plugin '{other}' — rejected.")
 
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # a plugin sys.exit()ing at import must not kill Mark
             rec = PluginRecord(name=path.stem, file=path.name,
                                 error=_load_error(path, plugins_dir, e))
             traceback.print_exc()
