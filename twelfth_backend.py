@@ -113,7 +113,7 @@ def requirement_applies_here(spec):
     # Bare `core`/`gui` lines are an app's own local packages (Mark-LVIII
     # imports core.*/gui.*), never PyPI distributions: pip dies with
     # "No matching distribution found for core" and kills the install.
-    if re.fullmatch(r"(core|gui)", line, re.I):
+    if _dist_name(line) in ("core", "gui"):
         return False
     if ";" in line:
         marker = line.split(";", 1)[1].strip()
@@ -161,7 +161,24 @@ def filter_requirements_file(req_file):
         Path(filtered).write_text("\n".join(out) + "\n", encoding="utf-8")
         return filtered, skipped
     except Exception:
-        return req_file, []
+        # NEVER fall back to the original file: it still contains the
+        # skipped lines (bare `core` killed Mark's install on a
+        # read-only bind mount this way). A temp copy in the state/tmp
+        # area always works; relative -r/-e lines are rewritten
+        # absolute so they still resolve from there.
+        import tempfile
+        base = os.path.dirname(os.path.abspath(req_file))
+        fixed = []
+        for raw in out:
+            m = re.match(r"(\s*(?:-r|--requirement|-e|--editable)\s+)(\S+.*)$", raw)
+            if m and not os.path.isabs(m.group(2).strip()):
+                raw = m.group(1) + os.path.join(base, m.group(2).strip())
+            fixed.append(raw)
+        fd, tmp = tempfile.mkstemp(prefix="agentbench-requirements-",
+                                   suffix=".filtered.txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(fixed) + "\n")
+        return tmp, skipped
 
 
 JOB_TIMEOUT_EXIT = 124
@@ -454,7 +471,7 @@ def ensure_requirements_cover_imports(folder):
                 kept.append(raw)
                 continue
             line = raw.strip()
-            if re.fullmatch(r"(core|gui)", line, re.I) or (
+            if _norm_dist(re.split(r"[<>=!~\[ ;]", line)[0]) in ("core", "gui") and line and not line.startswith("#") or (
                     in_audit_block
                     and re.fullmatch(r"[A-Za-z0-9_.-]+", line)
                     and _norm_dist(line) not in known):
@@ -465,7 +482,10 @@ def ensure_requirements_cover_imports(folder):
             kept.append(raw)
         if dropped:
             existing = "\n".join(kept) + "\n"
-            Path(req_file).write_text(existing, encoding="utf-8")
+            try:
+                Path(req_file).write_text(existing, encoding="utf-8")
+            except Exception:
+                pass  # read-only mount: install filter still drops them
     if not imports:
         return []
     listed = set()
@@ -3309,7 +3329,7 @@ def register_twelfth(app, ctx):
             " if not line or line.startswith('-'): continue\n"
             " name=re.sub(r'[-_.]+','-',re.split(r'[<>=!~\\[ ;]',line)[0]).lower()\n"
             " if sys.platform!='win32' and name in WINONLY: continue\n"
-            " if name in ('core','gui') and line.lower()==name: continue\n"
+            " if name in ('core','gui'): continue\n"
             " if ';' in line:\n"
             "  marker=line.split(';',1)[1].strip()\n"
             "  try:\n"
@@ -3553,7 +3573,9 @@ def register_twelfth(app, ctx):
                                    "(state volume, not the workspace; "
                                    "live pip output below; wheels cached "
                                    "for next Run)…\n")
-                            logf.write(b"[agentbench] installing requirements...\n")
+                            logf.write(b"[agentbench] installing requirements... "
+                                       b"(install-filter v3: core/gui + Windows-only "
+                                       b"lines never reach pip)\n")
                             logf.flush()
                             code = run_pip_install(py, req_file, folder,
                                                    scope_id, append, logf,

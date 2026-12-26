@@ -149,6 +149,3 @@ av>=12            # Video summarizer: reads the sound of a video file
 #
 # Not installed by default (about 50 MB): the Push-up counter's body tracking.
 #   pip install mediapipe
-# Added by Agent Bench import audit (imported by the app, missing from requirements)
-core
-gui

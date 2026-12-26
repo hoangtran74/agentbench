@@ -97,14 +97,28 @@ def filter_requirements_file(req_file):
         with open(req_file, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
     except Exception:
-        return req_file, []
+        # Never fall back to the original (skipped lines still in it);
+        # temp copy instead, relative -r/-e rewritten absolute.
+        import tempfile
+        base = os.path.dirname(os.path.abspath(req_file))
+        fixed = []
+        for raw in out:
+            m = re.match(r"(\s*(?:-r|--requirement|-e|--editable)\s+)(\S+.*)$", raw)
+            if m and not os.path.isabs(m.group(2).strip()):
+                raw = m.group(1) + os.path.join(base, m.group(2).strip())
+            fixed.append(raw)
+        fd, tmp = tempfile.mkstemp(prefix="agentbench-requirements-",
+                                   suffix=".filtered.txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(fixed) + "\n")
+        return tmp, skipped
     skipped, out = [], []
     for raw in lines:
         s = raw.strip()
         name = re.sub(r"[-_.]+", "-",
                       re.split(r"[<>=!~\[ ;]", s)[0]).lower() if s else ""
         if s and not s.startswith(("#", "-")) \
-                and (name in WINDOWS_ONLY_DISTS or s.lower() in ("core", "gui")):
+                and (name in WINDOWS_ONLY_DISTS or name in ("core", "gui")):
             skipped.append(s)
             out.append(f"# skipped on {sys.platform} (Windows-only): {s}")
         else:
@@ -118,7 +132,21 @@ def filter_requirements_file(req_file):
             f.write("\n".join(out) + "\n")
         return filtered, skipped
     except Exception:
-        return req_file, []
+        # Never fall back to the original (skipped lines still in it);
+        # temp copy instead, relative -r/-e rewritten absolute.
+        import tempfile
+        base = os.path.dirname(os.path.abspath(req_file))
+        fixed = []
+        for raw in out:
+            m = re.match(r"(\s*(?:-r|--requirement|-e|--editable)\s+)(\S+.*)$", raw)
+            if m and not os.path.isabs(m.group(2).strip()):
+                raw = m.group(1) + os.path.join(base, m.group(2).strip())
+            fixed.append(raw)
+        fd, tmp = tempfile.mkstemp(prefix="agentbench-requirements-",
+                                   suffix=".filtered.txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(fixed) + "\n")
+        return tmp, skipped
 
 VOICE_IMPORT_EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".webm", ".flac", ".aac")
 VOICE_IMPORT_MAX_BYTES = 6 * 1024 * 1024  # item 18: <= 6 MB

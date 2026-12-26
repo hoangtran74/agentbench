@@ -31,7 +31,7 @@ def _filter_requirements(req_file):
         name = re.sub(r"[-_.]+", "-",
                       re.split(r"[<>=!~\[ ;]", s)[0]).lower() if s else ""
         if s and not s.startswith(("#", "-")) \
-                and (name in _WINDOWS_ONLY_DISTS or s.lower() in ("core", "gui")):
+                and (name in _WINDOWS_ONLY_DISTS or name in ("core", "gui")):
             skipped.append(s)
             out.append(f"# skipped on {sys.platform} (Windows-only): {s}")
         else:
@@ -43,7 +43,19 @@ def _filter_requirements(req_file):
         filtered.write_text("\n".join(out) + "\n", encoding="utf-8")
         return str(filtered), skipped
     except Exception:
-        return str(req_file), []
+        import tempfile
+        base = str(req_file.parent.resolve())
+        fixed = []
+        for raw in out:
+            m = re.match(r"(\s*(?:-r|--requirement|-e|--editable)\s+)(\S+.*)$", raw)
+            if m and not os.path.isabs(m.group(2).strip()):
+                raw = m.group(1) + os.path.join(base, m.group(2).strip())
+            fixed.append(raw)
+        fd, tmp = tempfile.mkstemp(prefix="agentbench-requirements-",
+                                   suffix=".filtered.txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(fixed) + "\n")
+        return tmp, skipped
 
 
 def _base():
