@@ -1,0 +1,15 @@
+{
+  "app": "ancestry_tree",
+  "version": 1,
+  "exported": "2026-12-06",
+  "note": "Import this file in the Ancestry Tree app (Import JSON) to see a married couple, a divorced couple, children and a parent.",
+  "persons": [
+    {"id": "a1", "name": "Patrick O'Brien", "birth": "1948-03-12", "death": "2021-06-02", "location": "Cork, Ireland", "gender": "Male", "status": "married", "spouseId": "a2", "marriedDate": "1972-05-20", "children": ["a3", "a4"], "parents": ["a7"]},
+    {"id": "a2", "name": "Mary O'Brien", "birth": "1950-09-04", "death": "", "location": "Cork, Ireland", "gender": "Female", "status": "married", "spouseId": "a1", "marriedDate": "1972-05-20", "children": ["a3", "a4"], "parents": []},
+    {"id": "a3", "name": "Sean O'Brien", "birth": "1975-01-18", "death": "", "location": "Dublin, Ireland", "gender": "Male", "status": "divorced", "spouseId": "a5", "marriedDate": "2001-08-11", "children": ["a6"], "parents": ["a1", "a2"]},
+    {"id": "a5", "name": "Aoife Byrne", "birth": "1978-11-30", "death": "", "location": "Galway, Ireland", "gender": "Female", "status": "divorced", "spouseId": "a3", "marriedDate": "2001-08-11", "children": ["a6"], "parents": []},
+    {"id": "a4", "name": "Claire O'Brien", "birth": "1979-04-22", "death": "", "location": "London, UK", "gender": "Female", "status": "single", "spouseId": null, "children": [], "parents": ["a1", "a2"]},
+    {"id": "a6", "name": "Liam O'Brien", "birth": "2005-07-09", "death": "", "location": "Dublin, Ireland", "gender": "Male", "status": "single", "spouseId": null, "children": [], "parents": ["a3", "a5"]},
+    {"id": "a7", "name": "Bridget O'Brien", "birth": "1922-02-02", "death": "1998-12-24", "location": "Killarney, Ireland", "gender": "Female", "status": "widowed", "spouseId": null, "children": ["a1"], "parents": []}
+  ]
+}

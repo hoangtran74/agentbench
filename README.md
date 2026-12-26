@@ -1,1 +1,666 @@
 # agentbench
+
+Agent Bench: FastAPI app (`agent_web.py`) serving `index.html`, with a
+workspace of agents, tools, apps, and data. Chat (General/Image/Video/Audio/
+Story), Agents, Files (local + GitLab source), Apps (import, Web IDE,
+running-app preview with streamed GUI), Director, and Engine tabs.
+
+## Run
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 agent_web.py        # http://localhost:8000
+```
+
+Dir paths derive from the build environment, never a hardcoded
+preview/host path: workspace is `$AGENTBENCH_WORKSPACE` or
+`<app dir>/workspace` (`/app/workspace` in Docker, `./workspace` in a
+repo checkout), Engine config is `$AGENTBENCH_ENGINE_CONFIG` or
+`<app dir>/.agentbench/engine_config.json`, state is
+`$AGENTBENCH_STATE_DIR` (Docker volume `/app/state`). **One workspace tree and one Docker root only: tracked
+`workspace/` in the repo, `/app/workspace` in Docker.** Host
+`./workspace` beside `docker-compose.yml` is bind-mounted to
+`/app/workspace`; the Dockerfile copies the same tree to
+`/app/workspace` for a plain `docker run`. There is no
+`seed-workspace/` and no seed/cache workspace path. Startup only
+ensures category dirs and the Mark-LVIII config template exist under
+`/app/workspace`; existing files are never overwritten or deleted.
+Runtime state (`.logs/`, `.twelfth/`, generated media) and real secret
+configs stay untracked/out of the image; the tracked Mark-LVIII
+`api_keys.json` is an empty template — never commit it once a real
+key is filled in. Localhost
+and preview share the same workspace structure/features
+(`agents/ models/ tools/ apps/ data/`); media and sessions stay in
+the preview and are not seeded to localhost. A populated localhost
+workspace still receives missing structure/builtin-app files
+missing-only. Path spellings all resolve to the one live copy:
+`apps/Mark-LVIII/config/api_keys.json` (workspace-relative) =
+`workspace/apps/Mark-LVIII/config/api_keys.json` (host, beside
+`docker-compose.yml`) = `/app/workspace/apps/Mark-LVIII/config/api_keys.json`
+(container; `pwd` inside the app is `/app/workspace/apps/Mark-LVIII`).
+The nested-duplicate spelling `apps/workspace/apps/Mark-LVIII/config/...`
+also folds to the same live file in Files and the Web IDE (workspace
+and app scopes) instead of creating a second tree; if an older nested
+duplicate config holds the key and the live copy does not, startup
+adopts it into the live path (duplicate left untouched, live wins).
+Owner-authenticated Files/Web IDE can edit/save/delete that live
+config (atomic save, invalid JSON refused, 0600); unauthenticated
+callers and app static/relay routes never receive secret configs.
+
+## Engine provider slots and config files
+
+The Engine tab has one **slot per AI provider**, each with its own API
+key (masked, never shown again), model, and base URL. **Apply & make
+active** on a slot saves it and makes it the provider Chat/Director use;
+**↻ Models** fetches that provider's live model list; **Clear key**
+removes its saved key. Slots: Google GenAI (Gemini), OpenAI, Anthropic
+Claude, OpenRouter, Groq, DeepSeek, xAI (Grok), Mistral AI, Together AI, Azure OpenAI, LM Studio (local)
+(model = deployment name, base URL = Azure endpoint), Ollama (local, no
+key), and Custom (any OpenAI-compatible endpoint: base URL + key +
+model). OpenRouter/Groq/DeepSeek/xAI/Mistral/Custom route through the
+OpenAI-compatible client with that slot's base URL; Azure uses the
+AzureOpenAI client; GenAI/Claude use their native SDKs.
+
+**Auto-switch on usage limit / unavailability:** with multiple providers configured, if
+the active provider hits its quota / usage / rate limit or is temporarily
+unavailable (503 UNAVAILABLE / high demand / overloaded), the same chat
+(or prompt-refine) request automatically retries on the next configured
+provider — active first, then your failover order (Engine tab, default
+slot order) — until one succeeds. Each switch is logged in the Console
+log section only (`🔀 Switched provider: … hit its usage/quota limit →
+…`) and shown as the last switch in Engine; it is never posted in chat,
+so the avatar reads only the final answer. The exhausted provider cools
+down (default 300s) so the next request starts past it. Auth,
+invalid-model, and context-too-long errors do not switch. Toggle or
+reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER` in
+`.env`. Provider error detail — including every configured provider
+being at its limit, with the providers tried listed in order — is
+recorded in Console only, never posted in chat. The one chat-visible
+outcome: in Chat (including Director plain chat), when every selected
+provider in the chain hits its usage/quota/rate limit or is temporarily
+unavailable and none succeeds, the assistant reply is exactly
+“All selected providers' usage limits reached or temporary unavailable.
+Try again later.” — persisted in the session and read aloud like any
+final answer, with no provider names or error detail in chat. Auth,
+invalid-model, and context errors keep the Console-only behavior with
+no such default reply; media/audio creation keeps its local-app
+fallback below.
+
+**Local-app fallback for media/audio:** if every provider hits its usage
+limit during image or video creation, generation switches to the local
+`media_studio` app; audio switches to the local `voice_studio` app (there
+is no `voice_media` app). The prompt/text and options are carried into
+that app (`data/<app>/app-data.json`, `fallback_handoff`, visible when you
+open it in Apps), the switch is logged in Console only
+(`🔀 Switched to local media_studio app (usage limit)`; never in chat),
+and a local result is generated and saved back to the session/Files
+(procedural local image / ffmpeg-animated preview frame / espeak voice).
+Toggle in Engine or `LOCAL_MEDIA_FALLBACK=false` in `.env` (default on).
+If the local app is missing, the error says so plainly and the prompt is
+preserved in the session.
+
+There are two config files for the same slots. Precedence:
+**environment / `.env` > saved `engine_config.json` > defaults**.
+
+### 1) `.env` (beside `docker-compose.yml`, never commit it)
+
+A temporary sample is tracked as **`.env.example`** (empty placeholders
+only) — copy it and fill in the copy: `cp .env.example .env`. Never put
+real keys in `.env.example`, and never commit `.env` (gitignored; only
+the template is tracked). Fill only the providers you use; leave the
+rest blank. After editing, recreate the container
+(`docker compose up --build --force-recreate`) — a plain restart does
+not reload `.env`.
+
+```env
+# --- Active provider (optional; Engine UI Apply also sets this) ---
+ENGINE_PROVIDER=genai
+MODEL_NAME=gemini-3.5-flash-lite
+
+# --- Provider auto-failover on usage limit (default on) ---
+ENGINE_FAILOVER=true
+LOCAL_MEDIA_FALLBACK=true
+# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,groq,deepseek,xai,mistral,azure,ollama,custom
+# ENGINE_FAILOVER_COOLDOWN_SECONDS=300
+
+# --- Provider API keys (one slot each) ---
+GEMINI_API_KEY=
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+OPENROUTER_API_KEY=
+GROQ_API_KEY=
+DEEPSEEK_API_KEY=
+XAI_API_KEY=
+MISTRAL_API_KEY=
+AZURE_OPENAI_API_KEY=
+AZURE_OPENAI_ENDPOINT=https://YOUR-RESOURCE.openai.azure.com
+# AZURE_OPENAI_API_VERSION=2024-10-21
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+CUSTOM_AI_BASE_URL=https://your-endpoint.example/v1
+CUSTOM_AI_API_KEY=
+CUSTOM_AI_MODEL=your-model-name
+
+# --- Optional base-URL overrides ---
+# OPENAI_BASE_URL=https://api.openai.com/v1
+# OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+# GROQ_BASE_URL=https://api.groq.com/openai/v1
+# DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+# XAI_BASE_URL=https://api.x.ai/v1
+# MISTRAL_BASE_URL=https://api.mistral.ai/v1
+# GEMINI_BASE_URL=https://generativelanguage.googleapis.com
+# ANTHROPIC_BASE_URL=https://api.anthropic.com
+
+# --- Owner token gate for code-running features (32+ random chars) ---
+AGENTBENCH_OWNER_TOKEN=
+```
+
+### 2) `engine_config.json` (created by Engine Apply — you don't create it)
+
+Applying a slot in Engine saves outside the workspace (the Files API
+serves workspace files, so a key must never live there), mode 0600, at
+`~/.agentbench/engine_config.json` locally, or
+`/app/.agentbench/engine_config.json` in Docker (the `agentbench-config`
+volume, so it survives container recreation). Override the location
+with `AGENTBENCH_ENGINE_CONFIG`. Its structure (placeholders only —
+never commit real keys):
+
+```json
+{
+  "provider": "genai",
+  "model": "gemini-3.5-flash-lite",
+  "models": {
+    "genai": "gemini-3.5-flash-lite",
+    "openai": "gpt-4o-mini",
+    "claude": "claude-sonnet-4-5",
+    "openrouter": "openai/gpt-4o-mini",
+    "groq": "llama-3.3-70b-versatile",
+    "deepseek": "deepseek-chat",
+    "xai": "grok-4",
+    "mistral": "mistral-large-latest",
+    "azure": "your-deployment-name",
+    "ollama": "llama3.1",
+    "custom": "your-model-name"
+  },
+  "temperature": 0.3,
+  "failover_enabled": true,
+  "failover_order": ["genai", "openai", "claude"],
+  "urls": {
+    "genai": "https://generativelanguage.googleapis.com",
+    "openai": "https://api.openai.com/v1",
+    "claude": "https://api.anthropic.com",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "groq": "https://api.groq.com/openai/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "xai": "https://api.x.ai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "azure": "https://YOUR-RESOURCE.openai.azure.com",
+    "ollama": "http://host.docker.internal:11434",
+    "custom": "https://your-endpoint.example/v1"
+  },
+  "keys": {
+    "genai": "YOUR_GEMINI_API_KEY",
+    "openrouter": "YOUR_OPENROUTER_API_KEY"
+  }
+}
+```
+
+Only slots with a saved key appear under `keys`. A key set in `.env`
+wins over the saved one on restart, so to permanently change an
+env-provided key, edit `.env` (the Engine UI warns when this applies).
+If `AGENTBENCH_OWNER_TOKEN` is set, applying Engine settings requires
+that owner token (the UI prompts for it); with no token set, Engine
+Apply works for local first-run setup while code-running features stay
+disabled.
+
+## Docker
+
+```bash
+# Optional .env beside docker-compose.yml (never commit it):
+#   GEMINI_API_KEY=
+#   OPENAI_API_KEY=
+#   ANTHROPIC_API_KEY=
+#   AGENTBENCH_OWNER_TOKEN=
+docker compose up --build        # http://localhost:8000
+```
+
+Compose publishes 8000 (Agent Bench) and 8100-8110 (server apps it
+runs), bind-mounts `./workspace` to `/app/workspace`, and stores
+Engine-applied keys in the `agentbench-config` volume
+(`/app/.agentbench/engine_config.json`) so they survive container
+recreation. Without Compose:
+
+```bash
+docker build -t agent-bench .
+docker run --rm -p 8000:8000 -p 8100-8110:8100-8110 --env-file .env \
+  -v agentbench-workspace:/app/workspace \
+  -v agentbench-config:/app/.agentbench \
+  -v agentbench-state:/app/state agent-bench
+```
+
+The image copies **all** root Python modules (`agent_web.py`,
+`twelfth_backend.py`, `twelfth_voice_story.py`, `thirteenth_video.py`)
+plus `index.html` and the tracked `workspace/` tree at the one
+Docker root (`COPY workspace ./workspace` -> `/app/workspace`);
+copying only
+`agent_web.py`/`index.html` caused startup errors
+`No module named 'twelfth_backend' / 'thirteenth_video'`.
+`.dockerignore` keeps `.env`, `.venv`, and caches out of the image.
+
+`PYTHONPATH` must contain only `/app` (the code dir) — never
+`/app/workspace`. Python lists `sys.path` directories during imports,
+so a stale/unreadable workspace bind mount there crashed startup inside
+FastAPI with `OSError: [Errno 5] Input/output error: '/app/workspace'`.
+App Python environments and the pip wheel cache live on the `agentbench-state` volume at `/app/state` (`AGENTBENCH_STATE_DIR`), not in the bind-mounted workspace `.twelfth` folder. Each app venv is isolated from Agent Bench's own packages (no system site-packages): an app's pinned requirements install into its own venv only, so pip never tries to uninstall a newer system copy (e.g. `Can't uninstall 'google-genai'` / `cryptography`). Existing venvs are repaired in place on next Run; packages an app imports must be in its `requirements.txt` (the import audit appends missing ones).
+
+The entrypoint fixes workspace/config ownership, then drops to the
+unprivileged `agentbench` user (uid 10001). Ownership fixing is
+top-level only by default (workspace, category dirs, app `config/`
+dirs) and the startup file count is capped/pruned — a recursive
+`chown`/full count over a workspace holding app `.venv` folders
+(30k+ files) on a bind mount used to stall startup for minutes after
+the `entrypoint workspace=... files=...` log line. For a deep fix set
+`AGENTBENCH_FIX_OWNERSHIP=background` in `.env` (runs while the app
+starts) or `=recursive` (blocking, slow on large workspaces). If the workspace mount is
+stale, startup now fails with plain recovery steps instead of a
+traceback: check the host `./workspace` folder exists, then
+`docker compose down` + `docker compose up --build` (keeps your files
+and the config volume; on Docker Desktop also try restarting Docker
+Desktop). Avoid `docker compose down -v` unless you intend to delete
+the Engine config volume (saved API keys).
+
+If the local workspace shows empty: the Docker root is
+`/app/workspace`, bind-mounted from host `./workspace` beside
+`docker-compose.yml`. An empty Files section means that host folder
+is empty or compose was run from a different folder — there is no
+second seed/cache copy to restore from. Run compose from the repo
+root whose `./workspace` holds your files; if the tracked tree was
+deleted/emptied, restore it first with `git restore -- workspace`,
+then `docker compose up --build --force-recreate` (never `down -v`).
+Startup logs the exact root and warns plainly when it is effectively
+empty. `workspace/apps/Mark-LVIII/config/api_keys.json` (container:
+`/app/workspace/apps/Mark-LVIII/config/api_keys.json`) is created as
+an empty template (`os_system: linux`, 0600) if missing so Mark can
+initialise; an Engine/.env key is pulled in, otherwise enter it in
+Mark's GUI. Older clones may still have a leftover `seed-workspace/`
+folder from the previous layout — it is no longer used; delete that
+folder locally (your `workspace/` files are untouched).
+Startup always logs `Workspace: /app/workspace (N file(s); host bind
+mount ./workspace beside docker-compose.yml)` in the server log and
+Console. `--force-recreate` preserves that bind mount and the config
+volume, so an empty workspace after recreate means compose was run
+from a different directory/project mounting a different `./workspace`
+— check `pwd`, `ls ./workspace`, and `docker compose config` on the
+host from the repo root that holds your files.
+
+If startup fails with
+`exec /app/docker-entrypoint.sh: no such file or directory`, the script
+reached the image with Windows CRLF line endings (git `core.autocrlf`
+on checkout), so its shebang pointed at a nonexistent `/bin/sh\r`.
+`.gitattributes` now pins `*.sh` to LF, the Dockerfile strips CR at
+build time, and the entrypoint is invoked via `/bin/sh` — pull, then
+`docker compose up --build --force-recreate` (never `down -v`).
+
+## Owner token gate (required for code-running features)
+
+The hosted preview gates code-running features to the owner. This repo app
+has no equivalent built-in account, so those features are **disabled unless
+`AGENTBENCH_OWNER_TOKEN` is set**, and then require that token:
+
+```bash
+AGENTBENCH_OWNER_TOKEN='choose-a-long-random-token' python3 agent_web.py
+```
+
+Use at least 32 random characters (e.g. `openssl rand -hex 32`), no quotes
+or spaces around it in `.env`. Secrets are read from `.env` via compose
+`env_file` only — they are deliberately not re-listed under `environment:`,
+where an empty shell variable would override and wipe the `.env` value.
+**After editing `.env` you must recreate the container** —
+`docker compose up --force-recreate` (a plain restart does not reload
+`.env`). Then click **🔑 Owner** in the UI and enter that exact token
+once; it is verified against the server, kept in sessionStorage for that
+browser session, and reused by every gated feature. The button shows
+"Owner ✓ unlocked" when accepted, or "not set on server" when the server
+has no token. A rejected token means the entered value does not match
+`.env` exactly (check spaces/quotes and that the container was recreated). Gated:
+Web IDE terminal/editor writes/run-file, Apps Import (git clone/ZIP),
+server-app backend start/stop, GUI grab/click/key/scroll/hover, speaker/mic
+relay, app setup/pairing, git_deployer clone/run/assess, native/PowerShell
+provisioning downloads, and workspace file writes/deletes. With no token
+set those endpoints refuse with a plain 403 explanation; a wrong token is
+refused too. Never expose this server publicly with the token unset and
+expect code-running features to work — that is deliberate.
+
+## Voice cloning and Maya1 (local models)
+
+A voice profile is the user's original sample: creations clone that exact
+sample locally (full ZipVoice, several scored takes, transcript verified
+word-for-word) and never substitute a default voice. Maya1 in Audio
+"Speak with" is expressive voice *design* from a description with emotion
+tags, running on CPU; it cannot clone a sample and never replaces a
+profile. Neither model is baked into the image and no download URL/hash is
+invented: configure a local runner command + model dir
+(`ZIPVOICE_RUNNER_CMD`/`ZIPVOICE_MODEL_DIR`, `MAYA1_RUNNER_CMD`/
+`MAYA1_MODEL_DIR` in `.env`, see `.env.example` and `voice_runners.py`
+for the request/result JSON protocol), or provision a single model file
+from a https URL *with* its SHA-256 (`*_MODEL_URL` + `*_MODEL_SHA256`;
+unverified downloads are refused). Unconfigured, clone/style speak
+fails plainly with the missing pieces named — never a substitute
+voice. Expect minutes per clip on CPU.
+A 10–30s voice sample clones closer than a ~3s one.
+
+**Voice styles from a text description:** Audio → Create a voice profile →
+Start from → "🎭 Create a new voice style from a text description (Maya1)"
+(or Save as voice style in the Maya1 panel) saves a named style
+(name + description + language + emotion tags, `kind: "style"` in
+`data/voice_profiles.json`). It is selectable in Speak with (its own
+"Your voice styles (designed)" group), Story, sheet audio mapping and
+agent voice, and speaks only via Maya1 design from its description —
+never a clone or a default-voice substitute; if Maya1 is unavailable it
+fails plainly. **Turn a style into a profile:** in the Voice profiles
+list, a style's "🎙️ Turn into voice profile" button has Maya1 speak a
+sample sentence from the description and saves that audio as a new
+clone profile's original sample (selectable/cloneable like any profile);
+the original style is kept unless you choose to remove it. A voice-style
+clip itself also has **"🎙️ Save as voice profile"** (in the Audio chat
+bubble and on its Files → Audio card): that exact clip becomes the new
+clone profile's sample, auto-selected in Speak with, no regeneration.
+Audio clips can be moved with **Move to folder** on the clip / Files →
+Audio card (pick a project folder or "＋ New folder…", or drag onto a
+folder chip/group). The Voice profiles list in Audio is collapsible
+(Collapse/Expand, remembered per browser).
+
+## Hybrid apps (index.html + main.py)
+
+An app folder with both `index.html` and `main.py` is a hybrid: adding
+`main.py` to a static app upgrades it automatically on the next Apps
+refresh. View/Run starts `main.py` (requirements install first) and loads
+the page through the same-origin backend proxy
+(`/api/apps/<name>/backend/proxy/`), never as a standalone static file,
+so button `fetch('/api/...')`, relative `fetch('api/...')`, forms, and
+WebSockets reach the backend. If `main.py` is API-only and does not serve
+the page/assets itself, the proxy serves `index.html` and static files
+from the app folder as a fallback. Static-only apps still open directly;
+server-only apps load their own page through the same proxy. The relay
+requires the owner token: a verified Owner/Run call sets an HttpOnly
+cookie the iframe page uses, since in-app requests cannot send the
+owner header.
+
+## Missing imports auto-install on Run
+
+View/Run audits the app's top-level Python imports against
+`requirements.txt` before starting. A distribution the app imports but
+never listed (e.g. `plotly` in youtube_ai_console) is appended to
+`requirements.txt` and installed into the app environment on that Run,
+instead of the app dying on `ModuleNotFoundError`. A matching
+requirements hash stamp no longer skips pip when packages are actually
+missing from the app environment. Windows-only distributions listed
+without a platform marker (e.g. Mark-LVIII's `pywin32`, which has no
+Linux build and made pip fail with "No matching distribution found for
+pywin32") are skipped on Linux — logged in the install output, filtered
+into a generated `.agentbench-requirements.filtered.txt` copy, with the
+app's own `requirements.txt` unchanged — and do not count as missing on
+later Runs.
+
+## youtube_ai_console file layout
+
+The bundled YouTube console seeds the same layout as a local checkout:
+`drafts/`, `config.json` (empty keys), `queue.json`, `runs.json`,
+`README.md`, `run.ps1`, and a `bg.jpg` placeholder, plus empty
+`client_secrets.json` / `token.json` placeholders with instructions.
+Existing files are never overwritten, real OAuth values are never seeded
+or committed, and the console renders without them (they are only needed
+to connect/upload). `.venv` is not seeded — Agent Bench manages the app
+environment. A partial/corrupt `config.json`/`queue.json` no longer
+blanks the page: defaults are merged and the tabs still render.
+
+## Interrupted pip installs resume automatically
+
+Web IDE terminal `python -m pip install …`, the IDE **Install
+requirements** button, and Apps Run requirements installs stream live
+output and enforce their timeout even while pip prints nothing. If an
+attempt is interrupted (timeout, killed runner, signal — the old
+"terminal runner stopped without reporting an exit code"), it resumes
+once automatically with `python -m pip` in the same scope environment:
+packages already installed stay installed and downloaded wheels are
+reused from the shared pip cache, so no manual re-run is needed. If the
+resumed attempt also fails, the terminal/backend log says plainly why
+(timeout, signal, or exit code). Bare `pip`/`pip3` and `python3 -m pip`
+typed in the terminal are rewritten to the scope python's `-m pip`.
+
+## Mark-LVIII keys from Engine settings
+
+Mark-LVIII's keys pull from **Engine settings for all providers**: on
+Clone/Import, Run, and GUI status the server writes every provider key
+configured in Engine — saved `engine_config.json` (Engine Apply) or its
+`.env` var, env winning as in Engine itself — into
+`apps/Mark-LVIII/config/api_keys.json` (0600), `gemini_api_key` from the
+Google GenAI slot (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), plus
+`openai_api_key`, `anthropic_api_key`, `openrouter_api_key`,
+`groq_api_key`, `deepseek_api_key`, `xai_api_key`, `mistral_api_key`,
+`azure_openai_api_key` and `custom_ai_api_key` when configured. No key
+typing is needed. Manual entry is **GUI-first**: it happens in
+Mark-LVIII's own GUI (INITIALISATION REQUIRED overlay — click its
+GEMINI API KEY field in the streamed window, type/paste, click
+▸ INITIALISE SYSTEMS; that writes the config and releases the wait
+in the same process, no restart), and the overlay re-shows/raises/
+focuses itself while setup waits so it cannot stay buried behind
+INITIALISING. **Fallback:** if first-run setup still waits ~8s
+without releasing (overlay not visible/reachable in the streamed
+frame), a "Setup fallback" panel appears inside the GUI viewer —
+enter the key (or "No key — use a local model") there and it writes
+the same `config/api_keys.json` atomically (0600, other fields
+preserved); Mark re-reads it within ~1s and leaves INITIALISING
+without a restart. "Use the GUI instead" dismisses the fallback for
+that run. Keys are never echoed, logged, served unauthenticated, or
+committed (owner-authenticated Files/Web IDE edit is allowed). A value typed
+manually in the GUI overrides Engine/.env for that field and is never
+overwritten; changing a key in Engine (Apply) or `.env` updates an
+Engine-initialized config on the next Run/status and restarts a waiting
+app once. `os_system` is written as `linux` in Docker. Setup writes a valid
+`os_system` (`linux` in Docker; earlier `agentbench` values are repaired
+on Run/status). An empty/invalid/missing `config/api_keys.json` is
+repaired to valid JSON before Mark starts (atomic temp-file replace,
+config dir created, 0600; a read-only file in a writable dir is
+replaced so the GUI save can write it, and the entrypoint chowns
+`apps/*/config` to the app user) — a failed save is shown plainly as
+"Unable to save config: …" in the viewer/Console instead of hanging
+on INITIALISING with an empty file, and
+the GUI panel shows initializing elapsed time plus the backend-log
+diagnosis, flagging stuck after 60s. Mark-LVIII is a Qt window with no
+listening port, so ready/initializing is judged by its own log marker
+(Initialised/LISTENING/Gemini Live connected) or speaker audio, never
+by the assigned backend port. A backend started before the GUI bridge
+(display/Pulse/Xauthority) was ready is auto-restarted once per backend
+process; one stuck on INITIALISING is NOT auto-restarted (that loops
+INITIALISING) — the panel names the specific cause from the backend log
+(key rejected, quota, network, audio device, display) with the last log
+lines and a manual ↻ Restart button. Only a Gemini-key/`os_system`
+change restarts a running app once; re-syncing other provider fields
+never restarts it. Switching Agent Bench tabs pauses GUI frame/status
+polling and reattaches to the same viewer/backend/audio on return —
+it never resets the viewer or restarts the app. **Open in full** fits
+the GUI frame to the viewport preserving aspect ratio, centred, with
+controls aligned below/above and click/hover coordinates mapped
+through the letterboxed displayed image (Esc or Exit full returns). The Xvfb display uses a real
+MIT-MAGIC-COOKIE Xauthority file (0600, mirrored to `$HOME/.Xauthority`),
+not an empty file, so `Xlib.xauth: warning, no xauthority details
+available` should not appear. The virtual display is spawned and
+socket-verified on demand (stale X sockets cleared, `-ac` fallback if
+cookie auth fails); if the GUI frame grab ever fails, the viewer shows
+the plain server reason with retry/backoff instead of a blank image,
+and `GET /api/apps/<app>/gui/status` reports `display_error` /
+`frame_error`. Pairing is one-time: if no GUI frame has actually
+decoded, a watchdog re-arms pairing (`gui/pairing/mint` + `verify`)
+and frame/status polling every 8s, bounded at 5 retries, then shows a
+plain blank-preview message with **Re-pair** (resets the bound) and
+**Restart app** instead of a silent blank page; the frame poll never
+stops permanently on a 4xx. Chrome's
+`GET /.well-known/appspecific/com.chrome.devtools.json` DevTools
+discovery probe is answered `200 {}` by Agent Bench and by the app
+backend relay, so it no longer 404s beside the Mark preview.
+
+## Preview export and binary artifacts
+
+`workspace/data/preview_export.json` (plus chat sessions/folders, media
+folders, movies) is a snapshot of the hosted preview state. **Binary
+artifacts are inventoried there (`binary_artifacts_not_pushed`) but are not
+in this repo**: the GitHub snapshot push route is UTF-8 only, so images,
+videos, audio clips, and the voice-profile sample must be re-created or
+copied separately. Imported third-party apps (e.g. Mark-LVIII) are
+inventoried by path/size only and should be re-imported/cloned in Apps;
+their config secrets are never committed.
+
+
+## Thirteenth batch (2026-12-18)
+
+Navigation: **Chat** (Auto-detect · General only) · **Media Studio**
+(Image/Video/Audio/Story) · **Files** · **Apps** · **Director & Agents**
+(Director above Agents/Model Profiles/Custom Tools) · **Engine**.
+
+Video Creation takes up to 6 Image Profiles / Character Sheets; each
+sheet's mapped voice profile is included automatically (no Character
+voice selection when a sheet voice exists, sheet voice wins server-side).
+Dialogue is attributed subject-aware and cloned per character from that
+profile's original sample, mixed over audible scene audio in the actual
+video (verified audible; silent only with no dialogue; never a default
+voice). Better lip sync is word-timed; the speaker is identified
+visually and other mouths stay closed. Reference features stay locked
+(e.g. a car's dual cockpits/windshield). Prompt continue refinement
+refines the latest clip; ready clips offer "↻ Regenerate with audio +
+voice"; generation hourglasses spin continuously.
+
+Agents pruned to 7 (General, File Analyst, Python Developer, News
+Reporter, Internet Access, Git Deployer, Family Ancestry Helper) and
+tools to 2 (git_deployer, web_access) — Media Studio does
+image/video/audio/story. Removed agent/tool files remain as tombstones
+only because the GitHub snapshot route cannot delete files.
+
+Code-running/workspace-writing features remain token-gated: disabled
+unless `AGENTBENCH_OWNER_TOKEN` is set, then that token is required.
+
+Binary artifacts (uploads, preview frames, actual videos, last frames,
+movie, voice samples, sheet images) are inventoried in
+`workspace/data/preview_export.json` (`binary_artifacts_not_pushed`) and
+are **not in the repo** — the snapshot route is UTF-8 only. Mark-LVIII
+is inventoried by path/size, not vendored; re-import/clone it in Apps.
+
+## Import a video file (2026-12-22)
+
+Files → Videos: **⬆ Import video** uploads a video file from your device
+(mp4, mov, webm, mkv, avi, m4v, mpeg/mpg, wmv, flv, 3gp, ogv, ts/m2ts,
+vob; multiple files allowed) into `data/videos/`, optionally into a chosen
+Videos project folder, with upload progress. The server probes dimensions
+and duration, makes a thumbnail poster, and the card shows a
+LANDSCAPE/PORTRAIT badge, dimensions, duration and IMPORTED badge.
+Importing the identical file again keeps the existing copy (no duplicate);
+a different file with the same name gets a `-2` suffix, never an overwrite.
+A landscape import then uses **📱 Convert to portrait (9:16 MP4)** as usual.
+Default size limit 2 GB
+(`VIDEO_IMPORT_MAX_MB` in `.env`). Owner-token gated.
+
+## Convert video to portrait (2026-12-22)
+
+Files → Videos: a landscape video shows its dimensions and a
+"📱 Convert to portrait (9:16 MP4)" button (Center-crop by default, or
+Fit + blur pad). One combined ffmpeg pass makes it portrait **and** an
+actual MP4 (H.264/yuv420p + AAC, faststart) at the same time, as a
+background job with progress, preserving audio, creating a single new
+`<name>-portrait.mp4` (720x1280) in the same project folder — the
+original is unchanged, with no second conversion needed. Portrait videos show a PORTRAIT 9:16 badge and
+no convert button. Owner-token gated like other workspace writes.
+
+## Director chat agent
+
+The Director is also a chat agent. **Director & Agents → 🧭 Director chat**
+is a multi-turn conversation (session list; a new session is created only
+when the first message is sent, and it persists across reloads). Ask plain
+questions, or say **research …**, **troubleshoot …**, **fix …** (paste an
+error log) and the Director runs the loop below inside the conversation,
+showing the proposed diff with **Approve / Reject / Rollback** buttons.
+**build an agent/app …** builds/orchestrates. In the main **Chat** tab,
+pick **🧭 Director (chat agent)** in the Agent selector (Auto-detect also
+routes research/troubleshoot/diagnose requests to the Director). Tools,
+code search/running and applying fixes are owner-gated; without the owner
+token the Director still answers plain questions with tools disabled and
+says so. Provider failover/quota responses work as in Chat.
+
+## Director research / troubleshoot / fix loop
+
+Director & Agents → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or
+**🔎 Research** (Build keeps the original agent/app builder). Paste a goal
+or an error log. The Director then, with every step in the timeline and
+Console:
+
+1. **Researches** — live web search / pasted-URL fetch with sources, plus
+   code search over the target (Workspace or Agent Bench repo).
+2. **Reproduces** — runs the reproduce/verify command for a real exit code.
+3. **Hypothesis + proposed diff** — smallest exact-match edit, shown as a
+   unified diff.
+4. **Approval gate** — Approve applies, Reject leaves files unchanged;
+   ticking Auto-apply skips approval (backup + verify still run).
+5. **Backup → apply → verify** — pre-fix backup under
+   `workspace/.logs/director-backups/<run>/`, then the verify command
+   (or `python -m py_compile` on edited Python files). On failure it
+   iterates with the failure output (up to 3 iterations) and proposes the
+   next diff. **⏪ Rollback** restores the backup byte-for-byte.
+
+Owner token required (code-running/workspace-writing). Secrets are never
+touched: `.env`, keys, credentials and `engine_config.json` are refused,
+commands use `python -m pip` (never bare pip), and provider
+quota/unavailable errors fail over to the next configured Engine provider
+with the switch logged. Runs persist in `workspace/data/director-runs/`.
+It is only as capable as the configured model + tools: it cannot browse
+logged-in sites, see your screen, or fix what it cannot reproduce/verify.
+
+## Chat parity + agent voice (2026-12-23)
+
+Chat opens like the preview: Auto-detect/General only (Image/Video/Audio/Story
+live in Media Studio, with the Open Media Studio pointer), session list with
+folders/search, Agent selector (Auto / Director), Refine prompt, paperclip
+upload, Agent flow Sankey + Console.
+
+**Voice enable:** the **🔇/🔊 Voice** toggle in Chat and Director & Agents
+makes the agent read its replies aloud; the choice and the speaking voice
+persist across reloads. The default is a **real server country voice** —
+a named neural voice for your browser locale when one exists exactly,
+otherwise en-US — never the browser/device language voice. The selector
+groups, in order: **🌐 Real server country voices — exact accent** (every
+named voice, flag + country A–Z, female and male separately, e.g.
+`🇻🇳 Vietnam · vi-VN — HoaiMyNeural (F)` / `NamMinhNeural (M)`),
+**🌐 Server — nearest accent** for countries with no exact voice (labelled,
+e.g. `🇯🇲 Jamaica · en-JM → nearest en-US (United States) — AriaNeural (F)` /
+`GuyNeural (M)`),
+**language-only/simulated** entries for languages with no neural voice.
+**Every country offers both a female and a male option**: exact where the
+catalog has that gender, otherwise a labelled nearest-accent voice of that
+gender, otherwise a gendered language-only/simulated option (`Female (F)` /
+`Male (M)`, espeak variant / Gemini persona of that gender). A country whose
+exact catalog voice exists for only one gender is completed the same way —
+the other gender is never silently substituted or missing.
+your saved voice profiles/styles (cloned from their exact sample, never a
+default substitute), and **🖥 Browser/device voices last** as an explicit
+optional group (they depend on this computer and are not a real country
+accent). No provider has a native voice for all 250 countries: the voice
+panel shows the honest computed coverage (male + female option 250/250
+countries, exact pair P · completed by nearest/language-only Q; exact
+native voice X/250 countries · nearest accent Y · language-only/simulated
+Z) from the live
+catalog. The catalog is the live Edge neural voice list (unofficial,
+online, no key; cached 24h, with a bundled catalog offline). Optional
+**Azure Speech** (`AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` in `.env`,
+distinct from the Azure OpenAI slot) adds its official voices, labelled
+Azure. The avatar country select marks `✓ exact` / `→ nearest` /
+language-only; selecting a country switches to that country's real server
+voice (keeping your current gender — every country has both options),
+except a clone profile/Maya1 style,
+which keeps its exact sample/design with the country as accent locale.
+Synthesis order: exact Edge/Azure → nearest same-language neural →
+gTTS only with an explicit accent TLD → espeak language voice
+(language-only) → Gemini prompted accent (simulated); a language with no
+neural voice never silently becomes en-US. The status line always names
+the actual provider, exact voice, locale and tier. If server/profile
+speech fails there is **no automatic browser fallback** — a plain error
+with **Retry** and an explicit **Use browser voice instead** button.
+Media Studio **Speak with** offers the same real server country voices.
+Dictation language stays separate — it is the language you speak, not the
+avatar's accent. Every assistant message also has **🔊 Read to me / ⏹ Stop**.

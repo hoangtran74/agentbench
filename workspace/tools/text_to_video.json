@@ -1,0 +1,5 @@
+{
+  "removed": true,
+  "name": "text_to_video",
+  "reason": "Superseded by Media Studio (2026-12-18); catalogue tool pruned. Tombstone only because snapshot route cannot delete."
+}

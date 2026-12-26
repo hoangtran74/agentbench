@@ -1,0 +1,23 @@
+# Keep secrets and local build junk out of the Docker build context/image.
+.env
+.env.*
+!.env.example
+.git
+.venv
+__pycache__
+*.pyc
+*.muse-github-snapshot-sync.json
+# workspace/ IS copied into the image at the one Docker workspace
+# root (COPY workspace ./workspace -> /app/workspace), which compose
+# bind-mounts host ./workspace over. Runtime state and real secret
+# configs never bake into the image; startup recreates the empty
+# Mark-LVIII config template missing-only under /app/workspace.
+workspace/.logs
+workspace/.twelfth
+workspace/data/images
+workspace/data/videos
+workspace/data/audio
+**/config/api_keys.json
+**/client_secrets.json
+**/token.json
+**/.agentbench-requirements.filtered.txt

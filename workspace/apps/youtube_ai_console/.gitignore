@@ -1,0 +1,8 @@
+# Real OAuth secrets / local env — never commit. Placeholders are seeded
+# by Agent Bench; replace them locally with your real files.
+token.json
+client_secrets.json
+.venv/
+__pycache__/
+drafts/*.mp4
+drafts/*.mp3

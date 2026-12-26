@@ -1,0 +1,37 @@
+{
+  "description": "Live internet access: search the web (DuckDuckGo, Bing fallback) and fetch/extract text from a public URL. Stdlib-only, 15s timeout, blocks private/local URLs, truncates output.",
+  "parameters": {
+    "properties": {
+      "action": {
+        "description": "search or fetch",
+        "enum": [
+          "search",
+          "fetch"
+        ],
+        "type": "string"
+      },
+      "max_chars": {
+        "default": 8000,
+        "description": "Max characters of fetched page text (500-20000)",
+        "type": "integer"
+      },
+      "max_results": {
+        "default": 5,
+        "description": "Max search results (1-10)",
+        "type": "integer"
+      },
+      "query": {
+        "description": "Search query for action=search",
+        "type": "string"
+      },
+      "url": {
+        "description": "Public http(s) URL for action=fetch",
+        "type": "string"
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "type": "object"
+  }
+}

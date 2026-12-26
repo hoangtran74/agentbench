@@ -1,0 +1,1406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🌳 Family Ancestry Tree — Paternal & Maternal</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #cbd5e1;
+      --primary: #16a34a;
+      --primary-hover: #15803d;
+      --maternal: #9333ea;
+      --maternal-hover: #7e22ce;
+      --paternal: #2563eb;
+      --paternal-hover: #1d4ed8;
+      --text: #0f172a;
+      --muted: #64748b;
+      --line: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Header & Toolbar */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      z-index: 10;
+    }
+
+    .brand h1 { font-size: 1.15rem; display: flex; align-items: center; gap: 8px; }
+    .brand p { font-size: 0.75rem; color: var(--muted); }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      font-weight: 500;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button:hover { background: #f1f5f9; }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.primary:hover { background: var(--primary-hover); }
+    button.danger { color: #dc2626; border-color: #fecaca; }
+    button.danger:hover { background: #fef2f2; }
+
+    /* Segmented View & Lineage Switchers */
+    .switcher-group {
+      display: inline-flex;
+      background: #e2e8f0;
+      padding: 3px;
+      border-radius: 8px;
+      gap: 2px;
+    }
+
+    .switcher-group button {
+      border: none;
+      background: transparent;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-weight: 600;
+      color: #475569;
+    }
+
+    .switcher-group button.active {
+      background: #ffffff;
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+    }
+
+    .switcher-group button.active.paternal-tab { color: var(--paternal); }
+    .switcher-group button.active.maternal-tab { color: var(--maternal); }
+    .switcher-group button.active.both-tab { color: var(--primary); }
+
+    input[type="search"] {
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.82rem;
+      width: 165px;
+    }
+
+    /* Main Workspace */
+    .workspace {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* Center-Aligned Scrollable Tree Viewport */
+    #tree-viewport {
+      flex: 1;
+      overflow: auto;
+      padding: 50px 70px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      position: relative;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    #tree-canvas {
+      position: relative;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      transform-origin: top center;
+      transition: transform 0.15s ease-out;
+      margin: 0 auto;
+    }
+
+    #tree-connectors {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Side-by-side or Single Lineage Wrapper */
+    #trees-wrapper {
+      display: flex;
+      flex-direction: row;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 80px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .lineage-section {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .lineage-banner {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      margin-bottom: 24px;
+      border: 1.5px solid;
+      background: #ffffff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+    }
+
+    .lineage-banner.paternal {
+      color: var(--paternal);
+      border-color: #bfdbfe;
+      background: #eff6ff;
+    }
+
+    .lineage-banner.maternal {
+      color: var(--maternal);
+      border-color: #e9d5ff;
+      background: #faf5ff;
+    }
+
+    .tree-root-row {
+      display: flex;
+      flex-direction: row;
+      justify-content: center;
+      gap: 56px;
+    }
+
+    .family-branch {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .generation-row {
+      display: flex;
+      flex-direction: row;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 36px;
+      margin-top: 64px;
+      position: relative;
+    }
+
+    /* Person & Joined Couple Cards */
+    .node-card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.06);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      position: relative;
+      z-index: 2;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .node-card.paternal-card { border-top: 4px solid var(--paternal); }
+    .node-card.maternal-card { border-top: 4px solid var(--maternal); }
+
+    .node-card.highlight {
+      border-color: #eab308;
+      box-shadow: 0 0 0 4px rgba(234, 179, 8, 0.25);
+    }
+
+    .person-unit {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      width: 150px;
+    }
+
+    .avatar {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #e2e8f0;
+      border: 2px solid #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+      margin-bottom: 6px;
+    }
+
+    .person-name { font-weight: 700; font-size: 0.88rem; line-height: 1.2; }
+    .person-meta { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+
+    .card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .card-actions button {
+      font-size: 0.68rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .couple-divider {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 0 4px;
+      font-size: 1.1rem;
+    }
+
+    .joint-photo {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      object-fit: cover;
+      margin-top: 4px;
+      border: 1px solid var(--border);
+    }
+
+    /* Straight Zoomable Time Chart Viewport */
+    #timeline-viewport {
+      flex: 1;
+      overflow: auto;
+      position: relative;
+      background: #ffffff;
+      display: none;
+    }
+
+    #timeline-container {
+      position: relative;
+      min-height: 100%;
+    }
+
+    .timeline-header {
+      position: sticky;
+      top: 0;
+      height: 44px;
+      background: #f1f5f9;
+      border-bottom: 1px solid var(--border);
+      z-index: 5;
+      display: flex;
+      align-items: center;
+    }
+
+    .timeline-label-col {
+      position: sticky;
+      left: 0;
+      width: 230px;
+      min-width: 230px;
+      background: #f8fafc;
+      border-right: 1px solid var(--border);
+      z-index: 6;
+      padding: 0 12px;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      font-weight: 600;
+      font-size: 0.82rem;
+    }
+
+    .timeline-axis {
+      position: relative;
+      height: 100%;
+    }
+
+    .year-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px solid #cbd5e1;
+      padding-left: 4px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      user-select: none;
+    }
+
+    .timeline-row {
+      display: flex;
+      height: 54px;
+      border-bottom: 1px solid #f1f5f9;
+      align-items: center;
+      position: relative;
+    }
+
+    .timeline-row:hover { background: #f8fafc; }
+
+    .timeline-row-label {
+      position: sticky;
+      left: 0;
+      width: 230px;
+      min-width: 230px;
+      height: 100%;
+      background: #ffffff;
+      border-right: 1px solid var(--border);
+      z-index: 4;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+
+    .timeline-row:hover .timeline-row-label { background: #f8fafc; }
+
+    .timeline-row-label img {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #e2e8f0;
+    }
+
+    .side-pill {
+      font-size: 0.65rem;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      text-transform: uppercase;
+    }
+    .side-pill.paternal { background: #dbeafe; color: #1e40af; }
+    .side-pill.maternal { background: #f3e8ff; color: #6b21a8; }
+
+    .timeline-track {
+      position: relative;
+      height: 100%;
+    }
+
+    .grid-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px dashed #e2e8f0;
+      pointer-events: none;
+    }
+
+    .lifespan-bar {
+      position: absolute;
+      top: 12px;
+      height: 30px;
+      border-radius: 6px;
+      color: #fff;
+      font-size: 0.76rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      padding: 0 10px;
+      white-space: nowrap;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.12);
+      cursor: pointer;
+      transition: filter 0.15s;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .lifespan-bar.paternal-bar {
+      background: linear-gradient(90deg, #2563eb, #3b82f6);
+    }
+
+    .lifespan-bar.maternal-bar {
+      background: linear-gradient(90deg, #9333ea, #a855f7);
+    }
+
+    .lifespan-bar.living {
+      border-right: 3px dashed #fde047;
+    }
+
+    .lifespan-bar.highlight {
+      outline: 3px solid #eab308;
+    }
+
+    .lifespan-bar:hover { filter: brightness(1.08); }
+
+    /* Sidebar Guide */
+    aside {
+      width: 270px;
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      padding: 16px;
+      overflow-y: auto;
+      font-size: 0.84rem;
+    }
+
+    aside h3 { font-size: 0.94rem; margin-bottom: 8px; }
+    aside ol { padding-left: 18px; color: #334155; display: flex; flex-direction: column; gap: 8px; }
+    aside .tip {
+      margin-top: 14px;
+      padding: 10px;
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      border-radius: 8px;
+      font-size: 0.79rem;
+      color: #166534;
+    }
+
+    /* Modal Form */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.5);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      background: var(--surface);
+      border-radius: 12px;
+      width: 100%;
+      max-width: 470px;
+      max-height: 90vh;
+      overflow-y: auto;
+      padding: 20px;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal h2 { font-size: 1.15rem; margin-bottom: 14px; }
+
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px; }
+    .form-group input, .form-group select, .form-group textarea {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+
+    .couple-box {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin: 12px 0;
+    }
+
+    .modal-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    @media print {
+      header, aside { display: none !important; }
+      #tree-viewport, #timeline-viewport { overflow: visible; padding: 0; background: none; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>🌳 Family Ancestry Tree</h1>
+    <p>📸 Photos saved in browser • 💾 Auto-saved</p>
+  </div>
+  <div class="toolbar">
+    <!-- Lineage Switcher -->
+    <div class="switcher-group" title="Switch Family Branch">
+      <button id="sideBothBtn" class="active both-tab" onclick="setSideFilter('both')">👨‍👩‍👧 Both Sides</button>
+      <button id="sidePaternalBtn" class="paternal-tab" onclick="setSideFilter('paternal')">🔵 Paternal</button>
+      <button id="sideMaternalBtn" class="maternal-tab" onclick="setSideFilter('maternal')">🟣 Maternal</button>
+    </div>
+
+    <!-- View Switcher -->
+    <div class="switcher-group">
+      <button id="viewTreeBtn" class="active" onclick="setView('tree')">🌳 Tree View</button>
+      <button id="viewTimeBtn" onclick="setView('timeline')">📅 Straight Time Chart</button>
+    </div>
+
+    <button class="primary" onclick="openModal('root')">＋ Add Root Person</button>
+    <button onclick="loadSampleFamily()">Sample Family</button>
+    <button onclick="exportJSON()">⬇ Export</button>
+    <button onclick="document.getElementById('importFile').click()">⬆ Import</button>
+    <input type="file" id="importFile" accept=".json" style="display:none" onchange="importJSON(event)" />
+    <button onclick="changeZoom(-0.15)">− Zoom</button>
+    <button onclick="changeZoom(0.15)">＋ Zoom</button>
+    <button onclick="window.print()">🖨 Print</button>
+    <button class="danger" onclick="clearAll()">Clear</button>
+    <input type="search" id="searchInput" placeholder="Search family..." oninput="renderActiveView()" />
+  </div>
+</header>
+
+<div class="workspace">
+  <!-- 1. Centered Generation Tree View -->
+  <div id="tree-viewport">
+    <div id="tree-canvas">
+      <svg id="tree-connectors"></svg>
+      <div id="trees-wrapper"></div>
+    </div>
+  </div>
+
+  <!-- 2. Straight Zoomable Time Chart View -->
+  <div id="timeline-viewport">
+    <div id="timeline-container"></div>
+  </div>
+
+  <aside>
+    <h3>How it works</h3>
+    <ol>
+      <li>Switch between <strong>Both Sides</strong>, <strong>🔵 Paternal</strong>, or <strong>🟣 Maternal</strong> in the top bar.</li>
+      <li>Add a root person for either side, or use <strong>+ Child</strong>, <strong>+ Parent</strong>, or <strong>+ Spouse</strong> on any card.</li>
+      <li>Married / Divorced couples appear as a <strong>joined card</strong> linked by 💍 / 💔.</li>
+      <li>Switch to <strong>📅 Straight Time Chart</strong> to view lifespans color-coded by Paternal (blue) and Maternal (purple) lines.</li>
+    </ol>
+    <div class="tip">
+      <strong>Tip:</strong> Hold <strong>Ctrl + Mouse Wheel</strong> on the Time Chart to zoom smoothly across centuries. Export JSON regularly as a backup.
+    </div>
+  </aside>
+</div>
+
+<!-- Add / Edit Person Modal -->
+<div class="modal-backdrop" id="personModal">
+  <div class="modal">
+    <h2 id="modalTitle">Add Person</h2>
+    <form id="personForm" onsubmit="savePerson(event)">
+      <input type="hidden" id="editId" />
+      <input type="hidden" id="relationMode" />
+      <input type="hidden" id="targetId" />
+
+      <div class="form-group">
+        <label>Family Lineage Side</label>
+        <select id="lineageSide">
+          <option value="paternal">🔵 Paternal Side (Father's Family)</option>
+          <option value="maternal">🟣 Maternal Side (Mother's Family)</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label>Photo (optional — blank uses silhouette)</label>
+        <input type="file" id="photoInput" accept="image/*" />
+      </div>
+
+      <div class="form-group">
+        <label>Full name *</label>
+        <input type="text" id="fullName" required placeholder="e.g. Eleanor Vance" />
+      </div>
+
+      <div style="display:flex; gap:10px;">
+        <div class="form-group" style="flex:1;">
+          <label>Birth date / year</label>
+          <input type="text" id="birthDate" placeholder="e.g. 1954 or May 12, 1954" />
+        </div>
+        <div class="form-group" style="flex:1;">
+          <label>Death date / year</label>
+          <input type="text" id="deathDate" placeholder="Leave blank if living" />
+        </div>
+      </div>
+
+      <div style="display:flex; gap:10px;">
+        <div class="form-group" style="flex:1;">
+          <label>Location</label>
+          <input type="text" id="location" placeholder="City, Country" />
+        </div>
+        <div class="form-group" style="flex:1;">
+          <label>Gender</label>
+          <select id="gender">
+            <option value="">—</option>
+            <option value="Female">Female</option>
+            <option value="Male">Male</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Marital status</label>
+        <select id="maritalStatus">
+          <option value="Single">Single</option>
+          <option value="Married">Married</option>
+          <option value="Divorced">Divorced</option>
+          <option value="Widowed">Widowed</option>
+        </select>
+      </div>
+
+      <div class="couple-box">
+        <div style="font-size:0.82rem; font-weight:700; margin-bottom:8px;">
+          💍 Joined couple section (when adding/editing a spouse)
+        </div>
+        <div class="form-group">
+          <label>Marriage / relationship date</label>
+          <input type="text" id="marriageDate" placeholder="e.g. 1982" />
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Joint / couple photo (optional)</label>
+          <input type="file" id="jointPhotoInput" accept="image/*" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Notes</label>
+        <textarea id="notes" rows="2" placeholder="Optional stories or details..."></textarea>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="deleteBtn" class="danger" style="display:none;" onclick="deletePerson()">Delete</button>
+        <div style="display:flex; gap:8px; margin-left:auto;">
+          <button type="button" onclick="closeModal()">Cancel</button>
+          <button type="submit" class="primary">Save Person</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  const STORAGE_KEY = 'family_ancestry_tree_v3';
+  const DEFAULT_AVATAR = "data:image/svg+xml;utf8," + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="#94a3b8"><rect width="64" height="64" fill="#e2e8f0"/><circle cx="32" cy="24" r="12"/><path d="M12 56c0-11 9-18 20-18s20 7 20 18"/></svg>`
+  );
+
+  let people = {};
+  let currentView = 'tree'; // 'tree' | 'timeline'
+  let sideFilter = 'both'; // 'both' | 'paternal' | 'maternal'
+  let treeZoom = 1;
+  let timelinePxPerYear = 8;
+
+  function init() {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      try { people = JSON.parse(saved); } catch (e) { people = {}; }
+    }
+    if (Object.keys(people).length === 0) {
+      loadSampleFamily(false);
+    } else {
+      renderActiveView();
+    }
+  }
+
+  function saveToStorage() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(people));
+  }
+
+  function uid() {
+    return 'p_' + Math.random().toString(36).substr(2, 9);
+  }
+
+  function setSideFilter(side) {
+    sideFilter = side;
+    document.getElementById('sideBothBtn').classList.toggle('active', side === 'both');
+    document.getElementById('sidePaternalBtn').classList.toggle('active', side === 'paternal');
+    document.getElementById('sideMaternalBtn').classList.toggle('active', side === 'maternal');
+    renderActiveView();
+  }
+
+  function setView(view) {
+    currentView = view;
+    document.getElementById('viewTreeBtn').classList.toggle('active', view === 'tree');
+    document.getElementById('viewTimeBtn').classList.toggle('active', view === 'timeline');
+
+    document.getElementById('tree-viewport').style.display = view === 'tree' ? 'flex' : 'none';
+    document.getElementById('timeline-viewport').style.display = view === 'timeline' ? 'block' : 'none';
+    renderActiveView();
+  }
+
+  function renderActiveView() {
+    if (currentView === 'tree') {
+      renderTree();
+    } else {
+      renderTimeline();
+    }
+  }
+
+  function readFileAsDataURL(fileInput) {
+    return new Promise((resolve) => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return resolve(null);
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function openModal(mode, targetId = null, presetSide = null) {
+    const modal = document.getElementById('personModal');
+    const form = document.getElementById('personForm');
+    form.reset();
+
+    document.getElementById('relationMode').value = mode;
+    document.getElementById('targetId').value = targetId || '';
+    document.getElementById('editId').value = '';
+    document.getElementById('deleteBtn').style.display = 'none';
+
+    const titles = {
+      root: 'Add Root Person',
+      child: 'Add Child',
+      parent: 'Add Parent',
+      spouse: 'Add Spouse / Partner',
+      edit: 'Edit Person'
+    };
+    document.getElementById('modalTitle').textContent = titles[mode] || 'Add Person';
+
+    // Default lineage side
+    if (presetSide) {
+      document.getElementById('lineageSide').value = presetSide;
+    } else if (targetId && people[targetId]) {
+      document.getElementById('lineageSide').value = people[targetId].side || 'paternal';
+    } else if (sideFilter === 'maternal') {
+      document.getElementById('lineageSide').value = 'maternal';
+    } else {
+      document.getElementById('lineageSide').value = 'paternal';
+    }
+
+    if (mode === 'spouse') {
+      document.getElementById('maritalStatus').value = 'Married';
+    }
+
+    if (mode === 'edit' && targetId && people[targetId]) {
+      const p = people[targetId];
+      document.getElementById('editId').value = p.id;
+      document.getElementById('lineageSide').value = p.side || 'paternal';
+      document.getElementById('fullName').value = p.name || '';
+      document.getElementById('birthDate').value = p.birthDate || '';
+      document.getElementById('deathDate').value = p.deathDate || '';
+      document.getElementById('location').value = p.location || '';
+      document.getElementById('gender').value = p.gender || '';
+      document.getElementById('maritalStatus').value = p.maritalStatus || 'Single';
+      document.getElementById('marriageDate').value = p.marriageDate || '';
+      document.getElementById('notes').value = p.notes || '';
+      document.getElementById('deleteBtn').style.display = 'inline-block';
+    }
+
+    modal.classList.add('open');
+  }
+
+  function closeModal() {
+    document.getElementById('personModal').classList.remove('open');
+  }
+
+  function deletePerson() {
+    const id = document.getElementById('editId').value;
+    if (!id || !people[id]) return;
+    if (!confirm(`Remove ${people[id].name} from the tree?`)) return;
+
+    const p = people[id];
+    if (p.spouseId && people[p.spouseId]) {
+      people[p.spouseId].spouseId = null;
+    }
+    (p.parentIds || []).forEach(pid => {
+      if (people[pid]) {
+        people[pid].childrenIds = (people[pid].childrenIds || []).filter(cid => cid !== id);
+      }
+    });
+    (p.childrenIds || []).forEach(cid => {
+      if (people[cid]) {
+        people[cid].parentIds = (people[cid].parentIds || []).filter(pid => pid !== id);
+      }
+    });
+
+    delete people[id];
+    saveToStorage();
+    closeModal();
+    renderActiveView();
+  }
+
+  async function savePerson(e) {
+    e.preventDefault();
+    const mode = document.getElementById('relationMode').value;
+    const targetId = document.getElementById('targetId').value;
+    const editId = document.getElementById('editId').value;
+
+    const photoData = await readFileAsDataURL(document.getElementById('photoInput'));
+    const jointPhotoData = await readFileAsDataURL(document.getElementById('jointPhotoInput'));
+
+    const existing = editId ? people[editId] : null;
+    const id = editId || uid();
+
+    const personObj = {
+      id,
+      side: document.getElementById('lineageSide').value || 'paternal',
+      name: document.getElementById('fullName').value.trim(),
+      birthDate: document.getElementById('birthDate').value.trim(),
+      deathDate: document.getElementById('deathDate').value.trim(),
+      location: document.getElementById('location').value.trim(),
+      gender: document.getElementById('gender').value,
+      maritalStatus: document.getElementById('maritalStatus').value,
+      marriageDate: document.getElementById('marriageDate').value.trim(),
+      notes: document.getElementById('notes').value.trim(),
+      photo: photoData || (existing ? existing.photo : ''),
+      jointPhoto: jointPhotoData || (existing ? existing.jointPhoto : ''),
+      spouseId: existing ? existing.spouseId : null,
+      parentIds: existing ? [...(existing.parentIds || [])] : [],
+      childrenIds: existing ? [...(existing.childrenIds || [])] : []
+    };
+
+    people[id] = personObj;
+
+    if (mode === 'spouse' && targetId && people[targetId]) {
+      const partner = people[targetId];
+      partner.spouseId = id;
+      personObj.spouseId = partner.id;
+      personObj.side = partner.side || personObj.side;
+      if (personObj.maritalStatus === 'Single') personObj.maritalStatus = 'Married';
+      partner.maritalStatus = personObj.maritalStatus;
+      if (personObj.marriageDate) partner.marriageDate = personObj.marriageDate;
+      if (personObj.jointPhoto) partner.jointPhoto = personObj.jointPhoto;
+
+      (partner.childrenIds || []).forEach(cid => {
+        if (!personObj.childrenIds.includes(cid)) personObj.childrenIds.push(cid);
+        if (people[cid] && !people[cid].parentIds.includes(id)) {
+          people[cid].parentIds.push(id);
+        }
+      });
+    }
+
+    if (mode === 'child' && targetId && people[targetId]) {
+      const parent = people[targetId];
+      personObj.side = parent.side || personObj.side;
+      if (!parent.childrenIds.includes(id)) parent.childrenIds.push(id);
+      if (!personObj.parentIds.includes(parent.id)) personObj.parentIds.push(parent.id);
+
+      if (parent.spouseId && people[parent.spouseId]) {
+        const spouse = people[parent.spouseId];
+        if (!spouse.childrenIds.includes(id)) spouse.childrenIds.push(id);
+        if (!personObj.parentIds.includes(spouse.id)) personObj.parentIds.push(spouse.id);
+      }
+    }
+
+    if (mode === 'parent' && targetId && people[targetId]) {
+      const child = people[targetId];
+      personObj.side = child.side || personObj.side;
+      if (!personObj.childrenIds.includes(child.id)) personObj.childrenIds.push(child.id);
+      if (!child.parentIds.includes(id)) child.parentIds.push(id);
+
+      if (child.parentIds.length === 2) {
+        const otherParent = people[child.parentIds[0]];
+        if (otherParent && otherParent.id !== id && !otherParent.spouseId) {
+          otherParent.spouseId = id;
+          personObj.spouseId = otherParent.id;
+          otherParent.maritalStatus = 'Married';
+          personObj.maritalStatus = 'Married';
+        }
+      }
+    }
+
+    if (mode === 'edit' && personObj.spouseId && people[personObj.spouseId]) {
+      const sp = people[personObj.spouseId];
+      sp.side = personObj.side;
+      if (jointPhotoData) sp.jointPhoto = jointPhotoData;
+      if (personObj.marriageDate) sp.marriageDate = personObj.marriageDate;
+      sp.maritalStatus = personObj.maritalStatus;
+    }
+
+    saveToStorage();
+    closeModal();
+    renderActiveView();
+  }
+
+  /* =========================================================
+     VIEW 1: CENTER-ALIGNED GENERATION TREE (PATERNAL & MATERNAL)
+     ========================================================= */
+  function renderTree() {
+    const wrapper = document.getElementById('trees-wrapper');
+    wrapper.innerHTML = '';
+
+    const sidesToRender = sideFilter === 'both' ? ['paternal', 'maternal'] : [sideFilter];
+    const query = document.getElementById('searchInput').value.trim().toLowerCase();
+
+    sidesToRender.forEach(side => {
+      const section = document.createElement('div');
+      section.className = 'lineage-section';
+
+      const banner = document.createElement('div');
+      banner.className = `lineage-banner ${side}`;
+      banner.innerHTML = side === 'paternal'
+        ? `🔵 Paternal Side (Father's Tree) <button style="margin-left:8px; font-size:0.75rem;" onclick="openModal('root', null, 'paternal')">+ Add</button>`
+        : `🟣 Maternal Side (Mother's Tree) <button style="margin-left:8px; font-size:0.75rem;" onclick="openModal('root', null, 'maternal')">+ Add</button>`;
+      section.appendChild(banner);
+
+      const sidePeople = Object.values(people).filter(p => (p.side || 'paternal') === side);
+      const rootRow = document.createElement('div');
+      rootRow.className = 'tree-root-row';
+
+      if (sidePeople.length === 0) {
+        rootRow.innerHTML = `<div style="color:#64748b; font-size:0.88rem; padding:24px;">No members on the ${side} side yet.</div>`;
+        section.appendChild(rootRow);
+        wrapper.appendChild(section);
+        return;
+      }
+
+      const sideIds = new Set(sidePeople.map(p => p.id));
+      const visitedRoots = new Set();
+      const roots = [];
+
+      sidePeople.forEach(p => {
+        const hasParents = p.parentIds && p.parentIds.some(pid => sideIds.has(pid));
+        const spouseHasParents = p.spouseId && people[p.spouseId] &&
+          people[p.spouseId].parentIds && people[p.spouseId].parentIds.some(pid => sideIds.has(pid));
+
+        if (!hasParents && !spouseHasParents) {
+          const pairKey = [p.id, p.spouseId].filter(Boolean).sort().join('_');
+          if (!visitedRoots.has(pairKey)) {
+            visitedRoots.add(pairKey);
+            roots.push(p);
+          }
+        }
+      });
+
+      const renderedIds = new Set();
+      roots.forEach(rootPerson => {
+        const branchEl = buildBranch(rootPerson, renderedIds, query, null, side);
+        if (branchEl) rootRow.appendChild(branchEl);
+      });
+
+      section.appendChild(rootRow);
+      wrapper.appendChild(section);
+    });
+
+    requestAnimationFrame(drawConnectorLines);
+  }
+
+  function buildPersonUnit(p) {
+    const dates = [p.birthDate ? `b. ${p.birthDate}` : '', p.deathDate ? `d. ${p.deathDate}` : '']
+      .filter(Boolean).join(' • ');
+
+    return `
+      <div class="person-unit">
+        <img class="avatar" src="${p.photo || DEFAULT_AVATAR}" alt="${p.name}" />
+        <div class="person-name">${p.name}</div>
+        ${dates ? `<div class="person-meta">${dates}</div>` : ''}
+        ${p.location ? `<div class="person-meta">📍 ${p.location}</div>` : ''}
+        <div class="card-actions">
+          <button onclick="openModal('child', '${p.id}')">+ Child</button>
+          <button onclick="openModal('parent', '${p.id}')">+ Parent</button>
+          ${!p.spouseId ? `<button onclick="openModal('spouse', '${p.id}')">+ Spouse</button>` : ''}
+          <button onclick="openModal('edit', '${p.id}')">Edit</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildBranch(person, renderedIds, query, parentCardId = null, side = 'paternal') {
+    if (!person || renderedIds.has(person.id)) return null;
+    renderedIds.add(person.id);
+
+    const spouse = person.spouseId ? people[person.spouseId] : null;
+    if (spouse) renderedIds.add(spouse.id);
+
+    const branch = document.createElement('div');
+    branch.className = 'family-branch';
+
+    const card = document.createElement('div');
+    card.className = `node-card ${side}-card`;
+    const cardId = 'card_' + person.id;
+    card.dataset.cardId = cardId;
+    card.dataset.side = side;
+    if (parentCardId) card.dataset.parentCardId = parentCardId;
+
+    if (query) {
+      const matchSelf = person.name.toLowerCase().includes(query) || (person.location || '').toLowerCase().includes(query);
+      const matchSpouse = spouse && (spouse.name.toLowerCase().includes(query) || (spouse.location || '').toLowerCase().includes(query));
+      if (matchSelf || matchSpouse) card.classList.add('highlight');
+    }
+
+    if (spouse) {
+      const icon = (person.maritalStatus === 'Divorced' || spouse.maritalStatus === 'Divorced') ? '💔' : '💍';
+      const jointImg = person.jointPhoto || spouse.jointPhoto;
+      const mDate = person.marriageDate || spouse.marriageDate;
+
+      card.innerHTML = `
+        ${buildPersonUnit(person)}
+        <div class="couple-divider">
+          <span>${icon}</span>
+          ${mDate ? `<span style="font-size:0.68rem; color:#64748b;">${mDate}</span>` : ''}
+          ${jointImg ? `<img class="joint-photo" src="${jointImg}" alt="Couple" />` : ''}
+        </div>
+        ${buildPersonUnit(spouse)}
+      `;
+    } else {
+      card.innerHTML = buildPersonUnit(person);
+    }
+
+    branch.appendChild(card);
+
+    const childIdSet = new Set([...(person.childrenIds || [])]);
+    if (spouse && spouse.childrenIds) {
+      spouse.childrenIds.forEach(cid => childIdSet.add(cid));
+    }
+
+    const children = Array.from(childIdSet)
+      .map(cid => people[cid])
+      .filter(c => c && (c.side || 'paternal') === side);
+
+    if (children.length > 0) {
+      const genRow = document.createElement('div');
+      genRow.className = 'generation-row';
+
+      children.forEach(child => {
+        const childBranch = buildBranch(child, renderedIds, query, cardId, side);
+        if (childBranch) genRow.appendChild(childBranch);
+      });
+
+      if (genRow.children.length > 0) {
+        branch.appendChild(genRow);
+      }
+    }
+
+    return branch;
+  }
+
+  function drawConnectorLines() {
+    const canvas = document.getElementById('tree-canvas');
+    const svg = document.getElementById('tree-connectors');
+    svg.innerHTML = '';
+
+    const canvasRect = canvas.getBoundingClientRect();
+    const scale = treeZoom || 1;
+
+    svg.setAttribute('width', canvas.offsetWidth);
+    svg.setAttribute('height', canvas.offsetHeight);
+
+    const childCards = document.querySelectorAll('.node-card[data-parent-card-id]');
+
+    childCards.forEach(childCard => {
+      const parentCardId = childCard.dataset.parentCardId;
+      const parentCard = document.querySelector(`.node-card[data-card-id="${parentCardId}"]`);
+      if (!parentCard) return;
+
+      const pRect = parentCard.getBoundingClientRect();
+      const cRect = childCard.getBoundingClientRect();
+
+      const startX = (pRect.left - canvasRect.left + pRect.width / 2) / scale;
+      const startY = (pRect.bottom - canvasRect.top) / scale;
+
+      const endX = (cRect.left - canvasRect.left + cRect.width / 2) / scale;
+      const endY = (cRect.top - canvasRect.top) / scale;
+
+      const midY = startY + (endY - startY) / 2;
+
+      const strokeColor = childCard.dataset.side === 'maternal' ? '#c084fc' : '#93c5fd';
+
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', `M ${startX} ${startY} L ${startX} ${midY} L ${endX} ${midY} L ${endX} ${endY}`);
+      path.setAttribute('stroke', strokeColor);
+      path.setAttribute('stroke-width', '2.2');
+      path.setAttribute('fill', 'none');
+
+      svg.appendChild(path);
+    });
+  }
+
+  /* =========================================================
+     VIEW 2: STRAIGHT ZOOMABLE TIME CHART
+     ========================================================= */
+  function extractYear(dateStr) {
+    if (!dateStr) return null;
+    const match = String(dateStr).match(/\b(1[0-9]{3}|20[0-9]{2})\b/);
+    return match ? parseInt(match[1], 10) : null;
+  }
+
+  function renderTimeline() {
+    const container = document.getElementById('timeline-container');
+    container.innerHTML = '';
+
+    const currentYear = new Date().getFullYear();
+    const query = document.getElementById('searchInput').value.trim().toLowerCase();
+
+    const filteredPeople = Object.values(people).filter(p => {
+      if (sideFilter === 'both') return true;
+      return (p.side || 'paternal') === sideFilter;
+    });
+
+    const parsedList = filteredPeople.map(p => {
+      const bYear = extractYear(p.birthDate);
+      const dYear = extractYear(p.deathDate);
+      return {
+        ...p,
+        bYear,
+        dYear,
+        isLiving: bYear !== null && dYear === null && !p.deathDate,
+        endYear: dYear !== null ? dYear : (bYear !== null ? currentYear : null)
+      };
+    }).sort((a, b) => {
+      const sideOrder = (a.side === b.side) ? 0 : (a.side === 'paternal' ? -1 : 1);
+      if (sideFilter === 'both' && sideOrder !== 0) return sideOrder;
+      return (a.bYear || 9999) - (b.bYear || 9999);
+    });
+
+    if (parsedList.length === 0) {
+      container.innerHTML = `<div style="padding:40px; color:#64748b;">No family members found for this filter.</div>`;
+      return;
+    }
+
+    const validYears = parsedList.flatMap(p => [p.bYear, p.endYear]).filter(y => y !== null);
+    const minYear = validYears.length ? Math.floor((Math.min(...validYears) - 10) / 10) * 10 : 1900;
+    const maxYear = validYears.length ? Math.ceil((Math.max(...validYears, currentYear) + 5) / 10) * 10 : currentYear + 5;
+
+    const totalYears = Math.max(20, maxYear - minYear);
+    const trackWidth = totalYears * timelinePxPerYear;
+
+    let step = 10;
+    if (timelinePxPerYear >= 18) step = 5;
+    if (timelinePxPerYear >= 30) step = 2;
+    if (timelinePxPerYear <= 4) step = 20;
+
+    const header = document.createElement('div');
+    header.className = 'timeline-header';
+    header.style.width = `${230 + trackWidth}px`;
+
+    const labelCol = document.createElement('div');
+    labelCol.className = 'timeline-label-col';
+    labelCol.textContent = `Family Member (${Math.round(timelinePxPerYear)}px/yr)`;
+    header.appendChild(labelCol);
+
+    const axis = document.createElement('div');
+    axis.className = 'timeline-axis';
+    axis.style.width = `${trackWidth}px`;
+
+    for (let y = minYear; y <= maxYear; y += step) {
+      const tick = document.createElement('div');
+      tick.className = 'year-tick';
+      tick.style.left = `${(y - minYear) * timelinePxPerYear}px`;
+      tick.textContent = y;
+      axis.appendChild(tick);
+    }
+    header.appendChild(axis);
+    container.appendChild(header);
+
+    parsedList.forEach(p => {
+      const side = p.side || 'paternal';
+      const row = document.createElement('div');
+      row.className = 'timeline-row';
+      row.style.width = `${230 + trackWidth}px`;
+
+      const rowLabel = document.createElement('div');
+      rowLabel.className = 'timeline-row-label';
+      rowLabel.onclick = () => openModal('edit', p.id);
+      rowLabel.innerHTML = `
+        <img src="${p.photo || DEFAULT_AVATAR}" alt="${p.name}" />
+        <div style="overflow:hidden; flex:1;">
+          <div style="display:flex; align-items:center; gap:5px;">
+            <span class="side-pill ${side}">${side === 'maternal' ? 'M' : 'P'}</span>
+            <span style="font-size:0.82rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${p.name}</span>
+          </div>
+          <div style="font-size:0.7rem; color:#64748b;">
+            ${p.bYear ? p.bYear : '?'} – ${p.dYear ? p.dYear : (p.bYear ? 'Present' : '?')}
+          </div>
+        </div>
+      `;
+      row.appendChild(rowLabel);
+
+      const track = document.createElement('div');
+      track.className = 'timeline-track';
+      track.style.width = `${trackWidth}px`;
+
+      for (let y = minYear; y <= maxYear; y += step) {
+        const gl = document.createElement('div');
+        gl.className = 'grid-line';
+        gl.style.left = `${(y - minYear) * timelinePxPerYear}px`;
+        track.appendChild(gl);
+      }
+
+      if (p.bYear !== null) {
+        const leftPx = (p.bYear - minYear) * timelinePxPerYear;
+        const spanYears = Math.max(1, p.endYear - p.bYear);
+        const widthPx = Math.max(28, spanYears * timelinePxPerYear);
+
+        const bar = document.createElement('div');
+        bar.className = `lifespan-bar ${side}-bar ${p.isLiving ? 'living' : ''}`;
+        if (query && (p.name.toLowerCase().includes(query) || (p.location || '').toLowerCase().includes(query))) {
+          bar.classList.add('highlight');
+        }
+
+        bar.style.left = `${leftPx}px`;
+        bar.style.width = `${widthPx}px`;
+        bar.title = `${p.name} (${side}) • ${p.bYear} – ${p.isLiving ? 'Present' : p.endYear}`;
+        bar.textContent = `${p.name} (${p.bYear}–${p.isLiving ? 'Present' : p.endYear})`;
+        bar.onclick = () => openModal('edit', p.id);
+
+        track.appendChild(bar);
+      } else {
+        const note = document.createElement('div');
+        note.style.cssText = 'position:absolute; left:12px; top:18px; font-size:0.75rem; color:#94a3b8; font-style:italic;';
+        note.textContent = 'No birth year entered (click name to edit)';
+        track.appendChild(note);
+      }
+
+      row.appendChild(track);
+      container.appendChild(row);
+    });
+  }
+
+  /* =========================================================
+     ZOOM CONTROLS
+     ========================================================= */
+  function changeZoom(delta) {
+    if (currentView === 'tree') {
+      treeZoom = Math.min(1.8, Math.max(0.4, +(treeZoom + delta).toFixed(2)));
+      const canvas = document.getElementById('tree-canvas');
+      canvas.style.transform = `scale(${treeZoom})`;
+      setTimeout(drawConnectorLines, 160);
+    } else {
+      const stepDelta = delta > 0 ? 3 : -3;
+      timelinePxPerYear = Math.min(45, Math.max(3, timelinePxPerYear + stepDelta));
+      renderTimeline();
+    }
+  }
+
+  document.getElementById('timeline-viewport').addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      changeZoom(e.deltaY < 0 ? 0.15 : -0.15);
+    }
+  }, { passive: false });
+
+  /* =========================================================
+     EXPORT / IMPORT / CLEAR / SAMPLE
+     ========================================================= */
+  function exportJSON() {
+    const blob = new Blob([JSON.stringify(people, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'family-ancestry-tree-paternal-maternal.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function importJSON(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        people = JSON.parse(reader.result);
+        saveToStorage();
+        renderActiveView();
+      } catch (err) {
+        alert('Invalid JSON file.');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function clearAll() {
+    if (!confirm('Clear the entire family tree (both paternal and maternal sides)?')) return;
+    people = {};
+    saveToStorage();
+    renderActiveView();
+  }
+
+  function loadSampleFamily(askConfirm = true) {
+    if (askConfirm && Object.keys(people).length > 0 && !confirm('Replace current tree with sample family?')) return;
+
+    people = {
+      // Paternal Side
+      p1: {
+        id: 'p1', side: 'paternal', name: 'Arthur Pendelton', birthDate: '1945', deathDate: '2018',
+        location: 'Boston, MA', gender: 'Male', maritalStatus: 'Married',
+        marriageDate: '1968', spouseId: 'p2', parentIds: [], childrenIds: ['p3', 'p5']
+      },
+      p2: {
+        id: 'p2', side: 'paternal', name: 'Clara Hughes', birthDate: '1948', deathDate: '',
+        location: 'Boston, MA', gender: 'Female', maritalStatus: 'Married',
+        marriageDate: '1968', spouseId: 'p1', parentIds: [], childrenIds: ['p3', 'p5']
+      },
+      p3: {
+        id: 'p3', side: 'paternal', name: 'David Pendelton', birthDate: '1971', deathDate: '',
+        location: 'Chicago, IL', gender: 'Male', maritalStatus: 'Married',
+        marriageDate: '1998', spouseId: 'p4', parentIds: ['p1', 'p2'], childrenIds: ['p6', 'p7']
+      },
+      p4: {
+        id: 'p4', side: 'paternal', name: 'Elena Rostova', birthDate: '1973', deathDate: '',
+        location: 'Chicago, IL', gender: 'Female', maritalStatus: 'Married',
+        marriageDate: '1998', spouseId: 'p3', parentIds: [], childrenIds: ['p6', 'p7']
+      },
+      p5: {
+        id: 'p5', side: 'paternal', name: 'Sarah Pendelton', birthDate: '1975', deathDate: '',
+        location: 'Seattle, WA', gender: 'Female', maritalStatus: 'Single',
+        spouseId: null, parentIds: ['p1', 'p2'], childrenIds: []
+      },
+      p6: {
+        id: 'p6', side: 'paternal', name: 'Maya Pendelton', birthDate: '2001', deathDate: '',
+        location: 'Chicago, IL', gender: 'Female', maritalStatus: 'Single',
+        spouseId: null, parentIds: ['p3', 'p4'], childrenIds: []
+      },
+      p7: {
+        id: 'p7', side: 'paternal', name: 'Leo Pendelton', birthDate: '2004', deathDate: '',
+        location: 'Chicago, IL', gender: 'Male', maritalStatus: 'Single',
+        spouseId: null, parentIds: ['p3', 'p4'], childrenIds: []
+      },
+
+      // Maternal Side
+      m1: {
+        id: 'm1', side: 'maternal', name: 'Victor Rostov', birthDate: '1944', deathDate: '2012',
+        location: 'Minneapolis, MN', gender: 'Male', maritalStatus: 'Married',
+        marriageDate: '1970', spouseId: 'm2', parentIds: [], childrenIds: ['m3', 'm5']
+      },
+      m2: {
+        id: 'm2', side: 'maternal', name: 'Nadia Volkova', birthDate: '1949', deathDate: '',
+        location: 'Minneapolis, MN', gender: 'Female', maritalStatus: 'Married',
+        marriageDate: '1970', spouseId: 'm1', parentIds: [], childrenIds: ['m3', 'm5']
+      },
+      m3: {
+        id: 'm3', side: 'maternal', name: 'Elena Rostova', birthDate: '1973', deathDate: '',
+        location: 'Chicago, IL', gender: 'Female', maritalStatus: 'Married',
+        marriageDate: '1998', spouseId: 'm4', parentIds: ['m1', 'm2'], childrenIds: ['m6']
+      },
+      m4: {
+        id: 'm4', side: 'maternal', name: 'David Pendelton', birthDate: '1971', deathDate: '',
+        location: 'Chicago, IL', gender: 'Male', maritalStatus: 'Married',
+        marriageDate: '1998', spouseId: 'm3', parentIds: [], childrenIds: ['m6']
+      },
+      m5: {
+        id: 'm5', side: 'maternal', name: 'Alexei Rostov', birthDate: '1977', deathDate: '',
+        location: 'Denver, CO', gender: 'Male', maritalStatus: 'Single',
+        spouseId: null, parentIds: ['m1', 'm2'], childrenIds: []
+      },
+      m6: {
+        id: 'm6', side: 'maternal', name: 'Maya Pendelton', birthDate: '2001', deathDate: '',
+        location: 'Chicago, IL', gender: 'Female', maritalStatus: 'Single',
+        spouseId: null, parentIds: ['m3', 'm4'], childrenIds: []
+      }
+    };
+
+    saveToStorage();
+    renderActiveView();
+  }
+
+  window.addEventListener('resize', () => {
+    if (currentView === 'tree') drawConnectorLines();
+  });
+  window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

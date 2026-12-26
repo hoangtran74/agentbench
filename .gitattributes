@@ -1,0 +1,10 @@
+# Shell scripts and Docker files must keep LF endings on every checkout.
+# A CRLF docker-entrypoint.sh makes its shebang "#!/bin/sh\r", and the
+# container then fails at startup with:
+#   exec /app/docker-entrypoint.sh: no such file or directory
+# (Windows git with core.autocrlf=true rewrites them on checkout
+# unless eol=lf is pinned here. The Dockerfile also strips CR at
+# build time as a second line of defence.)
+*.sh text eol=lf
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf
