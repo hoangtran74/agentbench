@@ -8,10 +8,9 @@ __pycache__/
 *.pyc
 *.muse-github-snapshot-sync.json
 # Single source of truth: workspace/ is the ONLY tracked workspace
-# tree. It is also the live runtime folder,
-# bind-mounted to /app/workspace; the Dockerfile copies it to
-# /app/workspace-image and startup seeds missing-only from that image
-# copy into the live bind mount, never overwriting/deleting files.
+# tree. It is also the live runtime folder, bind-mounted to the one
+# Docker workspace root /app/workspace (Dockerfile: COPY workspace
+# ./workspace). No seed/cache workspace path exists.
 # Runtime state inside workspace/ stays untracked:
 workspace/.logs/
 workspace/.twelfth/

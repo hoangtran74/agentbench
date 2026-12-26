@@ -193,31 +193,14 @@ CATEGORIES = {
 }
 _WORKSPACE_SEED_NOTICE = ""
 
-def _seed_empty_workspace():
-    """Seed an empty bind-mounted workspace from the image seed.
+def _check_workspace_root():
+    """One workspace root only: /app/workspace in Docker.
 
-    Compose bind-mounts host ./workspace over /app/workspace, shadowing
-    the workspace seed baked into the image. If that host folder is new
-    or empty, localhost therefore showed an empty workspace (only empty
-    category dirs were created) even though the image contained agents,
-    tools, apps and data. The Dockerfile copies tracked workspace/
-    to /app/workspace-image (outside the mount); startup copies any
-    missing files from that image copy into the live workspace.
-
-    Seeding is missing-only and runs at startup for empty, partial
-    AND populated workspaces alike (Hoang, Dec 25: localhost still
-    empty). The old gate returned as soon as ANY of agents/apps/tools
-    held a file, so a partial bind mount -- e.g. only a Mark-LVIII
-    placeholder, or only runtime data -- suppressed seeding forever
-    and every recreate still showed an empty workspace; the later
-    structure seeding only ran when Files/Apps was opened, so the
-    host ./workspace folder itself stayed empty. Existing files are
-    never overwritten or deleted; only absent seed files are copied.
-    Secret/runtime files are never copied, except the empty
-    Mark-LVIII config template (no key) at its exact live path
-    apps/Mark-LVIII/config/api_keys.json, which Mark needs present
-    and writable to initialise (Engine/.env key-pull or manual GUI
-    entry then fills it; an existing config is never touched).
+    Tracked workspace/ in the repo is bind-mounted to /app/workspace
+    by compose (and copied there in the image for plain docker run).
+    There is no seed/cache workspace path. If that root is effectively
+    empty, say so plainly with the recovery -- never silently show an
+    empty Files section. Existing files are never overwritten/deleted.
     """
     global _WORKSPACE_SEED_NOTICE
     try:
@@ -231,106 +214,23 @@ def _seed_empty_workspace():
                 if any(n not in (".gitkeep", ".write-probe") for n in names):
                     return True
             return False
-        _was_empty = not any(_category_has_files(c) for c in ("agents", "apps", "tools"))
-        seed_dir = ""
-        # Single source: tracked workspace/ only. In Docker its image
-        # copy is /app/workspace-image (bind mount shadows ./workspace);
-        # in a repo checkout BASE_DIR/workspace is that same tree and
-        # is skipped when it IS the live workspace.
-        for cand in (os.environ.get("AGENTBENCH_WORKSPACE_IMAGE") or "",
-                     os.path.join(BASE_DIR, "workspace")):
-            if cand and os.path.isdir(cand) and \
-                    os.path.realpath(cand) != os.path.realpath(WORKSPACE_DIR) and \
-                    any(names for _r, _d, names in os.walk(cand)):
-                seed_dir = cand
-                break
-        if not seed_dir:
+        if not any(_category_has_files(c)
+                   for c in ("agents", "apps", "tools")):
             _WORKSPACE_SEED_NOTICE = (
-                "WARNING: workspace is empty and no workspace image copy was "
-                "found beside the app. Check you are running docker "
-                "compose from the repo root so ./workspace is the folder "
-                "you expect; do NOT run 'docker compose down -v'.")
+                f"WARNING: workspace root {WORKSPACE_DIR} is effectively "
+                "empty. In Docker that root is host ./workspace "
+                "bind-mounted to /app/workspace; run compose from the "
+                "repo root whose ./workspace holds your files, or "
+                "restore the tracked tree with 'git restore -- "
+                "workspace', then 'docker compose up --build "
+                "--force-recreate'. Do NOT run 'docker compose down -v'.")
             print("[agentbench] " + _WORKSPACE_SEED_NOTICE, flush=True)
-            return 0
-        skip_dirs = {"__pycache__", ".venv", ".logs", ".twelfth", ".git"}
-        skip_files = {"api_keys.json", "engine_config.json", "token.json",
-                      "client_secrets.json"}
-        # Media/sessions stay in the preview (Hoang): seed structure
-        # and features only, never old preview session/media metadata.
-        skip_rels = {"data/chat_sessions.json",
-                     "data/chat_project_folders.json",
-                     "data/media_project_folders.json",
-                     "data/movies.json", "data/character_sheets.json",
-                     "data/voice_profiles.json",
-                     "data/preview_export.json"}
-        copied = 0
-        for root, dirs, names in os.walk(seed_dir):
-            dirs[:] = [d for d in dirs if d not in skip_dirs]
-            rel_root = os.path.relpath(root, seed_dir)
-            dest_root = WORKSPACE_DIR if rel_root == "." else os.path.join(
-                WORKSPACE_DIR, rel_root)
-            os.makedirs(dest_root, exist_ok=True)
-            for name in names:
-                rel_name = name if rel_root == "." else \
-                    (rel_root.replace(os.sep, "/") + "/" + name)
-                if rel_name in skip_rels or name.startswith(".env") or \
-                        (name in skip_files and rel_name !=
-                         "apps/Mark-LVIII/config/api_keys.json"):
-                    continue
-                src = os.path.join(root, name)
-                dest = os.path.join(dest_root, name)
-                if os.path.islink(src) or os.path.exists(dest):
-                    continue  # missing-only: never overwrite/delete
-                # Pruned tombstones stay in the tracked seed only
-                # (snapshot cannot delete); preview does not show them.
-                if rel_name.startswith(("agents/", "tools/")):
-                    meta = src if name.endswith(".json") else \
-                        (src[:-3] + ".json" if name.endswith(".py") else "")
-                    try:
-                        with open(meta, encoding="utf-8") as fh:
-                            if json.load(fh).get("removed"):
-                                continue
-                    except Exception:
-                        pass
-                try:
-                    shutil.copy2(src, dest)
-                    if rel_name == "apps/Mark-LVIII/config/api_keys.json":
-                        try:
-                            os.chmod(dest, 0o600)
-                        except OSError:
-                            pass
-                    copied += 1
-                except OSError as exc:
-                    print(f"[agentbench] seed copy skipped {src}: {exc}",
-                          flush=True)
-        _mark_cfg = os.path.join(WORKSPACE_DIR, "apps", "Mark-LVIII",
-                                 "config", "api_keys.json")
-        if os.path.exists(_mark_cfg):
-            try:  # tighten only; manual config content untouched
-                os.chmod(_mark_cfg, 0o600)
-            except OSError:
-                pass
-        print(f"[agentbench] workspace seed: workspace={WORKSPACE_DIR} "
-              f"seed={seed_dir} copied_missing={copied} "
-              f"was_effectively_empty={_was_empty} "
-              "(missing-only, never overwrite/delete)", flush=True)
-        if _was_empty:
-            _WORKSPACE_SEED_NOTICE = (
-                f"WARNING: workspace {WORKSPACE_DIR} was effectively empty (the compose "
-                f"bind mount shadows the image seed), so {copied} seed "
-                "file(s) (agents/tools/apps/data) were copied in; existing "
-                "files are never overwritten. If you expected your previous "
-                "files, check docker compose is running from the repo root "
-                "whose ./workspace holds them. Do NOT run "
-                "'docker compose down -v' (it deletes the Engine config "
-                "volume with saved keys).")
-            print("[agentbench] " + _WORKSPACE_SEED_NOTICE, flush=True)
-        return copied
+        else:
+            print(f"[agentbench] workspace root: {WORKSPACE_DIR}",
+                  flush=True)
     except OSError as exc:
-        # _ensure_workspace() below reports unreadable mounts plainly.
-        print(f"[agentbench] empty-workspace seed skipped: {exc}",
+        print(f"[agentbench] workspace root check skipped: {exc}",
               flush=True)
-        return 0
 
 def _ensure_workspace():
     """Create workspace category dirs, or fail plainly (no traceback).
@@ -373,7 +273,7 @@ def _ensure_workspace():
             file=sys.stderr,
         )
         raise SystemExit(1)
-_seed_empty_workspace()
+_check_workspace_root()
 _ensure_workspace()
 
 
@@ -4006,15 +3906,17 @@ def seed_builtin_apps():
     Root cause of "localhost apps missing lots of features": compose
     bind-mounts host ./workspace over the image seed, so apps that only
     exist in the image/preview (youtube_ai_console, ancestry_tree, ...)
-    never reach localhost. Tracked workspace/apps is copied in the
-    image to /app/workspace-image/apps (outside the mount); copy any missing
-    builtin from there. Never overwrite an existing app with files, never resurrect
-    a deleted (tombstoned) app, never copy secret files."""
+    never reach localhost. The tracked workspace/ tree is the live
+    /app/workspace root itself, so there is no second source to copy
+    from; this only runs when a repo checkout workspace differs from
+    the live root. Never overwrite, never resurrect tombstones."""
     try:
         import shutil as _sh
-        _img = os.environ.get("AGENTBENCH_WORKSPACE_IMAGE") or os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "workspace")
-        seed_dir = os.path.join(_img, "apps")
+        seed_dir = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "workspace", "apps")
+        if os.path.realpath(os.path.dirname(seed_dir)) == \
+                os.path.realpath(WORKSPACE_DIR):
+            return  # live root is the tracked tree; nothing to copy
         if not os.path.isdir(seed_dir):
             return
         try:
@@ -4068,10 +3970,10 @@ def seed_workspace_structure():
     overwrite/delete, never copy secrets or session/media metadata,
     never seed pruned-agent/tool tombstones into a fresh tree."""
     try:
-        seed_dir = os.environ.get("AGENTBENCH_WORKSPACE_IMAGE") or os.path.join(
-            BASE_DIR, "workspace")
-        if not os.path.isdir(seed_dir):
-            return
+        seed_dir = os.path.join(BASE_DIR, "workspace")
+        if not os.path.isdir(seed_dir) or \
+                os.path.realpath(seed_dir) == os.path.realpath(WORKSPACE_DIR):
+            return  # live root is the tracked tree; nothing to copy
         skip_rels = {"data/chat_sessions.json",
                      "data/chat_project_folders.json",
                      "data/media_project_folders.json",
@@ -7733,8 +7635,7 @@ def api_get_files():
             "workspace_path": WORKSPACE_DIR,
             "host_workspace_path": "./workspace",
             "workspace_rel_prefix": "workspace",
-            "workspace_image_path": os.environ.get(
-                "AGENTBENCH_WORKSPACE_IMAGE", "/app/workspace-image"),
+            "workspace_root": WORKSPACE_DIR,
             "structure": sorted(CATEGORIES.keys()),
             "parity_note": ("Structure/features match preview; "
                             "media/sessions stay in preview."),

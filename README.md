@@ -14,18 +14,18 @@ python3 agent_web.py        # http://localhost:8000
 
 Workspace defaults to `/app/workspace` (Docker layout); set
 `AGENTBENCH_WORKSPACE=/path/to/workspace` to use a local runtime
-folder. **One workspace tree only: `workspace/`** (tracked, canonical;
-there is no `seed-workspace/`). `workspace/` beside
-`docker-compose.yml` is also your live runtime folder, bind-mounted to
-`/app/workspace`. The Dockerfile copies it to `/app/workspace-image`
-(outside the bind mount, which would shadow a copy at `./workspace`),
-and at every container/server start missing files are seeded from that
-image copy into the live bind mount (empty, partial or populated — only
-absent files are copied). Your files in `workspace/` are never
-overwritten or deleted by seeding. Runtime state (`.logs/`, `.twelfth/`,
-generated media) and real secret configs stay untracked/out of the
-image; the tracked Mark-LVIII `api_keys.json` is an empty template —
-never commit it once a real key is filled in. Localhost
+folder. **One workspace tree and one Docker root only: tracked
+`workspace/` in the repo, `/app/workspace` in Docker.** Host
+`./workspace` beside `docker-compose.yml` is bind-mounted to
+`/app/workspace`; the Dockerfile copies the same tree to
+`/app/workspace` for a plain `docker run`. There is no
+`seed-workspace/` and no seed/cache workspace path. Startup only
+ensures category dirs and the Mark-LVIII config template exist under
+`/app/workspace`; existing files are never overwritten or deleted.
+Runtime state (`.logs/`, `.twelfth/`, generated media) and real secret
+configs stay untracked/out of the image; the tracked Mark-LVIII
+`api_keys.json` is an empty template — never commit it once a real
+key is filled in. Localhost
 and preview share the same workspace structure/features
 (`agents/ models/ tools/ apps/ data/`); media and sessions stay in
 the preview and are not seeded to localhost. A populated localhost
@@ -231,8 +231,9 @@ docker run --rm -p 8000:8000 -p 8100-8110:8100-8110 --env-file .env \
 
 The image copies **all** root Python modules (`agent_web.py`,
 `twelfth_backend.py`, `twelfth_voice_story.py`, `thirteenth_video.py`)
-plus `index.html` and the tracked `workspace/` tree
-(`COPY workspace ./workspace-image`); copying only
+plus `index.html` and the tracked `workspace/` tree at the one
+Docker root (`COPY workspace ./workspace` -> `/app/workspace`);
+copying only
 `agent_web.py`/`index.html` caused startup errors
 `No module named 'twelfth_backend' / 'thirteenth_video'`.
 `.dockerignore` keeps `.env`, `.venv`, and caches out of the image.
@@ -259,29 +260,22 @@ and the config volume; on Docker Desktop also try restarting Docker
 Desktop). Avoid `docker compose down -v` unless you intend to delete
 the Engine config volume (saved API keys).
 
-If the local workspace shows empty: compose bind-mounts host
-`./workspace` over `/app/workspace`, so a new/empty host folder shadows
-the image copy. At container start the entrypoint, and again at server
-startup, seed missing-only from the image copy at `/app/workspace-image`
-into the live bind mount — empty, partial (e.g. only a Mark-LVIII
-placeholder) or populated alike; existing files are never overwritten
-or deleted, media/session metadata is not seeded, and the log prints
-`entrypoint seed: ... copied_missing=N` plus the Mark config path.
-`workspace/apps/Mark-LVIII/config/api_keys.json` is created (empty
-template, `os_system: linux`, 0600) if missing so Mark can initialise;
-an Engine/.env key is pulled in, otherwise enter it in Mark's GUI. If you expected previous files instead, you are
-probably running compose from a different folder — run it from the
-repo root whose `./workspace` holds your files, then
-`docker compose up --build --force-recreate` (never `down -v`).
-The image copy comes from your tracked `workspace/` tree at build
-time, so keep that folder populated: if it is empty at build time the
-image copy is empty too and seeding can only recreate structure plus
-the Mark-LVIII config template. Restore a deleted/emptied tree first
-with `git restore -- workspace`, then rebuild. Existing files are
-never overwritten or deleted by seeding. Older clones may still have
-a leftover `seed-workspace/` folder from the previous layout — it is
-no longer used; delete that folder locally (your `workspace/` files
-are untouched).
+If the local workspace shows empty: the Docker root is
+`/app/workspace`, bind-mounted from host `./workspace` beside
+`docker-compose.yml`. An empty Files section means that host folder
+is empty or compose was run from a different folder — there is no
+second seed/cache copy to restore from. Run compose from the repo
+root whose `./workspace` holds your files; if the tracked tree was
+deleted/emptied, restore it first with `git restore -- workspace`,
+then `docker compose up --build --force-recreate` (never `down -v`).
+Startup logs the exact root and warns plainly when it is effectively
+empty. `workspace/apps/Mark-LVIII/config/api_keys.json` (container:
+`/app/workspace/apps/Mark-LVIII/config/api_keys.json`) is created as
+an empty template (`os_system: linux`, 0600) if missing so Mark can
+initialise; an Engine/.env key is pulled in, otherwise enter it in
+Mark's GUI. Older clones may still have a leftover `seed-workspace/`
+folder from the previous layout — it is no longer used; delete that
+folder locally (your `workspace/` files are untouched).
 Startup always logs `Workspace: /app/workspace (N file(s); host bind
 mount ./workspace beside docker-compose.yml)` in the server log and
 Console. `--force-recreate` preserves that bind mount and the config

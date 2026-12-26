@@ -7,10 +7,11 @@
 __pycache__
 *.pyc
 *.muse-github-snapshot-sync.json
-# workspace/ IS copied into the image (COPY workspace ./workspace-image)
-# as the seeding source for the bind-mounted live workspace -- but
-# runtime state and real secret configs never bake into the image.
-# Startup recreates the empty Mark-LVIII config template missing-only.
+# workspace/ IS copied into the image at the one Docker workspace
+# root (COPY workspace ./workspace -> /app/workspace), which compose
+# bind-mounts host ./workspace over. Runtime state and real secret
+# configs never bake into the image; startup recreates the empty
+# Mark-LVIII config template missing-only under /app/workspace.
 workspace/.logs
 workspace/.twelfth
 workspace/data/images

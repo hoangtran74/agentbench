@@ -32,7 +32,6 @@ services:
       # bind-mounted workspace: pip unpacking thousands of small files
       # over a Docker Desktop bind mount took >700s for Mark-LVIII.
       AGENTBENCH_STATE_DIR: /app/state
-      AGENTBENCH_WORKSPACE_IMAGE: /app/workspace-image
       # Generated code runs WITHOUT your API keys. List variable names
       # here to pass specific ones through.
             # Seconds a custom tool may run before it is cut off.
