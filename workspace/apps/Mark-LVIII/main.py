@@ -1976,7 +1976,15 @@ class JarvisLive:
                 # for a saved device that is no longer present — so a headset
                 # unplugged since the last run falls back to the built-in mic
                 # instead of raising on startup and taking the session with it.
-                _mic_name = get_input_device()
+                # Bridge session: select the explicit named ALSA
+                # device (asound.conf pcm.agentbench_mic ->
+                # Pulse agentbench_mic source) instead of a saved
+                # Windows device name / system-default coin toss.
+                # resolve() returns None if PortAudio does not list
+                # it, which falls back to the Pulse default source
+                # (PULSE_SOURCE pin) — never a crash.
+                _mic_name = ("agentbench_mic" if self._bridge_mic
+                             else get_input_device())
                 _mic_dev  = audio_devices.resolve(_mic_name, "input")
                 if _mic_dev is not None:
                     print(f"[JARVIS] 🎤 Input device: {_mic_name}")
@@ -2215,7 +2223,12 @@ class JarvisLive:
     async def _play_audio(self):
         print("[JARVIS] 🔊 Play started")
 
-        _spk_name = get_output_device()
+        # Bridge session: explicit named ALSA speaker device
+        # (pcm.agentbench_speaker -> Pulse agentbench_null sink);
+        # resolve() -> None falls back to Pulse default sink.
+        _spk_name = ("agentbench_speaker"
+                     if os.environ.get("PULSE_SINK") == "agentbench_null"
+                     else get_output_device())
         _spk_dev  = audio_devices.resolve(_spk_name, "output")
         if _spk_dev is not None:
             print(f"[JARVIS] 🔊 Output device: {_spk_name}")

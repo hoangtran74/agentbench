@@ -596,6 +596,52 @@ def register_twelfth(app, ctx):
               "capture_app": None, "lock": threading.Lock(),
               "pulse_lock": threading.RLock()}
 
+    # Explicit ALSA -> Pulse routing (Hoang's suggestion, evaluated):
+    # pcm.!default { type pulse } alone relies on PULSE_SINK/
+    # PULSE_SOURCE + server defaults to pick the bridge devices.
+    # Naming a device on !default itself would break one leg: a
+    # single pcm.!default serves BOTH directions, so
+    # device "agentbench_null" breaks capture and
+    # device "agentbench_mic" breaks playback. Instead: explicit
+    # default (type pulse, direction-aware via PULSE_SINK/SOURCE)
+    # PLUS explicit named devices per direction, so PortAudio/
+    # sounddevice and aplay/arecord -D can select the exact bridge
+    # endpoint by name. Dockerfile /etc/asound.conf carries the
+    # same text for children started outside child_env.
+    ASOUND_CONF = (
+        "pcm.!default {\n"
+        "  type pulse\n"
+        "  hint { show on description \"AgentBench Pulse bridge\" }\n"
+        "}\n"
+        "ctl.!default { type pulse }\n"
+        "pcm.pulse { type pulse }\n"
+        "ctl.pulse { type pulse }\n"
+        "pcm.agentbench_speaker {\n"
+        "  type pulse\n"
+        "  device \"agentbench_null\"\n"
+        "  hint { show on description \"agentbench_speaker\" }\n"
+        "}\n"
+        "ctl.agentbench_speaker {\n"
+        "  type pulse\n"
+        "  device \"agentbench_null\"\n"
+        "}\n"
+        "pcm.agentbench_mic {\n"
+        "  type pulse\n"
+        "  device \"agentbench_mic\"\n"
+        "  hint { show on description \"agentbench_mic\" }\n"
+        "}\n"
+        "ctl.agentbench_mic {\n"
+        "  type pulse\n"
+        "  device \"agentbench_mic\"\n"
+        "}\n")
+
+    def write_asoundrc():
+        """State-volume asoundrc, always rewritten (a stale copy from
+        an older image must not keep old routing), returns path."""
+        asound = os.path.join(state_dir, "asoundrc")
+        Path(asound).write_text(ASOUND_CONF)
+        return asound
+
     def bridge_snapshot():
         """What GUI-bridge pieces were ready at this moment.
 
@@ -1512,16 +1558,8 @@ def register_twelfth(app, ctx):
         # ALSA_CONFIG_PATH replaces alsa-lib's top-level file, so list the
         # system alsa.conf FIRST (it hooks the plugin/pcm definitions),
         # then ours overriding the default device.
-        asound = os.path.join(state_dir, "asoundrc")
         try:
-            Path(asound).write_text(
-                "pcm.!default {\n"
-                "  type pulse\n"
-                "  hint { show on description \"AgentBench Pulse bridge\" }\n"
-                "}\n"
-                "ctl.!default { type pulse }\n"
-                "pcm.pulse { type pulse }\n"
-                "ctl.pulse { type pulse }\n")
+            asound = write_asoundrc()
             parts = [c for c in ("/usr/share/alsa/alsa.conf", asound)
                      if os.path.isfile(c)]
             env["ALSA_CONFIG_PATH"] = ":".join(parts)
@@ -5276,17 +5314,33 @@ def register_twelfth(app, ctx):
               plugin[0] if plugin else "libasound2-plugins missing",
               "rebuild image (Dockerfile now installs libasound2-plugins); "
               "without it Mark-LVIII has no audio device in Docker")
-        asound = os.path.join(state_dir, "asoundrc")
-        if not os.path.isfile(asound):
+        # Content, not existence: an /etc/asound.conf from an older
+        # image (or a stale state asoundrc) passed the old isfile
+        # check while routing ALSA somewhere else. Rewrite the state
+        # copy every diagnostics run and verify both files name the
+        # explicit Pulse default + named bridge devices.
+        try:
+            asound = write_asoundrc()
+        except Exception:
+            asound = os.path.join(state_dir, "asoundrc")
+        def _asound_ok(path):
             try:
-                Path(asound).write_text(
-                    "pcm.!default { type pulse }\n"
-                    "ctl.!default { type pulse }\n")
+                txt = Path(path).read_text()
             except Exception:
-                pass
-        check("ALSA config", os.path.isfile("/etc/asound.conf")
-              or os.path.isfile(asound),
-              "/etc/asound.conf (image) / " + asound)
+                return False
+            return ("pcm.!default" in txt and "type pulse" in txt
+                    and "agentbench_speaker" in txt
+                    and "agentbench_mic" in txt)
+        _etc_ok = _asound_ok("/etc/asound.conf")
+        _state_ok = _asound_ok(asound)
+        check("ALSA config explicit Pulse default + named bridge devices",
+              _state_ok,
+              f"state asoundrc {'ok' if _state_ok else 'WRONG'} ({asound}); "
+              f"/etc/asound.conf {'ok' if _etc_ok else 'missing/old image'} "
+              "(child ALSA_CONFIG_PATH uses the state copy, so an old "
+              "/etc copy alone does not break Mark; rebuild to refresh it)",
+              "recreate after rebuild; state asoundrc is rewritten on "
+              "every app start and diagnostics run")
         b = audio_bucket(name)
         capture_ok = ensure_speaker_capture(name)
         check("speaker capture (parec monitor)", capture_ok,

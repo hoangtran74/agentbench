@@ -71,7 +71,37 @@ COPY workspace ./workspace
 # persist there via volumes so they survive container recreation.
 # System-wide ALSA default -> Pulse bridge, so every child (even one
 # started before backend env is built) routes to the null sink/source.
-RUN printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\npcm.pulse { type pulse }\nctl.pulse { type pulse }\n' > /etc/asound.conf
+# Explicit named devices per direction (agentbench_speaker/mic): a
+# device= on pcm.!default itself would break one leg, since one
+# default serves both playback and capture. Keep in sync with
+# ASOUND_CONF in twelfth_backend.py (child ALSA_CONFIG_PATH copy).
+RUN printf '%s\n' \
+      'pcm.!default {' \
+      '  type pulse' \
+      '  hint { show on description "AgentBench Pulse bridge" }' \
+      '}' \
+      'ctl.!default { type pulse }' \
+      'pcm.pulse { type pulse }' \
+      'ctl.pulse { type pulse }' \
+      'pcm.agentbench_speaker {' \
+      '  type pulse' \
+      '  device "agentbench_null"' \
+      '  hint { show on description "agentbench_speaker" }' \
+      '}' \
+      'ctl.agentbench_speaker {' \
+      '  type pulse' \
+      '  device "agentbench_null"' \
+      '}' \
+      'pcm.agentbench_mic {' \
+      '  type pulse' \
+      '  device "agentbench_mic"' \
+      '  hint { show on description "agentbench_mic" }' \
+      '}' \
+      'ctl.agentbench_mic {' \
+      '  type pulse' \
+      '  device "agentbench_mic"' \
+      '}' \
+      > /etc/asound.conf
 RUN useradd --create-home --uid 10001 --groups audio agentbench \
  && mkdir -p /app/workspace /app/.agentbench /app/state /tmp/agentbench-runtime \
  && chmod 700 /tmp/agentbench-runtime \
