@@ -599,6 +599,78 @@ def register_twelfth(app, ctx):
         config["os_system"] = _host_os_system()
         return True
 
+    _config_error_logged = set()
+
+    def _ensure_app_config_writable(folder):
+        """Make apps/<app> + apps/<app>/config owner-writable and prove it.
+
+        Hoang (again): "unable to save apps/Mark-LVIII/config/
+        api_keys.json". Entrypoint chowned apps/*/config but never
+        chmodded it, so a read-only (0555) config/app dir stayed
+        read-only for its new owner and defeated both the atomic
+        temp+replace save and Mark's own GUI save; a clone/import
+        after entrypoint got no repair at all; and on a Windows bind
+        mount chown can silently no-op, so ownership alone proves
+        nothing. Add owner rwx to the app + config dirs (0600 on the
+        secret file), then verify with a real create+unlink probe in
+        the config dir. Returns (dir_writable, file_writable, error)
+        with a plain error (never a key value) when saving would fail.
+        """
+        config_dir = os.path.join(folder, "config")
+        config_path = os.path.join(config_dir, "api_keys.json")
+        errors = []
+        try:
+            os.makedirs(config_dir, exist_ok=True)
+        except OSError as exc:
+            errors.append(f"cannot create {config_dir} "
+                          f"({exc.strerror or exc})")
+        for path in (folder, config_dir):
+            try:
+                mode = os.stat(path).st_mode
+                os.chmod(path, (mode & 0o777) | 0o700)
+            except OSError:
+                pass  # probe below reports the real state plainly
+        if os.path.isfile(config_path):
+            try:
+                os.chmod(config_path, 0o600)
+            except OSError:
+                try:
+                    mode = os.stat(config_path).st_mode
+                    os.chmod(config_path, (mode & 0o777) | 0o600)
+                except OSError:
+                    pass
+        dir_writable = False
+        probe = os.path.join(
+            config_dir, f".agentbench-write-probe-{os.getpid()}")
+        try:
+            with open(probe, "w", encoding="utf-8") as fh:
+                fh.write("ok\n")
+            os.unlink(probe)
+            dir_writable = True
+        except OSError as exc:
+            errors.append(
+                f"config folder {config_dir} is not writable by the "
+                f"app user ({exc.strerror or exc}), so the GUI save "
+                "cannot create/replace api_keys.json")
+            try:
+                os.unlink(probe)
+            except OSError:
+                pass
+        file_writable = (not os.path.isfile(config_path)
+                         or os.access(config_path, os.W_OK))
+        if not file_writable:
+            errors.append(
+                f"{config_path} itself is not writable by the app user")
+        error = None
+        if errors:
+            error = ("; ".join(errors) +
+                     " -- check host ./workspace permissions/ownership "
+                     "for apps/Mark-LVIII (the app user must own and "
+                     "write the app folder, config folder and "
+                     "api_keys.json), then recreate (docker compose up "
+                     "--build --force-recreate, never down -v)")
+        return dir_writable, file_writable, error
+
     def _write_api_keys_config(folder, config):
         """Atomically write config/api_keys.json (0600), creating the
         config dir. Hoang: "unable to save config" + an empty file --
@@ -612,14 +684,10 @@ def register_twelfth(app, ctx):
         is writable. Raises OSError with the path/reason (never a key
         value) when neither works, for a plain setup_config_error."""
         config_dir = os.path.join(folder, "config")
-        os.makedirs(config_dir, exist_ok=True)
-        # Best effort: a host-owned config dir from the bind mount may
-        # be read-only for the container user; chmod helps when we own
-        # it, and the entrypoint chowns apps/*/config as root.
-        try:
-            os.chmod(config_dir, 0o700)
-        except OSError:
-            pass
+        # chmod u+rwx app+config dirs (entrypoint chown alone left a
+        # 0555 dir read-only for its new owner) and probe real
+        # writability -- a Windows bind-mount chown can no-op.
+        _ensure_app_config_writable(folder)
         config_path = os.path.join(config_dir, "api_keys.json")
         payload = json.dumps(config, indent=2) + "\n"
         tmp = f"{config_path}.tmp-{os.getpid()}"
@@ -657,6 +725,17 @@ def register_twelfth(app, ctx):
             os.chmod(config_path, 0o600)
         except OSError:
             pass
+        # Read back what landed: a save is only a save when the file
+        # on disk parses as the config we wrote (never claim success
+        # from in-memory values on a bind mount that dropped it).
+        state, landed = _config_file_state(config_path)
+        if state != "ok" or landed != config:
+            raise OSError(
+                f"wrote {config_path} but reading it back gave "
+                f"{state} content that does not match -- the host "
+                "./workspace mount may be read-only or stale; check "
+                "its permissions, then recreate (docker compose up "
+                "--build --force-recreate, never down -v)")
         return config_path
 
     def _config_file_state(config_path):
@@ -806,9 +885,25 @@ def register_twelfth(app, ctx):
                   "setup_config_error": None,
                   "config_file_state": config_state,
                   "config_writable": None,
+                  "config_dir_writable": None,
                   "os_system": config.get("os_system")}
         if not applies or not os.path.isdir(folder):
             return result
+        # Repair + prove writability on every Run/status/clone, not
+        # only when a field changes: a valid config in a read-only
+        # config dir needed no rewrite here, so no error surfaced --
+        # then Mark's own GUI save failed with "unable to save
+        # config". Clone-after-entrypoint also lands here.
+        dir_writable, file_writable, writable_error = \
+            _ensure_app_config_writable(folder)
+        result["config_dir_writable"] = dir_writable
+        result["config_writable"] = bool(dir_writable and file_writable)
+        if writable_error:
+            result["setup_config_error"] = writable_error
+            if writable_error not in _config_error_logged:
+                _config_error_logged.add(writable_error)
+                log_console("APPS", f"Unable to save config for "
+                                    f"{exact}: {writable_error}")
         changed = False
         changed_fields = []
         if config_state != "ok":
@@ -876,8 +971,16 @@ def register_twelfth(app, ctx):
                 result["setup_config_error"] = write_error
                 log_console("APPS", f"Unable to save config for {exact}: "
                                     f"{write_error}")
+        dir_writable, file_writable, writable_error = \
+            _ensure_app_config_writable(folder)
+        result["config_dir_writable"] = dir_writable
         result["config_writable"] = bool(
-            os.path.isfile(config_path) and os.access(config_path, os.W_OK))
+            dir_writable and file_writable
+            and os.path.isfile(config_path))
+        if writable_error and not result["setup_config_error"]:
+            result["setup_config_error"] = writable_error
+        elif not writable_error and not write_error:
+            result["setup_config_error"] = None
         if result["config_writable"]:
             result["config_file_state"] = _config_file_state(config_path)[0]
         if wrote and not write_error:
@@ -3771,6 +3874,7 @@ def register_twelfth(app, ctx):
                 "setup_config_error": setup.get("setup_config_error"),
                 "config_file_state": setup.get("config_file_state"),
                 "config_writable": setup.get("config_writable"),
+                "config_dir_writable": setup.get("config_dir_writable"),
                 "os_system": setup.get("os_system"),
                 "setup_configured": setup_configured,
                 "setup_source": setup["setup_source"],

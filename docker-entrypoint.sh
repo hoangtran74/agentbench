@@ -136,10 +136,23 @@ if [ "$(id -u)" = "0" ]; then
   # GUI save fails ("unable to save config") and api_keys.json is
   # left empty. Bounded depth, no recursion into app trees/venvs.
   if [ -d "$WS/apps" ]; then
+    # chown alone is not enough: a 0555 app/config dir stays
+    # read-only for its new owner and defeats the atomic
+    # temp+replace config save and the app GUI's own save
+    # ("unable to save apps/Mark-LVIII/config/api_keys.json").
+    # Add owner rwx to app + config dirs, u+rw to config files,
+    # 600 on api_keys.json. Bounded depth, no app-tree recursion.
+    # (On a Windows bind mount chown/chmod can no-op; the backend
+    # probes real writability on Run/status and reports plainly.)
+    find "$WS/apps" -maxdepth 1 -mindepth 1 -type d \
+      -exec chown agentbench:agentbench {} + \
+      -exec chmod u+rwx {} + 2>/dev/null || true
     find "$WS/apps" -maxdepth 2 -type d -name config \
-      -exec chown agentbench:agentbench {} + 2>/dev/null || true
+      -exec chown agentbench:agentbench {} + \
+      -exec chmod u+rwx {} + 2>/dev/null || true
     find "$WS/apps" -maxdepth 3 -path '*/config/*' -type f \
-      -exec chown agentbench:agentbench {} + 2>/dev/null || true
+      -exec chown agentbench:agentbench {} + \
+      -exec chmod u+rw {} + 2>/dev/null || true
     find "$WS/apps" -maxdepth 3 -type f -name api_keys.json \
       -exec chmod 600 {} + 2>/dev/null || true
   fi
@@ -164,6 +177,8 @@ fi
 
 echo "[agentbench] entrypoint: starting app..."
 
-# Already unprivileged (e.g. docker run --user): just check and go.
+# Already unprivileged (e.g. docker run --user): best-effort chmod
+# app/config dirs we own so GUI config saves can write, then check.
+chmod u+rwx "$WS"/apps/*/ "$WS"/apps/*/config/ 2>/dev/null || true
 test -r "$WS" && test -w "$WS" || fail_plain
 exec "$@"

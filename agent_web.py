@@ -3544,6 +3544,13 @@ def seed_mark_lviii_config_template():
             if os.path.exists(config_path):
                 return  # missing-only: never overwrite a runtime config
             os.makedirs(config_dir, exist_ok=True)
+            # Owner-writable app+config dirs, or the seeded file
+            # lands in a read-only dir and Mark's GUI save fails.
+            for _d in (folder, config_dir):
+                try:
+                    os.chmod(_d, (os.stat(_d).st_mode & 0o777) | 0o700)
+                except OSError:
+                    pass
             tmp = config_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(MARK_LVIII_CONFIG_TEMPLATE, f, indent=2)
