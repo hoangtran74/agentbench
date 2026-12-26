@@ -1390,30 +1390,10 @@
             <p class="tw12-note" style="margin:0 0 6px;">The app's real desktop window, streamed live.
               Click it and type in its own command field — that is the one command line.
               Voice plays automatically; Talk feeds your microphone.</p>
-            <div class="tw12-gui-bar">
-              <button type="button" class="secondary" id="tw12HearBtn" onclick="tw12ToggleHear()">🔊 Hear audio</button>
-              <button type="button" class="secondary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
-              <button type="button" class="secondary" onclick="tw12TestSound()">▶ Test sound</button>
-              <label for="tw12GuiVolume">Volume</label>
-              <input type="range" id="tw12GuiVolume" min="0" max="100" value="100" oninput="tw12SetGuiVolume(this.value)">
-              <button type="button" class="secondary" onclick="tw12AudioDiagnostics()">🔍 Audio diagnostics</button>
-              <span class="tw12-note" id="tw12GuiAudioStatus"></span>
-              <span class="tw12-note">Mic</span>
-              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12MicLevel" style="display:block;height:100%;width:0%;background:#3fb950;"></span></span>
-              <span class="tw12-note">Speaker</span>
-              <span style="display:inline-block;width:90px;height:8px;background:#161b22;border-radius:4px;overflow:hidden;vertical-align:middle;"><span id="tw12SpeakerLevel" style="display:block;height:100%;width:0%;background:#58a6ff;"></span></span>
-            </div>
             <div class="tw12-gui-wrap">
               <img id="tw12GuiImg" class="tw12-gui-img" tabindex="0" draggable="false"
                    alt="Streamed app window — click to interact, type to send keys">
               <div class="tw12-note" id="tw12GuiStatus">Waiting for the GUI window…</div>
-            </div>
-            <div class="tw12-gui-bar">
-              <button type="button" class="secondary" onclick="tw12GuiScroll(-1)" title="Scroll up">▲ Scroll</button>
-              <button type="button" class="secondary" onclick="tw12GuiScroll(1)" title="Scroll down">▼ Scroll</button>
-              <button type="button" class="secondary" onclick="tw12GuiSend({type:'key',key:'Enter'})">⏎ Enter</button>
-              <button type="button" class="secondary" onclick="tw12GuiSend({type:'key',key:'Backspace'})">⌫</button>
-              <button type="button" class="secondary" onclick="tw12GuiFetchFrame(true)">↻ GUI</button>
             </div>
             <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
             <!-- No separate external key input (Hoang, Dec 25): manual
@@ -8507,7 +8487,8 @@ function tw12PollBackend(name) {
     inFlight = false;
   };
   tick();
-  tw12BackendPolls[name] = setInterval(tick, 2000);
+  /* 5s: installing/starting changes slowly; 2s flooded server log */
+  tw12BackendPolls[name] = setInterval(tick, 5000);
 }
 /* Import (item 2) + Create App */
 /* Placeholder app (e.g. Mark-LVIII seeded card): one-click clone via the
@@ -9136,6 +9117,7 @@ function tw12GuiCoords(e) {
     tw12Gui.naturalH || img.naturalHeight, e.clientX, e.clientY);
 }
 async function tw12GuiFetchFrame(force) {
+  if (document.hidden && !force) return; /* no polling flood in bg tab */
   if (!tw12Gui.app || tw12Gui.inFlight) return;
   if (tw12Gui.paused && !force) return;
   /* Back off on repeated 503s instead of flooding the log every
@@ -9214,6 +9196,7 @@ function tw12GuiMaybeAutoRestart(st) {
   return true;
 }
 async function tw12GuiCheckStatus() {
+  if (document.hidden) return;
   if (!tw12Gui.app) return;
   try {
     const st = await tw12OwnerJson(tw12GuiUrl('/status'));
@@ -9248,12 +9231,6 @@ async function tw12GuiCheckStatus() {
             'API-key field in the window above, type or paste the key, ' +
             'then click \u25b8 INITIALISE SYSTEMS in the GUI. There is no separate form. ' +
             '(Or set the Google GenAI key in Engine and Apply.)';
-      } else if (st.setup_configured) {
-        note = '✅ Setup complete (' +
-          (st.setup_source === 'engine' ? 'Gemini key from Engine settings' :
-           st.setup_source === 'env' ? 'Gemini key from .env' :
-           st.setup_source === 'local' ? 'local pipeline engine' :
-           'Gemini key saved from the GUI') + ').';
       }
       setupNote.textContent = note;
       setupNote.style.display = note ? 'block' : 'none';
@@ -9342,10 +9319,10 @@ function tw12GuiResumePolling() {
   const wasPaused = tw12Gui.paused;
   tw12Gui.paused = false;
   if (!tw12Gui.timer) {
-    tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 700);
+    tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 1200);
   }
   if (!tw12Gui.statusTimer) {
-    tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 3000);
+    tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 6000);
   }
   if (wasPaused) { tw12GuiCheckStatus(); tw12GuiFetchFrame(true); }
 }
@@ -9363,8 +9340,8 @@ function tw12GuiStart(app) {
   tw12GuiBind();
   tw12GuiCheckStatus();
   tw12GuiFetchFrame();
-  tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 700);
-  tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 3000);
+  tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 1200);
+  tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 6000);
   /* Speaker audio should just play after a bridge restart (item 29):
      start Hear automatically when the browser allows it. */
   tw12Audio.hearOptOut = false;

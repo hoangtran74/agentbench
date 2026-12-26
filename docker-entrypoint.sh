@@ -35,7 +35,7 @@ fail_plain() {
 }
 
 # A stale bind mount fails here, plainly, instead of mid-import.
-mkdir -p "$WS" "$CFG_DIR" 2>/dev/null || fail_plain
+mkdir -p "$WS" "$CFG_DIR" "${AGENTBENCH_STATE_DIR:-/app/state}" 2>/dev/null || fail_plain
 # PulseAudio/Xauthority runtime: private dir owned by the app user, or
 # pa_context_connect() fails and Xlib warns about xauthority details.
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/agentbench-runtime}"
@@ -126,7 +126,7 @@ if [ "$(id -u)" = "0" ]; then
   # workspace hangs startup; Docker Desktop virtualises ownership so
   # it is usually a no-op anyway. Deep files the app cannot write
   # surface as plain per-file errors, not a silent startup hang.
-  chown agentbench:agentbench "$WS" "$CFG_DIR" 2>/dev/null || true
+  chown agentbench:agentbench "$WS" "$CFG_DIR" "${AGENTBENCH_STATE_DIR:-/app/state}" 2>/dev/null || true
   for sub in agents apps tools models data .logs; do
     [ -d "$WS/$sub" ] && chown agentbench:agentbench "$WS/$sub" 2>/dev/null || true
   done

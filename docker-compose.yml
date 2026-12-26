@@ -29,6 +29,10 @@ services:
       # Engine-applied keys persist in the config volume below.
       AGENTBENCH_ENGINE_CONFIG: ${AGENTBENCH_ENGINE_CONFIG:-/app/.agentbench/engine_config.json}
       AGENTBENCH_WORKSPACE: /app/workspace
+      # App venvs + pip wheel cache on a fast named volume, NOT the
+      # bind-mounted workspace: pip unpacking thousands of small files
+      # over a Docker Desktop bind mount took >700s for Mark-LVIII.
+      AGENTBENCH_STATE_DIR: /app/state
       AGENTBENCH_SEED_WORKSPACE: /app/seed-workspace
       # Generated code runs WITHOUT your API keys. List variable names
       # here to pass specific ones through.
@@ -46,7 +50,10 @@ services:
       - ./workspace:/app/workspace
       # Engine settings/keys applied in the UI; survives container recreate.
       - agentbench-config:/app/.agentbench
+      # App venvs + pip cache (fast, survives recreate; never down -v)
+      - agentbench-state:/app/state
     restart: unless-stopped
 
 volumes:
   agentbench-config:
+  agentbench-state:

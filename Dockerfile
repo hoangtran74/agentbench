@@ -10,11 +10,11 @@ FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
     AGENTBENCH_WORKSPACE=/app/workspace \
     AGENTBENCH_SEED_APPS=/app/seed-apps \
     AGENTBENCH_SEED_WORKSPACE=/app/seed-workspace \
     AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
+    AGENTBENCH_STATE_DIR=/app/state \
     APP_PORT_RANGE=8100-8110 \
     PYTHONPATH=/app \
     XDG_RUNTIME_DIR=/tmp/agentbench-runtime \
@@ -82,7 +82,7 @@ COPY seed-workspace ./seed-workspace
 # started before backend env is built) routes to the null sink/source.
 RUN printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\npcm.pulse { type pulse }\nctl.pulse { type pulse }\n' > /etc/asound.conf
 RUN useradd --create-home --uid 10001 --groups audio agentbench \
- && mkdir -p /app/workspace /app/.agentbench /tmp/agentbench-runtime \
+ && mkdir -p /app/workspace /app/.agentbench /app/state /tmp/agentbench-runtime \
  && chmod 700 /tmp/agentbench-runtime \
  && chown -R agentbench:agentbench /app /tmp/agentbench-runtime /home/agentbench \
  && sed -i 's/\r$//' /app/docker-entrypoint.sh \

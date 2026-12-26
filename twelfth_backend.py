@@ -383,10 +383,20 @@ def register_twelfth(app, ctx):
     engine_provider_fn = ctx.get("engine_provider")
 
     state_dir = os.path.join(workspace, ".twelfth")
+    # Venvs + pip wheel cache live OUTSIDE the bind-mounted workspace when
+    # AGENTBENCH_STATE_DIR is set (compose: named volume /app/state).
+    # pip unpacks thousands of small files; on a Docker Desktop bind
+    # mount (Windows host) that took >700s for Mark-LVIII, and the old
+    # workspace venv is left untouched (one reinstall into the fast
+    # volume, then hash-skip on every later Run/recreate).
+    fast_state_dir = clean_env("AGENTBENCH_STATE_DIR") or state_dir
+    venvs_dir = os.path.join(fast_state_dir, "venvs")
+    pip_cache_dir = os.path.join(fast_state_dir, "pip-cache")
     os.makedirs(apps_dir, exist_ok=True)
     os.makedirs(state_dir, exist_ok=True)
     os.makedirs(os.path.join(state_dir, "logs"), exist_ok=True)
-    os.makedirs(os.path.join(state_dir, "venvs"), exist_ok=True)
+    os.makedirs(venvs_dir, exist_ok=True)
+    os.makedirs(pip_cache_dir, exist_ok=True)
 
     jobs = {}            # job_id -> dict
     jobs_lock = threading.Lock()
@@ -950,12 +960,15 @@ def register_twelfth(app, ctx):
         env["WORKSPACE_DIR"] = workspace
         # Persistent wheel cache shared by every scope: a package downloaded
         # for one app (or a previous Run) is reused, not re-fetched.
-        pip_cache = os.path.join(state_dir, "pip-cache")
         try:
-            os.makedirs(pip_cache, exist_ok=True)
-            env["PIP_CACHE_DIR"] = pip_cache
+            os.makedirs(pip_cache_dir, exist_ok=True)
+            env["PIP_CACHE_DIR"] = pip_cache_dir
         except Exception:
             pass
+        # Dockerfile once set PIP_NO_CACHE_DIR=1 for the image build;
+        # inherited by children it silently defeated PIP_CACHE_DIR, so
+        # every install re-downloaded every wheel (>700s for Mark).
+        env.pop("PIP_NO_CACHE_DIR", None)
         env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
         env["PIP_NO_INPUT"] = "1"
         # Streamlit first-run welcome prompt reads stdin; backends run
@@ -1443,7 +1456,7 @@ def register_twelfth(app, ctx):
     # -- per-scope venvs ----------------------------------------------------
     def venv_dir(scope_id):
         key = "workspace" if scope_id == "workspace" else scope_id.split(":", 1)[-1]
-        return os.path.join(state_dir, "venvs", re.sub(r"[^A-Za-z0-9._-]", "_", key))
+        return os.path.join(venvs_dir, re.sub(r"[^A-Za-z0-9._-]", "_", key))
 
     def venv_python(scope_id):
         p = os.path.join(venv_dir(scope_id), "bin", "python")
@@ -2906,7 +2919,7 @@ def register_twelfth(app, ctx):
         except Exception:
             return False, ""
 
-    def run_pip_install(py, req_file, folder, scope_id, append, logf, state, job):
+    def run_pip_install(py, req_file, folder, scope_id, append, logf, state, job, missing=None):
         """pip install with live output tee'd to job + backend log.
 
         Network stalls fail plainly (--timeout/--retries) instead of
@@ -2918,10 +2931,25 @@ def register_twelfth(app, ctx):
         the resumed attempt is skipped entirely.
         Returns exit code, or -2 on install timeout.
         """
+        # Install only what is actually missing when we know it: a full
+        # -r resolve re-checks/downloads metadata for every requirement
+        # (37 for Mark) even when one package is absent. Fall back to
+        # -r when the file uses pip options/includes we cannot split.
+        specs = []
+        if missing:
+            try:
+                raw_lines = Path(req_file).read_text(errors="replace").splitlines()
+            except Exception:
+                raw_lines = []
+            if not any(l.strip().startswith("-") for l in raw_lines):
+                specs = [l.strip() for l in missing.splitlines() if l.strip()]
         argv = [py, "-m", "pip", "install", "--disable-pip-version-check",
                 "--no-input", "--prefer-binary", "--progress-bar", "off",
-                "--timeout", "30", "--retries", "3", "-r", req_file]
-        append("$ " + " ".join(argv[2:]) + "\n")
+                "--timeout", "30", "--retries", "3"] + (specs or ["-r", req_file])
+        if specs:
+            append(f"Installing only missing requirements ({len(specs)}): "
+                   + ", ".join(specs) + "\n")
+        append("$ python " + " ".join(argv[2:]) + "\n")
 
         def tee(text):
             append(text)
@@ -3065,7 +3093,7 @@ def register_twelfth(app, ctx):
                             logf.flush()
                             code = run_pip_install(py, req_file, folder,
                                                    scope_id, append, logf,
-                                                   state, job)
+                                                   state, job, missing=_missing)
                             state["install_message"] = None
                             if job["status"] == "cancelled":
                                 state["phase"] = "stopped"

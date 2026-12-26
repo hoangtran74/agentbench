@@ -7951,4 +7951,17 @@ def api_story_sources():
 
 
 if __name__ == "__main__":
+    # Polling endpoints (gui/frame, gui/status, backend/status) fire
+    # every few seconds while an app installs/runs; logging every 200
+    # flooded the container log and hid real errors. Suppress only
+    # successful polling GETs; errors still log.
+    import logging as _logging
+    class _PollLogFilter(_logging.Filter):
+        def filter(self, record):
+            msg = record.getMessage()
+            if any(x in msg for x in ("/gui/frame", "/gui/status",
+                                      "/backend/status")) and " 200" in msg:
+                return False
+            return True
+    _logging.getLogger("uvicorn.access").addFilter(_PollLogFilter())
     uvicorn.run(app, host="0.0.0.0", port=8000)
