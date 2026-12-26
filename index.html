@@ -1405,6 +1405,11 @@
                    alt="Streamed app window — click to interact, type to send keys">
               <div class="tw12-note" id="tw12GuiStatus">Waiting for the GUI window…</div>
             </div>
+            <div class="tw12-banner" id="tw12GuiPairBanner" role="alert">
+              <span id="tw12GuiPairText">GUI window has not loaded yet.</span>
+              <button type="button" class="primary" onclick="tw12GuiRepair()">↻ Re-pair</button>
+              <button type="button" class="secondary" onclick="tw12GuiRestart()">Restart app</button>
+            </div>
             <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
             <!-- No external setup form/key input/Save outside the GUI
                  (Hoang): the streamed GUI above asks for the key itself
@@ -9176,7 +9181,15 @@ let tw12Gui = { app: null, timer: null, statusTimer: null, inFlight: false,
   naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false,
   initializing: false, installing: false, waitingForSetup: false,
   restarting: false, autoRestarted: {},
-  envRestarted: {}, backendStarted: null };
+  envRestarted: {}, backendStarted: null,
+  /* Pairing watchdog (preview parity): pairing is one-time, so a
+     viewer that lost it (reload, another viewer spent it, frame poll
+     stopped on a 4xx) sat on a silent blank "Waiting for the GUI
+     window…" forever. If no frame has actually decoded, re-arm
+     pairing + frame/status polling every 8s, bounded; then a plain
+     message with Re-pair (resets the bound) and Restart. */
+  watchdogTimer: null, frameLoaded: false, frameLoadedAt: 0,
+  pairAttempts: 0, pairInFlight: false, pairExhausted: false };
 function tw12GuiUrl(suffix) {
   return '/api/apps/' + encodeURIComponent(tw12Gui.app) + '/gui' + suffix;
 }
@@ -9194,6 +9207,76 @@ async function tw12GuiSend(payload) {
 function tw12GuiStatus(text) {
   const el = tw12El('tw12GuiStatus');
   if (el) el.textContent = text;
+}
+function tw12GuiPairBanner(text) {
+  const banner = tw12El('tw12GuiPairBanner');
+  const label = tw12El('tw12GuiPairText');
+  if (label && text) label.textContent = text;
+  if (banner) banner.classList.toggle('show', !!text);
+}
+async function tw12GuiWatchdogTick(force) {
+  if (!tw12Gui.app || tw12Gui.paused || tw12Gui.restarting ||
+      tw12Gui.pairInFlight) return;
+  if (document.hidden && !force) return;
+  if (tw12Gui.installing && !force) return; /* GUI not started yet */
+  if (tw12Gui.frameLoaded &&
+      Date.now() - (tw12Gui.frameLoadedAt || 0) < 20000) return;
+  if (tw12Gui.pairAttempts >= 5) {
+    if (!tw12Gui.pairExhausted) {
+      tw12Gui.pairExhausted = true;
+      const msg = '⚠️ GUI window still has not loaded after 5 pairing ' +
+        'retries — the preview is blank, not paired. Tap Re-pair to ' +
+        'try again, or Restart app; the backend log below names the ' +
+        'real cause (display/frame/setup).';
+      tw12GuiStatus(msg);
+      tw12GuiPairBanner(msg);
+    }
+    return;
+  }
+  tw12Gui.pairAttempts += 1;
+  tw12Gui.pairInFlight = true;
+  const attempt = tw12Gui.pairAttempts;
+  tw12GuiStatus('◐ Waiting for the GUI window — pairing retry ' +
+    attempt + '/5…');
+  tw12GuiPairBanner('GUI window has not loaded yet — pairing retry ' +
+    attempt + '/5. Re-pair resets the retries.');
+  try {
+    const minted = await tw12OwnerJson(tw12GuiUrl('/pairing/mint'),
+      tw12JsonOpts('POST', {}));
+    if (minted && minted.pairing_key) {
+      await tw12OwnerJson(tw12GuiUrl('/pairing/verify'),
+        tw12JsonOpts('POST', { key: minted.pairing_key }));
+    }
+  } catch (e) {
+    tw12GuiStatus('⚠️ Pairing retry ' + attempt + '/5 failed: ' +
+      e.message + ' — retrying in 8s; Re-pair resets the retries.');
+  }
+  tw12Gui.pairInFlight = false;
+  if (!tw12Gui.app || tw12Gui.paused) return;
+  /* Re-arm the polls a 4xx may have stopped, then fetch now. */
+  if (!tw12Gui.timer) {
+    tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 1200);
+  }
+  if (!tw12Gui.statusTimer) {
+    tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 6000);
+  }
+  tw12Gui.frameRetryAt = 0;
+  tw12GuiCheckStatus();
+  tw12GuiFetchFrame(true);
+}
+function tw12GuiRepair() {
+  /* Re-pair resets the watchdog bound and retries immediately. */
+  tw12Gui.pairAttempts = 0;
+  tw12Gui.pairExhausted = false;
+  tw12Gui.frameLoaded = false;
+  tw12GuiPairBanner('');
+  tw12GuiWatchdogTick(true);
+}
+function tw12GuiWatchdogStart() {
+  if (!tw12Gui.watchdogTimer) {
+    tw12Gui.watchdogTimer = setInterval(
+      () => { tw12GuiWatchdogTick(); }, 8000);
+  }
 }
 /* Map a displayed point to Qt window coords. object-fit: contain can
    letterbox the frame inside the <img> box (full mode especially):
@@ -9245,6 +9328,17 @@ async function tw12GuiFetchFrame(force) {
       tw12Gui.naturalH = img.naturalHeight;
       if (tw12Gui.objectUrl) URL.revokeObjectURL(tw12Gui.objectUrl);
       tw12Gui.objectUrl = url;
+      /* A fetched blob is not a loaded GUI until it decodes. */
+      tw12Gui.frameLoaded = true;
+      tw12Gui.frameLoadedAt = Date.now();
+      tw12Gui.pairAttempts = 0;
+      tw12Gui.pairExhausted = false;
+      tw12GuiPairBanner('');
+    };
+    img.onerror = () => {
+      tw12Gui.frameLoaded = false;
+      tw12GuiStatus('⚠️ GUI frame did not decode — pairing watchdog ' +
+        'will retry; tap Re-pair to retry now.');
     };
     img.src = url;
     tw12Gui.frameFailures = 0;
@@ -9257,13 +9351,12 @@ async function tw12GuiFetchFrame(force) {
     tw12Gui.frameFailures = (tw12Gui.frameFailures || 0) + 1;
     const waitSec = Math.min(10, Math.pow(2, tw12Gui.frameFailures - 1) * 1.4);
     tw12Gui.frameRetryAt = Date.now() + waitSec * 1000;
+    tw12Gui.frameLoaded = false;
     tw12GuiStatus('⚠️ No GUI frame — ' + e.message +
-      ' Retrying in ' + Math.round(waitSec) + 's; tap ↻ GUI to retry now.');
-    if (/HTTP 4\d\d/.test(e.message) && !/HTTP 403/.test(e.message)) {
-      /* Contract/auth error repeats every 700ms — stop the frame poll. */
-      if (tw12Gui.timer) clearInterval(tw12Gui.timer);
-      tw12Gui.timer = null;
-    }
+      ' Retrying in ' + Math.round(waitSec) + 's; tap Re-pair to retry now.');
+    /* Never stop the frame poll permanently on a 4xx: that left a
+       silent blank preview. Backoff above bounds the rate and the
+       8s pairing watchdog re-arms pairing + polling, bounded. */
   }
   tw12Gui.inFlight = false;
 }
@@ -9421,7 +9514,9 @@ function tw12GuiPausePolling() {
   tw12Gui.paused = true;
   if (tw12Gui.timer) clearInterval(tw12Gui.timer);
   if (tw12Gui.statusTimer) clearInterval(tw12Gui.statusTimer);
+  if (tw12Gui.watchdogTimer) clearInterval(tw12Gui.watchdogTimer);
   tw12Gui.timer = null; tw12Gui.statusTimer = null;
+  tw12Gui.watchdogTimer = null;
 }
 function tw12GuiResumePolling() {
   /* Tab return / re-View: reattach to the same backend/GUI. */
@@ -9434,6 +9529,7 @@ function tw12GuiResumePolling() {
   if (!tw12Gui.statusTimer) {
     tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 6000);
   }
+  tw12GuiWatchdogStart();
   if (wasPaused) { tw12GuiCheckStatus(); tw12GuiFetchFrame(true); }
 }
 function tw12GuiStart(app) {
@@ -9441,6 +9537,11 @@ function tw12GuiStart(app) {
   tw12GuiStop();
   tw12Gui.app = app;
   tw12Gui.paused = false;
+  tw12Gui.frameLoaded = false;
+  tw12Gui.frameLoadedAt = 0;
+  tw12Gui.pairAttempts = 0;
+  tw12Gui.pairExhausted = false;
+  tw12GuiPairBanner('');
   const gt = tw12El('tw12GuiTitle');
   if (gt) gt.textContent = '🖥 ' + app + " GUI — main.py's real window, live";
   const hb = tw12El('tw12HearBtn');
@@ -9452,6 +9553,7 @@ function tw12GuiStart(app) {
   tw12GuiFetchFrame();
   tw12Gui.timer = setInterval(() => { tw12GuiFetchFrame(); }, 1200);
   tw12Gui.statusTimer = setInterval(() => { tw12GuiCheckStatus(); }, 6000);
+  tw12GuiWatchdogStart();
   /* Speaker audio should just play after a bridge restart (item 29):
      start Hear automatically when the browser allows it. */
   tw12Audio.hearOptOut = false;
@@ -9460,7 +9562,9 @@ function tw12GuiStart(app) {
 function tw12GuiStop() {
   if (tw12Gui.timer) clearInterval(tw12Gui.timer);
   if (tw12Gui.statusTimer) clearInterval(tw12Gui.statusTimer);
+  if (tw12Gui.watchdogTimer) clearInterval(tw12Gui.watchdogTimer);
   tw12Gui.timer = null; tw12Gui.statusTimer = null;
+  tw12Gui.watchdogTimer = null;
   tw12Gui.paused = false;
   /* autoRestarted/envRestarted guards deliberately NOT cleared:
      clearing them here re-fired restarts on every View/tab return. */
@@ -9486,8 +9590,13 @@ async function tw12GuiRestart() {
     } catch (e2) { tw12Gui.restarting = false; alert('Restart failed: ' + e2.message); return; }
   }
   tw12Gui.restarting = false;
+  tw12Gui.frameLoaded = false;
+  tw12Gui.pairAttempts = 0;
+  tw12Gui.pairExhausted = false;
+  tw12GuiPairBanner('');
   tw12PollBackend(app);
   tw12GuiStart(app);
+  tw12GuiWatchdogStart();
 }
 function tw12GuiScroll(dir) {
   tw12GuiSend({ type: 'key', key: dir < 0 ? 'PageUp' : 'PageDown' });

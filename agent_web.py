@@ -4865,6 +4865,15 @@ _load_movies()
 # ---------------------------------------------------------------------------
 # ROUTES
 # ---------------------------------------------------------------------------
+@app.get("/.well-known/appspecific/com.chrome.devtools.json")
+def chrome_devtools_workspace():
+    # Chrome DevTools workspace discovery probes this on every origin
+    # (localhost Agent Bench and proxied app dashboards alike). It is
+    # harmless noise, not an app error: answer 200 {} instead of a
+    # 404 in the log beside a blank Mark preview.
+    return JSONResponse({})
+
+
 @app.get("/")
 def index():
     # Never let the browser heuristically cache the single-page UI:
@@ -8204,6 +8213,10 @@ try:
         ("/api/twelfth/apps/{name}/gui/status", "/api/apps/{name}/gui/status"),
         ("/api/twelfth/apps/{name}/gui/screenshot", "/api/apps/{name}/gui/frame"),
         ("/api/twelfth/apps/{name}/gui/input", "/api/apps/{name}/gui/input"),
+        ("/api/twelfth/apps/{name}/gui/pairing/mint",
+         "/api/apps/{name}/gui/pairing/mint"),
+        ("/api/twelfth/apps/{name}/gui/pairing/verify",
+         "/api/apps/{name}/gui/pairing/verify"),
         ("/api/twelfth/apps/{name}/gui/audio/stream", "/api/apps/{name}/audio/stream"),
         ("/api/twelfth/apps/{name}/gui/audio/status", "/api/apps/{name}/audio/status"),
         ("/api/twelfth/apps/{name}/gui/audio/test-tone", "/api/apps/{name}/audio/test"),

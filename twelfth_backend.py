@@ -3811,9 +3811,15 @@ def register_twelfth(app, ctx):
     @app.api_route("/api/apps/{name}/backend/proxy",
                    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
     async def relay_http(request: Request, name: str, path: str = ""):
+        path = _normalize_relay_path(name, path)
+        if path.strip("/") == \
+                ".well-known/appspecific/com.chrome.devtools.json":
+            # Chrome DevTools workspace discovery, probed through the
+            # relay against the app dashboard origin. Harmless: answer
+            # 200 {} here instead of forwarding a dashboard 404.
+            return JSONResponse({})
         if (r := gate(request)) is not None:
             return r
-        path = _normalize_relay_path(name, path)
         folder, exact = app_folder(name)
         has_main = os.path.isfile(os.path.join(folder, "main.py"))
         port, err = relay_target(name)
@@ -4056,6 +4062,17 @@ def register_twelfth(app, ctx):
             return False
         return bool(backend.get("alive") and gui_started and not installing)
 
+    def _pairing_state(exact):
+        try:
+            record = json.loads(Path(os.path.join(
+                state_dir, f"pairing-{exact}.json")).read_text())
+        except Exception:
+            return {"supported": True, "minted": False, "paired": False,
+                    "attempts": 0}
+        return {"supported": True, "minted": True,
+                "paired": bool(record.get("paired_at")),
+                "attempts": record.get("attempts", 0)}
+
     @app.get("/api/twelfth/apps/{name}/gui/status")
     def gui_status(request: Request, name: str):
         if (r := gate(request)) is not None:
@@ -4156,6 +4173,10 @@ def register_twelfth(app, ctx):
                 "display_error": bridge.get("display_error"),
                 "frame_error": bridge.get("frame_error"),
                 "frame_ready": bool(bridge.get("last_frame")),
+                # Viewer pairing state (never the key/hash): the GUI
+                # watchdog re-arms pairing when no frame has loaded,
+                # so status must say whether a pairing record exists.
+                "pairing": _pairing_state(exact),
                 "xdotool": bool(shutil.which("xdotool")),
                 "screenshot_tools": [t for t in ("ffmpeg", "scrot", "import", "xwd")
                                      if shutil.which(t)],
@@ -4788,6 +4809,10 @@ def register_twelfth(app, ctx):
             record["attempts"] = record.get("attempts", 0) + 1
             Path(pairing_path(exact)).write_text(json.dumps(record))
             return _err(403, "Pairing key does not match.")
+        record["paired_at"] = _now()
+        record["attempts"] = 0
+        Path(pairing_path(exact)).write_text(json.dumps(record))
+        os.chmod(pairing_path(exact), 0o600)
         return {"ok": True, "paired": True}
 
     # ======================================================================

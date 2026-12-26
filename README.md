@@ -478,7 +478,15 @@ socket-verified on demand (stale X sockets cleared, `-ac` fallback if
 cookie auth fails); if the GUI frame grab ever fails, the viewer shows
 the plain server reason with retry/backoff instead of a blank image,
 and `GET /api/apps/<app>/gui/status` reports `display_error` /
-`frame_error`.
+`frame_error`. Pairing is one-time: if no GUI frame has actually
+decoded, a watchdog re-arms pairing (`gui/pairing/mint` + `verify`)
+and frame/status polling every 8s, bounded at 5 retries, then shows a
+plain blank-preview message with **Re-pair** (resets the bound) and
+**Restart app** instead of a silent blank page; the frame poll never
+stops permanently on a 4xx. Chrome's
+`GET /.well-known/appspecific/com.chrome.devtools.json` DevTools
+discovery probe is answered `200 {}` by Agent Bench and by the app
+backend relay, so it no longer 404s beside the Mark preview.
 
 ## Preview export and binary artifacts
 
