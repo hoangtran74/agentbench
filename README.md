@@ -624,8 +624,22 @@ makes the agent read its replies aloud; the choice and the speaking voice
 persist across reloads. The voice selector is **sorted by country**:
 optgroups are flag + country A–Z, with voice names A–Z inside each
 country — device/browser voices listed individually, your saved voice
-profiles (cloned from their exact sample via `/api/speech`, never a
-default substitute), and server voices filed under their country too.
-Every assistant message also has
+profiles (cloned from their exact sample, never a default substitute),
+and a **🌐 Server voice for every country/territory** (all 250 ISO
+3166-1 alpha-2 regions plus Kosovo), plus every exact server locale
+(139 Edge locales, e.g. `en-IN` beside `hi-IN`, `fr-CA` beside
+`en-CA`). The avatar country/language select likewise lists every
+country; selecting one changes **both the face and the speaking
+accent** (Auto matches the selected voice's own locale). Browser
+speech picks an installed voice for that locale and names it, or says
+plainly when none is installed; server speech synthesizes that locale
+(exact Edge voice where available, otherwise accent-aware
+gTTS/Gemini/espeak before any same-language Edge fallback, with the
+provider/locale named in the job); clone profiles keep their exact
+sample with the selected locale as target pronunciation, and Maya1
+styles get the selected accent in their design description. Dictation
+language stays separate — it is the language you speak, not the
+avatar's accent. Every assistant message also has
 **🔊 Read to me / ⏹ Stop**. If server/profile speech fails, it falls back to
-the browser voice with a plain status note instead of silence.
+the browser voice matched to the same accent, with a plain status note
+instead of silence.

@@ -302,6 +302,10 @@ class CloneSpeakReq(BaseModel):
     profile_id: str
     text: str
     takes: int = 3
+    # Avatar country/language selection: target accent/pronunciation
+    # for the cloned exact sample. Empty = profile language.
+    locale: str = ""
+    accent_locale: str = ""
 
 
 class Maya1Req(BaseModel):
@@ -310,6 +314,8 @@ class Maya1Req(BaseModel):
     description: str = ""
     preset: str = ""
     emotion_tags: list = []
+    locale: str = ""
+    accent_locale: str = ""
 
 
 class ClipToProfileReq(BaseModel):
@@ -406,6 +412,28 @@ def register_voice_story(app, ctx):
 
     def err(message, status=400, **extra):
         return JSONResponse({"error": message, **extra}, status_code=status)
+
+    def accent_locale(req, fallback=""):
+        """Canonical selected country/language locale, '' if invalid."""
+        raw = (getattr(req, "accent_locale", "")
+               or getattr(req, "locale", "") or fallback or "")
+        loc = str(raw).replace("_", "-").strip()
+        if not loc:
+            return ""
+        if not re.match(r"^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?"
+                        r"(?:-(?:[A-Za-z]{2}|\d{3}))?"
+                        r"(?:-[A-Za-z0-9]{5,8}|-\d[A-Za-z0-9]{3})*$", loc):
+            return None
+        parts = loc.split("-")
+        out = [parts[0].lower()]
+        for part in parts[1:]:
+            if len(part) == 4 and part.isalpha():
+                out.append(part.title())
+            elif len(part) == 2 and part.isalpha():
+                out.append(part.upper())
+            else:
+                out.append(part)
+        return "-".join(out)
 
     def owner_gate(request):
         """None if allowed, else a JSONResponse.  Fails closed when no
@@ -954,6 +982,11 @@ def register_voice_story(app, ctx):
             return err(f"The original sample for '{prof.get('name')}' is "
                        f"missing on disk ({sample}); cloning cannot run "
                        "and no default voice will be substituted.", 400)
+        locale = accent_locale(
+            req, prof.get("language") or prof.get("locale") or "")
+        if locale is None:
+            return err("Invalid accent locale — use a locale such as "
+                       "vi-VN, en-GB or en-US.", 400)
         status = model_status(ZIPVOICE)
         runner = C("zipvoice_runner")
         if not status["cached"] or not callable(runner):
@@ -973,8 +1006,11 @@ def register_voice_story(app, ctx):
             try:
                 takes = runner(text, sample_full, out_dir, takes_wanted,
                                sample_text=prof.get("sample_text", ""),
-                               language=prof.get("language", "")) or []
+                               language=locale) or []
             except TypeError:
+                _log("AUDIO", "ZipVoice runner does not accept a "
+                              f"language/accent ({locale}); cloning the "
+                              "exact sample without target accent")
                 takes = runner(text, sample_full, out_dir, takes_wanted) or []
         except Exception as e:
             return err(f"ZipVoice cloning failed plainly: {e}. No default "
@@ -994,9 +1030,11 @@ def register_voice_story(app, ctx):
                        takes=scored)
         best = max(usable, key=lambda t: t["score"])
         _log("AUDIO", f"Cloned '{prof.get('name')}' with ZipVoice "
-                      f"({len(scored)} takes, best score {best['score']:.3f})")
+                      f"({len(scored)} takes, best score {best['score']:.3f}, "
+                      f"{locale or 'profile'} accent)")
         return {"status": "ready", "profile_id": req.profile_id,
                 "profile_name": prof.get("name"), "text": text,
+                "locale": locale, "accent_locale": locale,
                 "audio_path": best["path"],
                 "audio_url": f"/api/preview/{best['path']}",
                 "takes": scored, "clone_source": sample}
@@ -1028,6 +1066,18 @@ def register_voice_story(app, ctx):
             (preset or {}).get("description", "")
         if not description:
             return err("Give a voice description or pick a Maya1 preset.")
+        locale = accent_locale(
+            req, (style or {}).get("language")
+            or (style or {}).get("locale") or "")
+        if locale is None:
+            return err("Invalid accent locale — use a locale such as "
+                       "vi-VN, en-GB or en-US.", 400)
+        if locale:
+            # Selected avatar country/language drives the designed
+            # accent too; saved style description itself is unchanged.
+            description = (
+                f"{description.rstrip(' .')}. Speak with a natural "
+                f"{locale} accent and pronunciation.")
         tags = [t for t in (req.emotion_tags or
                             (style or {}).get("emotion_tags") or [])
                 if t in MAYA1_EMOTION_TAGS]
@@ -1058,6 +1108,7 @@ def register_voice_story(app, ctx):
                 "profile_id": (style or {}).get("id"),
                 "profile_name": (style or {}).get("name", ""),
                 "is_voice_style": bool(style),
+                "locale": locale, "accent_locale": locale,
                 "description": description, "preset": req.preset or None,
                 "emotion_tags": tags, "audio_path": path,
                 "audio_url": f"/api/preview/{path}",

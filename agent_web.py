@@ -2016,9 +2016,233 @@ def flow_snapshot() -> dict:
 # recording and the speech voice chosen for it.
 SPEECH_VOICES = {
     "default": ("Your voice (default)", "Kore"),
-    "aria": ("Aria — warm, friendly (F)", "Aoede"),
-    "helio": ("Helio — gentle, friendly (M)", "Fenrir"),
+    "aria": ("Aria — American, warm (F)", "Aoede"),
+    "helio": ("Helio — British, gentle (M)", "Fenrir"),
 }
+# Avatar accent: the selected country/language is a real synthesis
+# locale, not just the face/label. Aria/default keep a female persona
+# and Helio a male persona while the Edge voice changes to the chosen
+# locale (Helio was labelled British but synthesized en-US-GuyNeural).
+# Unknown locales fall back by language for Edge, then gTTS/Gemini/
+# espeak all receive the same locale below instead of hardcoded en.
+EDGE_TTS_VOICES = {
+    "en-US": ("en-US-AriaNeural", "en-US-GuyNeural"),
+    "en-GB": ("en-GB-SoniaNeural", "en-GB-RyanNeural"),
+    "en-CA": ("en-CA-ClaraNeural", "en-CA-LiamNeural"),
+    "en-AU": ("en-AU-NatashaNeural", "en-AU-WilliamNeural"),
+    "en-IE": ("en-IE-EmilyNeural", "en-IE-ConnorNeural"),
+    "en-IN": ("en-IN-NeerjaNeural", "en-IN-PrabhatNeural"),
+    "en-NG": ("en-NG-EzinneNeural", "en-NG-AbeoNeural"),
+    "en-KE": ("en-KE-AsiliaNeural", "en-KE-ChilembaNeural"),
+    "en-GH": ("en-GH-AkosuaNeural", "en-GH-KwameNeural"),
+    "en-ZA": ("en-ZA-LeahNeural", "en-ZA-LukeNeural"),
+    "vi-VN": ("vi-VN-HoaiMyNeural", "vi-VN-NamMinhNeural"),
+    "ja-JP": ("ja-JP-NanamiNeural", "ja-JP-KeitaNeural"),
+    "ko-KR": ("ko-KR-SunHiNeural", "ko-KR-InJoonNeural"),
+    "zh-CN": ("zh-CN-XiaoxiaoNeural", "zh-CN-YunyangNeural"),
+    "zh-TW": ("zh-TW-HsiaoChenNeural", "zh-TW-YunJheNeural"),
+    "zh-HK": ("zh-HK-HiuMaanNeural", "zh-HK-WanLungNeural"),
+    "hi-IN": ("hi-IN-SwaraNeural", "hi-IN-MadhurNeural"),
+    "th-TH": ("th-TH-PremwadeeNeural", "th-TH-NiwatNeural"),
+    "fil-PH": ("fil-PH-BlessicaNeural", "fil-PH-AngeloNeural"),
+    "id-ID": ("id-ID-GadisNeural", "id-ID-ArdiNeural"),
+    "ms-MY": ("ms-MY-YasminNeural", "ms-MY-OsmanNeural"),
+    "fr-FR": ("fr-FR-DeniseNeural", "fr-FR-HenriNeural"),
+    "fr-CA": ("fr-CA-SylvieNeural", "fr-CA-AntoineNeural"),
+    "de-DE": ("de-DE-KatjaNeural", "de-DE-ConradNeural"),
+    "es-ES": ("es-ES-ElviraNeural", "es-ES-AlvaroNeural"),
+    "es-MX": ("es-MX-DaliaNeural", "es-MX-JorgeNeural"),
+    "it-IT": ("it-IT-ElsaNeural", "it-IT-DiegoNeural"),
+    "pt-BR": ("pt-BR-FranciscaNeural", "pt-BR-AntonioNeural"),
+    "pt-PT": ("pt-PT-RaquelNeural", "pt-PT-DuarteNeural"),
+    "ar-SA": ("ar-SA-ZariyahNeural", "ar-SA-HamedNeural"),
+    "ar-EG": ("ar-EG-SalmaNeural", "ar-EG-ShakirNeural"),
+    "tr-TR": ("tr-TR-EmelNeural", "tr-TR-AhmetNeural"),
+    "ru-RU": ("ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural"),
+    "uk-UA": ("uk-UA-PolinaNeural", "uk-UA-OstapNeural"),
+    "pl-PL": ("pl-PL-ZofiaNeural", "pl-PL-MarekNeural"),
+    "nl-NL": ("nl-NL-ColetteNeural", "nl-NL-MaartenNeural"),
+    "sv-SE": ("sv-SE-SofieNeural", "sv-SE-MattiasNeural"),
+    "da-DK": ("da-DK-ChristelNeural", "da-DK-JeppeNeural"),
+    "nb-NO": ("nb-NO-PernilleNeural", "nb-NO-FinnNeural"),
+    "fi-FI": ("fi-FI-NooraNeural", "fi-FI-HarriNeural"),
+    "el-GR": ("el-GR-AthinaNeural", "el-GR-NestorasNeural"),
+    "cs-CZ": ("cs-CZ-VlastaNeural", "cs-CZ-AntoninNeural"),
+    "hu-HU": ("hu-HU-NoemiNeural", "hu-HU-TamasNeural"),
+    "ro-RO": ("ro-RO-AlinaNeural", "ro-RO-EmilNeural"),
+    "af-ZA": ("af-ZA-AdriNeural", "af-ZA-WillemNeural"),
+    "am-ET": ("am-ET-MekdesNeural", "am-ET-AmehaNeural"),
+    "ar-AE": ("ar-AE-FatimaNeural", "ar-AE-HamdanNeural"),
+    "ar-BH": ("ar-BH-LailaNeural", "ar-BH-AliNeural"),
+    "ar-DZ": ("ar-DZ-AminaNeural", "ar-DZ-IsmaelNeural"),
+    "ar-IQ": ("ar-IQ-RanaNeural", "ar-IQ-BasselNeural"),
+    "ar-JO": ("ar-JO-SanaNeural", "ar-JO-TaimNeural"),
+    "ar-KW": ("ar-KW-NouraNeural", "ar-KW-FahedNeural"),
+    "ar-LB": ("ar-LB-LaylaNeural", "ar-LB-RamiNeural"),
+    "ar-LY": ("ar-LY-ImanNeural", "ar-LY-OmarNeural"),
+    "ar-MA": ("ar-MA-MounaNeural", "ar-MA-JamalNeural"),
+    "ar-OM": ("ar-OM-AyshaNeural", "ar-OM-AbdullahNeural"),
+    "ar-QA": ("ar-QA-AmalNeural", "ar-QA-MoazNeural"),
+    "ar-SY": ("ar-SY-AmanyNeural", "ar-SY-LaithNeural"),
+    "ar-TN": ("ar-TN-ReemNeural", "ar-TN-HediNeural"),
+    "ar-YE": ("ar-YE-MaryamNeural", "ar-YE-SalehNeural"),
+    "az-AZ": ("az-AZ-BanuNeural", "az-AZ-BabekNeural"),
+    "bg-BG": ("bg-BG-KalinaNeural", "bg-BG-BorislavNeural"),
+    "bn-BD": ("bn-BD-NabanitaNeural", "bn-BD-PradeepNeural"),
+    "bn-IN": ("bn-IN-TanishaaNeural", "bn-IN-BashkarNeural"),
+    "bs-BA": ("bs-BA-VesnaNeural", "bs-BA-GoranNeural"),
+    "ca-ES": ("ca-ES-JoanaNeural", "ca-ES-EnricNeural"),
+    "cy-GB": ("cy-GB-NiaNeural", "cy-GB-AledNeural"),
+    "de-AT": ("de-AT-IngridNeural", "de-AT-JonasNeural"),
+    "de-CH": ("de-CH-LeniNeural", "de-CH-JanNeural"),
+    "en-HK": ("en-HK-YanNeural", "en-HK-SamNeural"),
+    "en-NZ": ("en-NZ-MollyNeural", "en-NZ-MitchellNeural"),
+    "en-PH": ("en-PH-RosaNeural", "en-PH-JamesNeural"),
+    "en-SG": ("en-SG-LunaNeural", "en-SG-WayneNeural"),
+    "en-TZ": ("en-TZ-ImaniNeural", "en-TZ-ElimuNeural"),
+    "es-AR": ("es-AR-ElenaNeural", "es-AR-TomasNeural"),
+    "es-BO": ("es-BO-SofiaNeural", "es-BO-MarceloNeural"),
+    "es-CL": ("es-CL-CatalinaNeural", "es-CL-LorenzoNeural"),
+    "es-CO": ("es-CO-SalomeNeural", "es-CO-GonzaloNeural"),
+    "es-CR": ("es-CR-MariaNeural", "es-CR-JuanNeural"),
+    "es-CU": ("es-CU-BelkysNeural", "es-CU-ManuelNeural"),
+    "es-DO": ("es-DO-RamonaNeural", "es-DO-EmilioNeural"),
+    "es-EC": ("es-EC-AndreaNeural", "es-EC-LuisNeural"),
+    "es-GQ": ("es-GQ-TeresaNeural", "es-GQ-JavierNeural"),
+    "es-GT": ("es-GT-MartaNeural", "es-GT-AndresNeural"),
+    "es-HN": ("es-HN-KarlaNeural", "es-HN-CarlosNeural"),
+    "es-NI": ("es-NI-YolandaNeural", "es-NI-FedericoNeural"),
+    "es-PA": ("es-PA-MargaritaNeural", "es-PA-RobertoNeural"),
+    "es-PE": ("es-PE-CamilaNeural", "es-PE-AlexNeural"),
+    "es-PR": ("es-PR-KarinaNeural", "es-PR-VictorNeural"),
+    "es-PY": ("es-PY-TaniaNeural", "es-PY-MarioNeural"),
+    "es-SV": ("es-SV-LorenaNeural", "es-SV-RodrigoNeural"),
+    "es-US": ("es-US-PalomaNeural", "es-US-AlonsoNeural"),
+    "es-UY": ("es-UY-ValentinaNeural", "es-UY-MateoNeural"),
+    "es-VE": ("es-VE-PaolaNeural", "es-VE-SebastianNeural"),
+    "et-EE": ("et-EE-AnuNeural", "et-EE-KertNeural"),
+    "fa-IR": ("fa-IR-DilaraNeural", "fa-IR-FaridNeural"),
+    "fr-BE": ("fr-BE-CharlineNeural", "fr-BE-GerardNeural"),
+    "fr-CH": ("fr-CH-ArianeNeural", "fr-CH-FabriceNeural"),
+    "ga-IE": ("ga-IE-OrlaNeural", "ga-IE-ColmNeural"),
+    "gl-ES": ("gl-ES-SabelaNeural", "gl-ES-RoiNeural"),
+    "gu-IN": ("gu-IN-DhwaniNeural", "gu-IN-NiranjanNeural"),
+    "he-IL": ("he-IL-HilaNeural", "he-IL-AvriNeural"),
+    "hr-HR": ("hr-HR-GabrijelaNeural", "hr-HR-SreckoNeural"),
+    "is-IS": ("is-IS-GudrunNeural", "is-IS-GunnarNeural"),
+    "jv-ID": ("jv-ID-SitiNeural", "jv-ID-DimasNeural"),
+    "ka-GE": ("ka-GE-EkaNeural", "ka-GE-GiorgiNeural"),
+    "kk-KZ": ("kk-KZ-AigulNeural", "kk-KZ-DauletNeural"),
+    "km-KH": ("km-KH-SreymomNeural", "km-KH-PisethNeural"),
+    "kn-IN": ("kn-IN-SapnaNeural", "kn-IN-GaganNeural"),
+    "lo-LA": ("lo-LA-KeomanyNeural", "lo-LA-ChanthavongNeural"),
+    "lt-LT": ("lt-LT-OnaNeural", "lt-LT-LeonasNeural"),
+    "lv-LV": ("lv-LV-EveritaNeural", "lv-LV-NilsNeural"),
+    "mk-MK": ("mk-MK-MarijaNeural", "mk-MK-AleksandarNeural"),
+    "ml-IN": ("ml-IN-SobhanaNeural", "ml-IN-MidhunNeural"),
+    "mn-MN": ("mn-MN-YesuiNeural", "mn-MN-BataaNeural"),
+    "mr-IN": ("mr-IN-AarohiNeural", "mr-IN-ManoharNeural"),
+    "mt-MT": ("mt-MT-GraceNeural", "mt-MT-JosephNeural"),
+    "my-MM": ("my-MM-NilarNeural", "my-MM-ThihaNeural"),
+    "ne-NP": ("ne-NP-HemkalaNeural", "ne-NP-SagarNeural"),
+    "nl-BE": ("nl-BE-DenaNeural", "nl-BE-ArnaudNeural"),
+    "ps-AF": ("ps-AF-LatifaNeural", "ps-AF-GulNawazNeural"),
+    "si-LK": ("si-LK-ThiliniNeural", "si-LK-SameeraNeural"),
+    "sk-SK": ("sk-SK-ViktoriaNeural", "sk-SK-LukasNeural"),
+    "sl-SI": ("sl-SI-PetraNeural", "sl-SI-RokNeural"),
+    "so-SO": ("so-SO-UbaxNeural", "so-SO-MuuseNeural"),
+    "sq-AL": ("sq-AL-AnilaNeural", "sq-AL-IlirNeural"),
+    "sr-RS": ("sr-RS-SophieNeural", "sr-RS-NicholasNeural"),
+    "su-ID": ("su-ID-TutiNeural", "su-ID-JajangNeural"),
+    "sw-KE": ("sw-KE-ZuriNeural", "sw-KE-RafikiNeural"),
+    "sw-TZ": ("sw-TZ-RehemaNeural", "sw-TZ-DaudiNeural"),
+    "ta-IN": ("ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"),
+    "ta-LK": ("ta-LK-SaranyaNeural", "ta-LK-KumarNeural"),
+    "ta-MY": ("ta-MY-KaniNeural", "ta-MY-SuryaNeural"),
+    "ta-SG": ("ta-SG-VenbaNeural", "ta-SG-AnbuNeural"),
+    "te-IN": ("te-IN-ShrutiNeural", "te-IN-MohanNeural"),
+    "ur-IN": ("ur-IN-GulNeural", "ur-IN-AamirNeural"),
+    "ur-PK": ("ur-PK-UzmaNeural", "ur-PK-AsadNeural"),
+    "uz-UZ": ("uz-UZ-MadinaNeural", "uz-UZ-SardorNeural"),
+    "zu-ZA": ("zu-ZA-ThandoNeural", "zu-ZA-ThembaNeural"),
+}
+EDGE_TTS_LANGUAGE_LOCALE = {
+    "en": "en-US", "vi": "vi-VN", "ja": "ja-JP", "ko": "ko-KR",
+    "zh": "zh-CN", "hi": "hi-IN", "th": "th-TH", "fil": "fil-PH",
+    "tl": "fil-PH", "id": "id-ID", "ms": "ms-MY", "fr": "fr-FR",
+    "de": "de-DE", "es": "es-ES", "it": "it-IT", "pt": "pt-BR",
+    "ar": "ar-SA", "tr": "tr-TR", "ru": "ru-RU", "uk": "uk-UA",
+    "pl": "pl-PL", "nl": "nl-NL", "sv": "sv-SE", "da": "da-DK",
+    "nb": "nb-NO", "no": "nb-NO", "fi": "fi-FI", "el": "el-GR",
+    "cs": "cs-CZ", "hu": "hu-HU", "ro": "ro-RO", "af": "af-ZA",
+    "am": "am-ET", "az": "az-AZ", "bg": "bg-BG", "bn": "bn-BD",
+    "bs": "bs-BA", "ca": "ca-ES", "cy": "cy-GB", "et": "et-EE",
+    "fa": "fa-IR", "ga": "ga-IE", "gl": "gl-ES", "gu": "gu-IN",
+    "he": "he-IL", "hr": "hr-HR", "is": "is-IS", "jv": "jv-ID",
+    "ka": "ka-GE", "kk": "kk-KZ", "km": "km-KH", "kn": "kn-IN",
+    "lo": "lo-LA", "lt": "lt-LT", "lv": "lv-LV", "mk": "mk-MK",
+    "ml": "ml-IN", "mn": "mn-MN", "mr": "mr-IN", "mt": "mt-MT",
+    "my": "my-MM", "ne": "ne-NP", "ps": "ps-AF", "si": "si-LK",
+    "sk": "sk-SK", "sl": "sl-SI", "so": "so-SO", "sq": "sq-AL",
+    "sr": "sr-RS", "su": "su-ID", "sw": "sw-KE", "ta": "ta-IN",
+    "te": "te-IN", "ur": "ur-PK", "uz": "uz-UZ", "zu": "zu-ZA",
+}
+SPEECH_LOCALE_RE = re.compile(
+    r"^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|\d{3}))?"
+    r"(?:-[A-Za-z0-9]{5,8}|-\d[A-Za-z0-9]{3})*$")
+
+
+def normalize_speech_locale(value, fallback="en-US"):
+    """Canonical BCP-47-ish locale, or '' for an invalid supplied value."""
+    loc = str(value or "").replace("_", "-").strip()
+    if not loc:
+        return fallback
+    if not SPEECH_LOCALE_RE.match(loc):
+        return ""
+    parts = loc.split("-")
+    out = [parts[0].lower()]
+    for part in parts[1:]:
+        if len(part) == 4 and part.isalpha():
+            out.append(part.title())       # script, e.g. Hans
+        elif len(part) == 2 and part.isalpha():
+            out.append(part.upper())       # region, e.g. VN/GB
+        else:
+            out.append(part)
+    return "-".join(out)
+
+
+def edge_voice_for(voice_id, locale):
+    """(edge voice name, locale actually used) for persona + accent."""
+    loc = normalize_speech_locale(locale) or "en-US"
+    used = loc if loc in EDGE_TTS_VOICES else \
+        EDGE_TTS_LANGUAGE_LOCALE.get(loc.split("-")[0], "en-US")
+    female, male = EDGE_TTS_VOICES[used]
+    return (male if voice_id == "helio" else female), used
+
+
+def gtts_accent_for(locale):
+    """gTTS language + accent TLD for the selected locale."""
+    loc = normalize_speech_locale(locale) or "en-US"
+    lang = loc.split("-")[0]
+    if lang == "fil":
+        lang = "tl"
+    tld = {
+        "en-US": "com", "en-GB": "co.uk", "en-CA": "ca",
+        "en-AU": "com.au", "en-IE": "ie", "en-IN": "co.in",
+        "en-ZA": "co.za", "en-NG": "com.ng", "fr-CA": "ca",
+        "es-MX": "com.mx", "pt-PT": "pt", "pt-BR": "com.br",
+    }.get(loc, "com")
+    return lang, tld
+
+
+def espeak_voice_for(locale):
+    """espeak-ng voice name for a locale (aliases where names differ)."""
+    loc = normalize_speech_locale(locale) or "en-US"
+    return {"zh-CN": "cmn", "zh-TW": "cmn", "zh-HK": "yue",
+            "zh-MO": "yue", "fil-PH": "tl", "nb-NO": "nb",
+            "pt-BR": "pt-BR", "en-GB": "en-GB"}.get(loc, loc)
+
+
 VOICE_PROFILES_REL = "data/voice_profiles.json"
 SPEECH_JOBS = {}
 SPEECH_JOBS_LOCK = threading.Lock()
@@ -2135,49 +2359,72 @@ def _run_speech_job(job_id: str):
             raise RuntimeError(status["error"])
         text = job["text"]
         voice_id = job.get("voice_id", "default")
+        locale = normalize_speech_locale(job.get("locale")) or "en-US"
+        edge_voice, edge_locale = edge_voice_for(voice_id, locale)
         gemini_voice = SPEECH_VOICES.get(voice_id, SPEECH_VOICES["default"])[1]
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         rel = f"data/audio/chat-audio/{job_id}-{stamp}.mp3"
         full = safe_path(rel)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         audio_bytes = None
-        # 1. edge-tts (online service, no key needed) if installed.
-        try:
-            import edge_tts  # type: ignore
-            import asyncio
+        audio_written = False
+        provider_used = ""
+        _speech_local_note = ""
 
-            async def _edge():
-                comm = edge_tts.Communicate(text, voice={"aria":"en-US-AriaNeural","helio":"en-US-GuyNeural"}.get(voice_id,"en-US-AriaNeural"))
-                chunks = []
-                async for c in comm.stream():
-                    if c["type"] == "audio":
-                        chunks.append(c["data"])
-                return b"".join(chunks)
-            audio_bytes = asyncio.run(_edge())
-        except Exception as _e:
-            log_console("AUDIO", f"edge-tts failed, falling through: {_e}")
-            audio_bytes = None
-        # 2. gTTS if installed.
+        def try_edge():
+            """Edge bytes or None. Exact-locale Edge runs first; a
+            language-only Edge voice (en-US for en-JM) is last resort,
+            after accent-aware gTTS/Gemini/espeak, so selecting a
+            country never silently becomes a US accent."""
+            try:
+                import edge_tts  # type: ignore
+                import asyncio
+
+                async def _edge():
+                    comm = edge_tts.Communicate(text, voice=edge_voice)
+                    chunks = []
+                    async for c in comm.stream():
+                        if c["type"] == "audio":
+                            chunks.append(c["data"])
+                    return b"".join(chunks)
+                return asyncio.run(_edge()) or None
+            except Exception as _e:
+                log_console("AUDIO", f"edge-tts failed, falling through: {_e}")
+                return None
+
+        # 1. Exact-locale edge-tts (139 locales) if installed.
+        if edge_locale == locale:
+            audio_bytes = try_edge()
+            if audio_bytes:
+                provider_used = "edge-tts"
+        # 2. gTTS with selected language + accent TLD if installed.
         if not audio_bytes:
             try:
                 from gtts import gTTS  # type: ignore
                 import io
                 buf = io.BytesIO()
-                gTTS(text=text, lang="en").write_to_fp(buf)
-                audio_bytes = buf.getvalue()
+                _lang, _tld = gtts_accent_for(locale)
+                gTTS(text=text, lang=_lang, tld=_tld).write_to_fp(buf)
+                audio_bytes = buf.getvalue() or None
+                if audio_bytes:
+                    provider_used = "gTTS"
             except Exception as _e:
                 log_console("AUDIO", f"gTTS failed, falling through: {_e}")
                 audio_bytes = None
-        # 3. Gemini TTS when a key is configured. On usage limit, switch
-        # to the local voice_studio path (espeak below) instead of failing.
-        _speech_local_note = ""
+        # 3. Gemini TTS when a key is configured, prompted for the
+        # selected accent. On usage limit, switch to the local
+        # voice_studio path (espeak below) instead of failing.
         if not audio_bytes and ENGINE_CONFIG["keys"].get("genai"):
             try:
                 client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
                                       http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
                 model = clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts")
                 resp = client.models.generate_content(
-                    model=model, contents=[text],
+                    model=model,
+                    contents=[f"Read the following text aloud exactly, "
+                              f"with natural {locale} pronunciation and "
+                              f"accent. Do not translate it or add words:\n"
+                              f"{text}"],
                     config=types.GenerateContentConfig(
                         response_modalities=["AUDIO"],
                         speech_config=types.SpeechConfig(
@@ -2204,33 +2451,72 @@ def _run_speech_job(job_id: str):
                 rel = wav_rel
                 full = wav_full
                 audio_bytes = None  # already written as WAV
+                audio_written = True
+                provider_used = "genai"
             except Exception as _ge:
                 if classify_provider_error(_ge) in LIMIT_KINDS and _local_fallback_enabled():
                     _speech_local_note = _local_fallback_handoff("audio", {
                         "text": text, "voice_id": voice_id,
+                        "locale": locale, "accent_locale": locale,
                         "voice_label": job.get("voice_label", "")})
+                    audio_bytes = None
+                elif edge_locale != locale:
+                    # Language-fallback Edge/espeak below can still
+                    # speak; do not fail the whole job on Gemini.
+                    log_console("AUDIO", f"Gemini TTS failed, falling through: {_ge}")
                     audio_bytes = None
                 else:
                     raise
-        # 4. espeak-ng -> WAV -> MP3 via ffmpeg, if installed.
-        if not audio_bytes:
+        # 4. espeak-ng in the selected locale -> WAV -> MP3 via ffmpeg.
+        if not audio_bytes and not audio_written:
             espeak = shutil.which("espeak-ng") or shutil.which("espeak")
-            if not espeak:
-                raise RuntimeError(speech_provider_status()["error"])
-            wav_tmp = full + ".tmp.wav"
-            r = subprocess.run([espeak, "-w", wav_tmp, text],
-                               capture_output=True, text=True, timeout=120)
-            if r.returncode != 0:
-                raise RuntimeError(f"espeak failed: {r.stderr[-500:]}")
-            if shutil.which("ffmpeg"):
-                r = subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, full],
-                                   capture_output=True, text=True, timeout=120)
-                os.remove(wav_tmp)
-                if r.returncode != 0:
-                    raise RuntimeError(f"ffmpeg failed: {r.stderr[-500:]}")
-            else:
-                os.replace(wav_tmp, full.rsplit(".", 1)[0] + ".wav")
-                rel = rel.rsplit(".", 1)[0] + ".wav"
+            if espeak:
+                wav_tmp = full + ".tmp.wav"
+                r = subprocess.run(
+                    [espeak, "-v", espeak_voice_for(locale),
+                     "-w", wav_tmp, text],
+                    capture_output=True, text=True, timeout=120)
+                if r.returncode != 0 and "-" in locale:
+                    # Some espeak builds ship language voices without
+                    # every regional variant; keep the language.
+                    r = subprocess.run(
+                        [espeak, "-v", espeak_voice_for(
+                            locale.split("-")[0]),
+                         "-w", wav_tmp, text],
+                        capture_output=True, text=True, timeout=120)
+                if r.returncode == 0 and os.path.isfile(wav_tmp) \
+                        and os.path.getsize(wav_tmp) > 0:
+                    if shutil.which("ffmpeg"):
+                        r = subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, full],
+                                           capture_output=True, text=True, timeout=120)
+                        os.remove(wav_tmp)
+                        if r.returncode != 0:
+                            log_console("AUDIO", f"ffmpeg failed, falling through: {r.stderr[-500:]}")
+                        else:
+                            audio_written = True
+                            provider_used = "espeak"
+                    else:
+                        os.replace(wav_tmp, full.rsplit(".", 1)[0] + ".wav")
+                        rel = rel.rsplit(".", 1)[0] + ".wav"
+                        full = safe_path(rel)
+                        audio_written = True
+                        provider_used = "espeak"
+                else:
+                    log_console("AUDIO", f"espeak failed, falling through: {r.stderr[-500:]}")
+                    try:
+                        os.remove(wav_tmp)
+                    except OSError:
+                        pass
+        # 5. Last resort: Edge voice for the same language in another
+        # country. edge_locale/provider in the job name this plainly.
+        if not audio_bytes and not audio_written and edge_locale != locale:
+            audio_bytes = try_edge()
+            if audio_bytes:
+                provider_used = "edge-tts-language-fallback"
+        if not audio_bytes and not audio_written:
+            raise RuntimeError(speech_provider_status()["error"]
+                               or "Speech synthesis failed for "
+                                  f"{locale}; no provider produced audio.")
         if audio_bytes:
             with open(full, "wb") as f:
                 f.write(audio_bytes)
@@ -2238,9 +2524,15 @@ def _run_speech_job(job_id: str):
             raise RuntimeError("Speech synthesis finished but produced no audio file.")
         with SPEECH_JOBS_LOCK:
             job.update({"status": "ready", "audio_path": rel, "error": None,
-                        "note": _speech_local_note})
+                        "note": _speech_local_note, "locale": locale,
+                        "accent_locale": locale, "edge_voice": edge_voice,
+                        "edge_locale": edge_locale,
+                        "speech_provider": provider_used,
+                        "exact_locale_voice": edge_locale == locale
+                        and provider_used == "edge-tts"})
         record_outcome(job.get("agent_id", "tts"), "audio")
-        log_console("AUDIO", f"Speech ready: {rel} ({job.get('voice_label', '')})")
+        log_console("AUDIO", f"Speech ready: {rel} "
+                             f"({job.get('voice_label', '')}, {locale})")
     except Exception as e:
         # Quota/token failures from the Gemini TTS call are named plainly
         # in the job error the chat/audio UI shows; other local-provider
@@ -4857,6 +5149,11 @@ class SpeechReq(BaseModel):
     text: str
     profile_id: str = ""
     voice_id: str = "default"
+    # Avatar country/language selection. accent_locale is the explicit
+    # name; locale is accepted for other callers. Empty = voice/profile
+    # intrinsic locale (Aria en-US, Helio en-GB, profile language).
+    locale: str = ""
+    accent_locale: str = ""
     maya_description: str = ""
     emotion_tags: list = []
 
@@ -5952,7 +6249,13 @@ def api_refine_video_clip(req: RefineClipReq):
 
 @app.get("/api/speech/voices")
 def api_speech_voices():
-    return {"voices": [{"id": k, "label": v[0]} for k, v in SPEECH_VOICES.items()],
+    locales = {"default": "en-US", "aria": "en-US", "helio": "en-GB"}
+    return {"voices": [{"id": k, "label": v[0], "locale": locales[k],
+                        "accent_locale": locales[k],
+                        "edge_voice": edge_voice_for(k, locales[k])[0]}
+                       for k, v in SPEECH_VOICES.items()],
+            "exact_locales": sorted(EDGE_TTS_VOICES),
+            "exact_locale_count": len(EDGE_TTS_VOICES),
             **speech_provider_status()}
 
 
@@ -5988,22 +6291,47 @@ def api_speech(req: SpeechReq):
             {"error": "A clone profile speaks by cloning its exact sample "
                       "(Audio → Speak with), never a default voice."},
             status_code=400)
+    locale_voice = ""
+    if voice_id.startswith("locale:"):
+        # Direct country voice, e.g. voice_id="locale:vi-VN".
+        locale_voice = voice_id.split(":", 1)[1]
+        voice_id = "default"
     if voice_id not in SPEECH_VOICES:
         return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+    requested_locale = (req.accent_locale or req.locale
+                        or locale_voice or "").strip()
+    intrinsic_locale = ((profile or {}).get("language")
+                        or (profile or {}).get("locale")
+                        or {"aria": "en-US", "helio": "en-GB"}.get(
+                            voice_id, "en-US"))
+    locale = normalize_speech_locale(requested_locale or intrinsic_locale,
+                                     fallback="")
+    if not locale:
+        return JSONResponse(
+            {"error": f"Invalid accent locale '{requested_locale}' — "
+                      "use a locale such as vi-VN, en-GB or en-US."},
+            status_code=400)
+    edge_voice, edge_locale = edge_voice_for(voice_id, locale)
+    voice_label = f"{SPEECH_VOICES[voice_id][0]} · {locale} accent"
     job_id = uuid.uuid4().hex[:12]
     job = {"id": job_id, "status": "pending", "text": text,
            "profile_id": req.profile_id or None,
            "profile_name": profile["name"] if profile else None,
-           "voice_id": voice_id, "voice_label": SPEECH_VOICES[voice_id][0],
+           "voice_id": voice_id, "voice_label": voice_label,
+           "locale": locale, "accent_locale": locale,
+           "edge_voice": edge_voice, "edge_locale": edge_locale,
            "agent_id": "tts", "audio_path": None, "error": None,
            "created_at": datetime.now().strftime("%H:%M:%S")}
     with SPEECH_JOBS_LOCK:
         SPEECH_JOBS[job_id] = job
-    log_console("AUDIO", f"Speech job {job_id} started ({voice_id})")
+    log_console("AUDIO", f"Speech job {job_id} started "
+                         f"({voice_id}, {locale} accent, {edge_voice})")
     thread = threading.Thread(target=_run_speech_job, args=(job_id,), daemon=True)
     thread.start()
     return {"job_id": job_id, "status": "pending",
-            "voice_label": SPEECH_VOICES[voice_id][0]}
+            "voice_label": voice_label, "locale": locale,
+            "accent_locale": locale, "edge_voice": edge_voice,
+            "edge_locale": edge_locale}
 
 
 @app.get("/api/speech/jobs/{job_id}")

@@ -964,25 +964,9 @@
                       <div class="va-name" id="vaName">Browser voice</div>
                       <div class="va-state" id="vaNationality"></div>
                       <select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
-                              aria-label="Avatar nationality" title="Avatar nationality — Auto matches the selected voice"
+                              aria-label="Avatar country and voice accent" title="Avatar country/language — face and speaking accent follow this selection; Auto matches the selected voice"
                               style="width:auto;max-width:100%;font-size:12px;margin-top:2px">
-                        <option value="">🌍 Auto — match voice</option>
-                        <option value="vi-VN">🇻🇳 Vietnamese</option><option value="en-US">🇺🇸 American</option>
-                        <option value="en-GB">🇬🇧 British</option><option value="en-CA">🇨🇦 Canadian</option>
-                        <option value="en-AU">🇦🇺 Australian</option><option value="ja-JP">🇯🇵 Japanese</option>
-                        <option value="ko-KR">🇰🇷 Korean</option><option value="zh-CN">🇨🇳 Chinese</option>
-                        <option value="zh-TW">🇹🇼 Taiwanese</option><option value="hi-IN">🇮🇳 Indian</option>
-                        <option value="th-TH">🇹🇭 Thai</option><option value="fil-PH">🇵🇭 Filipino</option>
-                        <option value="id-ID">🇮🇩 Indonesian</option><option value="ms-MY">🇲🇾 Malaysian</option>
-                        <option value="fr-FR">🇫🇷 French</option><option value="de-DE">🇩🇪 German</option>
-                        <option value="es-ES">🇪🇸 Spanish</option><option value="es-MX">🇲🇽 Mexican</option>
-                        <option value="it-IT">🇮🇹 Italian</option><option value="pt-BR">🇧🇷 Brazilian</option>
-                        <option value="ar-SA">🇸🇦 Saudi</option><option value="ar-EG">🇪🇬 Egyptian</option>
-                        <option value="tr-TR">🇹🇷 Turkish</option><option value="ru-RU">🇷🇺 Russian</option>
-                        <option value="uk-UA">🇺🇦 Ukrainian</option><option value="pl-PL">🇵🇱 Polish</option>
-                        <option value="nl-NL">🇳🇱 Dutch</option><option value="sv-SE">🇸🇪 Swedish</option>
-                        <option value="en-NG">🇳🇬 Nigerian</option><option value="en-KE">🇰🇪 Kenyan</option>
-                        <option value="en-GH">🇬🇭 Ghanaian</option><option value="en-ZA">🇿🇦 South African</option>
+                        <option value="">🌍 Auto — match voice accent</option>
                       </select>
                       <div class="va-state" id="vaState">Idle</div>
                       <div class="va-controls">
@@ -2323,6 +2307,88 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 ?String.fromCodePoint(...[...region].map(c=>0x1F1E6+c.charCodeAt(0)-65)):'🌍';
             return {locale:loc,region,country,flag};
         }
+
+        /* Voice by country: EVERY country/territory (ISO 3166-1
+           alpha-2 + Kosovo XK), not only the old 32-country list.
+           Primary locale comes from ICU likely-subtags
+           (und-REGION maximized) with overrides where the country
+           accent choice is clearer (en-GH/en-KE, kk-KZ, ps-AF...).
+           Server voices additionally cover every exact Edge locale
+           (139 locales) grouped under its country. */
+        const VA_ALL_REGIONS=("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW XK").split(' ');
+        const VA_PRIMARY_LOCALE={AF:'ps-AF',BY:'be-BY',GH:'en-GH',KE:'en-KE',
+          KZ:'kk-KZ',LU:'lb-LU',NO:'nb-NO',PH:'fil-PH',SG:'en-SG',
+          TW:'zh-TW',HK:'zh-HK',CN:'zh-CN',MO:'zh-MO',IN:'hi-IN',
+          PK:'ur-PK',BD:'bn-BD',LK:'si-LK',NP:'ne-NP',MM:'my-MM',
+          KH:'km-KH',LA:'lo-LA',ID:'id-ID',MY:'ms-MY',TH:'th-TH',
+          VN:'vi-VN',JP:'ja-JP',KR:'ko-KR',KP:'ko-KP',GB:'en-GB',
+          US:'en-US',CA:'en-CA',AU:'en-AU',NZ:'en-NZ',ZA:'en-ZA',
+          NG:'en-NG',IE:'en-IE',IL:'he-IL',IR:'fa-IR',TR:'tr-TR',
+          EG:'ar-EG',SA:'ar-SA',BR:'pt-BR',MX:'es-MX',ES:'es-ES',
+          FR:'fr-FR',DE:'de-DE',IT:'it-IT',PT:'pt-PT',NL:'nl-NL',
+          SE:'sv-SE',PL:'pl-PL',RU:'ru-RU',UA:'uk-UA',XK:'sq-XK'};
+        const VA_SERVER_LOCALES=("en-US en-GB en-CA en-AU en-IE en-IN en-NG en-KE en-GH en-ZA vi-VN ja-JP ko-KR zh-CN zh-TW zh-HK hi-IN th-TH fil-PH id-ID ms-MY fr-FR fr-CA de-DE es-ES es-MX it-IT pt-BR pt-PT ar-SA ar-EG tr-TR ru-RU uk-UA pl-PL nl-NL sv-SE da-DK nb-NO fi-FI el-GR cs-CZ hu-HU ro-RO af-ZA am-ET ar-AE ar-BH ar-DZ ar-IQ ar-JO ar-KW ar-LB ar-LY ar-MA ar-OM ar-QA ar-SY ar-TN ar-YE az-AZ bg-BG bn-BD bn-IN bs-BA ca-ES cy-GB de-AT de-CH en-HK en-NZ en-PH en-SG en-TZ es-AR es-BO es-CL es-CO es-CR es-CU es-DO es-EC es-GQ es-GT es-HN es-NI es-PA es-PE es-PR es-PY es-SV es-US es-UY es-VE et-EE fa-IR fr-BE fr-CH ga-IE gl-ES gu-IN he-IL hr-HR is-IS jv-ID ka-GE kk-KZ km-KH kn-IN lo-LA lt-LT lv-LV mk-MK ml-IN mn-MN mr-IN mt-MT my-MM ne-NP nl-BE ps-AF si-LK sk-SK sl-SI so-SO sq-AL sr-RS su-ID sw-KE sw-TZ ta-IN ta-LK ta-MY ta-SG te-IN ur-IN ur-PK uz-UZ zu-ZA").split(' ');
+        const VA_REGION_GROUPS={
+          seasia:"BN ID KH LA MM MY PH SG TH TL VN",
+          eastasia:"CN HK JP KP KR MN MO TW",
+          southasia:"AF BD BT IN KG KZ LK MV NP PK TJ TM UZ",
+          mena:"AE AM AZ BH GE CY DZ EG EH IL IQ IR JO KW LB LY MA OM PS QA SA SD SY TN TR YE",
+          africa:"AO RE YT BF BI BJ BW CD CF CG CI CM CV DJ ER ET GA GH GM GN GQ GW KE KM LR LS MG ML MR MU MW MZ NA NE NG RW SC SL SN SO SS ST SZ TD TG TZ UG ZA ZM ZW",
+          europeN:"AT AX BV BE BY CH CZ DE DK EE FI FO GB GG IE IM IS JE LI LT LU LV NL NO PL SE SJ UA",
+          europeS:"AD TF AL BA BG ES FR GI GR HR HU IT MC MD ME MK MT PT RO RS RU SI SK SM VA XK",
+          latam:"AG AI AR AW BB BL BO BQ BR BS BZ CL CO CR CU CW DM DO EC FK GD GS GF GP GT GY HN HT JM KN KY LC MF MQ MS MX NI PA PE PR PY SR SV SX TC TT UY VC VE VG VI",
+          northam:"BM CA GL PM US UM",
+          oceania:"AQ AS AU CC CK CX FJ FM GU HM IO KI MH MP NC NF NR NU NZ PF PG PN PW SB SH TK TO TV VU WF WS",
+        };
+        for(const [group,regions] of Object.entries(VA_REGION_GROUPS))
+            for(const region of regions.split(' '))
+                if(!VA_REGION_GROUP[region])VA_REGION_GROUP[region]=group;
+        let vaCountriesCache=null;
+        function vaPrimaryLocaleForRegion(region){
+            if(VA_PRIMARY_LOCALE[region])return VA_PRIMARY_LOCALE[region];
+            try{
+                const loc=new Intl.Locale('und-'+region).maximize();
+                if(loc.language)return loc.language+'-'+region;
+            }catch(e){}
+            return 'en-'+region;
+        }
+        function vaAllCountries(){
+            if(vaCountriesCache)return vaCountriesCache;
+            const collator=new Intl.Collator('en',{sensitivity:'base'});
+            vaCountriesCache=VA_ALL_REGIONS.map(region=>{
+                const locale=vaPrimaryLocaleForRegion(region);
+                const c=vaCountryForLocale(locale);
+                return {region,country:c.country,flag:c.flag,locale};
+            }).sort((a,b)=>collator.compare(a.country,b.country)||
+                collator.compare(a.region,b.region));
+            return vaCountriesCache;
+        }
+        let vaCountryLocalesCache=null;
+        function vaCountryLocales(){
+            /* Primary locale for every country + every exact server
+               locale (en-IN beside hi-IN, fr-CA beside en-CA, ...),
+               de-duplicated, grouped/sorted by country then locale. */
+            if(vaCountryLocalesCache)return vaCountryLocalesCache;
+            const byLocale=new Map();
+            for(const c of vaAllCountries())byLocale.set(c.locale,c);
+            for(const locale of VA_SERVER_LOCALES){
+                if(byLocale.has(locale))continue;
+                const c=vaCountryForLocale(locale);
+                byLocale.set(locale,{region:c.region,country:c.country,
+                                     flag:c.flag,locale});
+            }
+            const collator=new Intl.Collator('en',{sensitivity:'base'});
+            vaCountryLocalesCache=[...byLocale.values()].sort((a,b)=>
+                collator.compare(a.country,b.country)||
+                collator.compare(a.locale,b.locale));
+            return vaCountryLocalesCache;
+        }
+        /* Language-only device voices file under a real country for
+           every primary language, not only the old short map. */
+        for(const c of vaAllCountries()){
+            const lang=c.locale.split('-')[0].toLowerCase();
+            if(!VA_LANG_REGION[lang])VA_LANG_REGION[lang]=c.region;
+        }
         function vaEscapeAttr(str){
             return escapeHtml(String(str==null?'':str)).replace(/"/g,'&quot;').replace(/'/g,'&#39;');
         }
@@ -2367,11 +2433,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if(locale)m[agentVoicePick]=locale; else delete m[agentVoicePick];
                 localStorage.setItem('agent-bench-avatar-nationality',JSON.stringify(m));}catch(e){}
             renderAgentVoiceControls();
+            const accent=vaAccentLocaleFor(agentVoicePick);
+            if(ttsEnabled&&!String(agentVoicePick).startsWith('profile:')){
+                speakText('Voice ready.', {force:true});
+            }else{
+                agentVoiceStatus('Avatar accent: '+accent+
+                    (String(agentVoicePick).startsWith('profile:')
+                        ? ' — next cloned/designed reply uses this country/language.'
+                        : ' — enable Voice or Read to me to hear it.'));
+            }
         }
-        function vaLocaleFor(pick){
-            const override=vaNationalityOverride(pick); if(override)return override;
+        function vaIntrinsicLocaleFor(pick){
             if(pick==='server:aria')return 'en-US';
             if(pick==='server:helio')return 'en-GB';
+            if(typeof pick==='string'&&pick.startsWith('server:locale:'))
+                return pick.slice('server:locale:'.length)||'en-US';
             if(pick==='browser'||(typeof pick==='string'&&pick.startsWith('browser:'))){
                 const v=vaBrowserVoice(pick); return (v&&v.lang)||navigator.language||'en-US';
             }
@@ -2380,6 +2456,52 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const label=vaLabel(pick).toLowerCase();
             for(const [cue,loc] of VA_NAME_CUES)if(label.includes(cue))return loc;
             return navigator.language||'en-US';
+        }
+        function vaLocaleFor(pick){
+            const override=vaNationalityOverride(pick);
+            return validMicLocale(override||vaIntrinsicLocaleFor(pick))||'en-US';
+        }
+        /* The country/language select is an accent select too, not
+           only a face select: explicit country wins; Auto uses the
+           selected voice's own locale. Dictation language remains
+           separate (the user's speech, fixed Dec 26). */
+        function vaAccentLocaleFor(pick){return vaLocaleFor(pick);}
+        function vaVoiceGenderCue(pick){
+            if(pick==='server:helio')return 'male';
+            if(pick==='server:aria')return 'female';
+            const label=vaLabel(pick).toLowerCase();
+            if(/\b(female|woman|girl|aria|zira|samantha|karen|moira|fiona|veena|lekha|satu|yuna|kyoko|mei|ting|sin-ji)\b/.test(label))return 'female';
+            if(/\b(male|man|boy|helio|david|daniel|alex|fred|jorge|thomas|yuri|otoya|kenji)\b/.test(label))return 'male';
+            return '';
+        }
+        function vaBrowserVoiceForAccent(pick,accent){
+            const voices=vaBrowserVoices();
+            const wanted=validMicLocale(accent)||'en-US';
+            const lang=wanted.split('-')[0].toLowerCase();
+            const region=(vaCountryForLocale(wanted).region||'').toUpperCase();
+            const current=vaBrowserVoice(pick);
+            const gender=vaVoiceGenderCue(pick);
+            const score=v=>{
+                const loc=validMicLocale(v.lang)||String(v.lang||'');
+                const vlang=loc.split('-')[0].toLowerCase();
+                const vregion=(vaCountryForLocale(loc).region||'').toUpperCase();
+                let s=0;
+                if(loc.toLowerCase()===wanted.toLowerCase())s+=100;
+                else if(vlang===lang&&region&&vregion===region)s+=90;
+                else if(vlang===lang)s+=50;
+                if(current&&v===current&&s>=90)s+=20;
+                const name=String(v.name||'').toLowerCase();
+                if(gender==='female'&&/\b(female|woman|zira|samantha|karen|moira|fiona|veena|lekha|aria|jenny|sonia|libby|emily|clara|natasha|neerja|hoaimy|nanami|sunhi|xiaoxiao)\b/.test(name))s+=8;
+                if(gender==='male'&&/\b(male|man|david|daniel|alex|fred|guy|ryan|liam|william|connor|prabhat|namminh|keita|injoon|yunyang)\b/.test(name))s+=8;
+                if(v.default)s+=1;
+                return s;
+            };
+            const ranked=voices.map(v=>({voice:v,score:score(v)}))
+                .sort((a,b)=>b.score-a.score);
+            const best=ranked[0]||null;
+            return {voice:best?best.voice:null,
+                    exact:!!best&&best.score>=90,
+                    sameLanguage:!!best&&best.score>=50};
         }
         function vaNationalityFor(pick){
             const locale=vaLocaleFor(pick).replace(/_/g,'-');
@@ -2415,6 +2537,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if(pick==='server:default')return 'Server default voice';
             if(pick==='server:aria')return 'Aria';
             if(pick==='server:helio')return 'Helio';
+            if(typeof pick==='string'&&pick.startsWith('server:locale:')){
+                const locale=pick.slice('server:locale:'.length);
+                const c=vaCountryForLocale(locale);
+                return c.country+' server voice';
+            }
             const profile=vaProfileForPick(pick);
             if(profile&&profile.name)return profile.name;
             const sel=document.querySelector('.agent-voice-select');
@@ -2424,8 +2551,29 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 .replace(/\s*·\s*[A-Za-z]{2,3}[-_][A-Za-z0-9-]+\s*$/,'')
                 .replace(/\s+/g,' ').trim():pick;
         }
+        function renderAvatarCountrySelect(){
+            const sel=document.getElementById('vaNationalitySelect');
+            if(!sel||sel.dataset.allCountries==='1')return;
+            const locales=vaCountryLocales();
+            const groups=new Map();
+            for(const c of locales){
+                if(!groups.has(c.country))groups.set(c.country,[]);
+                groups.get(c.country).push(c);
+            }
+            sel.innerHTML='<option value="">🌍 Auto — match voice accent</option>'+
+                [...groups.entries()].map(([country,rows])=>
+                    '<optgroup label="'+vaEscapeAttr(rows[0].flag+' '+country)+'">'+
+                    rows.map(c=>'<option value="'+vaEscapeAttr(c.locale)+'">'+
+                        escapeHtml(c.flag+' '+country+' · '+c.locale)+
+                        '</option>').join('')+'</optgroup>').join('');
+            sel.dataset.allCountries='1';
+            sel.title='Avatar country/language — all '+vaAllCountries().length+
+                ' countries/territories; face and speaking accent follow '+
+                'this selection; Auto matches the selected voice';
+        }
         function renderVoiceAvatar(){
             const box=document.getElementById('voiceAvatar'); if(!box)return;
+            renderAvatarCountrySelect();
             const f=vaFaceFor(agentVoicePick);
             document.getElementById('vaFace').setAttribute('fill',f.skin);
             document.getElementById('vaLidL').setAttribute('fill',f.skin);
@@ -2451,7 +2599,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.getElementById('vaName').textContent=vaLabel(agentVoicePick);
             document.getElementById('vaNationality').textContent=f.nat.label;
             const nsel=document.getElementById('vaNationalitySelect');
-            if(nsel)nsel.value=vaNationalityOverride(agentVoicePick);
+            if(nsel){
+                const override=vaNationalityOverride(agentVoicePick);
+                if(override&&![...nsel.options].some(o=>o.value===override)){
+                    const c=vaCountryForLocale(override);
+                    const opt=document.createElement('option');
+                    opt.value=override;
+                    opt.textContent=c.flag+' '+c.country+' · '+override;
+                    nsel.appendChild(opt);
+                }
+                nsel.value=override;
+            }
             document.getElementById('vaSvg').setAttribute('aria-label',
                 '2D '+f.nat.demonym+' avatar, shoulders up');
         }
@@ -2634,7 +2792,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         function agentVoiceStatus(msg) {
-            document.querySelectorAll('.voice-status').forEach(el => { el.textContent = msg || ''; });
+            document.querySelectorAll('.voice-status:not(#micDiagStatus)')
+                .forEach(el => { el.textContent = msg || ''; });
         }
         function renderAgentVoiceControls() {
             const label = ttsEnabled ? '🔊 Voice: ON' : '🔇 Voice: OFF';
@@ -2643,15 +2802,26 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             });
             const profiles = (typeof voiceProfiles !== 'undefined' && voiceProfiles) || [];
             /* Sorted by country: optgroups are flag + country A-Z,
-               voices A-Z by name inside each country. Device voices are
-               listed individually so their country is real, alongside
-               saved profiles (clone) and server voices. Values are
-               unchanged for browser/profile/server picks, so a saved
-               choice keeps working. */
+               voices A-Z by name inside each country. EVERY country
+               has a server voice (primary locale), plus every exact
+               server locale, alongside installed device voices and
+               saved profiles. An explicit avatar country overrides
+               the accent, so entries file/label by effective accent. */
             const entries = [];
             const addVoice = (value, name, label, locale) => {
-                const country = vaCountryForLocale(vaNationalityOverride(value) || locale);
-                entries.push({ value, name, label, locale: locale || '', country });
+                const intrinsic = validMicLocale(locale) || locale || '';
+                const accent = validMicLocale(
+                    vaNationalityOverride(value) || intrinsic) || intrinsic;
+                const country = vaCountryForLocale(accent);
+                let shown = label;
+                if (accent && intrinsic && accent.toLowerCase() !==
+                        String(intrinsic).toLowerCase())
+                    shown += ' → ' + accent + ' accent';
+                else if (accent && !shown.toLowerCase().includes(
+                        accent.toLowerCase()))
+                    shown += ' · ' + accent;
+                entries.push({ value, name, label: shown,
+                               locale: accent || '', country });
             };
             const defaultBrowser = vaBrowserVoice('browser');
             addVoice('browser', 'Browser default voice',
@@ -2674,6 +2844,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 navigator.language || 'en-US');
             addVoice('server:aria', 'Aria', 'Aria — American, warm (F)', 'en-US');
             addVoice('server:helio', 'Helio', 'Helio — British, gentle (M)', 'en-GB');
+            for (const c of vaCountryLocales()) {
+                addVoice('server:locale:' + c.locale,
+                    c.country + ' server voice',
+                    '🌐 Server voice · ' + c.locale, c.locale);
+            }
             const byCountry = new Map();
             for (const entry of entries) {
                 const key = entry.country.region || 'OTHER';
@@ -2699,6 +2874,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.querySelectorAll('.agent-voice-select').forEach(sel => {
                 sel.innerHTML = html;
                 sel.value = [...sel.options].some(o => o.value === agentVoicePick) ? agentVoicePick : 'browser';
+                sel.title = 'Voice by country — all ' + vaAllCountries().length +
+                    ' countries/territories, grouped flag + country A–Z; ' +
+                    'accent follows the selected country/language';
             });
             renderVoiceAvatar();
             /* A saved device/profile voice may simply not have loaded
@@ -2756,14 +2934,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (cur.trim()) chunks.push(cur.trim());
             return chunks.filter(Boolean);
         }
-        function speakBrowser(clean, seq) {
+        function speakBrowser(clean, seq, pick) {
+            pick = pick || agentVoicePick;
             if (!window.speechSynthesis) { agentVoiceStatus('⚠️ No browser voice available here.'); return; }
+            const accent = vaAccentLocaleFor(pick);
+            const matched = vaBrowserVoiceForAccent(pick, accent);
             window.speechSynthesis.cancel();
             for (const chunk of speechChunks(clean, 220)) {
                 if (seq !== agentVoiceSeq) return;
                 const utter = new SpeechSynthesisUtterance(chunk);
-                const bv = vaBrowserVoice();
-                if (bv) { utter.voice = bv; utter.lang = bv.lang; }
+                if (matched.voice) utter.voice = matched.voice;
+                utter.lang = accent;
                 utter.onstart = () => { if (seq === agentVoiceSeq) vaStartTextSync(chunk, Math.max(600, chunk.length * 68)); };
                 utter.onboundary = (ev) => { if (seq === agentVoiceSeq && ev.charIndex != null)
                     vaStartTextSync(chunk.slice(ev.charIndex), Math.max(300, (chunk.length - ev.charIndex) * 68)); };
@@ -2771,23 +2952,38 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 utter.onerror = () => { if (seq === agentVoiceSeq) vaSetTalking(false); };
                 window.speechSynthesis.speak(utter);
             }
-            agentVoiceStatus('🔊 Reading aloud…');
+            agentVoiceStatus(matched.exact
+                ? '🔊 Reading aloud · ' + accent + ' accent' +
+                    (matched.voice && matched.voice.name
+                        ? ' (' + matched.voice.name + ')' : '') + '…'
+                : '⚠️ No installed browser voice for ' + accent +
+                    ' — using ' + ((matched.voice && matched.voice.name) ||
+                        'browser default') + ' with ' + accent +
+                    ' language. Pick the 🌐 Server voice for this country ' +
+                    'for a closer accent.');
         }
         async function speakServer(clean, seq, pick) {
             const profileId = pick.startsWith('profile:') ? pick.slice(8) : '';
-            const voiceId = pick.startsWith('server:') ? pick.slice(7) : 'default';
+            const voiceId = pick.startsWith('server:locale:') ? 'default'
+                : pick.startsWith('server:') ? pick.slice(7) : 'default';
+            const accent = vaAccentLocaleFor(pick);
             const prof = profileId ? (voiceProfiles || []).find(p => p.id === profileId) : null;
             const isStyle = !!prof && (prof.kind === 'style' || prof.source === 'maya1-design');
-            agentVoiceStatus(isStyle ? '🎭 Designing voice style (Maya1)…'
-                : profileId ? '🎙️ Cloning your voice profile…' : '🔊 Preparing voice…');
+            agentVoiceStatus((isStyle ? '🎭 Designing voice style (Maya1)'
+                : profileId ? '🎙️ Cloning your voice profile'
+                : '🔊 Preparing voice') + ' · ' + accent + ' accent…');
             for (const chunk of speechChunks(clean, 900)) {
                 if (seq !== agentVoiceSeq) return;
                 let job = null;
                 if (isStyle || profileId) {
                     const url = isStyle ? '/api/voice/maya1/speak' : '/api/voice/clone-speak';
                     const body = isStyle
-                        ? { text: chunk, profile_id: profileId, description: prof.description || '', emotion_tags: prof.emotion_tags || [] }
-                        : { text: chunk, profile_id: profileId };
+                        ? { text: chunk, profile_id: profileId,
+                            description: prof.description || '',
+                            emotion_tags: prof.emotion_tags || [],
+                            locale: accent, accent_locale: accent }
+                        : { text: chunk, profile_id: profileId,
+                            locale: accent, accent_locale: accent };
                     const res = await fetch(url, { method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(body) });
@@ -2798,7 +2994,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 } else {
                 const res = await fetch('/api/speech', { method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text: chunk, profile_id: '', voice_id: voiceId }) });
+                    body: JSON.stringify({ text: chunk, profile_id: '',
+                        voice_id: voiceId, locale: accent,
+                        accent_locale: accent }) });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || data.error || !data.job_id) throw new Error(data.error || ('Speech failed: HTTP ' + res.status));
                 for (let i = 0; i < 180; i++) {
@@ -2811,7 +3009,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 }
                 if (!job || job.status !== 'ready' || !job.audio_url) throw new Error((job && job.error) || 'Speech generation did not finish.');
                 if (seq !== agentVoiceSeq) return;
-                agentVoiceStatus('🔊 Reading aloud…');
+                agentVoiceStatus('🔊 Reading aloud · ' + accent + ' accent' +
+                    (job.speech_provider
+                        ? ' (' + job.speech_provider +
+                            (job.speech_provider ===
+                                'edge-tts-language-fallback' && job.edge_locale
+                                ? ' ' + job.edge_locale : '') + ')'
+                        : '') + '…');
                 await new Promise((resolve, reject) => {
                     agentVoiceAudio = new Audio(job.audio_url);
                     agentVoiceAudio.crossOrigin = 'anonymous';
@@ -2830,13 +3034,18 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (!clean) return;
             stopSpeaking();
             const seq = agentVoiceSeq;
-            if (agentVoicePick === 'browser' || agentVoicePick.startsWith('browser:')) { speakBrowser(clean, seq); return; }
-            speakServer(clean, seq, agentVoicePick).catch(err => {
+            const pick = agentVoicePick;
+            if (pick === 'browser' || pick.startsWith('browser:')) {
+                speakBrowser(clean, seq, pick); return;
+            }
+            speakServer(clean, seq, pick).catch(err => {
                 if (seq !== agentVoiceSeq) return;
-                // Local fallback: browser voice, plainly labelled — for a
-                // profile pick this is a fallback, not the clone itself.
-                agentVoiceStatus('⚠️ ' + err.message + ' — reading with the browser voice instead.');
-                speakBrowser(clean, seq);
+                // Local fallback: browser voice matched to the same
+                // selected accent, plainly labelled — for a profile
+                // pick this is a fallback, not the clone itself.
+                agentVoiceStatus('⚠️ ' + err.message +
+                    ' — reading with the browser voice instead.');
+                speakBrowser(clean, seq, pick);
             });
         }
         setTimeout(()=>{renderVoiceAvatar(); vaBlinkLoop();},0);
@@ -7486,10 +7695,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (payload.voice_id === 'maya1' || payload.clone) {
                     const url = payload.clone ? '/api/voice/clone-speak' : '/api/voice/maya1/speak';
                     const body = payload.clone
-                        ? { text, profile_id: payload.profile_id }
+                        ? { text, profile_id: payload.profile_id,
+                            locale: payload.locale || '',
+                            accent_locale: payload.accent_locale || payload.locale || '' }
                         : { text, profile_id: payload.profile_id || '',
                             description: payload.maya_description || '',
-                            emotion_tags: payload.emotion_tags || [] };
+                            emotion_tags: payload.emotion_tags || [],
+                            locale: payload.locale || '',
+                            accent_locale: payload.accent_locale || payload.locale || '' };
                     agentBubble.innerHTML = '<div class="actual-video-status">' +
                         (payload.clone ? 'CLONING YOUR VOICE…' : 'DESIGNING VOICE STYLE (MAYA1)…') + '</div>';
                     const res = await fetch(url, { method: 'POST',
@@ -7515,7 +7728,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 }
                 const res = await fetch('/api/speech', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text, profile_id: '', voice_id: payload.voice_id || 'default' })
+                    body: JSON.stringify({ text, profile_id: '',
+                        voice_id: payload.voice_id || 'default',
+                        locale: payload.locale || '',
+                        accent_locale: payload.accent_locale || payload.locale || '' })
                 });
                 data = await res.json();
                 if (!res.ok || data.error) throw new Error(data.error || 'Could not start speech.');
@@ -8305,14 +8521,19 @@ function tw12InsertEmotionTag(tag) {
 function tw12SpeechPayload(text) {
   const pick = tw12SpeakPick();
   const prof = tw12Profiles.find(p => p.id === pick);
+  const locale = (prof && (prof.language || prof.locale)) ||
+    (pick === 'aria' ? 'en-US' : pick === 'helio' ? 'en-GB'
+      : navigator.language || 'en-US');
   if (prof && tw12IsStyle(prof)) return { text, profile_id: pick, voice_id: 'maya1',
-    maya_description: prof.description || '', emotion_tags: prof.emotion_tags || [] };
-  if (prof) return { text, profile_id: pick, clone: true };
+    maya_description: prof.description || '', emotion_tags: prof.emotion_tags || [],
+    locale, accent_locale: locale };
+  if (prof) return { text, profile_id: pick, clone: true,
+    locale, accent_locale: locale };
   if (pick === 'maya1') {
-    return { text, voice_id: 'maya1',
+    return { text, voice_id: 'maya1', locale, accent_locale: locale,
       maya_description: (tw12El('mayaDescription') || {}).value || '' };
   }
-  return { text, voice_id: pick || 'default' };
+  return { text, voice_id: pick || 'default', locale, accent_locale: locale };
 }
 
 /* ---- Story mode (items 15, 19, 21) ---- */
