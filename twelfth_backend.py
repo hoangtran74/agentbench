@@ -1163,6 +1163,17 @@ def register_twelfth(app, ctx):
                   "providers_mode": str(
                       _providers.get("mode") or "").strip().lower() or None,
                   "config_mtime": None,
+                  # Exact path the GUI reads (Hoang: "where is the GUI
+                  # looking"): Mark derives it from its own folder
+                  # (__file__), i.e. <app>/config/api_keys.json --
+                  # /app/workspace/apps/Mark-LVIII/config/api_keys.json
+                  # in Docker, workspace/apps/... on the host.
+                  "config_path": os.path.abspath(config_path),
+                  "config_host_path": "workspace/apps/" + exact +
+                      "/config/api_keys.json",
+                  "config_workspace_rel": "apps/" + exact +
+                      "/config/api_keys.json",
+                  "config_exists": os.path.isfile(config_path),
                   "setup_reason": None}
         if not applies or not os.path.isdir(folder):
             return result
@@ -1234,6 +1245,7 @@ def register_twelfth(app, ctx):
             result["config_mtime"] = os.path.getmtime(config_path)
         except OSError:
             result["config_mtime"] = None
+        result["config_exists"] = os.path.isfile(config_path)
         # Write every Engine provider key into its field, unless that
         # field holds a manually entered value we did not write.
         wrote = []
@@ -3756,6 +3768,13 @@ def register_twelfth(app, ctx):
                        "INITIALISING runs from here until the app's "
                        "ready marker.\n")
                 logf.write(f"[agentbench] starting main.py on assigned port {port}\n".encode())
+                _cfg_path = os.path.join(folder, "config", "api_keys.json")
+                if os.path.isfile(_cfg_path):
+                    logf.write(("[agentbench] GUI config path: " +
+                                os.path.abspath(_cfg_path) +
+                                " (host: workspace/apps/" + exact +
+                                "/config/api_keys.json)\n").encode())
+                    logf.flush()
                 logf.flush()
                 state["bridge_at_start"] = bridge_snapshot()
                 proc = subprocess.Popen(
@@ -4466,6 +4485,10 @@ def register_twelfth(app, ctx):
                 "local_only": setup.get("local_only"),
                 "providers_mode": setup.get("providers_mode"),
                 "config_mtime": setup.get("config_mtime"),
+                "config_path": setup.get("config_path"),
+                "config_host_path": setup.get("config_host_path"),
+                "config_workspace_rel": setup.get("config_workspace_rel"),
+                "config_exists": setup.get("config_exists"),
                 "config_newer_than_gui": bool(
                     setup.get("config_mtime") and gui_started and
                     setup["config_mtime"] > gui_started),

@@ -9598,9 +9598,13 @@ async function tw12GuiCheckStatus() {
             '; os_system=' + (st.os_system || 'unset') +
             ', key ' + (st.gemini_key_present ? 'present' : 'missing') +
             ', local_only=' + !!st.local_only +
-            ') — click its API-key field, type or paste the key, ' +
+            ') — GUI is looking at ' +
+            (st.config_path || 'config/api_keys.json') +
+            ' (host: ' + (st.config_host_path ||
+              'workspace/apps/Mark-LVIII/config/api_keys.json') + '). ' +
+            'Click its API-key field, type or paste the key, ' +
             'then click \u25b8 INITIALISE SYSTEMS in the GUI. ' +
-            'Setting config/api_keys.json in Files also releases it.');
+            'Setting that exact file in Files also releases it.');
       /* GUI first: focus the streamed GUI so typing/paste relay
          into Mark's own initialize field. Fallback panel appears
          only after setup has waited ~8s without releasing (status
