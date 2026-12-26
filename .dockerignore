@@ -7,6 +7,15 @@
 __pycache__
 *.pyc
 *.muse-github-snapshot-sync.json
-# Live runtime workspace is bind-mounted, never baked into the image;
-# seed-workspace/ (canonical, tracked) is the only seed copied in.
-workspace/
+# workspace/ IS copied into the image (COPY workspace ./workspace-image)
+# as the seeding source for the bind-mounted live workspace -- but
+# runtime state and real secret configs never bake into the image.
+# Startup recreates the empty Mark-LVIII config template missing-only.
+workspace/.logs
+workspace/.twelfth
+workspace/data/images
+workspace/data/videos
+workspace/data/audio
+**/config/api_keys.json
+**/client_secrets.json
+**/token.json

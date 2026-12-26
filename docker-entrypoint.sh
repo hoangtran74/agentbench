@@ -116,8 +116,9 @@ count_files_capped() {
   n=$(echo "$n" | tr -d ' ')
   if [ "$n" -gt 2000 ] 2>/dev/null; then echo "2000+"; else echo "$n"; fi
 }
-SEED_DIR="${AGENTBENCH_SEED_WORKSPACE:-/app/seed-workspace}"
-# Seed missing-only from seed-workspace into the LIVE bind-mounted
+SEED_DIR="${AGENTBENCH_WORKSPACE_IMAGE:-/app/workspace-image}"
+# Seed missing-only from the image copy of tracked workspace/ into
+# the LIVE bind-mounted
 # workspace at container start -- empty, partial or populated alike.
 # Root cause of "localhost workspace still empty": the entrypoint only
 # counted/chowned, and the server gate skipped seeding once any one

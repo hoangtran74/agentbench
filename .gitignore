@@ -7,15 +7,21 @@
 __pycache__/
 *.pyc
 *.muse-github-snapshot-sync.json
-# Runtime app config may hold real keys (entered in the GUI / pulled
-# from Engine) -- never commit it. Only the empty seed template is
-# tracked; it is seeded missing-only into apps/Mark-LVIII/config/.
+# Single source of truth: workspace/ is the ONLY tracked workspace
+# tree. It is also the live runtime folder,
+# bind-mounted to /app/workspace; the Dockerfile copies it to
+# /app/workspace-image and startup seeds missing-only from that image
+# copy into the live bind mount, never overwriting/deleting files.
+# Runtime state inside workspace/ stays untracked:
+workspace/.logs/
+workspace/.twelfth/
+workspace/data/images/
+workspace/data/videos/
+workspace/data/audio/
+# Runtime app configs may hold real keys -- never commit them. Only
+# the empty Mark-LVIII template in workspace/ is tracked; once Mark's
+# GUI / Engine key-pull fills it in, do NOT commit that change.
 **/config/api_keys.json
-!seed-workspace/apps/Mark-LVIII/config/api_keys.json
-# Single source of truth: seed-workspace/ is the ONLY tracked workspace
-# tree. workspace/ is the live runtime folder (bind-mounted to
-# /app/workspace, seeded missing-only from seed-workspace/ at startup);
-# it holds your files/sessions/apps and is never tracked or pushed, so
-# the two trees cannot drift as duplicate tracked copies. Ignoring it
-# never deletes anything on disk.
-workspace/
+!workspace/apps/Mark-LVIII/config/api_keys.json
+**/client_secrets.json
+**/token.json

@@ -527,12 +527,12 @@ def register_twelfth(app, ctx):
     def inside(root, rel):
         rel = (rel or "").replace("\\", "/").lstrip("/")
         parts = [x for x in rel.split("/") if x not in ("", ".")]
-        # Accept host/container/seed spellings of the live workspace
+        # Accept host/container spellings of the live workspace
         # path (workspace/apps/... == /app/workspace/apps/... ==
         # apps/...; in an app scope, apps/<app>/config/... too).
         if parts[:2] == ["app", "workspace"]:
             parts = parts[2:]
-        elif parts[:1] in (["workspace"], ["seed-workspace"]) and len(parts) > 1:
+        elif parts[:1] == ["workspace"] and len(parts) > 1:
             parts = parts[1:]
         if os.path.realpath(root) != os.path.realpath(workspace) and \
                 parts[:2] == ["apps", os.path.basename(root)]:

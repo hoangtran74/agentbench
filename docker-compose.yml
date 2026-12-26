@@ -27,13 +27,12 @@ services:
       # Code-running features stay disabled unless this is set (see README).
       # Engine-applied keys persist in the config volume below.
       AGENTBENCH_ENGINE_CONFIG: /app/.agentbench/engine_config.json
-      AGENTBENCH_SEED_APPS: /app/seed-workspace/apps
       AGENTBENCH_WORKSPACE: /app/workspace
       # App venvs + pip wheel cache on a fast named volume, NOT the
       # bind-mounted workspace: pip unpacking thousands of small files
       # over a Docker Desktop bind mount took >700s for Mark-LVIII.
       AGENTBENCH_STATE_DIR: /app/state
-      AGENTBENCH_SEED_WORKSPACE: /app/seed-workspace
+      AGENTBENCH_WORKSPACE_IMAGE: /app/workspace-image
       # Generated code runs WITHOUT your API keys. List variable names
       # here to pass specific ones through.
             # Seconds a custom tool may run before it is cut off.

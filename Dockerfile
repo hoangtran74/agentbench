@@ -11,8 +11,7 @@ FROM python:3.12.3-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     AGENTBENCH_WORKSPACE=/app/workspace \
-    AGENTBENCH_SEED_APPS=/app/seed-workspace/apps \
-    AGENTBENCH_SEED_WORKSPACE=/app/seed-workspace \
+    AGENTBENCH_WORKSPACE_IMAGE=/app/workspace-image \
     AGENTBENCH_ENGINE_CONFIG=/app/.agentbench/engine_config.json \
     AGENTBENCH_STATE_DIR=/app/state \
     APP_PORT_RANGE=8100-8110 \
@@ -62,11 +61,13 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 # copied, not just agent_web.py, or registration fails at startup with
 # "No module named 'twelfth_backend' / 'thirteenth_video'".
 COPY *.py index.html docker-entrypoint.sh ./
-# Workspace seed ONLY: tracked seed-workspace/ -> /app/seed-workspace,
-# outside the /app/workspace bind mount. Never COPY workspace (host
-# folder can be empty/stale/secret-bearing); startup seeds missing-only
-# from seed-workspace into the live workspace.
-COPY seed-workspace ./seed-workspace
+# Workspace ONLY: tracked workspace/ is the canonical tree. It is
+# copied to /app/workspace-image (outside the /app/workspace bind
+# mount, which would shadow a copy at ./workspace); startup seeds
+# missing-only from that image copy into the live bind-mounted
+# workspace, never overwriting/deleting user files. .dockerignore
+# keeps runtime state and real secret configs out of this copy.
+COPY workspace ./workspace-image
 
 # Non-root runtime. /app/workspace and /app/.agentbench must stay writable:
 # workspace files/apps and Engine-applied keys (engine_config.json, 0600)

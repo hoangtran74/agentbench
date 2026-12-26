@@ -200,9 +200,9 @@ def _seed_empty_workspace():
     the workspace seed baked into the image. If that host folder is new
     or empty, localhost therefore showed an empty workspace (only empty
     category dirs were created) even though the image contained agents,
-    tools, apps and data. The Dockerfile also copies the seed to
-    /app/seed-workspace (outside the mount); when the live workspace
-    has no meaningful files, copy the seed in missing-only.
+    tools, apps and data. The Dockerfile copies tracked workspace/
+    to /app/workspace-image (outside the mount); startup copies any
+    missing files from that image copy into the live workspace.
 
     Seeding is missing-only and runs at startup for empty, partial
     AND populated workspaces alike (Hoang, Dec 25: localhost still
@@ -233,11 +233,12 @@ def _seed_empty_workspace():
             return False
         _was_empty = not any(_category_has_files(c) for c in ("agents", "apps", "tools"))
         seed_dir = ""
-        # Single source: seed-workspace/ only. The live workspace/ is
-        # runtime data, never a seed source (duplicate tracked trees
-        # drifted; workspace/ is now gitignored runtime-only).
-        for cand in (os.environ.get("AGENTBENCH_SEED_WORKSPACE") or "",
-                     os.path.join(BASE_DIR, "seed-workspace")):
+        # Single source: tracked workspace/ only. In Docker its image
+        # copy is /app/workspace-image (bind mount shadows ./workspace);
+        # in a repo checkout BASE_DIR/workspace is that same tree and
+        # is skipped when it IS the live workspace.
+        for cand in (os.environ.get("AGENTBENCH_WORKSPACE_IMAGE") or "",
+                     os.path.join(BASE_DIR, "workspace")):
             if cand and os.path.isdir(cand) and \
                     os.path.realpath(cand) != os.path.realpath(WORKSPACE_DIR) and \
                     any(names for _r, _d, names in os.walk(cand)):
@@ -245,7 +246,7 @@ def _seed_empty_workspace():
                 break
         if not seed_dir:
             _WORKSPACE_SEED_NOTICE = (
-                "WARNING: workspace is empty and no seed workspace was "
+                "WARNING: workspace is empty and no workspace image copy was "
                 "found beside the app. Check you are running docker "
                 "compose from the repo root so ./workspace is the folder "
                 "you expect; do NOT run 'docker compose down -v'.")
@@ -2364,12 +2365,11 @@ def clean_parts(path: str) -> list:
     # Localhost path parity: the same file is apps/<app>/... in the
     # workspace, workspace/apps/<app>/... on the host beside
     # docker-compose.yml, /app/workspace/apps/<app>/... in the
-    # container, and seed-workspace/apps/<app>/... in the repo seed.
-    # Accept every spelling and resolve to the live workspace copy --
-    # never create data/workspace/... or edit the seed instead.
+    # container. Accept every spelling and resolve to the live
+    # workspace copy -- never create data/workspace/... instead.
     if parts[:2] == ["app", "workspace"]:
         parts = parts[2:]
-    elif parts[:1] in (["workspace"], ["seed-workspace"]) and \
+    elif parts[:1] == ["workspace"] and \
             len(parts) > 1 and parts[1] in CATEGORIES:
         parts = parts[1:]
     return parts
@@ -3702,10 +3702,11 @@ GUI bridge. Owner token required, same as Import.</p>
 
 
 # Empty template only -- NO real key ever goes in the repo. The
-# tracked copy lives at seed-workspace/apps/Mark-LVIII/config/
-# api_keys.json; the runtime copy at apps/Mark-LVIII/config/
-# api_keys.json is gitignored/dockerignored and seeded missing-only
-# from this template, then written by Mark's GUI / Engine key-pull.
+# tracked copy lives at workspace/apps/Mark-LVIII/config/
+# api_keys.json (empty template only -- never commit a real key;
+# .dockerignore keeps any real filled-in copy out of the image, and
+# startup recreates the empty template missing-only in the live
+# workspace, then Mark's GUI / Engine key-pull writes it).
 MARK_LVIII_CONFIG_TEMPLATE = {
     "os_system": "linux",
     "gemini_api_key": "",
@@ -4005,15 +4006,15 @@ def seed_builtin_apps():
     Root cause of "localhost apps missing lots of features": compose
     bind-mounts host ./workspace over the image seed, so apps that only
     exist in the image/preview (youtube_ai_console, ancestry_tree, ...)
-    never reach localhost. The canonical seed-workspace/apps is copied
-    to /app/seed-workspace/apps (outside the mount); copy any missing
+    never reach localhost. Tracked workspace/apps is copied in the
+    image to /app/workspace-image/apps (outside the mount); copy any missing
     builtin from there. Never overwrite an existing app with files, never resurrect
     a deleted (tombstoned) app, never copy secret files."""
     try:
         import shutil as _sh
-        seed_dir = os.environ.get("AGENTBENCH_SEED_APPS") or os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
-            "seed-workspace", "apps")
+        _img = os.environ.get("AGENTBENCH_WORKSPACE_IMAGE") or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "workspace")
+        seed_dir = os.path.join(_img, "apps")
         if not os.path.isdir(seed_dir):
             return
         try:
@@ -4067,8 +4068,8 @@ def seed_workspace_structure():
     overwrite/delete, never copy secrets or session/media metadata,
     never seed pruned-agent/tool tombstones into a fresh tree."""
     try:
-        seed_dir = os.environ.get("AGENTBENCH_SEED_WORKSPACE") or os.path.join(
-            BASE_DIR, "seed-workspace")
+        seed_dir = os.environ.get("AGENTBENCH_WORKSPACE_IMAGE") or os.path.join(
+            BASE_DIR, "workspace")
         if not os.path.isdir(seed_dir):
             return
         skip_rels = {"data/chat_sessions.json",
@@ -7732,8 +7733,8 @@ def api_get_files():
             "workspace_path": WORKSPACE_DIR,
             "host_workspace_path": "./workspace",
             "workspace_rel_prefix": "workspace",
-            "seed_workspace_path": os.environ.get(
-                "AGENTBENCH_SEED_WORKSPACE", "/app/seed-workspace"),
+            "workspace_image_path": os.environ.get(
+                "AGENTBENCH_WORKSPACE_IMAGE", "/app/workspace-image"),
             "structure": sorted(CATEGORIES.keys()),
             "parity_note": ("Structure/features match preview; "
                             "media/sessions stay in preview."),
