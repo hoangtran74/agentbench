@@ -2170,7 +2170,7 @@ EDGE_TTS_LANGUAGE_LOCALE = {
     "en": "en-US", "vi": "vi-VN", "ja": "ja-JP", "ko": "ko-KR",
     "zh": "zh-CN", "hi": "hi-IN", "th": "th-TH", "fil": "fil-PH",
     "tl": "fil-PH", "id": "id-ID", "ms": "ms-MY", "fr": "fr-FR",
-    "de": "de-DE", "es": "es-ES", "it": "it-IT", "pt": "pt-BR",
+    "de": "de-DE", "es": "es-ES", "it": "it-IT", "pt": "pt-PT",
     "ar": "ar-SA", "tr": "tr-TR", "ru": "ru-RU", "uk": "uk-UA",
     "pl": "pl-PL", "nl": "nl-NL", "sv": "sv-SE", "da": "da-DK",
     "nb": "nb-NO", "no": "nb-NO", "fi": "fi-FI", "el": "el-GR",
@@ -2186,6 +2186,8 @@ EDGE_TTS_LANGUAGE_LOCALE = {
     "sk": "sk-SK", "sl": "sl-SI", "so": "so-SO", "sq": "sq-AL",
     "sr": "sr-RS", "su": "su-ID", "sw": "sw-KE", "ta": "ta-IN",
     "te": "te-IN", "ur": "ur-PK", "uz": "uz-UZ", "zu": "zu-ZA",
+    "nn": "nb-NO", "iw": "he-IL", "in": "id-ID", "jw": "jv-ID",
+    "sh": "sr-RS", "mo": "ro-RO", "sm": "sm-WS",
 }
 SPEECH_LOCALE_RE = re.compile(
     r"^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|\d{3}))?"
@@ -2211,28 +2213,444 @@ def normalize_speech_locale(value, fallback="en-US"):
     return "-".join(out)
 
 
+# Nearest-accent overrides: where the language-default locale would be
+# geographically wrong for a country (Angola/Mozambique Portuguese is
+# European, not Brazilian; francophone Africa -> fr-FR; anglophone
+# Caribbean -> en-US; non-exact Arabic -> nearest Arabic locale).
+# Mirrored in index.html (VA_NEAREST_OVERRIDES); parity is test-checked.
+NEAREST_LOCALE_OVERRIDES = {
+    "pt-AO": "pt-PT", "pt-MZ": "pt-PT", "pt-CV": "pt-PT",
+    "pt-GW": "pt-PT", "pt-ST": "pt-PT", "pt-TL": "pt-PT",
+    "es-BZ": "es-MX", "es-PH": "es-ES", "es-AD": "es-ES",
+    "fr-SN": "fr-FR", "fr-CI": "fr-FR", "fr-ML": "fr-FR",
+    "fr-BF": "fr-FR", "fr-NE": "fr-FR", "fr-TD": "fr-FR",
+    "fr-CM": "fr-FR", "fr-GA": "fr-FR", "fr-CG": "fr-FR",
+    "fr-CD": "fr-FR", "fr-MG": "fr-FR", "fr-DJ": "fr-FR",
+    "fr-KM": "fr-FR", "fr-MR": "fr-FR", "fr-TG": "fr-FR",
+    "fr-BJ": "fr-FR", "fr-GN": "fr-FR", "fr-CF": "fr-FR",
+    "fr-MC": "fr-FR", "fr-LU": "fr-FR", "fr-AD": "fr-FR",
+    "fr-MU": "fr-FR", "fr-SC": "fr-FR", "fr-VU": "fr-FR",
+    "fr-HT": "fr-FR", "fr-GP": "fr-FR", "fr-MQ": "fr-FR",
+    "fr-GF": "fr-FR", "fr-RE": "fr-FR", "fr-YT": "fr-FR",
+    "fr-BL": "fr-FR", "fr-MF": "fr-FR", "fr-PF": "fr-FR",
+    "fr-NC": "fr-FR", "fr-WF": "fr-FR", "fr-PM": "fr-FR",
+    "en-JM": "en-US", "en-TT": "en-US", "en-BB": "en-US",
+    "en-BS": "en-US", "en-BZ": "en-US", "en-GY": "en-US",
+    "en-AG": "en-US", "en-DM": "en-US", "en-GD": "en-US",
+    "en-KN": "en-US", "en-LC": "en-US", "en-VC": "en-US",
+    "en-AI": "en-US", "en-AW": "en-US", "en-BM": "en-US",
+    "en-KY": "en-US", "en-MS": "en-US", "en-TC": "en-US",
+    "en-VG": "en-US", "en-VI": "en-US", "en-PR": "en-US",
+    "en-GU": "en-US", "en-AS": "en-US", "en-MP": "en-US",
+    "en-UM": "en-US", "en-FJ": "en-AU", "en-PG": "en-AU",
+    "en-SB": "en-AU", "en-VU": "en-AU", "en-WS": "en-NZ",
+    "en-TO": "en-NZ", "en-KI": "en-AU", "en-FM": "en-US",
+    "en-MH": "en-US", "en-PW": "en-US", "en-NR": "en-AU",
+    "en-TV": "en-AU", "en-CK": "en-NZ", "en-NU": "en-NZ",
+    "en-TK": "en-NZ", "en-MU": "en-GB", "en-SC": "en-GB",
+    "en-MT": "en-GB", "en-CY": "en-GB", "en-GI": "en-GB",
+    "en-IM": "en-GB", "en-JE": "en-GB", "en-GG": "en-GB",
+    "en-FK": "en-GB", "en-SH": "en-GB", "en-BW": "en-ZA",
+    "en-NA": "en-ZA", "en-ZM": "en-ZA", "en-ZW": "en-ZA",
+    "en-MW": "en-ZA", "en-LS": "en-ZA", "en-SZ": "en-ZA",
+    "en-UG": "en-KE", "en-RW": "en-KE", "en-SS": "en-KE",
+    "en-LR": "en-NG", "en-SL": "en-NG", "en-GM": "en-NG",
+    "en-CM": "en-NG", "en-PK": "en-IN", "en-BD": "en-IN",
+    "en-LK": "en-IN", "en-NP": "en-IN", "en-BT": "en-IN",
+    "en-MV": "en-IN", "en-MY": "en-SG", "en-BN": "en-SG",
+    "ar-PS": "ar-JO", "ar-SD": "ar-EG", "ar-MR": "ar-MA",
+    "ar-KM": "ar-SA", "ar-DJ": "ar-SA", "ar-ER": "ar-SA",
+    "ar-EH": "ar-MA", "ar-SO": "ar-SA", "ar-TD": "ar-LY",
+    "zh-MO": "zh-HK", "zh-SG": "zh-CN", "zh-MY": "zh-CN",
+    "ko-KP": "ko-KR", "sq-XK": "sq-AL", "ro-MD": "ro-RO",
+    "sr-ME": "sr-RS", "hr-BA": "hr-HR", "de-LI": "de-CH",
+    "de-LU": "de-DE", "nl-AW": "nl-NL", "nl-CW": "nl-NL",
+    "nl-SX": "nl-NL", "nl-BQ": "nl-NL", "sv-AX": "sv-SE",
+    "sv-FI": "sv-SE", "ms-BN": "ms-MY", "ms-SG": "ms-MY",
+    "ta-LK": "ta-LK", "ur-AF": "ur-PK", "fa-AF": "fa-IR",
+    "ps-PK": "ps-AF", "bn-BD": "bn-BD", "ca-AD": "ca-ES",
+    "el-CY": "el-GR", "it-SM": "it-IT", "it-VA": "it-IT",
+    "it-CH": "it-IT", "da-GL": "da-DK", "da-FO": "da-DK",
+    "no-BV": "nb-NO", "nn-NO": "nb-NO", "sm-AS": "sm-WS",
+    "sm-WS": "sm-WS",
+}
+# Primary locale per country/territory (250 ISO regions + Kosovo),
+# generated with the same ICU likely-subtags logic index.html uses
+# (vaPrimaryLocaleForRegion + VA_PRIMARY_LOCALE overrides), so backend
+# coverage counts and the frontend selector agree.
+COUNTRY_PRIMARY_LOCALE = {
+    "AD": "ca-AD", "AE": "ar-AE", "AF": "ps-AF", "AG": "en-AG", "AI": "en-AI", "AL": "sq-AL",
+    "AM": "hy-AM", "AO": "pt-AO", "AQ": "en-AQ", "AR": "es-AR", "AS": "sm-AS", "AT": "de-AT",
+    "AU": "en-AU", "AW": "nl-AW", "AX": "sv-AX", "AZ": "az-AZ", "BA": "bs-BA", "BB": "en-BB",
+    "BD": "bn-BD", "BE": "nl-BE", "BF": "fr-BF", "BG": "bg-BG", "BH": "ar-BH", "BI": "rn-BI",
+    "BJ": "fr-BJ", "BL": "fr-BL", "BM": "en-BM", "BN": "ms-BN", "BO": "es-BO", "BQ": "pap-BQ",
+    "BR": "pt-BR", "BS": "en-BS", "BT": "dz-BT", "BV": "no-BV", "BW": "en-BW", "BY": "be-BY",
+    "BZ": "en-BZ", "CA": "en-CA", "CC": "ms-CC", "CD": "fr-CD", "CF": "sg-CF", "CG": "fr-CG",
+    "CH": "de-CH", "CI": "fr-CI", "CK": "en-CK", "CL": "es-CL", "CM": "fr-CM", "CN": "zh-CN",
+    "CO": "es-CO", "CR": "es-CR", "CU": "es-CU", "CV": "pt-CV", "CW": "pap-CW", "CX": "en-CX",
+    "CY": "el-CY", "CZ": "cs-CZ", "DE": "de-DE", "DJ": "fr-DJ", "DK": "da-DK", "DM": "en-DM",
+    "DO": "es-DO", "DZ": "ar-DZ", "EC": "es-EC", "EE": "et-EE", "EG": "ar-EG", "EH": "ar-EH",
+    "ER": "ti-ER", "ES": "es-ES", "ET": "am-ET", "FI": "fi-FI", "FJ": "en-FJ", "FK": "en-FK",
+    "FM": "en-FM", "FO": "fo-FO", "FR": "fr-FR", "GA": "fr-GA", "GB": "en-GB", "GD": "en-GD",
+    "GE": "ka-GE", "GF": "fr-GF", "GG": "en-GG", "GH": "en-GH", "GI": "en-GI", "GL": "kl-GL",
+    "GM": "en-GM", "GN": "fr-GN", "GP": "fr-GP", "GQ": "es-GQ", "GR": "el-GR", "GS": "en-GS",
+    "GT": "es-GT", "GU": "en-GU", "GW": "pt-GW", "GY": "en-GY", "HK": "zh-HK", "HM": "en-HM",
+    "HN": "es-HN", "HR": "hr-HR", "HT": "ht-HT", "HU": "hu-HU", "ID": "id-ID", "IE": "en-IE",
+    "IL": "he-IL", "IM": "en-IM", "IN": "hi-IN", "IO": "en-IO", "IQ": "ar-IQ", "IR": "fa-IR",
+    "IS": "is-IS", "IT": "it-IT", "JE": "en-JE", "JM": "en-JM", "JO": "ar-JO", "JP": "ja-JP",
+    "KE": "en-KE", "KG": "ky-KG", "KH": "km-KH", "KI": "en-KI", "KM": "ar-KM", "KN": "en-KN",
+    "KP": "ko-KP", "KR": "ko-KR", "KW": "ar-KW", "KY": "en-KY", "KZ": "kk-KZ", "LA": "lo-LA",
+    "LB": "ar-LB", "LC": "en-LC", "LI": "de-LI", "LK": "si-LK", "LR": "en-LR", "LS": "st-LS",
+    "LT": "lt-LT", "LU": "lb-LU", "LV": "lv-LV", "LY": "ar-LY", "MA": "ar-MA", "MC": "fr-MC",
+    "MD": "ro-MD", "ME": "sr-ME", "MF": "fr-MF", "MG": "mg-MG", "MH": "en-MH", "MK": "mk-MK",
+    "ML": "bm-ML", "MM": "my-MM", "MN": "mn-MN", "MO": "zh-MO", "MP": "en-MP", "MQ": "fr-MQ",
+    "MR": "ar-MR", "MS": "en-MS", "MT": "mt-MT", "MU": "fr-MU", "MV": "dv-MV", "MW": "en-MW",
+    "MX": "es-MX", "MY": "ms-MY", "MZ": "pt-MZ", "NA": "af-NA", "NC": "fr-NC", "NE": "ha-NE",
+    "NF": "en-NF", "NG": "en-NG", "NI": "es-NI", "NL": "nl-NL", "NO": "nb-NO", "NP": "ne-NP",
+    "NR": "en-NR", "NU": "en-NU", "NZ": "en-NZ", "OM": "ar-OM", "PA": "es-PA", "PE": "es-PE",
+    "PF": "fr-PF", "PG": "tpi-PG", "PH": "fil-PH", "PK": "ur-PK", "PL": "pl-PL", "PM": "fr-PM",
+    "PN": "en-PN", "PR": "es-PR", "PS": "ar-PS", "PT": "pt-PT", "PW": "pau-PW", "PY": "gn-PY",
+    "QA": "ar-QA", "RE": "fr-RE", "RO": "ro-RO", "RS": "sr-RS", "RU": "ru-RU", "RW": "rw-RW",
+    "SA": "ar-SA", "SB": "en-SB", "SC": "fr-SC", "SD": "ar-SD", "SE": "sv-SE", "SG": "en-SG",
+    "SH": "en-SH", "SI": "sl-SI", "SJ": "nb-SJ", "SK": "sk-SK", "SL": "en-SL", "SM": "it-SM",
+    "SN": "wo-SN", "SO": "so-SO", "SR": "nl-SR", "SS": "ar-SS", "ST": "pt-ST", "SV": "es-SV",
+    "SX": "en-SX", "SY": "ar-SY", "SZ": "en-SZ", "TC": "en-TC", "TD": "ar-TD", "TF": "fr-TF",
+    "TG": "fr-TG", "TH": "th-TH", "TJ": "tg-TJ", "TK": "tkl-TK", "TL": "pt-TL", "TM": "tk-TM",
+    "TN": "ar-TN", "TO": "to-TO", "TR": "tr-TR", "TT": "en-TT", "TV": "tvl-TV", "TW": "zh-TW",
+    "TZ": "sw-TZ", "UA": "uk-UA", "UG": "sw-UG", "UM": "en-UM", "US": "en-US", "UY": "es-UY",
+    "UZ": "uz-UZ", "VA": "it-VA", "VC": "en-VC", "VE": "es-VE", "VG": "en-VG", "VI": "en-VI",
+    "VN": "vi-VN", "VU": "bi-VU", "WF": "fr-WF", "WS": "sm-WS", "XK": "sq-XK", "YE": "ar-YE",
+    "YT": "fr-YT", "ZA": "en-ZA", "ZM": "en-ZM", "ZW": "sn-ZW",
+}
+
+VOICE_NAME_RE = re.compile(
+    r"^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?-[A-Za-z]{2}-"
+    r"[A-Za-z0-9][A-Za-z0-9:._-]*$")
+_VOICE_CATALOG_CACHE = {"voices": None, "fetched_epoch": 0.0,
+                        "fetched_at": "", "source": "bundled",
+                        "error": "", "ok": False,
+                        "azure_configured": False}
+_VOICE_CATALOG_LOCK = threading.Lock()
+VOICE_CATALOG_TTL_SECONDS = 24 * 3600
+VOICE_CATALOG_RETRY_SECONDS = 300
+
+
+def _locale_region(locale):
+    parts = str(locale or "").split("-")
+    region = ""
+    for part in parts[1:]:
+        if len(part) == 2 and part.isalpha():
+            region = part.upper()
+    return region
+
+
+def _voice_record(provider, voice_id, locale, gender,
+                  display_name="", source="bundled"):
+    locale = normalize_speech_locale(locale) or str(locale or "")
+    short = voice_id[len(locale) + 1:] if voice_id.startswith(locale + "-") \
+        else voice_id
+    multilingual = "multilingual" in voice_id.lower()
+    return {"provider": provider, "voice_id": voice_id,
+            "name": short, "display_name": display_name or short,
+            "locale": locale, "region": _locale_region(locale),
+            "gender": "Male" if str(gender).lower().startswith("m")
+            else "Female",
+            "multilingual": multilingual,
+            # The record's own locale is this voice's home locale;
+            # multilingual voices are labelled as such in the UI and
+            # are never presented as native for other locales.
+            "exact_native": True,
+            "catalog_source": source}
+
+
+def bundled_voice_records():
+    records = []
+    for locale, (female, male) in EDGE_TTS_VOICES.items():
+        records.append(_voice_record("edge", female, locale, "Female"))
+        records.append(_voice_record("edge", male, locale, "Male"))
+    return records
+
+
+def azure_speech_config():
+    """(key, region) for optional Azure Speech; ('', '') when unset.
+    Distinct from the Azure OpenAI Engine slot. Key is never logged."""
+    key = clean_env("AZURE_SPEECH_KEY")
+    region = clean_env("AZURE_SPEECH_REGION").lower()
+    if not key or not re.fullmatch(r"[a-z0-9-]{2,40}", region or ""):
+        return "", ""
+    return key, region
+
+
+def _fetch_edge_voice_records():
+    import asyncio
+    import edge_tts  # type: ignore
+    voices = asyncio.run(asyncio.wait_for(edge_tts.list_voices(),
+                                          timeout=10))
+    records = []
+    for v in voices or []:
+        voice_id = str(v.get("ShortName") or "").strip()
+        locale = str(v.get("Locale") or "").strip()
+        if not voice_id or not locale or not VOICE_NAME_RE.match(voice_id):
+            continue
+        records.append(_voice_record(
+            "edge", voice_id, locale, v.get("Gender") or "",
+            str(v.get("FriendlyName") or v.get("DisplayName") or ""),
+            source="live"))
+    if not records:
+        raise RuntimeError("edge-tts returned an empty voice catalog")
+    return records
+
+
+def _fetch_azure_voice_records(key, region):
+    resp = httpx.get(
+        f"https://{region}.tts.speech.microsoft.com"
+        "/cognitiveservices/voices/list",
+        headers={"Ocp-Apim-Subscription-Key": key}, timeout=10)
+    if resp.status_code != 200:
+        raise RuntimeError(
+            f"Azure Speech voices list failed: HTTP {resp.status_code}")
+    records = []
+    for v in resp.json() or []:
+        voice_id = str(v.get("ShortName") or "").strip()
+        locale = str(v.get("Locale") or "").strip()
+        if not voice_id or not locale or not VOICE_NAME_RE.match(voice_id):
+            continue
+        records.append(_voice_record(
+            "azure", voice_id, locale, v.get("Gender") or "",
+            str(v.get("DisplayName") or v.get("LocalName") or ""),
+            source="live"))
+    if not records:
+        raise RuntimeError("Azure Speech returned an empty voice catalog")
+    return records
+
+
+def get_voice_catalog(force=False):
+    """Merged server voice catalog: live Edge (+ optional Azure) over
+    the bundled catalog, cached 24h; bundled alone when offline. The
+    returned dict names its source plainly (live|bundled)."""
+    now = time.time()
+    with _VOICE_CATALOG_LOCK:
+        cache = _VOICE_CATALOG_CACHE
+        ttl = VOICE_CATALOG_TTL_SECONDS if cache["ok"] \
+            else VOICE_CATALOG_RETRY_SECONDS
+        if not force and cache["voices"] is not None \
+                and now - cache["fetched_epoch"] < ttl:
+            return dict(cache)
+    merged = {(r["provider"], r["voice_id"]): r
+              for r in bundled_voice_records()}
+    errors = []
+    live_ok = False
+    try:
+        for rec in _fetch_edge_voice_records():
+            merged[(rec["provider"], rec["voice_id"])] = rec
+        live_ok = True
+    except Exception as e:
+        errors.append(f"live Edge catalog unavailable ({e}); "
+                      "using the bundled catalog")
+    key, region = azure_speech_config()
+    if key:
+        try:
+            for rec in _fetch_azure_voice_records(key, region):
+                merged[(rec["provider"], rec["voice_id"])] = rec
+            live_ok = True
+        except Exception as e:
+            errors.append(_redact_secrets(
+                f"Azure Speech catalog unavailable ({e})"))
+    voices = sorted(merged.values(),
+                    key=lambda r: (r["locale"], r["provider"],
+                                   r["gender"], r["voice_id"]))
+    result = {"voices": voices, "fetched_epoch": now,
+              "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+              "source": "live" if live_ok else "bundled",
+              "error": "; ".join(errors), "ok": live_ok,
+              "azure_configured": bool(key)}
+    with _VOICE_CATALOG_LOCK:
+        _VOICE_CATALOG_CACHE.update(result)
+    if errors:
+        log_console("AUDIO", "Voice catalog: " + result["error"])
+    return dict(result)
+
+
+def _reset_voice_catalog_cache():
+    with _VOICE_CATALOG_LOCK:
+        _VOICE_CATALOG_CACHE.update(
+            {"voices": None, "fetched_epoch": 0.0, "fetched_at": "",
+             "source": "bundled", "error": "", "ok": False,
+             "azure_configured": False})
+
+
+def nearest_locale_for(locale, catalog_locales):
+    """Nearest same-language catalog locale for a requested locale,
+    or '' when the language has no neural voice at all (never a
+    silent en-US substitute for an unmapped language)."""
+    loc = normalize_speech_locale(locale) or ""
+    if not loc:
+        return ""
+    if loc in catalog_locales:
+        return loc
+    override = NEAREST_LOCALE_OVERRIDES.get(loc)
+    if override and override in catalog_locales:
+        return override
+    lang = loc.split("-")[0].lower()
+    lang = {"tl": "fil", "iw": "he", "in": "id", "jw": "jv",
+            "nn": "nb", "no": "nb"}.get(lang, lang)
+    default = EDGE_TTS_LANGUAGE_LOCALE.get(lang) or \
+        EDGE_TTS_LANGUAGE_LOCALE.get(loc.split("-")[0].lower())
+    if default and default in catalog_locales:
+        return default
+    same = sorted(l for l in catalog_locales
+                  if l.split("-")[0].lower() == lang)
+    return same[0] if same else ""
+
+
+def _pick_catalog_record(records, locale, gender):
+    """Best record for a locale+gender: bundled persona voice first
+    (Aria/Sonia/HoaiMy...), then Edge before Azure, non-multilingual
+    before multilingual, then name."""
+    bundled = EDGE_TTS_VOICES.get(locale, ())
+    want_male = str(gender).lower().startswith("m")
+    bundled_name = bundled[1] if want_male and len(bundled) > 1 else \
+        (bundled[0] if bundled else "")
+
+    def sort_key(r):
+        return (0 if r["voice_id"] == bundled_name else 1,
+                0 if (r["gender"] == "Male") == want_male else 1,
+                0 if r["provider"] == "edge" else 1,
+                1 if r["multilingual"] else 0,
+                r["voice_id"])
+    pool = [r for r in records if r["locale"] == locale]
+    return sorted(pool, key=sort_key)[0] if pool else None
+
+
+def resolve_server_voice(locale, gender="female", voices=None):
+    """Resolve a requested locale to a real server voice.
+    Tier: exact (native locale voice) | nearest (same language,
+    another country, labelled) | none (no neural voice for the
+    language; language-only/simulated fallbacks decide in the job)."""
+    loc = normalize_speech_locale(locale) or "en-US"
+    if voices is None:
+        voices = get_voice_catalog()["voices"]
+    catalog_locales = {r["locale"] for r in voices}
+    if loc in catalog_locales:
+        rec = _pick_catalog_record(voices, loc, gender)
+        return {"tier": "exact", "requested_locale": loc,
+                "voice_locale": loc, "record": rec}
+    near = nearest_locale_for(loc, catalog_locales)
+    if near:
+        rec = _pick_catalog_record(voices, near, gender)
+        return {"tier": "nearest", "requested_locale": loc,
+                "voice_locale": near, "record": rec}
+    return {"tier": "none", "requested_locale": loc,
+            "voice_locale": "", "record": None}
+
+
+def speech_coverage(voices):
+    """Honest country coverage from catalog + country registry."""
+    catalog_locales = {r["locale"] for r in voices}
+    catalog_regions = {_locale_region(l) for l in catalog_locales}
+    exact = nearest = other = 0
+    for region, primary in COUNTRY_PRIMARY_LOCALE.items():
+        if region in catalog_regions:
+            exact += 1
+        elif nearest_locale_for(primary, catalog_locales):
+            nearest += 1
+        else:
+            other += 1
+    return {"countries_total": len(COUNTRY_PRIMARY_LOCALE),
+            "exact_countries": exact, "nearest_countries": nearest,
+            "language_only_or_none_countries": other,
+            "catalog_locales": len(catalog_locales),
+            "catalog_voices": len(voices)}
+
+
+def find_catalog_voice(provider, voice_id, voices=None):
+    if voices is None:
+        voices = get_voice_catalog()["voices"]
+    if provider:
+        return next((r for r in voices if r["provider"] == provider
+                     and r["voice_id"] == voice_id), None)
+    matches = [r for r in voices if r["voice_id"] == voice_id]
+    matches.sort(key=lambda r: 0 if r["provider"] == "edge" else 1)
+    return matches[0] if matches else None
+
+
+def _edge_synthesize(text, voice_id):
+    import asyncio
+    import edge_tts  # type: ignore
+
+    async def _run():
+        comm = edge_tts.Communicate(text, voice=voice_id)
+        chunks = []
+        async for c in comm.stream():
+            if c["type"] == "audio":
+                chunks.append(c["data"])
+        return b"".join(chunks)
+    return asyncio.run(_run()) or None
+
+
+def _azure_synthesize(text, voice_id, locale):
+    """Azure Speech REST SSML. Text/attributes are XML-escaped and
+    the voice name was validated against the catalog, so no SSML
+    injection. The key is sent as a header only, never logged."""
+    from xml.sax.saxutils import escape as _xml_escape, quoteattr
+    key, region = azure_speech_config()
+    if not key:
+        raise RuntimeError("Azure Speech is not configured "
+                           "(AZURE_SPEECH_KEY/AZURE_SPEECH_REGION).")
+    if not VOICE_NAME_RE.match(voice_id or ""):
+        raise RuntimeError(f"Invalid Azure voice name '{voice_id}'.")
+    ssml = (f"<speak version='1.0' xml:lang={quoteattr(locale)}>"
+            f"<voice name={quoteattr(voice_id)}>"
+            f"{_xml_escape(text)}</voice></speak>")
+    resp = httpx.post(
+        f"https://{region}.tts.speech.microsoft.com"
+        "/cognitiveservices/v1",
+        content=ssml.encode("utf-8"),
+        headers={"Ocp-Apim-Subscription-Key": key,
+                 "Content-Type": "application/ssml+xml",
+                 "X-Microsoft-OutputFormat":
+                     "audio-24khz-48kbitrate-mono-mp3",
+                 "User-Agent": "AgentBench"},
+        timeout=60)
+    if resp.status_code != 200 or not resp.content:
+        raise RuntimeError(
+            f"Azure Speech synthesis failed: HTTP {resp.status_code}")
+    return resp.content
+
+
 def edge_voice_for(voice_id, locale):
-    """(edge voice name, locale actually used) for persona + accent."""
+    """(bundled Edge voice name, locale actually used) for persona +
+    accent, from the bundled catalog only. ('', '') when the language
+    has no bundled neural voice -- never a silent en-US substitute."""
     loc = normalize_speech_locale(locale) or "en-US"
     used = loc if loc in EDGE_TTS_VOICES else \
-        EDGE_TTS_LANGUAGE_LOCALE.get(loc.split("-")[0], "en-US")
+        nearest_locale_for(loc, set(EDGE_TTS_VOICES))
+    if not used:
+        return "", ""
     female, male = EDGE_TTS_VOICES[used]
     return (male if voice_id == "helio" else female), used
 
 
+# gTTS accent TLDs: only these locales have a real gTTS accent.
+# Any other locale must NOT use gTTS with the generic .com TLD --
+# that resolves by server geography and masquerades as the selected
+# country's accent.
+GTTS_ACCENT_TLDS = {
+    "en-US": "com", "en-GB": "co.uk", "en-CA": "ca",
+    "en-AU": "com.au", "en-IE": "ie", "en-IN": "co.in",
+    "en-ZA": "co.za", "en-NG": "com.ng", "fr-CA": "ca",
+    "es-MX": "com.mx", "pt-PT": "pt", "pt-BR": "com.br",
+}
+
+
 def gtts_accent_for(locale):
-    """gTTS language + accent TLD for the selected locale."""
+    """gTTS language + explicit accent TLD, or (lang, '') when the
+    locale has no explicit gTTS accent TLD."""
     loc = normalize_speech_locale(locale) or "en-US"
     lang = loc.split("-")[0]
     if lang == "fil":
         lang = "tl"
-    tld = {
-        "en-US": "com", "en-GB": "co.uk", "en-CA": "ca",
-        "en-AU": "com.au", "en-IE": "ie", "en-IN": "co.in",
-        "en-ZA": "co.za", "en-NG": "com.ng", "fr-CA": "ca",
-        "es-MX": "com.mx", "pt-PT": "pt", "pt-BR": "com.br",
-    }.get(loc, "com")
-    return lang, tld
+    return lang, GTTS_ACCENT_TLDS.get(loc, "")
 
 
 def espeak_voice_for(locale):
@@ -2322,14 +2740,20 @@ def seed_voice_profiles():
 def speech_provider_status() -> dict:
     """Describe the configured TTS provider without exposing any key."""
     try:
-        import importlib.util as _ilu
-        has_edge = bool(_ilu.find_spec("edge_tts"))
-        has_gtts = bool(_ilu.find_spec("gtts"))
+        import edge_tts  # noqa: F401  (real import, not find_spec)
+        has_edge = True
     except Exception:
-        has_edge = has_gtts = False
+        has_edge = False
+    try:
+        import gtts  # noqa: F401
+        has_gtts = True
+    except Exception:
+        has_gtts = False
     has_espeak = bool(shutil.which("espeak-ng") or shutil.which("espeak"))
     has_genai_key = bool(ENGINE_CONFIG["keys"].get("genai"))
     providers = []
+    if azure_speech_config()[0]:
+        providers.append("azure")
     if has_edge:
         providers.append("edge-tts")
     if has_gtts:
@@ -2346,9 +2770,16 @@ def speech_provider_status() -> dict:
 
 
 def _run_speech_job(job_id: str):
-    """Background worker: synthesise one audio clip. Fail-closed: if no
-    provider is configured or synthesis fails, the job is marked failed
-    with an explanation and no fake audio is produced."""
+    """Background worker: synthesise one audio clip with a REAL server
+    country voice. Order: exact Edge/Azure neural voice -> nearest
+    same-language neural voice (labelled) -> gTTS only with an
+    explicit accent TLD -> espeak language voice (language-only) ->
+    Gemini prompted accent (simulated, labelled). A language with no
+    neural voice never silently becomes en-US. The job always names
+    the actual provider + exact voice + locale + tier. Fail-closed:
+    no provider / no audio = failed job, never a fake clip and never
+    an automatic browser-voice substitute (that is the UI's explicit
+    user choice only)."""
     with SPEECH_JOBS_LOCK:
         job = SPEECH_JOBS.get(job_id)
     if not job:
@@ -2360,8 +2791,9 @@ def _run_speech_job(job_id: str):
         text = job["text"]
         voice_id = job.get("voice_id", "default")
         locale = normalize_speech_locale(job.get("locale")) or "en-US"
-        edge_voice, edge_locale = edge_voice_for(voice_id, locale)
-        gemini_voice = SPEECH_VOICES.get(voice_id, SPEECH_VOICES["default"])[1]
+        gender = "male" if voice_id == "helio" else "female"
+        gemini_voice = SPEECH_VOICES.get(
+            voice_id, SPEECH_VOICES["default"])[1]
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         rel = f"data/audio/chat-audio/{job_id}-{stamp}.mp3"
         full = safe_path(rel)
@@ -2369,36 +2801,76 @@ def _run_speech_job(job_id: str):
         audio_bytes = None
         audio_written = False
         provider_used = ""
+        voice_name_used = ""
+        voice_locale_used = ""
+        tier_used = ""
         _speech_local_note = ""
+        attempts = []  # (provider, voice_name, voice_locale, tier)
 
-        def try_edge():
-            """Edge bytes or None. Exact-locale Edge runs first; a
-            language-only Edge voice (en-US for en-JM) is last resort,
-            after accent-aware gTTS/Gemini/espeak, so selecting a
-            country never silently becomes a US accent."""
+        def add_attempt(provider, name, vlocale, tier):
+            entry = (provider, name, vlocale, tier)
+            if name and entry not in attempts:
+                attempts.append(entry)
+
+        catalog = get_voice_catalog()
+        voices = catalog["voices"]
+        explicit = job.get("server_voice") or ""
+        explicit_record = None
+        if explicit:
+            prov, _, name = explicit.partition(":")
+            explicit_record = find_catalog_voice(prov, name, voices)
+            if explicit_record:
+                vloc = explicit_record["locale"]
+                tier = "exact" if vloc == locale else \
+                    ("nearest" if vloc.split("-")[0] ==
+                     locale.split("-")[0] else "selected")
+                add_attempt(prov, name, vloc, tier)
+                if tier == "exact":
+                    # Same-locale, same-gender alternative provider
+                    # only; never a different accent substitute.
+                    alt = _pick_catalog_record(
+                        [r for r in voices if r["provider"] != prov],
+                        vloc, explicit_record["gender"])
+                    if alt:
+                        add_attempt(alt["provider"], alt["voice_id"],
+                                    vloc, "exact")
+        resolved = resolve_server_voice(locale, gender, voices)
+        if not explicit_record and resolved["record"]:
+            rec = resolved["record"]
+            add_attempt(rec["provider"], rec["voice_id"],
+                        rec["locale"], resolved["tier"])
+            alt = _pick_catalog_record(
+                [r for r in voices if r["provider"] != rec["provider"]],
+                rec["locale"], gender)
+            if alt:
+                add_attempt(alt["provider"], alt["voice_id"],
+                            rec["locale"], resolved["tier"])
+        neural_attempts = list(attempts)
+
+        for provider, name, vlocale, tier in neural_attempts:
             try:
-                import edge_tts  # type: ignore
-                import asyncio
-
-                async def _edge():
-                    comm = edge_tts.Communicate(text, voice=edge_voice)
-                    chunks = []
-                    async for c in comm.stream():
-                        if c["type"] == "audio":
-                            chunks.append(c["data"])
-                    return b"".join(chunks)
-                return asyncio.run(_edge()) or None
+                if provider == "azure":
+                    audio_bytes = _azure_synthesize(text, name, vlocale)
+                else:
+                    audio_bytes = _edge_synthesize(text, name)
             except Exception as _e:
-                log_console("AUDIO", f"edge-tts failed, falling through: {_e}")
-                return None
-
-        # 1. Exact-locale edge-tts (139 locales) if installed.
-        if edge_locale == locale:
-            audio_bytes = try_edge()
+                log_console("AUDIO", _redact_secrets(
+                    f"{provider} voice {name} failed, falling "
+                    f"through: {_e}"))
+                audio_bytes = None
             if audio_bytes:
-                provider_used = "edge-tts"
-        # 2. gTTS with selected language + accent TLD if installed.
-        if not audio_bytes:
+                provider_used = "azure" if provider == "azure" \
+                    else "edge-tts"
+                voice_name_used = name
+                voice_locale_used = vlocale
+                tier_used = tier
+                break
+
+        # gTTS only with an explicit accent TLD for the requested
+        # locale; the generic .com voice masquerading as another
+        # country's accent is never used.
+        if not audio_bytes and not audio_written \
+                and locale in GTTS_ACCENT_TLDS:
             try:
                 from gtts import gTTS  # type: ignore
                 import io
@@ -2408,17 +2880,65 @@ def _run_speech_job(job_id: str):
                 audio_bytes = buf.getvalue() or None
                 if audio_bytes:
                     provider_used = "gTTS"
+                    voice_name_used = f"gTTS {_lang} (tld {_tld})"
+                    voice_locale_used = locale
+                    tier_used = "exact"
             except Exception as _e:
                 log_console("AUDIO", f"gTTS failed, falling through: {_e}")
                 audio_bytes = None
-        # 3. Gemini TTS when a key is configured, prompted for the
-        # selected accent. On usage limit, switch to the local
-        # voice_studio path (espeak below) instead of failing.
-        if not audio_bytes and ENGINE_CONFIG["keys"].get("genai"):
+
+        def try_espeak():
+            """espeak-ng language voice (Tier C, language-only)."""
+            nonlocal rel, full, audio_written
+            espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+            if not espeak:
+                return ""
+            wav_tmp = full + ".tmp.wav"
+            used = espeak_voice_for(locale)
+            r = subprocess.run([espeak, "-v", used, "-w", wav_tmp, text],
+                               capture_output=True, text=True, timeout=120)
+            if r.returncode != 0 and "-" in locale:
+                used = espeak_voice_for(locale.split("-")[0])
+                r = subprocess.run(
+                    [espeak, "-v", used, "-w", wav_tmp, text],
+                    capture_output=True, text=True, timeout=120)
+            if r.returncode == 0 and os.path.isfile(wav_tmp) \
+                    and os.path.getsize(wav_tmp) > 0:
+                if shutil.which("ffmpeg"):
+                    r = subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, full],
+                                       capture_output=True, text=True,
+                                       timeout=120)
+                    os.remove(wav_tmp)
+                    if r.returncode != 0:
+                        log_console("AUDIO", "ffmpeg failed, falling "
+                                    f"through: {r.stderr[-500:]}")
+                        return ""
+                else:
+                    os.replace(wav_tmp, full.rsplit(".", 1)[0] + ".wav")
+                    rel = rel.rsplit(".", 1)[0] + ".wav"
+                    full = safe_path(rel)
+                audio_written = True
+                return used
+            log_console("AUDIO", f"espeak failed, falling through: "
+                                 f"{r.stderr[-500:]}")
             try:
-                client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
-                                      http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
-                model = clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts")
+                os.remove(wav_tmp)
+            except OSError:
+                pass
+            return ""
+
+        def try_gemini():
+            """Gemini prompted accent (Tier D, simulated, labelled)."""
+            nonlocal rel, full, audio_written, _speech_local_note
+            if not ENGINE_CONFIG["keys"].get("genai"):
+                return False
+            try:
+                client = genai.Client(
+                    api_key=ENGINE_CONFIG["keys"]["genai"],
+                    http_options={"api_version": "v1beta",
+                                  "timeout": MODEL_TIMEOUT * 1000})
+                model = clean_env("SPEECH_MODEL",
+                                  "gemini-2.5-flash-preview-tts")
                 resp = client.models.generate_content(
                     model=model,
                     contents=[f"Read the following text aloud exactly, "
@@ -2431,15 +2951,16 @@ def _run_speech_job(job_id: str):
                             voice_config=types.VoiceConfig(
                                 prebuilt_voice_config=types.PrebuiltVoiceConfig(
                                     voice_name=gemini_voice)))))
+                pcm = None
                 for cand in getattr(resp, "candidates", []) or []:
-                    for part in getattr(getattr(cand, "content", None), "parts", []) or []:
+                    for part in getattr(getattr(cand, "content", None),
+                                        "parts", []) or []:
                         inline = getattr(part, "inline_data", None)
                         if inline and getattr(inline, "data", None):
-                            audio_bytes = inline.data
+                            pcm = inline.data
                             break
-                if not audio_bytes:
+                if not pcm:
                     raise RuntimeError("Gemini TTS returned no audio.")
-                # Gemini TTS returns raw PCM; wrap it as WAV so browsers can play it.
                 import wave
                 wav_rel = rel.rsplit(".", 1)[0] + ".wav"
                 wav_full = safe_path(wav_rel)
@@ -2447,101 +2968,112 @@ def _run_speech_job(job_id: str):
                     w.setnchannels(1)
                     w.setsampwidth(2)
                     w.setframerate(24000)
-                    w.writeframes(audio_bytes)
+                    w.writeframes(pcm)
                 rel = wav_rel
                 full = wav_full
-                audio_bytes = None  # already written as WAV
                 audio_written = True
-                provider_used = "genai"
+                return True
             except Exception as _ge:
-                if classify_provider_error(_ge) in LIMIT_KINDS and _local_fallback_enabled():
+                if classify_provider_error(_ge) in LIMIT_KINDS \
+                        and _local_fallback_enabled():
                     _speech_local_note = _local_fallback_handoff("audio", {
                         "text": text, "voice_id": voice_id,
                         "locale": locale, "accent_locale": locale,
                         "voice_label": job.get("voice_label", "")})
-                    audio_bytes = None
-                elif edge_locale != locale:
-                    # Language-fallback Edge/espeak below can still
-                    # speak; do not fail the whole job on Gemini.
-                    log_console("AUDIO", f"Gemini TTS failed, falling through: {_ge}")
-                    audio_bytes = None
                 else:
-                    raise
-        # 4. espeak-ng in the selected locale -> WAV -> MP3 via ffmpeg.
+                    log_console("AUDIO", "Gemini TTS failed, falling "
+                                         f"through: {_ge}")
+                return False
+
         if not audio_bytes and not audio_written:
-            espeak = shutil.which("espeak-ng") or shutil.which("espeak")
-            if espeak:
-                wav_tmp = full + ".tmp.wav"
-                r = subprocess.run(
-                    [espeak, "-v", espeak_voice_for(locale),
-                     "-w", wav_tmp, text],
-                    capture_output=True, text=True, timeout=120)
-                if r.returncode != 0 and "-" in locale:
-                    # Some espeak builds ship language voices without
-                    # every regional variant; keep the language.
-                    r = subprocess.run(
-                        [espeak, "-v", espeak_voice_for(
-                            locale.split("-")[0]),
-                         "-w", wav_tmp, text],
-                        capture_output=True, text=True, timeout=120)
-                if r.returncode == 0 and os.path.isfile(wav_tmp) \
-                        and os.path.getsize(wav_tmp) > 0:
-                    if shutil.which("ffmpeg"):
-                        r = subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, full],
-                                           capture_output=True, text=True, timeout=120)
-                        os.remove(wav_tmp)
-                        if r.returncode != 0:
-                            log_console("AUDIO", f"ffmpeg failed, falling through: {r.stderr[-500:]}")
-                        else:
-                            audio_written = True
-                            provider_used = "espeak"
-                    else:
-                        os.replace(wav_tmp, full.rsplit(".", 1)[0] + ".wav")
-                        rel = rel.rsplit(".", 1)[0] + ".wav"
-                        full = safe_path(rel)
-                        audio_written = True
+            if neural_attempts:
+                # A real neural voice exists but failed: simulated
+                # accent next, then language-only, both labelled.
+                if try_gemini():
+                    provider_used = "genai"
+                    voice_name_used = gemini_voice
+                    voice_locale_used = locale
+                    tier_used = "prompted"
+                else:
+                    used = try_espeak()
+                    if used:
                         provider_used = "espeak"
-                else:
-                    log_console("AUDIO", f"espeak failed, falling through: {r.stderr[-500:]}")
-                    try:
-                        os.remove(wav_tmp)
-                    except OSError:
-                        pass
-        # 5. Last resort: Edge voice for the same language in another
-        # country. edge_locale/provider in the job name this plainly.
-        if not audio_bytes and not audio_written and edge_locale != locale:
-            audio_bytes = try_edge()
-            if audio_bytes:
-                provider_used = "edge-tts-language-fallback"
+                        voice_name_used = used
+                        voice_locale_used = locale
+                        tier_used = "language-only"
+            else:
+                # No neural voice for this language: real language
+                # voice (espeak) before a simulated prompted accent.
+                used = try_espeak()
+                if used:
+                    provider_used = "espeak"
+                    voice_name_used = used
+                    voice_locale_used = locale
+                    tier_used = "language-only"
+                elif try_gemini():
+                    provider_used = "genai"
+                    voice_name_used = gemini_voice
+                    voice_locale_used = locale
+                    tier_used = "prompted"
+
         if not audio_bytes and not audio_written:
-            raise RuntimeError(speech_provider_status()["error"]
-                               or "Speech synthesis failed for "
-                                  f"{locale}; no provider produced audio.")
+            if explicit_record:
+                raise RuntimeError(
+                    f"Selected voice {explicit_record['voice_id']} "
+                    f"({explicit_record['provider']}, "
+                    f"{explicit_record['locale']}) could not speak; "
+                    "no substitute accent was used.")
+            raise RuntimeError(
+                f"No voice found for {locale}: no exact or nearest "
+                "neural voice for this language, and the language-only "
+                "/ simulated providers produced no audio.")
         if audio_bytes:
             with open(full, "wb") as f:
                 f.write(audio_bytes)
         if not os.path.isfile(full) or os.path.getsize(full) == 0:
-            raise RuntimeError("Speech synthesis finished but produced no audio file.")
+            raise RuntimeError("Speech synthesis finished but produced "
+                               "no audio file.")
+        tier_label = {"exact": "exact accent",
+                      "nearest": "nearest accent",
+                      "language-only": "language-only",
+                      "prompted": "simulated accent (prompted)",
+                      "selected": "selected voice"}.get(tier_used,
+                                                         tier_used)
+        provider_label = {"edge-tts": "Edge", "azure": "Azure",
+                          "gTTS": "gTTS", "genai": "Gemini",
+                          "espeak": "espeak"}.get(provider_used,
+                                                  provider_used)
+        voice_label = (f"{provider_label} {voice_name_used} · "
+                       f"{voice_locale_used} · {tier_label}")
+        if tier_used == "nearest":
+            voice_label += f" (requested {locale})"
         with SPEECH_JOBS_LOCK:
-            job.update({"status": "ready", "audio_path": rel, "error": None,
-                        "note": _speech_local_note, "locale": locale,
-                        "accent_locale": locale, "edge_voice": edge_voice,
-                        "edge_locale": edge_locale,
+            job.update({"status": "ready", "audio_path": rel,
+                        "error": None, "note": _speech_local_note,
+                        "locale": locale, "accent_locale": locale,
+                        "voice_label": voice_label,
+                        "voice_name": voice_name_used,
+                        "voice_locale": voice_locale_used,
+                        "tier": tier_used, "tier_label": tier_label,
                         "speech_provider": provider_used,
-                        "exact_locale_voice": edge_locale == locale
-                        and provider_used == "edge-tts"})
+                        "provider": provider_used,
+                        "edge_voice": voice_name_used
+                        if provider_used == "edge-tts" else
+                        job.get("edge_voice", ""),
+                        "edge_locale": voice_locale_used
+                        if provider_used == "edge-tts" else
+                        job.get("edge_locale", ""),
+                        "exact_locale_voice": tier_used == "exact"})
         record_outcome(job.get("agent_id", "tts"), "audio")
-        log_console("AUDIO", f"Speech ready: {rel} "
-                             f"({job.get('voice_label', '')}, {locale})")
+        log_console("AUDIO", f"Speech ready: {rel} ({voice_label})")
     except Exception as e:
-        # Quota/token failures from the Gemini TTS call are named plainly
-        # in the job error the chat/audio UI shows; other local-provider
-        # failures keep their own message.
         _kind, _msg = format_provider_error(
-            e, "genai", clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts"))
+            e, "genai",
+            clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts"))
         with SPEECH_JOBS_LOCK:
             job.update({"status": "failed",
-                        "error": _msg if _kind else _redact_secrets(str(e))})
+                        "error": _msg if _kind
+                        else _redact_secrets(str(e))})
         log_console("AUDIO", _redact_secrets(f"Speech failed: {e}"))
 
 
@@ -5154,6 +5686,11 @@ class SpeechReq(BaseModel):
     # intrinsic locale (Aria en-US, Helio en-GB, profile language).
     locale: str = ""
     accent_locale: str = ""
+    # Explicit real server voice: "edge:vi-VN-HoaiMyNeural" /
+    # "azure:..." (validated against the voice catalog). Also
+    # accepted inside voice_id as server:voice:<name> /
+    # server:nearest:<locale>:<provider>:<name> / server:locale:<loc>.
+    server_voice: str = ""
     maya_description: str = ""
     emotion_tags: list = []
 
@@ -6249,36 +6786,56 @@ def api_refine_video_clip(req: RefineClipReq):
 
 @app.get("/api/speech/voices")
 def api_speech_voices():
+    """Real server voice catalog: live Edge voices (cached 24h,
+    bundled catalog offline) plus optional Azure Speech voices when
+    AZURE_SPEECH_KEY/AZURE_SPEECH_REGION are set. Each record names
+    provider, exact voice, locale, region, gender and whether it is
+    a multilingual persona; coverage counts are computed from the
+    catalog + country registry, never hardcoded."""
+    catalog = get_voice_catalog()
+    voices = catalog["voices"]
     locales = {"default": "en-US", "aria": "en-US", "helio": "en-GB"}
-    return {"voices": [{"id": k, "label": v[0], "locale": locales[k],
-                        "accent_locale": locales[k],
-                        "edge_voice": edge_voice_for(k, locales[k])[0]}
-                       for k, v in SPEECH_VOICES.items()],
-            "exact_locales": sorted(EDGE_TTS_VOICES),
-            "exact_locale_count": len(EDGE_TTS_VOICES),
+    return {"voices": voices,
+            "personas": [{"id": k, "label": v[0], "locale": locales[k],
+                          "accent_locale": locales[k],
+                          "edge_voice": edge_voice_for(k, locales[k])[0]}
+                         for k, v in SPEECH_VOICES.items()],
+            "exact_locales": sorted({r["locale"] for r in voices}),
+            "exact_locale_count": len({r["locale"] for r in voices}),
+            "coverage": speech_coverage(voices),
+            "catalog_source": catalog["source"],
+            "catalog_fetched_at": catalog["fetched_at"],
+            "catalog_error": catalog["error"],
+            "azure_configured": catalog["azure_configured"],
             **speech_provider_status()}
 
 
 @app.post("/api/speech")
 def api_speech(req: SpeechReq):
-    """Start text-to-speech synthesis. Returns a job to poll; the clip is
-    saved under data/audio/chat-audio/ when ready. Fail-closed: with no
-    provider configured the job fails with an explanation, never a fake clip."""
+    """Start text-to-speech synthesis with a real server country
+    voice. Accepts an explicit catalog voice (server_voice=
+    "edge:vi-VN-HoaiMyNeural", or voice_id server:voice:<name> /
+    server:nearest:<locale>:<provider>:<name> / server:locale:<loc>),
+    the Aria/Helio/default personas, and legacy locale:<loc>. Clone
+    profiles and Maya1 styles are refused here (they speak from
+    their exact sample/design elsewhere, never a substitute).
+    Returns a job to poll; the clip is saved under
+    data/audio/chat-audio/ when ready."""
     text = (req.text or "").strip()
     if not text:
         return JSONResponse({"error": "Text to speak is required."}, status_code=400)
     if len(text) > 4000:
         return JSONResponse({"error": "Text is too long (max 4000 characters)."}, status_code=400)
-    voice_id = (req.voice_id or "default").lower()
+    raw_voice_id = (req.voice_id or "default").strip()
+    voice_id = raw_voice_id.lower()
     profile = None
     if req.profile_id:
         profile = next((p for p in load_voice_profiles() if p.get("id") == req.profile_id), None)
         if not profile:
             return JSONResponse({"error": "Voice profile not found."}, status_code=404)
         voice_id = profile.get("voice_id", "default")
+        raw_voice_id = voice_id
     if voice_id == "maya1" or (profile and profile.get("kind") == "style"):
-        # Designed styles speak only via Maya1 (/api/voice/maya1/speak);
-        # never substitute a default/server voice here.
         return JSONResponse(
             {"error": "This is a designed voice style — it speaks via "
                       "Maya1 voice design, not a default voice. Use "
@@ -6291,16 +6848,56 @@ def api_speech(req: SpeechReq):
             {"error": "A clone profile speaks by cloning its exact sample "
                       "(Audio → Speak with), never a default voice."},
             status_code=400)
+    # Parse explicit server voice selections (case-sensitive names).
+    explicit_spec = (req.server_voice or "").strip()
     locale_voice = ""
-    if voice_id.startswith("locale:"):
-        # Direct country voice, e.g. voice_id="locale:vi-VN".
-        locale_voice = voice_id.split(":", 1)[1]
+    nearest_locale = ""
+    if raw_voice_id.startswith("server:voice:"):
+        explicit_spec = explicit_spec or raw_voice_id[len("server:voice:"):]
         voice_id = "default"
+    elif raw_voice_id.startswith("server:nearest:"):
+        rest = raw_voice_id[len("server:nearest:"):]
+        nearest_locale, _, spec = rest.partition(":")
+        explicit_spec = explicit_spec or spec
+        voice_id = "default"
+    elif raw_voice_id.startswith("server:locale:"):
+        locale_voice = raw_voice_id[len("server:locale:"):]
+        voice_id = "default"
+    elif raw_voice_id.startswith("locale:"):
+        locale_voice = raw_voice_id.split(":", 1)[1]
+        voice_id = "default"
+    elif raw_voice_id.startswith("server:"):
+        voice_id = raw_voice_id[len("server:"):].lower()
     if voice_id not in SPEECH_VOICES:
-        return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
+        return JSONResponse({"error": f"Unknown voice '{raw_voice_id}'."}, status_code=400)
+    explicit_record = None
+    server_voice = ""
+    if explicit_spec:
+        provider, sep, name = explicit_spec.partition(":")
+        if not sep or provider not in ("edge", "azure"):
+            provider, name = "", explicit_spec
+        if not VOICE_NAME_RE.match(name or ""):
+            return JSONResponse(
+                {"error": f"Invalid server voice '{explicit_spec}' — "
+                          "pick a named voice from the server voice list."},
+                status_code=400)
+        if provider == "azure" and not azure_speech_config()[0]:
+            return JSONResponse(
+                {"error": "Azure Speech is not configured on this server "
+                          "(set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION "
+                          "in .env); pick an Edge server voice instead."},
+                status_code=400)
+        explicit_record = find_catalog_voice(provider, name)
+        if not explicit_record:
+            return JSONResponse(
+                {"error": f"Unknown server voice '{name}' — it is not in "
+                          "the current server voice catalog."},
+                status_code=400)
+        server_voice = f"{explicit_record['provider']}:{name}"
     requested_locale = (req.accent_locale or req.locale
-                        or locale_voice or "").strip()
-    intrinsic_locale = ((profile or {}).get("language")
+                        or nearest_locale or locale_voice or "").strip()
+    intrinsic_locale = ((explicit_record or {}).get("locale")
+                        or (profile or {}).get("language")
                         or (profile or {}).get("locale")
                         or {"aria": "en-US", "helio": "en-GB"}.get(
                             voice_id, "en-US"))
@@ -6311,27 +6908,62 @@ def api_speech(req: SpeechReq):
             {"error": f"Invalid accent locale '{requested_locale}' — "
                       "use a locale such as vi-VN, en-GB or en-US."},
             status_code=400)
+    gender = "male" if voice_id == "helio" else "female"
+    if explicit_record:
+        vloc = explicit_record["locale"]
+        tier = "exact" if vloc == locale else \
+            ("nearest" if vloc.split("-")[0] == locale.split("-")[0]
+             else "selected")
+        voice_name = explicit_record["voice_id"]
+        voice_locale = vloc
+        provider_label = "Azure" if explicit_record["provider"] == "azure" \
+            else "Edge"
+        voice_label = (f"{provider_label} {voice_name} · {vloc} · "
+                       f"{'exact accent' if tier == 'exact' else 'nearest accent' if tier == 'nearest' else 'selected voice'}")
+        if tier == "nearest":
+            voice_label += f" (requested {locale})"
+    else:
+        resolved = resolve_server_voice(locale, gender)
+        tier = resolved["tier"]
+        rec = resolved["record"]
+        voice_name = rec["voice_id"] if rec else ""
+        voice_locale = rec["locale"] if rec else ""
+        if rec:
+            provider_label = "Azure" if rec["provider"] == "azure" else "Edge"
+            voice_label = (f"{provider_label} {voice_name} · "
+                           f"{voice_locale} · "
+                           f"{'exact accent' if tier == 'exact' else 'nearest accent'}")
+            if tier == "nearest":
+                voice_label += f" (requested {locale})"
+        else:
+            voice_label = (f"{SPEECH_VOICES[voice_id][0]} · {locale} · "
+                           "language-only/simulated (no neural voice "
+                           "for this language)")
     edge_voice, edge_locale = edge_voice_for(voice_id, locale)
-    voice_label = f"{SPEECH_VOICES[voice_id][0]} · {locale} accent"
     job_id = uuid.uuid4().hex[:12]
     job = {"id": job_id, "status": "pending", "text": text,
            "profile_id": req.profile_id or None,
            "profile_name": profile["name"] if profile else None,
            "voice_id": voice_id, "voice_label": voice_label,
+           "server_voice": server_voice,
+           "voice_name": voice_name, "voice_locale": voice_locale,
+           "tier": tier,
            "locale": locale, "accent_locale": locale,
            "edge_voice": edge_voice, "edge_locale": edge_locale,
            "agent_id": "tts", "audio_path": None, "error": None,
            "created_at": datetime.now().strftime("%H:%M:%S")}
     with SPEECH_JOBS_LOCK:
         SPEECH_JOBS[job_id] = job
-    log_console("AUDIO", f"Speech job {job_id} started "
-                         f"({voice_id}, {locale} accent, {edge_voice})")
+    log_console("AUDIO", f"Speech job {job_id} started ({voice_label})")
     thread = threading.Thread(target=_run_speech_job, args=(job_id,), daemon=True)
     thread.start()
     return {"job_id": job_id, "status": "pending",
             "voice_label": voice_label, "locale": locale,
             "accent_locale": locale, "edge_voice": edge_voice,
-            "edge_locale": edge_locale}
+            "edge_locale": edge_locale, "voice_name": voice_name,
+            "voice_locale": voice_locale, "tier": tier,
+            "server_voice": server_voice}
+
 
 
 @app.get("/api/speech/jobs/{job_id}")

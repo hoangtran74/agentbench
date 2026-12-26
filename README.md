@@ -621,25 +621,36 @@ upload, Agent flow Sankey + Console.
 
 **Voice enable:** the **🔇/🔊 Voice** toggle in Chat and Director & Agents
 makes the agent read its replies aloud; the choice and the speaking voice
-persist across reloads. The voice selector is **sorted by country**:
-optgroups are flag + country A–Z, with voice names A–Z inside each
-country — device/browser voices listed individually, your saved voice
-profiles (cloned from their exact sample, never a default substitute),
-and a **🌐 Server voice for every country/territory** (all 250 ISO
-3166-1 alpha-2 regions plus Kosovo), plus every exact server locale
-(139 Edge locales, e.g. `en-IN` beside `hi-IN`, `fr-CA` beside
-`en-CA`). The avatar country/language select likewise lists every
-country; selecting one changes **both the face and the speaking
-accent** (Auto matches the selected voice's own locale). Browser
-speech picks an installed voice for that locale and names it, or says
-plainly when none is installed; server speech synthesizes that locale
-(exact Edge voice where available, otherwise accent-aware
-gTTS/Gemini/espeak before any same-language Edge fallback, with the
-provider/locale named in the job); clone profiles keep their exact
-sample with the selected locale as target pronunciation, and Maya1
-styles get the selected accent in their design description. Dictation
-language stays separate — it is the language you speak, not the
-avatar's accent. Every assistant message also has
-**🔊 Read to me / ⏹ Stop**. If server/profile speech fails, it falls back to
-the browser voice matched to the same accent, with a plain status note
-instead of silence.
+persist across reloads. The default is a **real server country voice** —
+a named neural voice for your browser locale when one exists exactly,
+otherwise en-US — never the browser/device language voice. The selector
+groups, in order: **🌐 Real server country voices — exact accent** (every
+named voice, flag + country A–Z, female and male separately, e.g.
+`🇻🇳 Vietnam · vi-VN — HoaiMyNeural (F)` / `NamMinhNeural (M)`),
+**🌐 Server — nearest accent** for countries with no exact voice (labelled,
+e.g. `🇯🇲 Jamaica · en-JM → nearest en-US (United States) — AriaNeural (F)`),
+**language-only/simulated** entries for languages with no neural voice,
+your saved voice profiles/styles (cloned from their exact sample, never a
+default substitute), and **🖥 Browser/device voices last** as an explicit
+optional group (they depend on this computer and are not a real country
+accent). No provider has a native voice for all 250 countries: the voice
+panel shows the honest computed coverage (exact native voice X/250
+countries · nearest accent Y · language-only/simulated Z) from the live
+catalog. The catalog is the live Edge neural voice list (unofficial,
+online, no key; cached 24h, with a bundled catalog offline). Optional
+**Azure Speech** (`AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` in `.env`,
+distinct from the Azure OpenAI slot) adds its official voices, labelled
+Azure. The avatar country select marks `✓ exact` / `→ nearest` /
+language-only; selecting a country switches to that country's real server
+voice (keeping gender where possible), except a clone profile/Maya1 style,
+which keeps its exact sample/design with the country as accent locale.
+Synthesis order: exact Edge/Azure → nearest same-language neural →
+gTTS only with an explicit accent TLD → espeak language voice
+(language-only) → Gemini prompted accent (simulated); a language with no
+neural voice never silently becomes en-US. The status line always names
+the actual provider, exact voice, locale and tier. If server/profile
+speech fails there is **no automatic browser fallback** — a plain error
+with **Retry** and an explicit **Use browser voice instead** button.
+Media Studio **Speak with** offers the same real server country voices.
+Dictation language stays separate — it is the language you speak, not the
+avatar's accent. Every assistant message also has **🔊 Read to me / ⏹ Stop**.
