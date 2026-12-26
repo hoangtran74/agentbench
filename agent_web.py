@@ -252,6 +252,14 @@ def _seed_empty_workspace():
         skip_dirs = {"__pycache__", ".venv", ".logs", ".twelfth", ".git"}
         skip_files = {"api_keys.json", "engine_config.json", "token.json",
                       "client_secrets.json"}
+        # Media/sessions stay in the preview (Hoang): seed structure
+        # and features only, never old preview session/media metadata.
+        skip_rels = {"data/chat_sessions.json",
+                     "data/chat_project_folders.json",
+                     "data/media_project_folders.json",
+                     "data/movies.json", "data/character_sheets.json",
+                     "data/voice_profiles.json",
+                     "data/preview_export.json"}
         copied = 0
         for root, dirs, names in os.walk(seed_dir):
             dirs[:] = [d for d in dirs if d not in skip_dirs]
@@ -260,12 +268,26 @@ def _seed_empty_workspace():
                 WORKSPACE_DIR, rel_root)
             os.makedirs(dest_root, exist_ok=True)
             for name in names:
-                if name in skip_files or name.startswith(".env"):
+                rel_name = name if rel_root == "." else \
+                    (rel_root.replace(os.sep, "/") + "/" + name)
+                if name in skip_files or name.startswith(".env") or \
+                        rel_name in skip_rels:
                     continue
                 src = os.path.join(root, name)
                 dest = os.path.join(dest_root, name)
                 if os.path.islink(src) or os.path.exists(dest):
                     continue  # missing-only: never overwrite/delete
+                # Pruned tombstones stay in the tracked seed only
+                # (snapshot cannot delete); preview does not show them.
+                if rel_name.startswith(("agents/", "tools/")):
+                    meta = src if name.endswith(".json") else \
+                        (src[:-3] + ".json" if name.endswith(".py") else "")
+                    try:
+                        with open(meta, encoding="utf-8") as fh:
+                            if json.load(fh).get("removed"):
+                                continue
+                    except Exception:
+                        pass
                 try:
                     shutil.copy2(src, dest)
                     copied += 1
@@ -299,7 +321,12 @@ def _ensure_workspace():
     try:
         for _c in CATEGORIES:
             os.makedirs(os.path.join(WORKSPACE_DIR, _c), exist_ok=True)
-        os.makedirs(os.path.join(WORKSPACE_DIR, ".logs"), exist_ok=True)
+        # Same structure as preview: per-app data folders + media dirs.
+        for _sub in (".logs", "data/images", "data/videos",
+                     "data/audio", "data/ancestry_tree",
+                     "data/media_studio", "data/voice_studio",
+                     "data/git_deployer"):
+            os.makedirs(os.path.join(WORKSPACE_DIR, _sub), exist_ok=True)
         # Probe writability: makedirs(exist_ok) succeeds on a read-only
         # existing tree, which would fail later, less clearly.
         probe = os.path.join(WORKSPACE_DIR, ".logs", ".write-probe")
@@ -1774,13 +1801,19 @@ DEFAULT_AGENTS = {
         "name": "Python Developer",
         "role": "Writes clean, well-structured Python code and inspects scripts in the workspace."
     },
-    "tts": {
-        "name": "Text-to-Speech Agent",
-        "role": "Turns text into spoken audio with the selected voice profile, and saves the clip to data/audio/."
+    # Pruned media agents (tts/voice_profile/...) are NOT seeded:
+    # Media Studio does image/video/audio/story (preview parity, 8 agents).
+    "ancestry_helper": {
+        "name": "Family Ancestry Helper",
+        "role": "Helps build the family ancestry tree in the ancestry_tree app."
     },
-    "voice_profile": {
-        "name": "Voice Profile Agent",
-        "role": "Creates and manages voice profiles from recorded voice samples."
+    "git_deployer_agent": {
+        "name": "Git Deployer Agent",
+        "role": "Clones, assesses, installs and runs/deploys git repository apps."
+    },
+    "internet_access_agent": {
+        "name": "Internet Access Agent",
+        "role": "Uses live web access for internet requests with sources."
     }
 }
 
@@ -2308,6 +2341,17 @@ def clean_parts(path: str) -> list:
     parts = [p for p in (path or "").replace("\\", "/").split("/") if p not in ("", ".")]
     if ".." in parts:
         raise ValueError("'..' is not allowed in paths.")
+    # Localhost path parity: the same file is apps/<app>/... in the
+    # workspace, workspace/apps/<app>/... on the host beside
+    # docker-compose.yml, /app/workspace/apps/<app>/... in the
+    # container, and seed-workspace/apps/<app>/... in the repo seed.
+    # Accept every spelling and resolve to the live workspace copy --
+    # never create data/workspace/... or edit the seed instead.
+    if parts[:2] == ["app", "workspace"]:
+        parts = parts[2:]
+    elif parts[:1] in (["workspace"], ["seed-workspace"]) and \
+            len(parts) > 1 and parts[1] in CATEGORIES:
+        parts = parts[1:]
     return parts
 
 
@@ -2324,7 +2368,10 @@ def normalize_rel(path: str, category: str = "") -> str:
 
 def resolve_existing(path: str):
     """Find an existing file: as given, then inside data/ (backward-compat with flat workspaces)."""
-    p = (path or "").replace("\\", "/").strip().lstrip("/")
+    try:
+        p = "/".join(clean_parts(path))
+    except ValueError:
+        return None
     for cand in (p, "data/" + p):
         try:
             full = safe_path(cand)
@@ -2337,6 +2384,60 @@ def resolve_existing(path: str):
 
 def rel_of(full: str) -> str:
     return os.path.relpath(full, WORKSPACE_DIR).replace(os.sep, "/")
+
+
+SECRET_WORKSPACE_FILES = {"api_keys.json", "engine_config.json",
+                          "token.json", "client_secrets.json"}
+
+
+def is_secret_workspace_rel(rel: str) -> bool:
+    base = os.path.basename(rel or "").lower()
+    return base in SECRET_WORKSPACE_FILES or base.startswith(".env")
+
+
+def host_workspace_rel(rel: str) -> str:
+    """Host spelling of a workspace-relative path (bind mount)."""
+    return "workspace/" + rel.lstrip("/")
+
+
+def repair_workspace_permissions(full: str):
+    """Best-effort owner rwx on parent dirs + owner rw on the file.
+
+    A read-only (0555) app/config dir or 0444 config file on the bind
+    mount defeats atomic save and delete even for its owner. Bounded:
+    only the target and its parent chain inside the workspace.
+    Windows bind mounts may no-op chmod; callers surface the real
+    OSError plainly if the write still fails."""
+    try:
+        root = os.path.realpath(WORKSPACE_DIR)
+        parent = os.path.dirname(os.path.realpath(full))
+        chain = []
+        while parent == root or parent.startswith(root + os.sep):
+            chain.append(parent)
+            if parent == root:
+                break
+            parent = os.path.dirname(parent)
+        for d in reversed(chain):
+            try:
+                os.chmod(d, (os.stat(d).st_mode & 0o777) | 0o700)
+            except OSError:
+                pass
+        if os.path.isfile(full):
+            try:
+                os.chmod(full, (os.stat(full).st_mode & 0o777) | 0o600)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def workspace_os_error(rel: str, action: str, exc: OSError) -> ValueError:
+    return ValueError(
+        f"Could not {action} {host_workspace_rel(rel)} "
+        f"(container {WORKSPACE_DIR}/{rel}): {exc}. Check the host "
+        "./workspace folder beside docker-compose.yml is writable, "
+        "then recreate (docker compose up --build --force-recreate; "
+        "never down -v).")
 
 
 def sandbox_env(**extra) -> dict:
@@ -2479,8 +2580,13 @@ def rename_workspace_path(old_rel: str, new_rel: str) -> str:
             for fn in files:
                 src = os.path.join(root, fn)
                 _validate_moved_file(rel_of(src).replace(old_rel, new_rel, 1), src)
-    os.makedirs(os.path.dirname(new_full), exist_ok=True)
-    os.rename(old_full, new_full)
+    repair_workspace_permissions(old_full)
+    try:
+        os.makedirs(os.path.dirname(new_full), exist_ok=True)
+        repair_workspace_permissions(new_full)
+        os.rename(old_full, new_full)
+    except OSError as exc:
+        raise workspace_os_error(old_rel, "rename", exc)
     log_console("FILES", f"Renamed {old_rel} -> {new_rel}")
     return new_rel
 
@@ -2509,15 +2615,25 @@ def delete_workspace_path(rel: str, recursive: bool = False) -> str:
     full = safe_path(rel)
     if not os.path.exists(full):
         raise ValueError(f"'{rel}' does not exist.")
-    if os.path.isfile(full):
-        os.remove(full)
-    else:
-        contents = os.listdir(full)
-        if contents and not recursive:
-            raise ValueError(
-                f"'{rel}' is not empty ({len(contents)} item(s)). "
-                "Delete it recursively to remove everything inside it.")
-        shutil.rmtree(full)
+    repair_workspace_permissions(full)
+    try:
+        if os.path.isfile(full):
+            os.remove(full)
+        else:
+            contents = os.listdir(full)
+            if contents and not recursive:
+                raise ValueError(
+                    f"'{rel}' is not empty ({len(contents)} item(s)). "
+                    "Delete it recursively to remove everything inside it.")
+            def _on_rm_error(func, path, _exc):
+                try:
+                    os.chmod(path, 0o700)
+                    func(path)
+                except OSError:
+                    raise
+            shutil.rmtree(full, onerror=_on_rm_error)
+    except OSError as exc:
+        raise workspace_os_error(rel, "delete", exc)
     log_console("FILES", f"Deleted {rel}")
     return rel
 
@@ -2526,10 +2642,31 @@ def delete_workspace_path(rel: str, recursive: bool = False) -> str:
 # WRITE / EDIT WITH OPTIONAL USER APPROVAL
 # ---------------------------------------------------------------------------
 def write_workspace_file(rel: str, content: str) -> str:
+    rel = "/".join(clean_parts(rel))
+    if is_secret_workspace_rel(rel) and rel.lower().endswith(".json"):
+        try:
+            json.loads(content)
+        except Exception as exc:
+            raise ValueError(
+                f"Refusing to save invalid JSON to "
+                f"{host_workspace_rel(rel)}: {exc}. The existing "
+                "file was left unchanged.")
     full = safe_path(rel)
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "w", encoding="utf-8") as f:
-        f.write(content)
+    try:
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        repair_workspace_permissions(full)
+        tmp = full + f".tmp-{uuid.uuid4().hex[:8]}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp, 0o600 if is_secret_workspace_rel(rel) else 0o644)
+        except OSError:
+            pass
+        os.replace(tmp, full)
+    except OSError as exc:
+        raise workspace_os_error(rel, "save", exc)
     log_console("FILES", f"Wrote {len(content)} chars to {rel}")
     return f"Successfully saved {rel}."
 
@@ -3208,6 +3345,10 @@ def tool_read_file(path: str) -> str:
     if not full or not os.path.isfile(full):
         log_console("FILES", f"Read failed: {path} not found")
         return f"Error: {path} does not exist. Use list_files to see exact paths."
+    if is_secret_workspace_rel(rel_of(full)):
+        return ("Error: secret config files are not read into chat; "
+                "edit workspace/" + rel_of(full) +
+                " in owner-authenticated Files/Web IDE.")
     with open(full, "r", encoding="utf-8", errors="replace") as f:
         raw = f.read()
     content = raw[:12000]
@@ -3846,23 +3987,107 @@ def seed_builtin_apps():
         except Exception:
             tomb = set()
         os.makedirs(APPS_DIR, exist_ok=True)
-        existing = {e.lower() for e in os.listdir(APPS_DIR)}
+        existing = {e.lower(): e for e in os.listdir(APPS_DIR)}
         for name in BUILTIN_APPS:
-            if name.lower() in tomb or name.lower() in existing:
+            if name.lower() in tomb:
                 continue
             src = os.path.join(seed_dir, name)
             if not os.path.isdir(src):
                 continue
-            dest = os.path.join(APPS_DIR, name)
-            _sh.copytree(src, dest, ignore=_sh.ignore_patterns(
-                "__pycache__", ".venv", "api_keys.json", "engine_config.json",
-                ".env*", "token.json", "client_secrets.json"))
-            log_console("APPS", f"Seeded builtin app {name} into workspace apps/.")
+            dest = os.path.join(APPS_DIR, existing.get(name.lower(), name))
+            copied = []
+            for root, dirs, names in os.walk(src):
+                dirs[:] = [d for d in dirs
+                           if d not in ("__pycache__", ".venv")]
+                rel_root = os.path.relpath(root, src)
+                dest_root = dest if rel_root == "." else os.path.join(
+                    dest, rel_root)
+                os.makedirs(dest_root, exist_ok=True)
+                for fn in names:
+                    if fn in ("api_keys.json", "engine_config.json",
+                              "token.json", "client_secrets.json") or \
+                            fn.startswith(".env"):
+                        continue
+                    target = os.path.join(dest_root, fn)
+                    if os.path.exists(target):
+                        continue  # missing-only, never overwrite
+                    _sh.copy2(os.path.join(root, fn), target)
+                    copied.append(fn)
+            if copied:
+                log_console("APPS", f"Seeded builtin app {name} missing "
+                                    f"file(s) into workspace/apps/{name}/: "
+                                    + ", ".join(sorted(copied)))
     except Exception as e:
         log_console("APPS", f"Builtin apps seed failed: {e}")
 
 
+def seed_workspace_structure():
+    """Parity structure for a populated localhost workspace.
+
+    Preview and localhost share agents/models/tools/apps/data
+    structure/features; media/sessions stay in preview. Copy only
+    missing seed structure files (live agents/tools, app data
+    folders) into the live bind-mounted workspace -- never
+    overwrite/delete, never copy secrets or session/media metadata,
+    never seed pruned-agent/tool tombstones into a fresh tree."""
+    try:
+        seed_dir = os.environ.get("AGENTBENCH_SEED_WORKSPACE") or os.path.join(
+            BASE_DIR, "seed-workspace")
+        if not os.path.isdir(seed_dir):
+            return
+        skip_rels = {"data/chat_sessions.json",
+                     "data/chat_project_folders.json",
+                     "data/media_project_folders.json",
+                     "data/movies.json", "data/character_sheets.json",
+                     "data/voice_profiles.json",
+                     "data/preview_export.json"}
+        copied = []
+        for cat in ("agents", "models", "tools", "data"):
+            src_cat = os.path.join(seed_dir, cat)
+            if not os.path.isdir(src_cat):
+                continue
+            for root, dirs, names in os.walk(src_cat):
+                dirs[:] = [d for d in dirs
+                           if d not in ("__pycache__", ".venv", ".logs",
+                                        ".twelfth")]
+                rel_root = os.path.relpath(root, seed_dir).replace(os.sep, "/")
+                dest_root = os.path.join(WORKSPACE_DIR, rel_root)
+                os.makedirs(dest_root, exist_ok=True)
+                for fn in names:
+                    rel = rel_root + "/" + fn
+                    if rel in skip_rels or is_secret_workspace_rel(rel):
+                        continue
+                    src = os.path.join(root, fn)
+                    # Skip pruned tombstones: preview does not show them.
+                    if cat in ("agents", "tools") and fn.endswith(".json"):
+                        try:
+                            with open(src, encoding="utf-8") as fh:
+                                if json.load(fh).get("removed"):
+                                    continue
+                        except Exception:
+                            pass
+                    if cat == "tools" and fn.endswith(".py"):
+                        meta = src[:-3] + ".json"
+                        try:
+                            with open(meta, encoding="utf-8") as fh:
+                                if json.load(fh).get("removed"):
+                                    continue
+                        except Exception:
+                            pass
+                    dest = os.path.join(dest_root, fn)
+                    if os.path.exists(dest) or os.path.islink(src):
+                        continue
+                    shutil.copy2(src, dest)
+                    copied.append(rel)
+        if copied:
+            log_console("FILES", "Seeded missing workspace structure "
+                                 "file(s): " + ", ".join(sorted(copied)))
+    except Exception as e:
+        log_console("FILES", f"Workspace structure seed failed: {e}")
+
+
 def list_apps_info() -> list:
+    seed_workspace_structure()
     seed_mark_lviii_placeholder()
     seed_mark_lviii_config_template()
     seed_builtin_apps()
@@ -5327,7 +5552,11 @@ def api_create_folder(req: FolderReq):
         full = safe_path(rel)
         if os.path.exists(full) and not os.path.isdir(full):
             return JSONResponse({"error": f"'{rel}' already exists as a file."}, status_code=400)
-        os.makedirs(full, exist_ok=True)
+        try:
+            os.makedirs(full, exist_ok=True)
+            repair_workspace_permissions(full)
+        except OSError as exc:
+            raise workspace_os_error(rel, "create folder", exc)
         log_console("FILES", f"Created folder: {rel}")
         return {"status": "created", "path": rel}
     except ValueError as e:
@@ -7388,6 +7617,10 @@ def api_custom_tools():
 
 @app.get("/api/files")
 def api_get_files():
+    seed_workspace_structure()
+    seed_builtin_apps()
+    seed_mark_lviii_placeholder()
+    seed_mark_lviii_config_template()
     files = json.loads(tool_list_files())
     folders = []
     folder_meta = {}
@@ -7411,6 +7644,10 @@ def api_get_files():
                 st = os.stat(full)
                 ts = file_timestamp_info(full)
                 meta[rel] = {"size": st.st_size, "mtime": int(st.st_mtime),
+                             "host_path": host_workspace_rel(rel),
+                             "container_path": WORKSPACE_DIR.rstrip("/") + "/" + rel,
+                             "secret": is_secret_workspace_rel(rel),
+                             "writable": os.access(full, os.W_OK),
                              "timestamp": ts["timestamp"],
                              "timestamp_display": ts["timestamp_display"],
                              "created_at": ts["created_at"],
@@ -7437,13 +7674,20 @@ def api_get_files():
     return {"files": files, "categories": CATEGORIES,
             "workspace_seed_notice": _WORKSPACE_SEED_NOTICE,
             "workspace_path": WORKSPACE_DIR,
+            "host_workspace_path": "./workspace",
+            "workspace_rel_prefix": "workspace",
+            "seed_workspace_path": os.environ.get(
+                "AGENTBENCH_SEED_WORKSPACE", "/app/seed-workspace"),
+            "structure": sorted(CATEGORIES.keys()),
+            "parity_note": ("Structure/features match preview; "
+                            "media/sessions stay in preview."),
             "workspace_file_count": _workspace_file_count(),
             "folders": sorted(folders), "folder_meta": folder_meta, "meta": meta,
             "media_folders": media_folders, "media_assignments": media_assignments}
 
 
 @app.get("/api/files/content/{path:path}")
-def api_get_file_content(path: str):
+def api_get_file_content(path: str, request: _Request):
     """Read a text workspace file for the Files editor (binary files: 415)."""
     try:
         rel = "/".join(clean_parts(path))
@@ -7452,14 +7696,16 @@ def api_get_file_content(path: str):
     full = resolve_existing(rel)
     if not full or not os.path.isfile(full):
         return JSONResponse({"error": "not found"}, status_code=404)
-    if os.path.basename(full) in ("api_keys.json", "engine_config.json", "token.json",
-                 "client_secrets.json") or \
-            os.path.basename(full).startswith(".env"):
-        # e.g. Mark-LVIII config/api_keys.json initialized from .env:
-        # present in Files listing, content never served back.
+    if is_secret_workspace_rel(rel_of(full)) and not owner_token_ok(request):
+        # Owner-authenticated localhost Files/IDE may edit the live
+        # workspace copy (workspace/apps/Mark-LVIII/config/
+        # api_keys.json); unauthenticated/LAN callers never see it.
         return JSONResponse(
-            {"error": "Secret config files are never served; set keys "
-                      "in the app GUI itself, or via .env / Engine."},
+            {"error": "Secret config: enter the Owner token to edit "
+                      + host_workspace_rel(rel_of(full)) + " here, "
+                      "or set keys in the app GUI / .env / Engine.",
+             "owner_gate": "token_required", "secret": True,
+             "host_path": host_workspace_rel(rel_of(full))},
             status_code=403)
     try:
         with open(full, "r", encoding="utf-8") as f:
@@ -7467,7 +7713,9 @@ def api_get_file_content(path: str):
     except (UnicodeDecodeError, OSError):
         return JSONResponse({"error": "That file is not a text file."}, status_code=415)
     ts = file_timestamp_info(full)
-    return {"path": rel_of(full), "content": content,
+    return {"path": rel_of(full), "host_path": host_workspace_rel(rel_of(full)),
+            "container_path": full, "secret": is_secret_workspace_rel(rel_of(full)),
+            "content": content,
             "timestamp": ts["timestamp"], "timestamp_display": ts["timestamp_display"],
             "created_at": ts["created_at"]}
 
@@ -7628,10 +7876,13 @@ def api_preview(path: str):
 
 
 @app.get("/api/download/{path:path}")
-def api_download(path: str):
+def api_download(path: str, request: _Request):
     full = resolve_existing(path)
     if not full or not os.path.isfile(full):
         return JSONResponse({"error": "not found"}, status_code=404)
+    if is_secret_workspace_rel(rel_of(full)) and not owner_token_ok(request):
+        return JSONResponse({"error": "Secret config: Owner token required."},
+                            status_code=403)
     return FileResponse(full, filename=os.path.basename(full), content_disposition_type="attachment")
 
 
@@ -7639,8 +7890,15 @@ def api_download(path: str):
 def api_delete_file(filename: str):
     full = resolve_existing(filename)
     if full and os.path.isfile(full):
-        os.remove(full)
-        log_console("FILES", f"Deleted file: {rel_of(full)}")
+        rel = rel_of(full)
+        repair_workspace_permissions(full)
+        try:
+            os.remove(full)
+        except OSError as exc:
+            return JSONResponse(
+                {"error": str(workspace_os_error(rel, "delete", exc))},
+                status_code=400)
+        log_console("FILES", f"Deleted file: {rel}")
     return {"status": "deleted"}
 
 

@@ -19,7 +19,19 @@ canonical seed). `workspace/` beside `docker-compose.yml` is your live
 runtime folder — bind-mounted to `/app/workspace`, seeded missing-only
 from `seed-workspace/` on first/empty start, gitignored, and never
 pushed — so there are not two tracked copies to drift. Your files in
-`workspace/` are never overwritten or deleted by seeding.
+`workspace/` are never overwritten or deleted by seeding. Localhost
+and preview share the same workspace structure/features
+(`agents/ models/ tools/ apps/ data/`); media and sessions stay in
+the preview and are not seeded to localhost. A populated localhost
+workspace still receives missing structure/builtin-app files
+missing-only. Path spellings all resolve to the live copy:
+`apps/Mark-LVIII/config/api_keys.json` (workspace-relative) =
+`workspace/apps/Mark-LVIII/config/api_keys.json` (host, beside
+`docker-compose.yml`) = `/app/workspace/apps/Mark-LVIII/config/api_keys.json`
+(container). `seed-workspace/...` is only the repo seed template.
+Owner-authenticated Files/Web IDE can edit/save/delete that live
+config (atomic save, invalid JSON refused, 0600); unauthenticated
+callers and app static/relay routes never receive secret configs.
 
 ## Engine provider slots and config files
 
@@ -28,7 +40,7 @@ key (masked, never shown again), model, and base URL. **Apply & make
 active** on a slot saves it and makes it the provider Chat/Director use;
 **↻ Models** fetches that provider's live model list; **Clear key**
 removes its saved key. Slots: Google GenAI (Gemini), OpenAI, Anthropic
-Claude, OpenRouter, Groq, DeepSeek, xAI (Grok), Mistral AI, Azure OpenAI
+Claude, OpenRouter, Groq, DeepSeek, xAI (Grok), Mistral AI, Together AI, Azure OpenAI, LM Studio (local)
 (model = deployment name, base URL = Azure endpoint), Ollama (local, no
 key), and Custom (any OpenAI-compatible endpoint: base URL + key +
 model). OpenRouter/Groq/DeepSeek/xAI/Mistral/Custom route through the
@@ -415,7 +427,7 @@ writes the config and releases the wait in the same process, no
 restart). Outside the GUI there is no setup form, API-key input,
 Save or No-key control — only a plain status line ("initialized
 from Engine settings" / waiting for setup in the GUI) without any
-value, and keys are never echoed, logged, served by Files/IDE, or committed. A value typed
+value, and keys are never echoed, logged, served unauthenticated, or committed (owner-authenticated Files/Web IDE edit is allowed). A value typed
 manually in the GUI overrides Engine/.env for that field and is never
 overwritten; changing a key in Engine (Apply) or `.env` updates an
 Engine-initialized config on the next Run/status and restarts a waiting

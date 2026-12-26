@@ -526,6 +526,18 @@ def register_twelfth(app, ctx):
 
     def inside(root, rel):
         rel = (rel or "").replace("\\", "/").lstrip("/")
+        parts = [x for x in rel.split("/") if x not in ("", ".")]
+        # Accept host/container/seed spellings of the live workspace
+        # path (workspace/apps/... == /app/workspace/apps/... ==
+        # apps/...; in an app scope, apps/<app>/config/... too).
+        if parts[:2] == ["app", "workspace"]:
+            parts = parts[2:]
+        elif parts[:1] in (["workspace"], ["seed-workspace"]) and len(parts) > 1:
+            parts = parts[1:]
+        if os.path.realpath(root) != os.path.realpath(workspace) and \
+                parts[:2] == ["apps", os.path.basename(root)]:
+            parts = parts[2:]
+        rel = "/".join(parts)
         full = os.path.realpath(os.path.join(root, rel))
         if full != root and not full.startswith(root + os.sep):
             raise ValueError("Path escapes its scope.")
@@ -2140,11 +2152,9 @@ def register_twelfth(app, ctx):
             return _err(400, str(e))
         if not os.path.isfile(full):
             return _err(404, f"File not found: {path}")
-        if os.path.basename(full) in ("api_keys.json", "engine_config.json", "token.json",
-                 "client_secrets.json") or \
-                os.path.basename(full).startswith(".env"):
-            return _err(403, "Secret config files are never served; "
-                             "set keys via .env / Engine / the app GUI itself.")
+        # gate() above is owner-authenticated: the owner may edit the
+        # live workspace secret config here (never served unauthenticated,
+        # never via app static/relay routes).
         if os.path.getsize(full) > MAX_TEXT_BYTES:
             return _err(413, f"File is larger than {MAX_TEXT_BYTES // 1024} KB; "
                              "open it from Files/download instead.")
@@ -2168,10 +2178,40 @@ def register_twelfth(app, ctx):
             full = inside(root, req.path)
         except ValueError as e:
             return _err(400, str(e))
-        os.makedirs(os.path.dirname(full), exist_ok=True)
-        tmp = full + ".twelfth-tmp"
-        Path(tmp).write_text(req.content, encoding="utf-8")
-        os.replace(tmp, full)
+        base = os.path.basename(full).lower()
+        secret = base in ("api_keys.json", "engine_config.json",
+                          "token.json", "client_secrets.json") or \
+            base.startswith(".env")
+        if secret and base.endswith(".json"):
+            try:
+                json.loads(req.content)
+            except Exception as e:
+                return _err(400, f"Refusing to save invalid JSON to "
+                                 f"workspace/{rel_of(full)}: {e}. "
+                                 "Existing file left unchanged.")
+        try:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            for _d in (os.path.dirname(full),):
+                try:
+                    os.chmod(_d, (os.stat(_d).st_mode & 0o777) | 0o700)
+                except OSError:
+                    pass
+            if os.path.isfile(full):
+                try:
+                    os.chmod(full, (os.stat(full).st_mode & 0o777) | 0o600)
+                except OSError:
+                    pass
+            tmp = full + f".tmp-{secrets.token_hex(4)}"
+            Path(tmp).write_text(req.content, encoding="utf-8")
+            try:
+                os.chmod(tmp, 0o600 if secret else 0o644)
+            except OSError:
+                pass
+            os.replace(tmp, full)
+        except OSError as e:
+            return _err(400, f"Could not save workspace/{rel_of(full)}: {e}. "
+                             "Check host ./workspace is writable, then recreate "
+                             "(never down -v).")
         log_console("IDE", f"Wrote {rel_of(full)} ({len(req.content)} chars)")
         return {"ok": True, "scope": scope_id, "path": req.path,
                 "workspace_path": rel_of(full), "size": os.path.getsize(full)}
@@ -2207,10 +2247,20 @@ def register_twelfth(app, ctx):
             return _err(400, "Refusing to delete the scope root.")
         if not os.path.exists(full):
             return _err(404, f"Not found: {req.path}")
-        if os.path.isdir(full):
-            shutil.rmtree(full)
-        else:
-            os.remove(full)
+        try:
+            try:
+                os.chmod(os.path.dirname(full),
+                         (os.stat(os.path.dirname(full)).st_mode & 0o777) | 0o700)
+                if os.path.isfile(full):
+                    os.chmod(full, (os.stat(full).st_mode & 0o777) | 0o600)
+            except OSError:
+                pass
+            if os.path.isdir(full):
+                shutil.rmtree(full)
+            else:
+                os.remove(full)
+        except OSError as e:
+            return _err(400, f"Could not delete workspace/{rel_of(full)}: {e}")
         log_console("IDE", f"Deleted {rel_of(full)}")
         return {"ok": True, "scope": scope_id, "path": req.path}
 
@@ -2227,8 +2277,11 @@ def register_twelfth(app, ctx):
             return _err(404, f"Not found: {req.path}")
         if os.path.exists(dst):
             return _err(409, f"Already exists: {req.new_path}")
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        os.rename(src, dst)
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.rename(src, dst)
+        except OSError as e:
+            return _err(400, f"Could not rename workspace/{rel_of(src)}: {e}")
         return {"ok": True, "scope": scope_id, "path": req.new_path}
 
     @app.post("/api/twelfth/ide/run-file")

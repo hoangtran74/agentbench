@@ -4611,14 +4611,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         async function openEditor(path) {
             editingPath = path;
-            document.getElementById('filesEditorTitle').innerText = 'Editing ' + path;
+            document.getElementById('filesEditorTitle').innerText = 'Editing workspace/' + path;
             document.getElementById('editorPath').value = path;
             document.getElementById('editorSaveBtn').innerText = 'Save File';
             document.getElementById('editorNewBtn').style.display = '';
             const errEl = document.getElementById('editorError');
             errEl.style.display = 'none';
             try {
-                const res = await fetch('/api/files/content/' + encPath(path));
+                const res = await ownerFetch('/api/files/content/' + encPath(path));
                 const data = await res.json();
                 document.getElementById('editorContent').value = res.ok ? (data.content || '') : '';
                 if (!res.ok) { errEl.style.display = 'block'; errEl.innerText = data.error || 'Could not read that file.'; }
