@@ -1967,8 +1967,12 @@ def register_twelfth(app, ctx):
             for dev in ("agentbench_null", "agentbench_mic_sink"):
                 _pactl("set-sink-mute", dev, "0")
                 _pactl("set-sink-volume", dev, "100%")
+                # A suspended null sink/monitor delivers no frames to
+                # the virtual source even though every device exists.
+                _pactl("suspend-sink", dev, "0")
             _pactl("set-source-mute", "agentbench_mic", "0")
             _pactl("set-source-volume", "agentbench_mic", "100%")
+            _pactl("suspend-source", "agentbench_mic", "0")
             bridge["pulse"] = True
             bridge["pulse_error"] = None
             bridge["pulse_checked"] = _now()
@@ -4823,7 +4827,9 @@ def register_twelfth(app, ctx):
                 "speaker_level": 0.0, "mic_level": 0.0,
                 "last_speaker_at": 0, "last_mic_at": 0,
                 "capture_error": None, "capture_stderr": "",
-                "mic_error": None, "last_capture_try": 0})
+                "mic_error": None, "last_capture_try": 0,
+                "mic_feed_buf": bytearray(), "mic_feed_written": 0,
+                "mic_feed_dropped": 0, "mic_writer": None})
 
     def _pcm_level(data):
         if len(data) < 2:
@@ -4869,6 +4875,9 @@ def register_twelfth(app, ctx):
                                          and b["play_proc"].poll() is None),
                 "mic_age_sec": (round(now - b["last_mic_at"], 1)
                                 if b["last_mic_at"] else None),
+                "mic_feed_written": b.get("mic_feed_written", 0),
+                "mic_feed_dropped": b.get("mic_feed_dropped", 0),
+                "mic_feed_buffered": len(b.get("mic_feed_buf") or b""),
                 "speaker_level": b["speaker_level"],
                 "mic_level": b["mic_level"],
                 "state": state, "hint": hint}
@@ -5121,6 +5130,67 @@ def register_twelfth(app, ctx):
               f"age={st['mic_age_sec']}",
               "no bytes = browser mic/Talk button path; bytes but Mark "
               "silent = virtual source/default source above")
+        # End-to-end virtual-source proof (the layer Hear cannot
+        # prove): tone into agentbench_mic_sink, capture it back from
+        # agentbench_mic. Skipped while Talk is feeding real speech.
+        if pulse_ok and shutil.which("pacat") and shutil.which("parec"):
+            if st["mic_feed_running"] and st["mic_bytes"]:
+                check("mic virtual source loopback", True,
+                      f"Talk feed running, written={st.get('mic_feed_written')} "
+                      f"dropped={st.get('mic_feed_dropped')}")
+            else:
+                loop_level, loop_detail = 0.0, ""
+                cap = None
+                try:
+                    cap = subprocess.Popen(
+                        ["parec", "--record", "--device=agentbench_mic",
+                         "--rate=16000", "--channels=1",
+                         "--format=s16le", "--latency-msec=50"],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        env=pulse_env())
+                    time.sleep(0.3)
+                    tone = b"".join(struct.pack(
+                        "<h", int(12000 * math.sin(
+                            2 * math.pi * 660 * i / 16000)))
+                        for i in range(8000))
+                    play = subprocess.Popen(
+                        ["pacat", "--playback",
+                         "--device=agentbench_mic_sink", "--rate=16000",
+                         "--channels=1", "--format=s16le",
+                         "--latency-msec=50"],
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE, env=pulse_env())
+                    play.communicate(tone, timeout=5)
+                    import select as _select
+                    deadline = time.time() + 2.5
+                    got = b""
+                    while time.time() < deadline and len(got) < 32000:
+                        ready, _, _ = _select.select(
+                            [cap.stdout], [], [], 0.25)
+                        if ready:
+                            part = os.read(cap.stdout.fileno(), 8192)
+                            if not part:
+                                break
+                            got += part
+                            loop_level = max(loop_level, _pcm_level(got))
+                            if loop_level > 0.05:
+                                break
+                    loop_detail = (f"captured {len(got)} bytes "
+                                   f"level={loop_level}")
+                except Exception as e:
+                    loop_detail = f"loopback failed: {e}"
+                finally:
+                    if cap is not None:
+                        try:
+                            cap.terminate()
+                            cap.wait(timeout=2)
+                        except Exception:
+                            try: cap.kill()
+                            except Exception: pass
+                check("mic virtual source loopback", loop_level > 0.05,
+                      loop_detail,
+                      "virtual source/monitor suspended or muted; "
+                      "recreate, then tap Talk")
         backend = backend_status(name)
         return {"ok": not failures, "app": name, "checks": checks,
                 "failures": failures, "tools": tools,
@@ -5270,20 +5340,46 @@ def register_twelfth(app, ctx):
                            else ""))
             threading.Thread(target=_mic_stderr, daemon=True,
                              name=f"mic-feed-err-{exact}").start()
-        try:
-            # Non-blocking write: a stalled pacat must never freeze
-            # the event loop (Hear/status/GUI with it). Drop the
-            # chunk instead; the next one respawns a dead feed.
-            fd = proc.stdin.fileno()
-            os.set_blocking(fd, False)
-            try:
-                os.write(fd, data)
-            except BlockingIOError:
-                pass
-        except Exception as e:
-            b["mic_error"] = f"mic feed failed: {e}"
-            b["play_proc"] = None
-            return _err(503, b["mic_error"], audio=audio_status(exact))
+
+            def _mic_writer(p=proc, bucket=b):
+                # Blocking full writes on a thread: the old single
+                # non-blocking os.write silently dropped the tail of
+                # every partial write (and whole chunks on
+                # BlockingIOError), corrupting/starving the PCM Mark
+                # heard while the browser meter moved normally.
+                while p.poll() is None:
+                    with audio_lock:
+                        chunk = bytes(bucket["mic_feed_buf"][:65536])
+                        del bucket["mic_feed_buf"][:len(chunk)]
+                    if not chunk:
+                        time.sleep(0.01)
+                        continue
+                    try:
+                        view = memoryview(chunk)
+                        while view:
+                            written = p.stdin.write(view)
+                            if not written:
+                                raise BrokenPipeError("pacat stdin closed")
+                            view = view[written:]
+                        p.stdin.flush()
+                        bucket["mic_feed_written"] += len(chunk)
+                    except Exception as e:
+                        bucket["mic_error"] = f"mic feed write failed: {e}"
+                        if bucket.get("play_proc") is p:
+                            bucket["play_proc"] = None
+                        return
+            writer = threading.Thread(target=_mic_writer, daemon=True,
+                                      name=f"mic-feed-write-{exact}")
+            b["mic_writer"] = writer
+            writer.start()
+        with audio_lock:
+            b["mic_feed_buf"] += data
+            # Bound latency: >8s queued is stale speech; drop oldest.
+            cap = b["mic_rate"] * 2 * 8
+            if len(b["mic_feed_buf"]) > cap:
+                drop = len(b["mic_feed_buf"]) - cap // 2
+                del b["mic_feed_buf"][:drop]
+                b["mic_feed_dropped"] += drop
         return {"ok": True, "audio": audio_status(exact)}
 
     @app.get("/api/twelfth/apps/{name}/gui/audio/mic.pcm")
