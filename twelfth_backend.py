@@ -1494,6 +1494,15 @@ def register_twelfth(app, ctx):
         # localhost while the preview (daemon already up) worked.
         ensure_pulse()
         env["PULSE_SERVER"] = f"unix:{runtime}/pulse/native"
+        # Pin the bridge devices per-process, not only as server
+        # defaults: libpulse (and ALSA's pulse plugin under
+        # sounddevice) honours PULSE_SOURCE/PULSE_SINK, so Mark's mic
+        # opens agentbench_mic even if the server default source was
+        # changed/reset after the app started. Hear worked while Talk
+        # did not — the speaker default held, the source is the half
+        # that must not drift.
+        env["PULSE_SOURCE"] = "agentbench_mic"
+        env["PULSE_SINK"] = "agentbench_null"
         env.setdefault("SDL_AUDIODRIVER", "pulseaudio,alsa,dummy")
         # PortAudio/sounddevice goes through ALSA: route ALSA default to
         # Pulse so Mark-LVIII mic/speaker land on the bridge sink/source
@@ -4828,6 +4837,10 @@ def register_twelfth(app, ctx):
                                         and b["capture_proc"].poll() is None),
                 "capture_error": b.get("capture_error"),
                 "mic_error": b.get("mic_error"),
+                "mic_feed_running": bool(b.get("play_proc")
+                                         and b["play_proc"].poll() is None),
+                "mic_age_sec": (round(now - b["last_mic_at"], 1)
+                                if b["last_mic_at"] else None),
                 "speaker_level": b["speaker_level"],
                 "mic_level": b["mic_level"],
                 "state": state, "hint": hint}
@@ -5067,6 +5080,19 @@ def register_twelfth(app, ctx):
         check("speaker capture (parec monitor)", capture_ok,
               b.get("capture_error") or "running",
               "check Pulse sink above; capture restarts with backoff")
+        # Talk half, named separately: Hear working proves none of it.
+        st = audio_status(name)
+        check("mic feed (pacat into agentbench_mic_sink)",
+              st["mic_feed_running"] or not st["mic_bytes"],
+              ("running" if st["mic_feed_running"] else
+               (b.get("mic_error") or "not started — tap Talk and speak")),
+              "tap Talk, allow the microphone, watch the Mic meter")
+        check("mic audio received from browser",
+              bool(st["mic_bytes"]),
+              f"mic_bytes={st['mic_bytes']} mic_level={st['mic_level']} "
+              f"age={st['mic_age_sec']}",
+              "no bytes = browser mic/Talk button path; bytes but Mark "
+              "silent = virtual source/default source above")
         backend = backend_status(name)
         return {"ok": not failures, "app": name, "checks": checks,
                 "failures": failures, "tools": tools,
@@ -5166,23 +5192,70 @@ def register_twelfth(app, ctx):
             data = await request.body()
         b = audio_bucket(exact)
         _append_pcm(b, "mic", data)
-        if data and ensure_pulse() and shutil.which("pacat"):
+        if not data:
+            return {"ok": True, "audio": audio_status(exact)}
+        # Honest failure: this used to return ok=True even when Pulse
+        # or pacat was missing/dead, so the viewer claimed
+        # "Microphone live" while Mark heard silence. ensure_pulse is
+        # only re-run when the feed process needs (re)starting —
+        # calling it per ~85ms chunk blocked the event loop on pactl.
+        proc = b.get("play_proc")
+        if proc is None or proc.poll() is not None:
+            if not ensure_pulse():
+                b["mic_error"] = ("PulseAudio not running: "
+                                  + (bridge.get("pulse_error") or "unknown"))
+                return _err(503, b["mic_error"],
+                            audio=audio_status(exact))
+            if not shutil.which("pacat"):
+                b["mic_error"] = "pacat not installed in image"
+                return _err(503, b["mic_error"],
+                            audio=audio_status(exact))
             try:
-                proc = b.get("play_proc")
-                if proc is None or proc.poll() is not None:
-                    proc = subprocess.Popen(
-                        ["pacat", "--playback",
-                         "--device=agentbench_mic_sink",
-                         f"--rate={b['mic_rate']}", "--channels=1",
-                         "--format=s16le", "--latency-msec=50"],
-                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, env=pulse_env())
-                    b["play_proc"] = proc
-                proc.stdin.write(data)
-                proc.stdin.flush()
+                proc = subprocess.Popen(
+                    ["pacat", "--playback",
+                     "--device=agentbench_mic_sink",
+                     f"--rate={b['mic_rate']}", "--channels=1",
+                     "--format=s16le", "--latency-msec=50"],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE, env=pulse_env())
             except Exception as e:
-                b["mic_error"] = f"mic feed failed: {e}"
+                b["mic_error"] = f"mic feed failed to start: {e}"
                 b["play_proc"] = None
+                return _err(503, b["mic_error"],
+                            audio=audio_status(exact))
+            b["play_proc"] = proc
+            b["mic_error"] = None
+            log_console("APPS", f"Mic feed started for {exact} "
+                                "(pacat -> agentbench_mic_sink -> "
+                                "agentbench_mic source).")
+
+            def _mic_stderr(p=proc, bucket=b):
+                try:
+                    tail = p.stderr.read().decode("utf-8", "replace")
+                except Exception:
+                    tail = ""
+                if p.poll() not in (None, 0) or tail.strip():
+                    bucket["mic_error"] = (
+                        "mic feed (pacat) exited"
+                        + (f" {p.poll()}" if p.poll() is not None else "")
+                        + (f": {tail.strip()[-300:]}" if tail.strip()
+                           else ""))
+            threading.Thread(target=_mic_stderr, daemon=True,
+                             name=f"mic-feed-err-{exact}").start()
+        try:
+            # Non-blocking write: a stalled pacat must never freeze
+            # the event loop (Hear/status/GUI with it). Drop the
+            # chunk instead; the next one respawns a dead feed.
+            fd = proc.stdin.fileno()
+            os.set_blocking(fd, False)
+            try:
+                os.write(fd, data)
+            except BlockingIOError:
+                pass
+        except Exception as e:
+            b["mic_error"] = f"mic feed failed: {e}"
+            b["play_proc"] = None
+            return _err(503, b["mic_error"], audio=audio_status(exact))
         return {"ok": True, "audio": audio_status(exact)}
 
     @app.get("/api/twelfth/apps/{name}/gui/audio/mic.pcm")

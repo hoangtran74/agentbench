@@ -514,6 +514,11 @@
 .tw12-gui-img.text-cursor{cursor:text}.tw12-gui-img.pointer-cursor{cursor:pointer}
 .tw12-gui-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 .tw12-gui-bar input[type=range]{width:110px;margin:0}
+.tw12-gui-bar button.recording{background:#b62324;border-color:#f85149;color:#fff}
+.tw12-meter{display:inline-block;width:70px;height:8px;background:#161b22;border:1px solid #30363d;border-radius:4px;overflow:hidden;vertical-align:middle}
+.tw12-meter>div{height:100%;width:0%;background:#3fb950;transition:width .12s}
+.tw12-meter.mic>div{background:#58a6ff}
+#tw12GuiAudioStatus{flex-basis:100%}
 /* Owner-token prompt + ancestry fallback (items 31,32) */
 .tw12-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:120;
   align-items:center;justify-content:center;padding:20px}
@@ -1404,6 +1409,24 @@
             <p class="tw12-note" style="margin:0 0 6px;">The app's real desktop window, streamed live.
               Click it and type in its own command field — that is the one command line.
               Voice plays automatically; Talk feeds your microphone.</p>
+            <!-- GUI audio bar (restored Dec 26): the Hear/Talk/Test/
+                 Diagnostics JS referenced these ids, but the bar HTML
+                 itself was missing, so auto-Hear played while there
+                 was no Talk button to click — hear, cannot talk. -->
+            <div class="tw12-gui-bar" id="tw12GuiAudioBar">
+              <button type="button" class="secondary" id="tw12HearBtn" onclick="tw12ToggleHear()">🔊 Hear audio</button>
+              <button type="button" class="primary" id="tw12TalkBtn" onclick="tw12ToggleTalk()">🎤 Talk</button>
+              <button type="button" class="secondary" id="tw12TestSoundBtn" onclick="tw12TestSound()">🔔 Test sound</button>
+              <button type="button" class="secondary" id="tw12AudioDiagBtn" onclick="tw12AudioDiagnostics()">🔍 Audio diagnostics</button>
+              <label class="tw12-note">Volume
+                <input type="range" id="tw12GuiVolume" min="0" max="100" value="100"
+                       oninput="tw12SetGuiVolume(this.value)"></label>
+              <span class="tw12-note">Speaker
+                <span class="tw12-meter"><div id="tw12SpeakerLevel"></div></span></span>
+              <span class="tw12-note">Mic
+                <span class="tw12-meter mic"><div id="tw12MicLevel"></div></span></span>
+              <div class="tw12-note" id="tw12GuiAudioStatus" role="status">Audio: tap Talk and allow the microphone to speak to the app.</div>
+            </div>
             <div class="tw12-gui-wrap">
               <img id="tw12GuiImg" class="tw12-gui-img" tabindex="0" draggable="false"
                    alt="Streamed app window — click to interact, type to send keys">
@@ -9667,7 +9690,9 @@ async function tw12GuiCheckStatus() {
       const micEl = tw12El('tw12MicLevel'), spEl = tw12El('tw12SpeakerLevel');
       if (micEl) micEl.style.width = Math.min(100, (a.mic_level || 0) * 160) + '%';
       if (spEl) spEl.style.width = Math.min(100, (a.speaker_level || 0) * 160) + '%';
-      if (!tw12Audio.talking) {
+      if (a.mic_error) {
+        tw12GuiAudioStatus('⚠️ Mic feed: ' + a.mic_error);
+      } else if (!tw12Audio.talking) {
         tw12GuiAudioStatus((a.state === 'speaking' ? '🔊 Speaking — ' :
           a.state === 'mic-live' ? '🎤 Mic live — ' :
           a.state === 'no-pulse' ? '⚠️ No audio — ' : '👂 Listening — ') +
@@ -9979,7 +10004,8 @@ async function tw12ToggleTalk() {
   }
   try {
     tw12Audio.talkStream = await navigator.mediaDevices.getUserMedia(
-      { audio: { echoCancellation: true, noiseSuppression: true } });
+      { audio: { echoCancellation: true, noiseSuppression: true,
+                 autoGainControl: true } });
   } catch (e) {
     tw12GuiAudioStatus('Microphone blocked (' + e.message + ') — allow microphone for this site or open Agent Bench in a full window; typing in the GUI command field still works.');
     return;
@@ -9993,6 +10019,8 @@ async function tw12ToggleTalk() {
   const proc = tw12Audio.talkCtx.createScriptProcessor(4096, 1, 1);
   tw12Audio.talkProc = proc;
   let queue = Promise.resolve();
+  let failures = 0, heardPeak = 0;
+  const talkStarted = Date.now();
   proc.onaudioprocess = e => {
     if (!tw12Audio.talking) return;
     const input = e.inputBuffer.getChannelData(0);
@@ -10002,21 +10030,51 @@ async function tw12ToggleTalk() {
     const pcm = new Int16Array(frames);
     let peak = 0;
     for (let i = 0; i < frames; i++) {
-      const v = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)]));
+      /* Linear interpolation: nearest-neighbour downsampling aliases
+         speech harshly at 48k->16k. */
+      const pos = i * ratio, lo = Math.floor(pos);
+      const frac = pos - lo;
+      const s = input[lo] * (1 - frac) +
+        input[Math.min(lo + 1, input.length - 1)] * frac;
+      const v = Math.max(-1, Math.min(1, s));
       peak = Math.max(peak, Math.abs(v));
       pcm[i] = v * 32767;
     }
+    heardPeak = Math.max(heardPeak, peak);
     const meter = tw12El('tw12MicLevel');
     if (meter) meter.style.width = Math.min(100, peak * 160) + '%';
+    if (heardPeak < 0.01 && Date.now() - talkStarted > 4000) {
+      tw12GuiAudioStatus('🎤 Microphone open but silent — check the browser/OS mic is not muted and the right input device is selected; the Mic meter should move when you speak.');
+    }
     const body = pcm.buffer.slice(0);
-    queue = queue.then(() => ownerFetch(
-      '/api/apps/' + encodeURIComponent(app) + '/audio/mic',
-      { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
-        body })).catch(err => {
-          tw12GuiAudioStatus('Mic relay failed: ' + err.message); });
+    queue = queue.then(async () => {
+      /* A resolved fetch is not success: 403 (owner gate) / 503
+         (Pulse/pacat down) used to be swallowed while the status
+         claimed "Microphone live". Surface it and stop after a few. */
+      const res = await ownerFetch(
+        '/api/apps/' + encodeURIComponent(app) + '/audio/mic',
+        { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+          body, __tw12NoPrompt: true });
+      if (!res.ok) {
+        let detail = '';
+        try { detail = (await res.json()).error || ''; } catch (err) {}
+        throw new Error('HTTP ' + res.status + (detail ? ' — ' + detail : ''));
+      }
+      failures = 0;
+    }).catch(err => {
+      failures += 1;
+      tw12GuiAudioStatus('Mic relay failed: ' + err.message +
+        (failures >= 3 ? ' — microphone stopped.' : ''));
+      if (failures >= 3) tw12StopTalk();
+    });
   };
-  src.connect(proc); proc.connect(tw12Audio.talkCtx.destination);
+  /* Zero-gain monitor: ScriptProcessor only runs while connected to
+     the destination in some browsers; direct connection risks
+     feeding the mic back through the speakers. */
+  const mute = tw12Audio.talkCtx.createGain();
+  mute.gain.value = 0;
   tw12Audio.talking = true;
+  src.connect(proc); proc.connect(mute); mute.connect(tw12Audio.talkCtx.destination);
   const btn = tw12El('tw12TalkBtn');
   if (btn) { btn.textContent = '⏹ Stop microphone'; btn.classList.add('recording'); }
   tw12GuiAudioStatus('🎤 Microphone live — ' + app + ' is hearing you…');
