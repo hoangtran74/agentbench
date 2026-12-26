@@ -17,7 +17,8 @@ Workspace defaults to `/app/workspace` (Docker layout); set
 folder. **One workspace tree is tracked: `seed-workspace/`** (the
 canonical seed). `workspace/` beside `docker-compose.yml` is your live
 runtime folder — bind-mounted to `/app/workspace`, seeded missing-only
-from `seed-workspace/` on first/empty start, gitignored, and never
+from `seed-workspace/` at every container/server start (empty,
+partial or populated — only absent files are copied), gitignored, and never
 pushed — so there are not two tracked copies to drift. Your files in
 `workspace/` are never overwritten or deleted by seeding. Localhost
 and preview share the same workspace structure/features
@@ -254,10 +255,15 @@ the Engine config volume (saved API keys).
 
 If the local workspace shows empty: compose bind-mounts host
 `./workspace` over the image seed, so a new/empty host folder shadows
-the seeded agents/tools/apps/data. On startup an empty workspace is
-now seeded from the image copy at `/app/seed-workspace` (missing-only,
-existing files never overwritten) with a plain WARNING in the server
-log and Console. If you expected previous files instead, you are
+the seeded agents/tools/apps/data. At container start the entrypoint, and again at server
+startup, seed missing-only from the image copy at `/app/seed-workspace`
+into the live bind mount — empty, partial (e.g. only a Mark-LVIII
+placeholder) or populated alike; existing files are never overwritten
+or deleted, media/session metadata is not seeded, and the log prints
+`entrypoint seed: ... copied_missing=N` plus the Mark config path.
+`workspace/apps/Mark-LVIII/config/api_keys.json` is created (empty
+template, `os_system: linux`, 0600) if missing so Mark can initialise;
+an Engine/.env key is pulled in, otherwise enter it in Mark's GUI. If you expected previous files instead, you are
 probably running compose from a different folder — run it from the
 repo root whose `./workspace` holds your files, then
 `docker compose up --build --force-recreate` (never `down -v`).

@@ -117,6 +117,97 @@ count_files_capped() {
   if [ "$n" -gt 2000 ] 2>/dev/null; then echo "2000+"; else echo "$n"; fi
 }
 SEED_DIR="${AGENTBENCH_SEED_WORKSPACE:-/app/seed-workspace}"
+# Seed missing-only from seed-workspace into the LIVE bind-mounted
+# workspace at container start -- empty, partial or populated alike.
+# Root cause of "localhost workspace still empty": the entrypoint only
+# counted/chowned, and the server gate skipped seeding once any one
+# category held a file (partial mount) while structure seeding waited
+# for Files/Apps to be opened, so host ./workspace stayed empty.
+# Never overwrite/delete user files; media/session metadata stays in
+# the preview; only secret copied is the EMPTY Mark-LVIII template at
+# apps/Mark-LVIII/config/api_keys.json (0600), which Mark needs at
+# that exact live path to initialise (Engine/.env key-pull or manual
+# GUI entry fills it; existing config untouched). Seeded files are
+# chowned to the app user when running as root.
+WS="$WS" SEED_DIR="$SEED_DIR" python3 - <<'PYEOF' || echo "[agentbench] entrypoint seed skipped (server will retry missing-only at startup)" >&2
+import json, os, shutil
+ws, seed = os.environ["WS"], os.environ["SEED_DIR"]
+skip_dirs = {"__pycache__", ".venv", ".logs", ".twelfth", ".git"}
+skip_files = {"api_keys.json", "engine_config.json", "token.json",
+              "client_secrets.json"}
+skip_rels = {"data/chat_sessions.json", "data/chat_project_folders.json",
+             "data/media_project_folders.json", "data/movies.json",
+             "data/character_sheets.json", "data/voice_profiles.json",
+             "data/preview_export.json"}
+mark_rel = "apps/Mark-LVIII/config/api_keys.json"
+copied = 0
+if os.path.isdir(seed) and os.path.realpath(seed) != os.path.realpath(ws):
+    for root, dirs, names in os.walk(seed):
+        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        rel_root = os.path.relpath(root, seed)
+        dest_root = ws if rel_root == "." else os.path.join(ws, rel_root)
+        os.makedirs(dest_root, exist_ok=True)
+        for name in names:
+            rel = name if rel_root == "." else \
+                rel_root.replace(os.sep, "/") + "/" + name
+            if rel in skip_rels or name.startswith(".env") or \
+                    (name in skip_files and rel != mark_rel):
+                continue
+            src, dest = os.path.join(root, name), os.path.join(dest_root, name)
+            if os.path.islink(src) or os.path.exists(dest):
+                continue  # missing-only
+            if rel.startswith(("agents/", "tools/")):
+                meta = src if name.endswith(".json") else \
+                    (src[:-3] + ".json" if name.endswith(".py") else "")
+                try:
+                    if json.load(open(meta, encoding="utf-8")).get("removed"):
+                        continue  # pruned tombstone stays in seed only
+                except Exception:
+                    pass
+            try:
+                shutil.copy2(src, dest)
+                copied += 1
+                if rel == mark_rel:
+                    os.chmod(dest, 0o600)
+                if os.getuid() == 0:
+                    os.chown(dest, 10001, 10001)
+            except OSError as exc:
+                print(f"[agentbench] entrypoint seed skipped {rel}: {exc}")
+    if os.getuid() == 0:  # created dirs must be app-writable
+        for root, dirs, _n in os.walk(ws):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            if os.path.relpath(root, ws).count(os.sep) > 3:
+                dirs[:] = []
+            try:
+                os.chown(root, 10001, 10001)
+            except OSError:
+                pass
+# Exact Mark config path exists even if seed tree lacks it.
+cfg = os.path.join(ws, "apps", "Mark-LVIII", "config", "api_keys.json")
+if os.path.exists(cfg):
+    try:  # tighten only; existing/manual config content untouched
+        os.chmod(cfg, 0o600)
+    except OSError:
+        pass
+if not os.path.exists(cfg):
+    os.makedirs(os.path.dirname(cfg), exist_ok=True)
+    with open(cfg, "w", encoding="utf-8") as fh:
+        json.dump({"os_system": "linux", "gemini_api_key": "",
+                   "local_only": False}, fh, indent=2)
+        fh.write("\n")
+    os.chmod(cfg, 0o600)
+    if os.getuid() == 0:
+        for d in (os.path.join(ws, "apps"), os.path.join(ws, "apps", "Mark-LVIII"),
+                  os.path.dirname(cfg), cfg):
+            try:
+                os.chown(d, 10001, 10001)
+            except OSError:
+                pass
+    copied += 1
+print(f"[agentbench] entrypoint seed: workspace={ws} seed={seed} "
+      f"copied_missing={copied} mark_config={cfg} "
+      f"exists={os.path.isfile(cfg)} (missing-only)")
+PYEOF
 echo "[agentbench] entrypoint workspace=$WS files=$(count_files_capped "$WS") seed=$SEED_DIR seed_files=$(count_files_capped "$SEED_DIR")"
 
 if [ "$(id -u)" = "0" ]; then
