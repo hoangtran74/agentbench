@@ -412,9 +412,10 @@ input**: manual entry happens in Mark-LVIII's own GUI
 (INITIALISATION REQUIRED overlay — click its GEMINI API KEY field in
 the streamed window, type/paste, click ▸ INITIALISE SYSTEMS; that
 writes the config and releases the wait in the same process, no
-restart). The viewer only shows a status line ("initialized from
-Engine settings" / where to type) without any value, and keys are
-never echoed, logged, served by Files/IDE, or committed. A value typed
+restart). Outside the GUI there is no setup form, API-key input,
+Save or No-key control — only a plain status line ("initialized
+from Engine settings" / waiting for setup in the GUI) without any
+value, and keys are never echoed, logged, served by Files/IDE, or committed. A value typed
 manually in the GUI overrides Engine/.env for that field and is never
 overwritten; changing a key in Engine (Apply) or `.env` updates an
 Engine-initialized config on the next Run/status and restarts a waiting

@@ -242,7 +242,7 @@
         .app-viewer-full .tw12-gui-img { width: auto; height: auto; max-width: 100%; max-height: 100%;
             min-height: 0; margin: auto; object-fit: contain; }
         .app-viewer-full #tw12GuiStatus { flex: none; text-align: center; max-width: 1100px; }
-        .app-viewer-full #tw12GuiSetupNote, .app-viewer-full #tw12BackendLogWrap { flex: none; width: min(1100px, 100%); margin: 4px auto; }
+        .app-viewer-full #tw12BackendLogWrap { flex: none; width: min(1100px, 100%); margin: 4px auto; }
         .app-viewer-full #appViewerFrame { flex: 1; min-height: 0; height: auto !important; }
         .dc-left { min-width: 0; }
         .dc-divider { cursor: col-resize; border: 0; padding: 0; background: transparent; position: relative; min-height: 200px; }
@@ -1406,10 +1406,11 @@
               <div class="tw12-note" id="tw12GuiStatus">Waiting for the GUI window…</div>
             </div>
             <pre class="tw12-log" id="tw12AudioDiag" style="display:none; white-space:pre-wrap;"></pre>
-            <!-- No separate external key input (Hoang, Dec 25): manual
-                 entry happens in the app GUI itself above. This is a
-                 status/instruction line only -- no input, no buttons. -->
-            <p class="tw12-note" id="tw12GuiSetupNote" style="display:none;"></p>
+            <!-- No external setup form/key input/Save outside the GUI
+                 (Hoang): the streamed GUI above asks for the key itself
+                 unless config is already complete; manual entry is
+                 type/paste + INITIALISE SYSTEMS in that GUI. Outside it
+                 there is only the plain status line above. -->
           </div>
 
           <iframe id="appViewerFrame" title="App viewer" sandbox="allow-scripts allow-forms allow-same-origin"
@@ -9163,7 +9164,8 @@ function tw12InitTerminal() {
 let tw12Gui = { app: null, timer: null, statusTimer: null, inFlight: false,
   objectUrl: null, frameFailures: 0, frameRetryAt: 0, paused: false,
   naturalW: 0, naturalH: 0, dragging: false, lastHover: 0, bound: false,
-  initializing: false, installing: false, restarting: false, autoRestarted: {},
+  initializing: false, installing: false, waitingForSetup: false,
+  restarting: false, autoRestarted: {},
   envRestarted: {}, backendStarted: null };
 function tw12GuiUrl(suffix) {
   return '/api/apps/' + encodeURIComponent(tw12Gui.app) + '/gui' + suffix;
@@ -9237,7 +9239,8 @@ async function tw12GuiFetchFrame(force) {
     img.src = url;
     tw12Gui.frameFailures = 0;
     tw12Gui.frameRetryAt = 0;
-    if (!tw12Gui.initializing && !tw12Gui.installing) {
+    if (!tw12Gui.initializing && !tw12Gui.installing &&
+        !tw12Gui.waitingForSetup) {
       tw12GuiStatus('▶ Live — main.py is really running; real desktop GUI streamed above. Click it, type in its command field, scroll/hover work; voice plays automatically, Talk feeds your microphone.');
     }
   } catch (e) {
@@ -9325,31 +9328,11 @@ async function tw12GuiCheckStatus() {
       img.classList.toggle('pointer-cursor', st.cursor === 'pointer');
       img.title = st.tooltip || '';
     }
-    /* Manual key entry is in the app GUI itself (Hoang, Dec 25) --
-       there is deliberately NO separate external key input/form.
-       This note only says where to type and whether config saving
-       is blocked; the streamed GUI above is the one input surface. */
-    const setupNote = tw12El('tw12GuiSetupNote');
-    if (setupNote) {
-      let note = '';
-      if (st.setup_config_error) {
-        note = '⚠️ Unable to save config: ' + st.setup_config_error +
-          ' Fix that, then ↻ Restart and enter the key in the GUI above.';
-      } else if (st.waiting_for_setup) {
-        note = (st.setup_reason === 'missing_gemini_key'
-          ? '🔑 Setup mode because no Gemini key is in config yet (seeded template is empty, local_only=false) and Engine/.env has none. '
-          : st.setup_reason === 'engine_key_not_written'
-          ? '🔑 Setup mode: Engine has a Gemini key but it has not landed in config — check Unable-to-save above / restart. '
-          : '') + ((st.gemini_key_from_engine || st.gemini_key_from_env)
-          ? 'Initializing the Gemini key from Engine settings…'
-          : 'Enter the key in the GUI itself: click the initialize / ' +
-            'API-key field in the window above, type or paste the key, ' +
-            'then click \u25b8 INITIALISE SYSTEMS in the GUI. There is no separate form. ' +
-            '(Or set the Google GenAI key in Engine and Apply.)');
-      }
-      setupNote.textContent = note;
-      setupNote.style.display = note ? 'block' : 'none';
-    }
+    /* Manual key entry is in the app GUI itself only -- no external
+       setup form, API-key input, Save or No-key control outside it.
+       Plain status line only (below); config already complete means
+       waiting_for_setup is false and the GUI never asks. */
+    tw12Gui.waitingForSetup = !!st.waiting_for_setup;
     if (st.setup_restart_needed && !tw12Gui.paused &&
         !tw12GuiGuardDone('env', st)) {
       /* Gemini key/os_system changed while this process was alive:
@@ -9364,9 +9347,11 @@ async function tw12GuiCheckStatus() {
     if (st.waiting_for_setup) {
       tw12GuiStatus(st.setup_config_error
         ? '⚠️ Unable to save config — ' + st.setup_config_error
-        : 'Waiting on first-run setup — ' + (st.gemini_key_from_engine || st.gemini_key_from_env
-          ? 'initializing the Gemini key from Engine settings…'
-          : 'click the initialize / API-key field in the GUI above, type or paste the key there, then click \u25b8 INITIALISE SYSTEMS in the GUI.'));
+        : (st.gemini_key_from_engine || st.gemini_key_from_env)
+          ? 'Key found in Engine settings — initializing…'
+          : 'Waiting for setup in the GUI above — click its API-key ' +
+            'field, type or paste the key, then click ' +
+            '\u25b8 INITIALISE SYSTEMS in the GUI.');
       /* Focus the streamed GUI (not any external input) so typing and
          paste relay straight into Mark's own initialize field. */
       const img = tw12El('tw12GuiImg');

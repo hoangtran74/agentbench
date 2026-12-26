@@ -155,7 +155,7 @@ async def _owner_gate_middleware(request: _Request, call_next):
     elif not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
         if path in _OWNER_GATED_EXACT:
             gated = True
-        elif path.startswith("/api/apps/") and any(x in path for x in ("/run", "/stop", "/backend", "/gui", "/audio", "/mic", "/setup", "/pairing", "/rename")):
+        elif path.startswith("/api/apps/") and any(x in path for x in ("/run", "/stop", "/backend", "/gui", "/audio", "/mic", "/pairing", "/rename")):
             gated = True
         elif path.startswith("/api/director/approvals/"):
             gated = True
@@ -7459,7 +7459,7 @@ def api_get_file_content(path: str):
         # present in Files listing, content never served back.
         return JSONResponse(
             {"error": "Secret config files are never served; set keys "
-                      "via .env / Engine / the app setup form."},
+                      "in the app GUI itself, or via .env / Engine."},
             status_code=403)
     try:
         with open(full, "r", encoding="utf-8") as f:
