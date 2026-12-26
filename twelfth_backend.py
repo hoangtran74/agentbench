@@ -1915,6 +1915,21 @@ def register_twelfth(app, ctx):
                     load_errors.append(
                         f"{args[0]}: {(r.stderr or r.stdout or '').strip()[-200:]}")
                 return r.returncode == 0
+            # Stock default.pa modules move/cork bridge streams:
+            # suspend-on-idle starves the virtual source between
+            # Talk chunks; rescue-streams relocates pacat to another
+            # sink while the process stays alive and written counts
+            # advance. The bridge owns its devices; unload both.
+            try:
+                _mods = {ln.split()[1] for ln in
+                         _pactl("list", "short", "modules").stdout.splitlines()
+                         if len(ln.split()) > 1}
+                for _mod in ("module-suspend-on-idle",
+                             "module-rescue-streams"):
+                    if _mod in _mods:
+                        _pactl("unload-module", _mod)
+            except Exception:
+                pass
             sinks = _names("sinks")
             if "agentbench_null" not in sinks:
                 _load("module-null-sink",
@@ -4831,7 +4846,18 @@ def register_twelfth(app, ctx):
                 "capture_error": None, "capture_stderr": "",
                 "mic_error": None, "last_capture_try": 0,
                 "mic_feed_buf": bytearray(), "mic_feed_written": 0,
-                "mic_feed_dropped": 0, "mic_writer": None})
+                "mic_feed_dropped": 0, "mic_writer": None,
+                "mic_rms": 0.0, "mic_spawn_lock": threading.Lock(),
+                "mic_written_seen": 0, "mic_written_seen_at": 0})
+
+    def _pcm_rms(data):
+        if len(data) < 2:
+            return 0.0
+        vals = [v for (v,) in struct.iter_unpack(
+            "<h", data[:len(data) - len(data) % 2])]
+        if not vals:
+            return 0.0
+        return round((sum(v * v for v in vals) / len(vals)) ** 0.5 / 32768, 4)
 
     def _pcm_level(data):
         if len(data) < 2:
@@ -4882,6 +4908,10 @@ def register_twelfth(app, ctx):
                 "mic_feed_buffered": len(b.get("mic_feed_buf") or b""),
                 "speaker_level": b["speaker_level"],
                 "mic_level": b["mic_level"],
+                "mic_rms": b.get("mic_rms", 0.0),
+                "mic_too_quiet": bool(
+                    b["mic_level"] > 0.01 and b.get("mic_rms", 0) < 0.005
+                    and now - b["last_mic_at"] < 2),
                 "state": state, "hint": hint}
 
     def _append_pcm(bucket, kind, data):
@@ -4893,6 +4923,8 @@ def register_twelfth(app, ctx):
             if len(bucket[kind]) > 4 * 1024 * 1024:
                 del bucket[kind][:len(bucket[kind]) - 4 * 1024 * 1024]
             level = _pcm_level(data)
+            if kind == "mic":
+                bucket["mic_rms"] = _pcm_rms(data)
             if level > 0.01:
                 bucket[kind + "_level"] = level
                 bucket["last_" + kind + "_at"] = _now()
@@ -5193,6 +5225,41 @@ def register_twelfth(app, ctx):
                       loop_detail,
                       "virtual source/monitor suspended or muted; "
                       "recreate, then tap Talk")
+        # Persisted Mark gates from the bind-mounted config: shape
+        # only, never key values. Bridge sessions ignore wake/PTT,
+        # but diagnostics must name them instead of passing silently.
+        try:
+            _cfg_path = os.path.join(workspace, "apps", name,
+                                     "config", "api_keys.json")
+            _cfg = {}
+            if os.path.isfile(_cfg_path):
+                _cfg = json.loads(Path(_cfg_path).read_text(
+                    encoding="utf-8-sig")) or {}
+            _gates = []
+            if _cfg.get("wake_word_enabled"):
+                _gates.append("wake_word_enabled")
+            if _cfg.get("push_to_talk_enabled"):
+                _gates.append("push_to_talk_enabled")
+            if str(_cfg.get("input_device") or "").strip():
+                _gates.append("input_device=" +
+                              str(_cfg.get("input_device")).strip()[:60])
+            check("Mark mic gates (config)", True,
+                  ("persisted " + ", ".join(_gates) +
+                   " — wake/PTT ignored in bridge session; named "
+                   "input falls back to bridge default if absent"
+                   if _gates else "none set"))
+        except Exception as e:
+            check("Mark mic gates (config)", True,
+                  f"config unreadable for gate check: {e}")
+        if pulse_ok:
+            try:
+                _si = _pactl("list", "short", "sink-inputs").stdout
+                _so = _pactl("list", "short", "source-outputs").stdout
+                check("Pulse stream placement", True,
+                      "sink-inputs: " + (_si.strip()[-300:] or "none") +
+                      " | source-outputs: " + (_so.strip()[-300:] or "none"))
+            except Exception:
+                pass
         backend = backend_status(name)
         return {"ok": not failures, "app": name, "checks": checks,
                 "failures": failures, "tools": tools,
@@ -5290,6 +5357,13 @@ def register_twelfth(app, ctx):
                     data = b""
         else:
             data = await request.body()
+        # s16 alignment: an odd byte shifts every later sample.
+        if len(data) % 2:
+            data = data[:-1]
+        _rate_hdr = request.headers.get("x-audio-sample-rate")
+        if _rate_hdr and _rate_hdr.strip() not in ("16000", "16k"):
+            return _err(400, f"mic PCM must be s16le 16000Hz mono, "
+                             f"got sample-rate {_rate_hdr}")
         b = audio_bucket(exact)
         _append_pcm(b, "mic", data)
         if not data:
@@ -5299,109 +5373,129 @@ def register_twelfth(app, ctx):
         # "Microphone live" while Mark heard silence. ensure_pulse is
         # only re-run when the feed process needs (re)starting —
         # calling it per ~85ms chunk blocked the event loop on pactl.
-        proc = b.get("play_proc")
-        writer = b.get("mic_writer")
-        if proc is not None and proc.poll() is None and writer is not None \
-                and not writer.is_alive():
-            # Writer died (pacat stdin error) while pacat lingered:
-            # queued PCM would never reach Mark. Restart the feed.
-            try:
-                proc.kill()
-            except Exception:
-                pass
-            proc = None
-            b["play_proc"] = None
-        if proc is not None and proc.poll() is None \
-                and _now() - bridge.get("pulse_checked", 0) > 10:
-            # Re-assert bridge devices/unmute while Talk feeds; a
-            # suspended/muted monitor source is silent Mark input.
-            ensure_pulse()
-        if proc is None or proc.poll() is not None:
-            if not ensure_pulse():
-                b["mic_error"] = ("PulseAudio not running: "
-                                  + (bridge.get("pulse_error") or "unknown"))
-                return _err(503, b["mic_error"],
-                            audio=audio_status(exact))
-            if not shutil.which("pacat"):
-                b["mic_error"] = "pacat not installed in image"
-                return _err(503, b["mic_error"],
-                            audio=audio_status(exact))
-            try:
-                proc = subprocess.Popen(
-                    ["pacat", "--playback",
-                     "--device=agentbench_mic_sink",
-                     f"--rate={b['mic_rate']}", "--channels=1",
-                     "--format=s16le", "--latency-msec=50"],
-                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE, env=pulse_env())
-            except Exception as e:
-                b["mic_error"] = f"mic feed failed to start: {e}"
-                b["play_proc"] = None
-                return _err(503, b["mic_error"],
-                            audio=audio_status(exact))
-            b["play_proc"] = proc
-            b["mic_error"] = None
-            with audio_lock:
-                # Drop stale queued speech from a dead feed; replaying
-                # seconds-old audio into a fresh pacat confuses Mark.
-                b["mic_feed_buf"] = bytearray()
-            log_console("APPS", f"Mic feed started for {exact} "
-                                "(pacat -> agentbench_mic_sink -> "
-                                "agentbench_mic source).")
-
-            def _mic_stderr(p=proc, bucket=b):
+        # Per-bucket spawn lock: concurrent first chunks must not
+        # spawn two pacat/writers splitting PCM between streams.
+        with b.setdefault("mic_spawn_lock", threading.Lock()):
+            proc = b.get("play_proc")
+            writer = b.get("mic_writer")
+            if proc is not None and proc.poll() is None and writer is not None \
+                    and not writer.is_alive():
+                # Writer died (pacat stdin error) while pacat lingered:
+                # queued PCM would never reach Mark. Restart the feed.
                 try:
-                    tail = p.stderr.read().decode("utf-8", "replace")
+                    proc.kill()
                 except Exception:
-                    tail = ""
-                if p.poll() not in (None, 0) or tail.strip():
-                    bucket["mic_error"] = (
-                        "mic feed (pacat) exited"
-                        + (f" {p.poll()}" if p.poll() is not None else "")
-                        + (f": {tail.strip()[-300:]}" if tail.strip()
-                           else ""))
-            threading.Thread(target=_mic_stderr, daemon=True,
-                             name=f"mic-feed-err-{exact}").start()
+                    pass
+                proc = None
+                b["play_proc"] = None
+            if proc is not None and proc.poll() is None \
+                    and _now() - bridge.get("pulse_checked", 0) > 10:
+                # Re-assert bridge devices/unmute while Talk feeds; a
+                # suspended/muted monitor source is silent Mark input.
+                ensure_pulse()
+            if proc is None or proc.poll() is not None:
+                if not ensure_pulse():
+                    b["mic_error"] = ("PulseAudio not running: "
+                                      + (bridge.get("pulse_error") or "unknown"))
+                    return _err(503, b["mic_error"],
+                                audio=audio_status(exact))
+                if not shutil.which("pacat"):
+                    b["mic_error"] = "pacat not installed in image"
+                    return _err(503, b["mic_error"],
+                                audio=audio_status(exact))
+                try:
+                    proc = subprocess.Popen(
+                        ["pacat", "--playback",
+                         "--device=agentbench_mic_sink",
+                         f"--rate={b['mic_rate']}", "--channels=1",
+                         "--format=s16le", "--latency-msec=50"],
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE, env=pulse_env())
+                except Exception as e:
+                    b["mic_error"] = f"mic feed failed to start: {e}"
+                    b["play_proc"] = None
+                    return _err(503, b["mic_error"],
+                                audio=audio_status(exact))
+                b["play_proc"] = proc
+                b["mic_error"] = None
+                with audio_lock:
+                    # Drop stale queued speech from a dead feed; replaying
+                    # seconds-old audio into a fresh pacat confuses Mark.
+                    b["mic_feed_buf"] = bytearray()
+                log_console("APPS", f"Mic feed started for {exact} "
+                                    "(pacat -> agentbench_mic_sink -> "
+                                    "agentbench_mic source).")
 
-            def _mic_writer(p=proc, bucket=b):
-                # Blocking full writes on a thread: the old single
-                # non-blocking os.write silently dropped the tail of
-                # every partial write (and whole chunks on
-                # BlockingIOError), corrupting/starving the PCM Mark
-                # heard while the browser meter moved normally.
-                while p.poll() is None:
-                    with audio_lock:
-                        chunk = bytes(bucket["mic_feed_buf"][:65536])
-                        del bucket["mic_feed_buf"][:len(chunk)]
-                    if not chunk:
-                        time.sleep(0.01)
-                        continue
+                def _mic_stderr(p=proc, bucket=b):
                     try:
-                        view = memoryview(chunk)
-                        while view:
-                            written = p.stdin.write(view)
-                            if not written:
-                                raise BrokenPipeError("pacat stdin closed")
-                            view = view[written:]
-                        p.stdin.flush()
-                        bucket["mic_feed_written"] += len(chunk)
-                    except Exception as e:
-                        bucket["mic_error"] = f"mic feed write failed: {e}"
-                        if bucket.get("play_proc") is p:
-                            bucket["play_proc"] = None
-                        return
-            writer = threading.Thread(target=_mic_writer, daemon=True,
-                                      name=f"mic-feed-write-{exact}")
-            b["mic_writer"] = writer
-            writer.start()
-        with audio_lock:
-            b["mic_feed_buf"] += data
-            # Bound latency: >8s queued is stale speech; drop oldest.
-            cap = b["mic_rate"] * 2 * 8
-            if len(b["mic_feed_buf"]) > cap:
-                drop = len(b["mic_feed_buf"]) - cap // 2
-                del b["mic_feed_buf"][:drop]
-                b["mic_feed_dropped"] += drop
+                        tail = p.stderr.read().decode("utf-8", "replace")
+                    except Exception:
+                        tail = ""
+                    if p.poll() not in (None, 0) or tail.strip():
+                        bucket["mic_error"] = (
+                            "mic feed (pacat) exited"
+                            + (f" {p.poll()}" if p.poll() is not None else "")
+                            + (f": {tail.strip()[-300:]}" if tail.strip()
+                               else ""))
+                threading.Thread(target=_mic_stderr, daemon=True,
+                                 name=f"mic-feed-err-{exact}").start()
+
+                def _mic_writer(p=proc, bucket=b):
+                    # Blocking full writes on a thread: the old single
+                    # non-blocking os.write silently dropped the tail of
+                    # every partial write (and whole chunks on
+                    # BlockingIOError), corrupting/starving the PCM Mark
+                    # heard while the browser meter moved normally.
+                    while p.poll() is None:
+                        with audio_lock:
+                            chunk = bytes(bucket["mic_feed_buf"][:65536])
+                            del bucket["mic_feed_buf"][:len(chunk)]
+                        if not chunk:
+                            # Silence keepalive pacing: without it the
+                            # feed starves between Talk chunks, the sink
+                            # idle-suspends, the virtual source stops
+                            # delivering frames and Mark's callback stalls;
+                            # the next utterance head is clipped on uncork.
+                            chunk = b"\x00\x00" * 320  # 20ms at 16k
+                            try:
+                                p.stdin.write(chunk)
+                                p.stdin.flush()
+                            except Exception as e:
+                                bucket["mic_error"] = f"mic feed write failed: {e}"
+                                if bucket.get("play_proc") is p:
+                                    bucket["play_proc"] = None
+                                return
+                            time.sleep(0.02)
+                            continue
+                        try:
+                            view = memoryview(chunk)
+                            while view:
+                                written = p.stdin.write(view)
+                                if not written:
+                                    raise BrokenPipeError("pacat stdin closed")
+                                view = view[written:]
+                            p.stdin.flush()
+                            bucket["mic_feed_written"] += len(chunk)
+                        except Exception as e:
+                            bucket["mic_error"] = f"mic feed write failed: {e}"
+                            if bucket.get("play_proc") is p:
+                                bucket["play_proc"] = None
+                            return
+                writer = threading.Thread(target=_mic_writer, daemon=True,
+                                          name=f"mic-feed-write-{exact}")
+                b["mic_writer"] = writer
+                writer.start()
+            with audio_lock:
+                b["mic_feed_buf"] += data
+                # Bound latency ~1s: queued speech older than that is
+                # dropped by Mark's speaking/echo gates anyway. Drop an
+                # EVEN byte count or s16 alignment shifts permanently.
+                cap = b["mic_rate"] * 2
+                if len(b["mic_feed_buf"]) > cap:
+                    drop = len(b["mic_feed_buf"]) - cap // 2
+                    drop -= drop % 2
+                    del b["mic_feed_buf"][:drop]
+                    b["mic_feed_dropped"] += drop
         return {"ok": True, "audio": audio_status(exact)}
 
     @app.get("/api/twelfth/apps/{name}/gui/audio/mic.pcm")

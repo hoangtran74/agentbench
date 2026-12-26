@@ -38,6 +38,10 @@ services:
       # sys.path dirs during imports, so a stale bind mount there
       # crashes startup inside fastapi (OSError Errno 5).
       PYTHONPATH: /app
+      # Pin Pulse runtime/home: a Windows-copied .env setting
+      # HOME/XDG_RUNTIME_DIR would split daemon/pacat/Mark sockets.
+      HOME: /home/agentbench
+      XDG_RUNTIME_DIR: /tmp/agentbench-runtime
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

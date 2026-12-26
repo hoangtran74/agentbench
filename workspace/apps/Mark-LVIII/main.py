@@ -35,6 +35,7 @@ for _stream in ("stdout", "stderr"):
 # ─────────────────────────────────────────────────────────────────────────────
 
 import asyncio
+import os
 import re
 import threading
 import time
@@ -772,13 +773,27 @@ class JarvisLive:
         # It is True whenever wake word is OFF, so default behaviour is unchanged.
         self._wake_enabled     = get_wake_word_enabled()
         self._awake            = not self._wake_enabled
+        # Agent Bench bridge (Docker): Talk PCM arrives from the
+        # Windows browser through the virtual source. A persisted
+        # Windows wake-word/push-to-talk preference silently drops
+        # that speech here (the PTT chord cannot be held through
+        # browser Talk), looking exactly like a dead microphone.
+        # Bridge sessions therefore listen openly; the saved
+        # preference itself is not rewritten.
+        self._bridge_mic = os.environ.get("PULSE_SOURCE") == "agentbench_mic"
+        if self._bridge_mic and (self._wake_enabled or get_push_to_talk_enabled()):
+            print("[JARVIS] 🎤 Bridge mic: wake-word/push-to-talk "
+                  "preference ignored for this Docker session so "
+                  "browser Talk speech is not gated out.")
+            self._wake_enabled = False
+            self._awake = True
         self._wake_detector: WakeWordDetector | None = None
         self._wake_sleep_timeout = WAKE_SLEEP_TIMEOUT
 
         # Restore the saved push-to-talk preference. Doing it here rather than
         # in __init__ means the hotkey thread only exists once there is a
         # session to talk to.
-        if get_push_to_talk_enabled():
+        if get_push_to_talk_enabled() and not self._bridge_mic:
             try:
                 self.set_push_to_talk(True)
             except Exception as e:
@@ -1826,11 +1841,32 @@ class JarvisLive:
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mic started")
         loop = asyncio.get_event_loop()
+        # Watchdog state: an opened stream bound to a dead/stale
+        # Pulse source delivers no callbacks forever and never
+        # self-heals (retry only ran on open exceptions). The
+        # virtual source delivers continuous frames, so no callback
+        # for >3s means reopen.
+        self._mic_last_frame_at = 0.0
+        self._mic_last_level = 0.0
+        self._mic_gate_drops = {}
+
+        def _gate_drop(reason, level):
+            if level > 0.01:
+                self._mic_gate_drops[reason] = \
+                    self._mic_gate_drops.get(reason, 0) + 1
 
         def callback(indata, frames, time_info, status):
+            self._mic_last_frame_at = time.monotonic()
+            try:
+                self._mic_last_level = _pcm_level(indata)
+            except Exception:
+                self._mic_last_level = 0.0
+            if status:
+                print(f"[JARVIS] 🎤 Mic status: {status}")
             # Locked (core/inputlock): this computer's microphone is not
             # listened to at all - not even for the wake word.
             if inputlock.held():
+                _gate_drop("input-lock", self._mic_last_level)
                 return
             # ── Wake-word gate ───────────────────────────────────────────────
             # While asleep, the mic audio NEVER goes to Gemini (nothing is
@@ -1840,6 +1876,7 @@ class JarvisLive:
             # only a queue push, so the audio path is never slowed. When wake word
             # is off (default) or we're awake, this is a single boolean check.
             if self._wake_enabled and not self._awake:
+                _gate_drop("wake-asleep", self._mic_last_level)
                 det = self._wake_detector
                 if det is not None:
                     det.feed(indata)
@@ -1857,6 +1894,7 @@ class JarvisLive:
             # the echo of what we are playing right now", sustained long enough
             # that a cough or a keystroke cannot trigger it.
             if jarvis_speaking:
+                _gate_drop("speaking", self._mic_last_level)
                 # Nothing is streamed while JARVIS talks.
                 #
                 # Interrupting by voice used to live here: `EchoGuard` can pick a
@@ -1889,8 +1927,12 @@ class JarvisLive:
             # opens it, which is the whole point: nothing leaves the machine
             # unless you are holding the key.
             if self._ptt_enabled and not self._ptt_held:
+                _gate_drop("push-to-talk", self._mic_last_level)
                 return
             
+            if self.ui.muted or self._phone_active:
+                _gate_drop("muted" if self.ui.muted else "phone-active",
+                           self._mic_last_level)
             if not self.ui.muted and not self._phone_active:
                 data = indata.tobytes()
                 loop.call_soon_threadsafe(
@@ -1941,10 +1983,28 @@ class JarvisLive:
                     )
                     _mic_stream = _open_mic(None)
 
+                self._mic_last_frame_at = time.monotonic()
+                self._mic_gate_drops = {}
                 with _mic_stream:
-                    print("[JARVIS] 🎤 Mic stream open")
+                    print("[JARVIS] 🎤 Mic stream open "
+                          f"(device={_mic_name or 'system default'} "
+                          f"index={_mic_dev} bridge={self._bridge_mic} "
+                          f"wake={self._wake_enabled} "
+                          f"ptt={self._ptt_enabled})")
+                    _gate_logged_at = time.monotonic()
                     while True:
-                        await asyncio.sleep(0.1)
+                        await asyncio.sleep(0.25)
+                        if time.monotonic() - self._mic_last_frame_at > 3.0:
+                            raise RuntimeError(
+                                "mic stream delivered no frames for 3s "
+                                "(stale/dead Pulse source) — reopening")
+                        if (self._mic_gate_drops and
+                                time.monotonic() - _gate_logged_at > 5.0):
+                            _gate_logged_at = time.monotonic()
+                            print("[JARVIS] 🎤 Speech-level frames "
+                                  "dropped by gates: "
+                                  f"{self._mic_gate_drops}")
+                            self._mic_gate_drops = {}
             except Exception as e:
                 # A missing Pulse source ("No such entity") or busy
                 # device must not kill the whole session TaskGroup:
