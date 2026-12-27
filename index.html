@@ -640,17 +640,86 @@
 .tw12-panel,.video-opts,.audio-panel,.profile-sheet-panel{border-radius:12px;background:#10161f}
 button.primary{border-radius:999px}button.secondary{border-radius:999px}
 @media(max-width:900px){#chat.panel.active{height:auto}#chat .dc-layout{height:auto}#chat #chatBox{min-height:260px}}
-    </style>
+/* ---- Preview-matched Chat (screenshot 2026-12-27, left localhost
+   vs right preview): same panels, pills, emoji, avatar, Sankey ---- */
+header{padding:10px 16px;gap:18px;background:#0d1117}
+header h1{font-size:17px}
+nav button{border-radius:8px;padding:7px 13px}
+.session-sidebar{background:#10161f;border-radius:14px}
+.session-head{border-bottom:0!important;padding:14px 14px 4px!important}
+.session-tools{border-bottom:0!important;padding:8px 12px!important}
+.session-tools .primary{border-radius:9px;padding:10px;font-weight:700}
+.add-folder-btn{width:100%;border-radius:9px;padding:9px;background:#161b22}
+.session-rows{padding:8px 12px}
+.session-row{border:1px solid #30363d;border-radius:10px;padding:13px 12px;margin:0 0 10px;background:#0d1117}
+.session-row.active{background:#0d1117;outline:none;border-color:#1f6feb}
+.chat-card{background:#10161f;border:1px solid #21262d;border-radius:14px;padding:16px}
+.chat-topbar{margin-bottom:12px}
+.agent-pill{border-radius:999px!important;background:#23863622!important;border:1px solid #238636!important;color:#3fb950!important;font-weight:700;padding:7px 12px;width:auto}
+.route-line{color:#8b949e;font-size:13px}
+.chat-topbar-right{display:flex;gap:12px;align-items:center}
+.bubble-dots{display:flex;gap:7px;align-items:center}
+.bubble-dots button{width:15px;height:15px;border-radius:50%;border:2px solid #30363d;padding:0;cursor:pointer}
+.chat-mode-row{border:1px solid #30363d;border-radius:12px;background:#0d1117;padding:10px 12px;margin-bottom:12px}
+.chat-input-for{font-weight:700;font-size:14px}
+.mode-pill{display:inline-flex;align-items:center;background:#1f6feb;border-radius:999px;padding:3px;gap:2px}
+.mode-pill .mode-btn{background:transparent;border:0;color:#c9d1d9;padding:6px 12px;border-radius:999px;box-shadow:none}
+.mode-pill .mode-btn.active{background:#388bfd;color:#fff}
+.mode-pill-dot{color:#c9d1d9}
+.media-pointer{color:#8b949e;font-size:13px}
+.link-btn{background:none;border:0;color:#58a6ff;cursor:pointer;font:inherit;padding:0}
+.link-btn:hover{text-decoration:underline}
+#chat[data-section="media-studio"] .chat-input-for,#chat[data-section="media-studio"] .mode-pill,#chat[data-section="media-studio"] .video-pointer{display:none!important}
+.chat-agent-voice-panel{border-radius:12px;background:#0d1117;padding:12px 14px;margin-bottom:8px;max-height:none!important;overflow:visible!important}
+.avp-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.avp-title{font-weight:700}
+.voice-coverage{display:inline;flex:1 1 auto;color:#8b949e;font-size:13px}
+.avp-search{display:inline-flex;gap:6px;align-items:center;margin-left:auto}
+.avp-search .voice-country-search{width:190px}
+.voice-search-status{font-size:12px;color:#8b949e}
+.avp-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.avp-row .agent-voice-select{flex:1 1 300px;min-width:0}
+.avp-speed{display:inline-flex;gap:6px;align-items:center;color:#8b949e;font-size:13px}
+.avp-note{color:#8b949e;font-size:13px;line-height:1.55;margin-top:10px}
+.avp-mic{border-top:1px solid #21262d;padding-top:10px}
+.avp-mic select{flex:1 1 180px;min-width:0;width:auto}
+.video-pointer{color:#8b949e;font-size:13px;margin:2px 2px 12px}
+.refine-bar{border:1px solid #30363d;border-radius:12px;background:#0d1117;padding:10px 12px;margin-top:12px}
+.refine-label{font-size:13px;font-weight:600;white-space:nowrap}
+.composer-mode[data-composer="auto"]{border:1px solid #30363d;border-radius:12px;background:#0d1117;padding:12px;margin-top:12px}
+.composer-label{font-weight:700;font-size:14px;margin-bottom:10px}
+.composer-mode[data-composer="auto"] .composer-wrap textarea{border-radius:10px;background:#10161f}
+.send-request{border-radius:10px!important;padding:11px 20px;font-weight:700;background:#238636}
+.voice-avatar{position:relative;text-align:left;padding:12px;background:#10161f;border-radius:14px}
+.voice-avatar svg{width:100%;max-width:none;height:230px;border-radius:12px;background:linear-gradient(160deg,#1d5f6e,#123a44 72%)}
+.va-state-pill{position:absolute;top:20px;left:20px;z-index:2;background:rgba(13,17,23,.72);border:1px solid #30363d;color:#e6edf3;border-radius:999px;padding:4px 11px;font-size:12px;font-weight:600}
+.va-name-line{margin-top:10px;font-size:14px}
+.va-name{font-weight:700}
+.va-nationality{color:#8b949e}
+.va-desc{color:#8b949e;font-size:13px;line-height:1.55;margin-top:8px}
+.va-country{margin-top:10px}
+.va-country summary{cursor:pointer;color:#58a6ff;font-size:13px}
+.va-country .voice-country-search{width:100%!important;box-sizing:border-box;margin-top:8px}
+.va-country #vaNationalitySelect{width:100%!important;box-sizing:border-box;margin-top:6px}
+.voice-avatar .va-controls{justify-content:flex-start;margin-top:12px}
+.voice-avatar .va-controls button{border-radius:9px;padding:9px 16px;font-weight:700}
+.va-autosend{display:flex;gap:7px;align-items:center;color:#8b949e;font-size:13px;margin-top:10px;cursor:pointer}
+.va-autosend input{width:auto;margin:0}
+.va-caption{text-align:left}
+.flow-dash .card{background:#10161f;border:1px solid #21262d}
+.agent-avatar-bar:has(#agentAvatarHint:empty):not(:has(#agentAvatarClear:not([hidden]))){display:none}
+@media(max-width:900px){.avp-search{margin-left:0}.voice-avatar svg{height:200px}}
+</style>
 </head>
 <body>
     <header>
-        <h1>🕶️ Agent Bench</h1>
+        <h1>Agent Bench</h1>
         <nav>
             <button type="button" class="active" onclick="showTab('chat', this)">💬 Chat</button>
             <button type="button" onclick="showTab('media-studio', this)">🎬 Media Studio</button>
-            <button type="button" onclick="showTab('files', this)">🗂️ Files</button>
+            <button type="button" onclick="showTab('files', this)">📁 Files</button>
             <button type="button" onclick="showTab('apps', this)">🧩 Apps</button>
-            <button type="button" onclick="showTab('director-agents', this)">🧭 Director &amp; Agents <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
+            <button type="button" onclick="showTab('director-agents', this)">🎯 Director &amp; Agents <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
             <button type="button" onclick="showTab('engine', this)">⚙️ Engine</button>
         <button type="button" id="tw12OwnerTokenBtn" onclick="tw12PromptOwnerToken(false)"
         title="Owner token for Import / Web IDE / app backends (kept only for this browser session)">🔑 Owner</button>
@@ -744,6 +813,7 @@ button.primary{border-radius:999px}button.secondary{border-radius:999px}
                     <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
                     <div class="session-tools">
                         <button type="button" class="primary" style="width:100%;" onclick="startNewChat()">➕ New chat</button>
+                        <button type="button" class="secondary add-folder-btn" onclick="promptCreateChatFolder()">📁 Add project folder</button>
                         <input id="sessionSearch" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search sessions…" oninput="renderSessionList()">
                     </div>
                     <div id="sessionRows" class="session-rows"></div>
@@ -754,57 +824,62 @@ button.primary{border-radius:999px}button.secondary{border-radius:999px}
                 <div class="dc-left">
             <div class="card chat-card">
                 <div class="chat-topbar">
-                    <div style="display:flex; gap:10px; align-items:center;">
-                        <span style="font-size:13px; color:#8b949e;">Agent:</span>
-                        <select id="chatAgentSelect" style="width:auto;" title="Auto-detect routes server-side; Director chats with the Director agent (research/troubleshoot/fix loop, owner-gated tools)">
-                            <option value="auto" selected>Auto agent selection</option>
-                            <option value="director">🧭 Director (chat agent)</option>
+                    <div class="chat-agent-pick">
+                        <select id="chatAgentSelect" class="agent-pill" title="Auto-detect routes server-side; Director chats with the Director agent (research/troubleshoot/fix loop, owner-gated tools)">
+                            <option value="auto" selected>● Auto agent selection</option>
+                            <option value="director">🎯 Director (chat agent)</option>
                         </select>
                         <span class="route-line" id="lastRouteLine"></span>
                     </div>
-                    <div style="display:flex; gap:8px; align-items:center;">
-
-
-
-
-                        <button type="button" class="secondary" onclick="clearChat()">🧹 Clear Chat</button>
+                    <div class="chat-topbar-right">
+                        <span class="bubble-dots" role="group" aria-label="Your message colour">
+                            <button type="button" style="background:#1f6feb" title="Blue messages" onclick="setBubbleColor('#1f6feb')"></button>
+                            <button type="button" style="background:#238636" title="Green messages" onclick="setBubbleColor('#238636')"></button>
+                            <button type="button" style="background:#8957e5" title="Purple messages" onclick="setBubbleColor('#8957e5')"></button>
+                            <button type="button" style="background:#da3633" title="Red messages" onclick="setBubbleColor('#da3633')"></button>
+                            <button type="button" style="background:#6e7681" title="Grey messages" onclick="setBubbleColor('#6e7681')"></button>
+                        </span>
+                        <button type="button" class="secondary" onclick="clearChat()">Clear this session</button>
                     </div>
                 </div>
                 <div class="chat-mode-row">
-                    <button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">💬 Auto-detect</button>
-                    <button type="button" class="secondary mode-btn" data-mode="general" onclick="setMediaMode('general', this)">✨ General</button>
+                    <span class="chat-input-for">Chat input for:</span>
+                    <span class="mode-pill"><button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">💬 Auto-detect</button><span class="mode-pill-dot">·</span><button type="button" class="secondary mode-btn" data-mode="general" onclick="setMediaMode('general', this)">General</button></span>
                     <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">🖼️ Image</button>
                     <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">🎬 Video</button>
                     <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
                     <button type="button" class="secondary mode-btn" data-mode="story" onclick="setMediaMode('story', this)">📖 Story</button>
-                    <span id="openMediaStudioPointer"><button type="button" class="secondary" style="font-size:12px;padding:5px 10px;border-radius:999px;" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1])">🎬 Media Studio →</button></span>
+                    <span id="openMediaStudioPointer" class="media-pointer">Creating an image, video, audio clip, or story? <button type="button" class="link-btn" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1])">Open Media Studio</button> — Image, Video, Audio, and Story live there now.</span>
                 </div>
                 <div class="chat-agent-voice-panel" aria-label="Agent voice">
-                    <div class="avp-head"><span class="avp-title">🔊 Agent voice</span><span class="voice-coverage" style="font-size:12px;color:#8b949e"></span></div>
-                    <div class="avp-group"><span class="avp-group-label">🔊 Voice</span>
-                        <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Voice: OFF</button>
-                        <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="chatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="chatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
+                    <div class="avp-head"><span class="avp-title">🔊 Agent voice</span>
+                        <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Enable voice — read replies to me</button>
+                        <span class="voice-coverage"></span>
+                        <span class="avp-search"><input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="chatVoiceSelect" placeholder="Search country, language…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="chatVoiceSelect" role="status"></span></span>
                     </div>
-                    <div class="avp-group"><span class="avp-group-label">🎤 Microphone</span>
-                        <select class="mic-device-select" style="width:auto;max-width:220px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device" title="Microphone for Mark Talk, host mic and recording. Chat dictation uses the browser/Windows default input."></select>
-                        <select class="mic-language-select" style="width:auto;" onchange="onMicLanguageChange(this.value)" aria-label="Dictation language" title="Language you speak into Chat/avatar dictation"></select>
+                    <div class="avp-row">
+                        <select id="chatVoiceSelect" class="agent-voice-select" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
+                        <label class="avp-speed">Speed
+                          <select id="voiceSpeedSelect" onchange="onVoiceSpeedChange(this.value)" aria-label="Voice speed">
+                            <option value="0.75">0.75×</option><option value="0.9">0.9×</option>
+                            <option value="1" selected>1× normal</option><option value="1.1">1.1×</option>
+                            <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+                          </select></label>
+                        <button type="button" class="secondary" onclick="testAgentVoice()">▶ Test voice</button>
+                        <button type="button" class="secondary" id="voicePauseBtn" onclick="toggleVoicePause()">⏸ Pause</button>
+                        <button type="button" class="secondary" onclick="stopSpeaking()">⏹ Stop</button>
+                    </div>
+                    <div class="avp-note" id="voicePickNote">Pick any country above — the avatar will read replies in that country's real voice, synthesized server-side, not a browser language voice.<br>Off: turn it on and each new Chat agent reply will be read aloud as it arrives. You can also tap 🔊 Read to me on any reply. A country pick uses that country's real server voice; saved voice profiles in Media Studio → Audio still clone their original sample there.</div>
+                    <div class="avp-row avp-mic"><span class="avp-group-label">🎤 Mic</span>
+                        <select class="mic-device-select" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device" title="Microphone for Mark Talk, host mic and recording. Chat dictation uses the browser/Windows default input."></select>
+                        <select class="mic-language-select" onchange="onMicLanguageChange(this.value)" aria-label="Dictation language" title="Language you speak into Chat/avatar dictation"></select>
                         <button type="button" class="secondary" onclick="testMicrophone('micDiagStatus')">🎤 Test mic</button>
                         <span class="voice-status" id="micDiagStatus" role="status"></span>
                         <span class="voice-status" id="chatVoiceStatus"></span>
                     </div>
-                    <div class="avp-group"><span class="avp-group-label">▶️ Playback</span>
-                        <button type="button" class="secondary" onclick="testAgentVoice()">🔊 Test voice</button>
-                        <button type="button" class="secondary" id="voicePauseBtn" onclick="toggleVoicePause()">⏸ Pause</button>
-                        <button type="button" class="secondary" onclick="stopSpeaking()">⏹ Stop</button>
-                        <label style="font-size:12px;color:#8b949e;">Speed
-                          <select id="voiceSpeedSelect" onchange="onVoiceSpeedChange(this.value)" aria-label="Voice speed">
-                            <option value="0.75">0.75×</option><option value="0.9">0.9×</option>
-                            <option value="1" selected>1×</option><option value="1.1">1.1×</option>
-                            <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
-                          </select></label>
-                    </div>
                     <div class="voice-match-list" id="chatVoiceMatches" aria-label="Matching country voices"></div>
                 </div>
+                <div class="video-pointer" id="videoPointer">Creating a video? 🎬 <button type="button" class="link-btn" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1]); setMediaMode('video')">Video in Media Studio</button> to set its length, quality, view type, camera angle, camera view and zoom.</div>
                 <div id="videoOptionsPanel" class="video-opts" style="display:none;">
                     <span style="font-size:13px; font-weight:600;">🎬 Video options (Veo 3.1)</span>
                     <div><label>Length</label>
@@ -1000,24 +1075,25 @@ button.primary{border-radius:999px}button.secondary{border-radius:999px}
 </div>
                 <div id="chatOutputWrap"><div id="chatBox"></div></div>
                 <div class="refine-bar">
-                    <span style="font-size:13px; color:#8b949e;">✦ Refine:</span>
+                    <span class="refine-label">✦ Refine prompt — <span id="refineCategoryLabel">💬 General chat</span>:</span>
                     <select id="refineStyleSelect" aria-label="Refine style"><option value="">-- General: choose one --</option></select>
-                    <button type="button" class="secondary" onclick="refinePrompt()">Refine</button>
+                    <button type="button" class="secondary" onclick="refinePrompt()">✦ Refine</button>
                 </div>
                 <!-- Per-mode composers: Image, Video and Audio each have their own
                      input, draft, reference-file upload and send button; Auto-detect
                      is the general-request input. Switching options never mixes
                      drafts or files. -->
                 <div class="composer-mode active" data-composer="auto">
+                    <div class="composer-label" id="composerLabel">💬 General request — Auto-detect</div>
                     <div id="chatAttachChips-auto" class="attach-chips"></div>
                     <div style="display:flex; gap:8px;">
                         <div class="composer-wrap">
                             <button type="button" class="attach-btn" title="Attach files (up to 5, 6 MB each)" onclick="document.getElementById('chatFileInput-auto').click()">📎</button>
                             <input type="file" id="chatFileInput-auto" multiple hidden onchange="onChatFilesChosen(this, 'auto')">
-                            <textarea id="chatInput-auto" rows="1" placeholder="Message your agent..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat();}"></textarea>
+                            <textarea id="chatInput-auto" rows="1" placeholder="Ask anything — a general request for your agents..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat();}"></textarea>
                         </div>
                         <button type="button" class="mic-btn" id="chatMicBtn-auto" title="Speak message" onclick="toggleMic('chatInput-auto', 'chatMicBtn-auto', true)">🎤</button>
-                        <button type="button" class="primary" onclick="sendChat()">➤ Send</button>
+                        <button type="button" class="primary send-request" onclick="sendChat()">Send request</button>
                     </div>
                 </div>
                 <div class="composer-mode" data-composer="image">
@@ -1122,6 +1198,7 @@ button.primary{border-radius:999px}button.secondary{border-radius:999px}
                      title="Drag to resize the Agent flow panel (240–760px). Arrow keys resize, Home or double-click resets to 350px."></div>
                 <aside class="flow-dash" aria-label="Agent flow dashboard">
                     <div class="voice-avatar" id="voiceAvatar" aria-label="Animated speaking avatar">
+                      <div class="va-state-pill" id="vaState">○ Ready</div>
                       <svg id="vaSvg" viewBox="0 0 120 120" preserveAspectRatio="xMidYMid slice" role="img" aria-label="2D human avatar, shoulders up">
                         <defs><linearGradient id="vaBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d6b82"/><stop offset="1" stop-color="#101820"/></linearGradient></defs>
                         <rect width="120" height="120" fill="url(#vaBg)"/>
@@ -1153,25 +1230,23 @@ button.primary{border-radius:999px}button.secondary{border-radius:999px}
                         <g class="va-wave" stroke="#3fb950" stroke-width="2.4" fill="none" stroke-linecap="round"><path d="M14 48 Q8 60 14 72"/><path d="M106 48 Q112 60 106 72"/></g>
                         <g class="va-thought" fill="#e8ddcb"><circle cx="94" cy="34" r="3"/><circle cx="101" cy="26" r="4.4"/><circle cx="110" cy="16" r="6"/></g>
                       </svg>
-                      <div class="va-name" id="vaName">Server voice</div>
-                      <div class="va-state" id="vaNationality"></div>
-                      <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="vaNationalitySelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:170px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="vaNationalitySelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
-                              aria-label="Avatar country and voice accent" title="Avatar country/language — face and speaking accent follow this selection; Auto matches the selected voice"
-                              style="width:auto;max-width:100%;font-size:12px;margin-top:2px">
+                      <div class="va-name-line"><span class="va-name" id="vaName">Server voice</span> <span class="va-nationality" id="vaNationality"></span></div>
+                      <div class="va-desc">Voice off — enable it in Agent voice, tap 👋 Greet to hear me, or Talk and speak.<br>Each voice has its own face matching its nationality. It listens, thinks, reacts, and lip-syncs — move your pointer over the face and its eyes follow you.</div>
+                      <details class="va-country"><summary>🌍 Country / accent</summary>
+                      <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="vaNationalitySelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="vaNationalitySelect" role="status"></span><select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
+                              aria-label="Avatar country and voice accent" title="Avatar country/language — face and speaking accent follow this selection; Auto matches the selected voice">
                         <option value="">🌍 Auto — match voice accent</option>
-                      </select>
-                      <div class="va-state" id="vaState">Idle</div>
+                      </select></details>
                       <div class="va-controls">
-                        <button type="button" class="primary" id="vaTalkBtn" onclick="vaTalkToggle()" title="Talk to the agent — interrupts reading (barge-in)">🎤 Talk to me</button>
+                        <button type="button" class="primary" id="vaTalkBtn" onclick="vaTalkToggle()" title="Talk to the agent — interrupts reading (barge-in)">🎤 Talk</button>
                         <button type="button" class="secondary" onclick="vaGreet()">👋 Greet</button>
-                        <button type="button" class="secondary" id="vaPauseBtn" onclick="toggleVoicePause()">⏸ Pause</button>
-                        <button type="button" class="secondary" onclick="vaInterrupt()" title="Stop the avatar speaking">⏹ Stop</button>
-                        <button type="button" class="secondary" id="vaVoiceToggle" onclick="toggleTTS()">🔇 Voice: OFF</button>
+                        <button type="button" class="secondary" id="vaVoiceToggle" onclick="toggleTTS()">🔇 Voice off</button>
                       </div>
+                      <label class="va-autosend"><input type="checkbox" id="vaAutoSend" onchange="try{localStorage.setItem('agent-bench-va-autosend',this.checked?'1':'0')}catch(e){}"> Send when I finish speaking</label>
                       <div class="va-caption" id="vaCaption" aria-live="polite"></div>
                     </div>
                     <div class="card">
-                        <h3 style="margin:0 0 4px;">🌊 Agent flow</h3>
+                        <h3 style="margin:0 0 4px;">Agent flow</h3>
                         <div class="agent-avatar-bar">
                             <div class="agent-avatar-head">
                                 <span id="agentAvatarHint"></span>
@@ -2860,8 +2935,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function vaRenderCoverage(){
             const text=vaCoverageText();
+            const c=vaCoverageCounts();
             document.querySelectorAll('.voice-coverage').forEach(el=>{
-                el.textContent=text;
+                el.textContent='Voice by country — all '+c.total+' countries, ♀ female + ♂ male each';
+                el.title=text;
             });
         }
         function vaLoadServerCatalog(){
@@ -3404,7 +3481,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             box.classList.toggle('speaking',state==='speaking');
             box.classList.toggle('listening',state==='listening');
             box.classList.toggle('thinking',state==='thinking');
-            const labels={idle:'Idle',listening:'👂 Listening…',thinking:'🤔 Thinking…',speaking:'🗣️ Talking…'};
+            const labels={idle:'○ Ready',listening:'● Listening…',thinking:'● Thinking…',speaking:'● Talking…'};
             document.getElementById('vaState').textContent=label||labels[state]||state;
             if(state==='listening')vaGaze(0,0);
             else if(state==='thinking')vaGaze(1.6,-1.4);
@@ -3418,7 +3495,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function vaInterrupt(){
             stopSpeaking();
-            vaSetState('idle','Idle — interrupted');
+            vaSetState('idle','○ Ready');
             vaCaption('');
         }
         let vaRecognition=null;
@@ -3469,12 +3546,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             };
             rec.onend=()=>{
                 if(vaRecognition===rec)vaRecognition=null;
-                if(btn){btn.classList.remove('recording'); btn.textContent='🎤 Talk to me';}
+                if(btn){btn.classList.remove('recording'); btn.textContent='🎤 Talk';}
                 if(retryLocale){vaTalkToggle(retryLocale,true); return;}
                 const text=finalText.trim();
                 if(text){
                     const input=document.getElementById('chatInput-auto');
-                    if(input){input.value=text; vaSetState('thinking'); sendChat(); return;}
+                    const autoSend=document.getElementById('vaAutoSend');
+                    if(input){input.value=text;
+                        if(autoSend&&autoSend.checked){vaSetState('thinking'); sendChat();}
+                        else{vaSetState('idle','○ Ready'); input.focus();}
+                        return;}
                 }
                 if(vaState==='listening')vaSetState('idle','⚠️ Mic: nothing heard on '+micLabel+' ('+rec.lang+')');
             };
@@ -3757,9 +3838,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function renderAgentVoiceControls() {
             vaEnsureVoicePick();
             const label = ttsEnabled ? '🔊 Voice: ON — reading replies' : '🔇 Enable voice — read replies to me';
-            ['chatVoiceToggle', 'dirVoiceToggle', 'dirChatVoiceToggle', 'vaVoiceToggle'].forEach(id => {
+            ['chatVoiceToggle', 'dirVoiceToggle', 'dirChatVoiceToggle'].forEach(id => {
                 const el = document.getElementById(id); if (el) el.innerText = label;
             });
+            const vaToggle = document.getElementById('vaVoiceToggle');
+            if (vaToggle) vaToggle.innerText = ttsEnabled ? '🔊 Voice on' : '🔇 Voice off';
             const profiles = (typeof voiceProfiles !== 'undefined' && voiceProfiles) || [];
             /* Real server country voices first (exact, then labelled
                nearest, then language-only), saved profiles/styles,
@@ -4074,16 +4157,44 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         setTimeout(()=>{renderVoiceAvatar(); vaBlinkLoop();},0);
         /* Browsers may autofill an email into a search box (seen in
-           the avatar country search); search boxes never take email. */
-        document.querySelectorAll('.voice-country-search').forEach(inp=>{
+           the avatar country search, screenshot 2026-12-27) even with
+           autocomplete="off", and they do it after load / on focus --
+           so a one-time clear at parse time is not enough. Search
+           boxes start readonly (autofill cannot write a readonly
+           field), unlock on the user's own pointer/keyboard focus,
+           re-lock on blur when empty, carry a non-credential name,
+           and any '@' value that appears without typing is cleared. */
+        document.querySelectorAll('.voice-country-search, #sessionSearch').forEach((inp, i) => {
             inp.setAttribute('autocomplete','off');
             inp.setAttribute('autocapitalize','off');
             inp.setAttribute('spellcheck','false');
-            if(inp.value && inp.value.includes('@')){
-                inp.value='';
-                if(inp.dataset.target) vaVoiceSearchQueries[inp.dataset.target]='';
-            }
+            inp.setAttribute('data-lpignore','true');
+            inp.setAttribute('data-1p-ignore','true');
+            inp.setAttribute('data-form-type','other');
+            if (!inp.name) inp.name = 'ab-country-search-' + i;
+            const clearAutofill = () => {
+                if (inp.value && inp.value.includes('@') && !inp.dataset.userTyped) {
+                    inp.value = '';
+                    if (inp.dataset.target && typeof vaVoiceSearchQueries !== 'undefined') {
+                        vaVoiceSearchQueries[inp.dataset.target] = '';
+                        if (typeof vaApplyVoiceSearch === 'function') vaApplyVoiceSearch(inp.dataset.target);
+                    }
+                }
+            };
+            inp.readOnly = true;
+            const unlock = () => { clearAutofill(); inp.readOnly = false; };
+            inp.addEventListener('pointerdown', unlock);
+            inp.addEventListener('focus', unlock);
+            inp.addEventListener('keydown', () => { inp.dataset.userTyped = '1'; unlock(); });
+            inp.addEventListener('input', () => { if (document.activeElement === inp) inp.dataset.userTyped = '1'; });
+            inp.addEventListener('blur', () => { if (!inp.value) { delete inp.dataset.userTyped; inp.readOnly = true; } });
+            clearAutofill();
+            [300, 1000, 2500].forEach(ms => setTimeout(clearAutofill, ms));
         });
+        try {
+            const vaAuto = document.getElementById('vaAutoSend');
+            if (vaAuto) vaAuto.checked = localStorage.getItem('agent-bench-va-autosend') === '1';
+        } catch (e) {}
         if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => renderAgentVoiceControls();
         function readMessageAloud(id) {
             vaPrimeAudioContext();
@@ -5097,6 +5208,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
             const titles = { auto: '💬 General sessions', general: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
             document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
+            const compLabel = document.getElementById('composerLabel');
+            if (compLabel) compLabel.innerText = mode === 'general' ? '💬 General request — General' : '💬 General request — Auto-detect';
+            const vp = document.getElementById('videoPointer');
+            if (vp) vp.style.display = ['auto','general'].includes(mode) ? '' : 'none';
             renderRefineStyles();
             loadSessions();
         }
@@ -5150,6 +5265,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const sel = document.getElementById('refineStyleSelect');
             if (!sel) return;
             const category = refineCategoryForMode(chatMediaMode);
+            const catLabel = document.getElementById('refineCategoryLabel');
+            if (catLabel) catLabel.innerText = { general: '💬 General chat', image: '🖼️ Image', audio: '🎙️ Audio', video: '🎬 Video' }[category] || '💬 General chat';
             if (sel.value) refinePickByCategory[sel.dataset.category || category] = sel.value;
             const options = refineStylesAll.filter(s => s.category === category).slice(0, 4);
             sel.dataset.category = category;
@@ -7238,18 +7355,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 </div>`;
                 if (!collapsed) html += inside.map(s => sessionRowHtml(s, active)).join('');
             }
-            // No folder (unfiled) sessions, with a drop target of their own.
-            html += `<div class="session-folder-head no-folder-drop" data-folder-id=""
-                    ondragover="dragSessionOver(event, '')" ondragleave="dragSessionLeave(event)" ondrop="dropSessionOnFolder(event, '')">
-                <div class="session-folder-name">📂 No folder</div>
-                <div class="session-folder-sub"><span class="count">${unfiled.length} chat${unfiled.length === 1 ? '' : 's'}</span>
-                    <span><button type="button" onclick="startNewChat('')">＋ New chat</button></span></div>
-            </div>`;
-            html += unfiled.map(s => sessionRowHtml(s, active)).join('');
-            html += `<div class="session-folder-new">
-                <input id="newChatFolderInput" placeholder="New project folder…" aria-label="New project folder name">
-                <button type="button" class="secondary" onclick="createChatFolderUI()">＋ Folder</button>
-            </div>`;
+            // Unfiled sessions list plainly like the preview (no
+            // "No folder" heading); the rows area stays a drop target
+            // and the ⋯ menu still moves chats to No folder.
+            html += `<div class="no-folder-drop" data-folder-id=""
+                    ondragover="dragSessionOver(event, '')" ondragleave="dragSessionLeave(event)" ondrop="dropSessionOnFolder(event, '')">`
+                + unfiled.map(s => sessionRowHtml(s, active)).join('') + `</div>`;
+            const searchBox = document.getElementById('sessionSearch');
+            if (searchBox) searchBox.style.display = chatSessions.length > 8 ? '' : 'none';
             if (!list.length && !folders.length) {
                 html = '<div style="color:#8b949e; font-size:13px; padding:8px;">No sessions yet — start a new chat.</div>' + html;
             }
@@ -7260,9 +7373,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             localStorage.setItem('agent-bench-collapsed-chat-folders', JSON.stringify(collapsedChatFolders));
             renderSessionList();
         }
-        async function createChatFolderUI() {
+        function promptCreateChatFolder() {
+            const name = prompt('New project folder name:');
+            if (name === null || !name.trim()) return;
+            createChatFolderUI(name.trim());
+        }
+        async function createChatFolderUI(givenName) {
             const input = document.getElementById('newChatFolderInput');
-            const name = (input ? input.value : '').trim();
+            const name = (givenName || (input ? input.value : '')).trim();
             if (!name) { alert('Give the project folder a name.'); return; }
             const mode = sessionModeFor(chatMediaMode);
             const res = await fetch('/api/chat/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mode }) });
@@ -8461,7 +8579,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // Fit the rail exactly: no horizontal scroll at default
             // width; names wrap fully inside their column.
             const totalW = Math.max(260, wrap.clientWidth || (flowWidth - 28));
-            const colGap = Math.max(14, Math.round(totalW * 0.05));
+            const colGap = Math.max(10, Math.round(totalW * 0.035));
             const colW = (totalW - (layers.length - 1) * colGap) / layers.length;
             const { geom, H } = flowNodeGeometry(layers, colW, colGap);
             const ns = 'http://www.w3.org/2000/svg';
@@ -8491,7 +8609,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const linkDimmed = selectedFlowAgents.size > 0 && linkAgent
                     && !selectedFlowAgents.has(agentAvatarOf(linkAgent).id);
                 path.setAttribute('opacity', linkDimmed ? '0.06'
-                    : selectedFlowAgents.size > 0 && linkAgent ? '0.55' : '0.35');
+                    : selectedFlowAgents.size > 0 && linkAgent ? '0.8' : '0.72');
                 const title = document.createElementNS(ns, 'title');
                 title.textContent = `${byId[l.source]?.label || l.source} → ${byId[l.target]?.label || l.target}: ${l.value}`;
                 path.appendChild(title);
@@ -8526,13 +8644,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         }
                     });
                 }
-                const barW = isAgent ? 28 : (isSelected ? 14 : 10);
+                const barW = isAgent ? Math.min(42, colW * 0.62) : Math.max(14, colW * 0.5);
                 const bar = document.createElementNS(ns, 'rect');
                 bar.setAttribute('class', 'sankey-node-bar');
                 bar.setAttribute('x', g.x); bar.setAttribute('y', g.y);
                 bar.setAttribute('width', barW);
                 bar.setAttribute('height', Math.max(2, g.h));
-                bar.setAttribute('rx', isAgent ? 8 : 3);
+                bar.setAttribute('rx', isAgent ? 9 : 4);
                 bar.setAttribute('fill', av ? av.color : flowColor(id));
                 if (isSelected) {
                     bar.setAttribute('stroke', '#e6edf3');

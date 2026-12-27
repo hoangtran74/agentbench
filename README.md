@@ -8,9 +8,18 @@ running-app preview with streamed GUI), Director, and Engine tabs.
 
 ## Chat + Media Studio parity (2026-12-27)
 
-💬 Chat shows Auto-detect · ✨ General only, with the 🔊 Agent voice panel
-(grouped Voice / 🎤 Microphone / ▶️ Playback), 2D avatar, 🌊 Agent flow
-Sankey (fits the rail, names wrap, no horizontal scroll) and 🖥️ Console.
+💬 Chat matches the preview layout (side-by-side screenshot
+2026-12-27): ● Auto agent selection pill with the last-route line and
+message-colour dots, "Chat input for: 💬 Auto-detect · General" pill
+with the Open Media Studio pointer, 🔊 Agent voice panel (enable
+read-replies, Voice by country search, voice + Speed + ▶ Test voice,
+🎤 Mic row), ✦ Refine prompt panel, "💬 General request" composer with
+Send request, session cards with 📁 Add project folder, 2D avatar card
+(○ Ready pill, 🎤 Talk / 👋 Greet / 🔇 Voice off, "Send when I finish
+speaking", 🌍 Country / accent collapsed), filled-band Agent flow
+Sankey (fits the rail, names wrap, no horizontal scroll) and
+🖥️ Console. Country/voice search boxes are readonly until focused so
+browser email autofill cannot fill them.
 General sends as General (no auto media/agent detection); switching
 Auto↔General, Chat↔🎬 Media Studio or media mode retains each mode's open
 session and transcript — only ➕ New chat starts fresh. The avatar/flow/
