@@ -1582,7 +1582,7 @@ _LAST_PROVIDER_SWITCH = None
 FAILOVER_KINDS = ("quota", "rate_limit", "unavailable")
 CHAT_ALL_PROVIDERS_UNAVAILABLE_RESPONSE = (
     "All selected providers' usage limits reached or temporary "
-    "unavailable. Try again later.")
+    "unavailable.  Try again later.")
 
 
 def _provider_configured(prov: str) -> bool:
@@ -2057,7 +2057,8 @@ def flow_snapshot() -> dict:
     # Director is removed from the Sankey diagram entirely (fifth batch):
     # no Director node, no Director ribbons, no approval-outcome nodes.
     # The Director tab itself is unchanged.
-    links = [l for l in links if l["source"] != "director"]
+    links = [l for l in links if l["source"] != "director"
+             and l["target"] != "agent:director"]
     nodes = []
     nodes.append({"id": "you", "label": "You",
                   "status": "Active" if sum(agent_counts.values()) else "Idle",
@@ -2066,6 +2067,8 @@ def flow_snapshot() -> dict:
                   "status": "Active" if sum(agent_counts.values()) else "Idle",
                   "count": sum(agent_counts.values())})
     for aid, ag in agents.items():
+        if aid == "director":
+            continue  # Director is not a Sankey node (preview parity)
         nodes.append({"id": f"agent:{aid}", "agent_id": aid, "label": ag["name"],
                       "avatar_icon": ag.get("avatar_icon") or agent_avatar(aid)[0],
                       "avatar_color": ag.get("avatar_color") or agent_avatar(aid)[1],

@@ -646,10 +646,10 @@ a named neural voice for your browser locale when one exists exactly,
 otherwise en-US — never the browser/device language voice. The selector
 groups, in order: **🌐 Real server country voices — exact accent** (every
 named voice, flag + country A–Z, female and male separately, e.g.
-`🇻🇳 Vietnam · vi-VN — HoaiMyNeural (F)` / `NamMinhNeural (M)`),
+`🇻🇳 Vietnam · vi-VN — HoaiMyNeural ♀` / `NamMinhNeural ♂`),
 **🌐 Server — nearest accent** for countries with no exact voice (labelled,
-e.g. `🇯🇲 Jamaica · en-JM → nearest en-US (United States) — AriaNeural (F)` /
-`GuyNeural (M)`),
+e.g. `🇯🇲 Jamaica · en-JM → nearest en-US (United States) — AriaNeural ♀` /
+`GuyNeural ♂`),
 **language-only/simulated** entries for languages with no neural voice.
 **Every country offers both a female and a male option**: exact where the
 catalog has that gender, otherwise a labelled nearest-accent voice of that

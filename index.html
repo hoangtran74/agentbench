@@ -1800,7 +1800,7 @@
                         request retries on the next configured provider below, and the switch
                         is logged in Console only — never posted in chat, so the avatar reads only the final answer. If every
                         selected provider limits out or is temporarily unavailable, Chat replies
-                        “All selected providers' usage limits reached or temporary unavailable. Try again later.”
+                        “All selected providers' usage limits reached or temporary unavailable.  Try again later.”
                         Auth or context errors do not switch.
                     </p>
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
@@ -2708,7 +2708,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function vaExactVoiceLabel(rec){
             const c=vaCountryForLocale(rec.locale);
             return c.flag+' '+c.country+' · '+rec.locale+' — '+
-                vaVoiceShortName(rec)+' ('+(rec.gender==='Male'?'M':'F')+')'+
+                vaVoiceShortName(rec)+' '+(rec.gender==='Male'?'♂':'♀')+
                 (rec.provider==='azure'?' · Azure':'')+
                 (rec.multilingual?' · Multilingual':'');
         }
@@ -2731,11 +2731,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             let exactHtml='';
             if(includePersonas){
                 exactHtml+=opt('server:default',
-                    '🇺🇸 United States · en-US — AriaNeural (F) · Server default');
+                    '🇺🇸 United States · en-US — AriaNeural ♀ · Server default');
                 exactHtml+=opt('server:aria',
-                    '🇺🇸 United States · en-US — AriaNeural (F) · Aria persona');
+                    '🇺🇸 United States · en-US — AriaNeural ♀ · Aria persona');
                 exactHtml+=opt('server:helio',
-                    '🇬🇧 United Kingdom · en-GB — RyanNeural (M) · Helio persona');
+                    '🇬🇧 United Kingdom · en-GB — RyanNeural ♂ · Helio persona');
             }
             exactHtml+=exact.map(rec=>opt(vaServerVoiceValue(rec),
                 vaExactVoiceLabel(rec))).join('');
@@ -2761,7 +2761,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     const resolved=vaResolveServerVoice(
                         country.locale,gender,true);
                     const genderWord=wantMale?'male':'female';
-                    const genderLabel=wantMale?'Male (M)':'Female (F)';
+                    const genderLabel=wantMale?'♂ Male':'♀ Female';
                     if(resolved.record){
                         const rec=resolved.record;
                         const value=vaNearestVoiceValue(country.locale,rec);
@@ -3081,7 +3081,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 }else{
                     target='server:locale:'+locale+':'+gender;
                     note='language-only/simulated '+
-                        (gender==='male'?'male (M)':'female (F)')+
+                        (gender==='male'?'♂ male':'♀ female')+
                         ' server voice for '+locale+
                         ' — no exact or nearest neural voice';
                 }
@@ -3215,8 +3215,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             if(server&&server.kind==='locale'){
                 const c=vaCountryForLocale(server.locale);
-                return c.country+' '+(server.gender==='male'?'male (M) ':
-                    server.gender==='female'?'female (F) ':'')+
+                return c.country+' '+(server.gender==='male'?'♂ male ':
+                    server.gender==='female'?'♀ female ':'')+
                     'server voice (language-only)';
             }
             if(pick==='server:default')return 'Server default voice';
@@ -3251,7 +3251,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const mark=c=>{
                 const g=exactGenders.get(c.region)||new Set();
                 const pair=(g.has('Female')&&g.has('Male'))
-                    ?' · F+M exact':' · F+M (completed)';
+                    ?' · ♀+♂ exact':' · ♀+♂ (completed)';
                 if(vaCatalogLocales().has(c.locale))return ' ✓ exact'+pair;
                 const country=vaAllCountries().find(x=>x.region===c.region);
                 if(country&&catalogRegions.has(c.region)&&
@@ -3588,8 +3588,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     .replace(/·.*$/, ' ') : '';
             const valueTail = String(opt.value || '')
                 .split(/[:/]/).pop().replace(/Neural$/, '');
-            const isFemale = /\(F\)|\bFemale\b/.test(label);
-            const isMale = !isFemale && /\(M\)|\bMale\b/.test(label);
+            const isFemale = /♀|\(F\)|\bFemale\b/i.test(label);
+            const isMale = !isFemale && /♂|\(M\)|\bMale\b/i.test(label);
             /* Group text counts only for kind words (exact, nearest,
                language-only, profile, style, browser, default);
                its male/female wording must not set gender. */
@@ -5117,11 +5117,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             });
             const data = await res.json();
             if (!res.ok || data.error) { alert(data.error || 'Could not refine the prompt.'); return; }
+            /* Preview parity: Refine replaces only the typed text,
+               in place, immediately — session, mode and attachments
+               untouched, no extra review click. */
             pendingRefined = { refined: data.refined, style: data.style, label: data.label, mode: data.mode, note: data.note || '' };
-            document.getElementById('refineStyleLabel').innerText = data.label;
-            document.getElementById('refineText').innerText = data.refined;
-            document.getElementById('refineNote').innerText = data.note || (data.used_llm ? 'Rewritten by the engine.' : '');
-            review.style.display = 'block';
+            useRefinedPrompt();
         }
 
         function useRefinedPrompt() {
@@ -9171,8 +9171,8 @@ let tw12Profiles = [];
 let tw12ImportedSample = null; /* File chosen via #vpImportFile */
 const TW12_DEFAULT_VOICES = [
   { id: 'default', label: 'Your voice (default)' },
-  { id: 'aria', label: 'Aria — American, warm (F)' },
-  { id: 'helio', label: 'Helio — British, gentle (M)' }
+  { id: 'aria', label: 'Aria — American, warm ♀' },
+  { id: 'helio', label: 'Helio — British, gentle ♂' }
 ];
 function tw12SpeakPick() { return tw12Store('agent-bench-speak-with', ''); }
 function tw12SetSpeakPick(v) { tw12Save('agent-bench-speak-with', v); }
