@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Agent Bench</title>
     <style>
         * { box-sizing: border-box; }
@@ -421,6 +422,76 @@
         .va-controls button{font-size:12px;padding:5px 10px}
         .va-controls button.recording{background:#da3633;color:#fff;border-color:#f85149}
         .va-caption{font-size:12px;color:#c9d1d9;min-height:15px;margin-top:3px;font-style:italic}
+        /* Chat parity with preview (2026-12-27): clean header rows,
+           Agent voice panel, mode pills, no legacy media clutter in Chat */
+        #chat[data-section="chat"] .mode-btn[data-mode="image"],
+        #chat[data-section="chat"] .mode-btn[data-mode="video"],
+        #chat[data-section="chat"] .mode-btn[data-mode="audio"],
+        #chat[data-section="chat"] .mode-btn[data-mode="story"],
+        #chat[data-section="media-studio"] .mode-btn[data-mode="auto"],
+        #chat[data-section="media-studio"] .mode-btn[data-mode="general"],
+        #chat[data-section="media-studio"] #openMediaStudioPointer,
+        #chat[data-section="media-studio"] .chat-agent-voice-panel { display:none !important; }
+        .chat-card{padding:14px}
+        .chat-topbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px}
+        .chat-topbar .chat-agent-pick{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+        .chat-topbar select{width:auto;margin:0}
+        .chat-mode-row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+        .chat-mode-row .mode-btn{border-radius:999px;padding:7px 14px}
+        .chat-mode-row .mode-btn.active{background:#1f6feb;color:#fff;border-color:#1f6feb;font-weight:700}
+        .chat-agent-voice-panel{border:1px solid #30363d;border-radius:10px;background:#0d1117;padding:10px 12px;margin-bottom:12px}
+        .chat-agent-voice-panel .avp-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+        .chat-agent-voice-panel .avp-title{font-weight:700;font-size:14px}
+        .chat-agent-voice-panel .avp-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+        .chat-agent-voice-panel select,.chat-agent-voice-panel input[type="search"]{margin:0;width:auto;max-width:100%}
+        .chat-agent-voice-panel .voice-country-search{width:190px}
+        .chat-agent-voice-panel .agent-voice-select{flex:1;min-width:220px}
+        .voice-match-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+        .voice-match-list:empty{display:none}
+        .voice-match-list button{font-size:12px;padding:5px 10px;border-radius:999px}
+        .chat-mic-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;color:#8b949e;font-size:12px}
+        .chat-mic-row select{margin:0;width:auto;max-width:220px}
+        #chatBox{height:min(52vh,560px);min-height:300px;border-radius:10px}
+        .composer-mode .composer-wrap input{border-radius:999px;padding:11px 14px 11px 40px;margin:0}
+        .composer-mode .primary,.composer-mode .mic-btn{border-radius:999px}
+        .refine-bar{margin-top:10px}
+        .flow-dash .card{border-radius:12px}
+        .voice-avatar .va-controls button{border-radius:999px}
+        @media(max-width:900px){#chatBox{height:420px;min-height:260px}.chat-agent-voice-panel .agent-voice-select{min-width:0;width:100%}}
+        .dc-left{min-width:0;overflow:hidden}
+        .chat-card{min-width:0;overflow:hidden}
+        .voice-coverage{display:block;flex:1 1 100%;min-width:0;overflow-wrap:anywhere;line-height:1.35}
+        .chat-agent-voice-panel .avp-row>*{min-width:0}
+        .chat-agent-voice-panel .voice-country-search{flex:0 1 190px}
+        .chat-agent-voice-panel .agent-voice-select{flex:2 1 260px}
+        .chat-agent-voice-panel .mic-device-select,.chat-agent-voice-panel .mic-language-select{flex:1 1 170px}
+        .chat-agent-voice-panel button{white-space:normal}
+        .voice-avatar .voice-country-search{width:100% !important;box-sizing:border-box;margin-top:6px}
+        .voice-avatar #vaNationalitySelect{width:100% !important;box-sizing:border-box}
+        .voice-avatar .va-name{overflow-wrap:anywhere;line-height:1.3}
+        header{flex-wrap:wrap} nav{overflow-x:auto;min-width:0}
+        .dc-layout{height:calc(100dvh - 112px);align-items:stretch}
+        .session-sidebar{height:auto;max-height:none;margin-right:0;position:static;min-height:0}
+        .dc-left{display:flex;min-width:0;min-height:0}
+        .dc-left>.card{flex:1;display:flex;flex-direction:column;margin:0;overflow-y:auto;min-height:0}
+        #chatOutputWrap{flex:1;min-height:0}
+        #chatOutputWrap:has(#chatBox:empty){display:none}
+        #chatBox{height:100%;min-height:220px}
+        .flow-dash{position:static;display:flex;flex-direction:column;min-height:0;overflow-y:auto;padding-right:2px}
+        .flow-dash .console-card{flex:none}
+        .console-head{gap:8px;flex-wrap:wrap}
+        #consoleBox{background:#090c10;border:1px solid #21262d;border-radius:6px;padding:8px;font-size:12px}
+        .log-line{overflow-wrap:anywhere}
+        .sankey-wrap{overflow-x:auto}
+        .sankey-wrap svg{min-width:480px}
+        .attach-chips:empty{display:none}
+        .composer-wrap{min-width:0}
+        .bubble{max-width:min(78%,760px)}
+        .voice-status:empty,.voice-coverage:empty,#vaNationality:empty,.va-caption:empty{display:none}
+        #chat select,#chat input[type="search"]{margin-top:0;margin-bottom:0}
+        .session-tools input{margin:0}
+        @media(max-width:1280px){.dc-layout{--session-width:220px;--flow-width:300px}}
+        @media(max-width:900px){.dc-layout{height:auto}.session-sidebar{margin-right:0;max-height:240px}.flow-dash{overflow:visible}.refine-bar select{min-width:0}}
 </style>
 <style>
 /* ---- twelfth batch (items 1,14,15,18-32) ---- */
@@ -576,7 +647,7 @@
                             <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
                             <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
                             <button type="button" class="secondary" id="dirChatVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
-                            <input type="search" class="voice-country-search" data-target="dirChatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirChatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
+                            <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="dirChatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirChatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
                             <span class="voice-status" id="dirChatVoiceStatus"></span>
                             <span class="voice-coverage" style="font-size:12px;color:#8b949e"></span>
                         </div>
@@ -606,7 +677,7 @@
                     <input id="dirVerifyCmd" placeholder="Verify command (optional, e.g. python -m pytest -q)" style="flex:1; min-width:220px;">
                     <button type="button" class="primary" onclick="runDirector()">Run Objective</button>
                     <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
-                    <input type="search" class="voice-country-search" data-target="dirVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
+                    <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="dirVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
                     <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval (backup + verify still run)</label>
                 </div>
             </div>
@@ -632,13 +703,13 @@
         </div>
 
         <!-- CHAT TAB -->
-        <div id="chat" class="panel active">
+        <div id="chat" class="panel active" data-section="chat">
             <div class="dc-layout" id="dcLayout">
                 <aside class="session-sidebar" aria-label="Chat sessions">
                     <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
                     <div class="session-tools">
                         <button type="button" class="primary" style="width:100%;" onclick="startNewChat()">➕ New chat</button>
-                        <input id="sessionSearch" placeholder="Search sessions…" oninput="renderSessionList()">
+                        <input id="sessionSearch" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search sessions…" oninput="renderSessionList()">
                     </div>
                     <div id="sessionRows" class="session-rows"></div>
                 </aside>
@@ -646,8 +717,8 @@
                      aria-label="Resize session list" tabindex="0"
                      title="Drag to resize the session list (200–560px). Arrow keys resize, Home or double-click resets to 252px."></div>
                 <div class="dc-left">
-            <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+            <div class="card chat-card">
+                <div class="chat-topbar">
                     <div style="display:flex; gap:10px; align-items:center;">
                         <span style="font-size:13px; color:#8b949e;">Agent:</span>
                         <select id="chatAgentSelect" style="width:auto;" title="Auto-detect routes server-side; Director chats with the Director agent (research/troubleshoot/fix loop, owner-gated tools)">
@@ -661,25 +732,40 @@
 
 
 
-                        <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Voice: OFF</button>
-                        <input type="search" class="voice-country-search" data-target="chatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="chatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
-                        <select class="mic-device-select" style="width:auto;max-width:220px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device" title="Microphone for Mark Talk, host mic and recording. Chat dictation uses the browser/Windows default input."></select>
-                        <select class="mic-language-select" style="width:auto;" onchange="onMicLanguageChange(this.value)" aria-label="Dictation language" title="Language you speak into Chat/avatar dictation"></select>
-                        <button type="button" class="secondary" onclick="testMicrophone('micDiagStatus')">Test mic</button>
-                        <span class="voice-status" id="micDiagStatus" role="status"></span>
-                        <span class="voice-status" id="chatVoiceStatus"></span>
-                        <span class="voice-coverage" style="font-size:12px;color:#8b949e"></span>
                         <button type="button" class="secondary" onclick="clearChat()">Clear Chat</button>
                     </div>
                 </div>
-                <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap;">
+                <div class="chat-mode-row">
                     <button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">Auto-detect</button>
+                    <button type="button" class="secondary mode-btn" data-mode="general" onclick="setMediaMode('general', this)">General</button>
                     <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">Image</button>
                     <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">Video</button>
                     <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
                     <button type="button" class="secondary mode-btn" data-mode="story" onclick="setMediaMode('story', this)">📖 Story</button>
                     <span id="openMediaStudioPointer" style="font-size:13px; color:#8b949e;">Image, Video, Audio and Story live in
                       <button type="button" class="secondary" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1])">Open 🎬 Media Studio</button></span>
+                </div>
+                <div class="chat-agent-voice-panel" aria-label="Agent voice">
+                    <div class="avp-head"><span class="avp-title">🔊 Agent voice</span><span class="voice-coverage" style="font-size:12px;color:#8b949e"></span></div>
+                    <div class="avp-row">
+                        <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Voice: OFF</button>
+                        <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="chatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="chatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
+                        <select class="mic-device-select" style="width:auto;max-width:220px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device" title="Microphone for Mark Talk, host mic and recording. Chat dictation uses the browser/Windows default input."></select>
+                        <select class="mic-language-select" style="width:auto;" onchange="onMicLanguageChange(this.value)" aria-label="Dictation language" title="Language you speak into Chat/avatar dictation"></select>
+                        <button type="button" class="secondary" onclick="testMicrophone('micDiagStatus')">Test mic</button>
+                        <span class="voice-status" id="micDiagStatus" role="status"></span>
+                        <span class="voice-status" id="chatVoiceStatus"></span>
+                        <button type="button" class="secondary" onclick="testAgentVoice()">Test voice</button>
+                        <button type="button" class="secondary" id="voicePauseBtn" onclick="toggleVoicePause()">⏸ Pause</button>
+                        <button type="button" class="secondary" onclick="stopSpeaking()">⏹ Stop</button>
+                        <label style="font-size:12px;color:#8b949e;">Speed
+                          <select id="voiceSpeedSelect" onchange="onVoiceSpeedChange(this.value)" aria-label="Voice speed">
+                            <option value="0.75">0.75×</option><option value="0.9">0.9×</option>
+                            <option value="1" selected>1×</option><option value="1.1">1.1×</option>
+                            <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+                          </select></label>
+                    </div>
+                    <div class="voice-match-list" id="chatVoiceMatches" aria-label="Matching country voices"></div>
                 </div>
                 <div id="videoOptionsPanel" class="video-opts" style="display:none;">
                     <span style="font-size:13px; font-weight:600;">🎬 Video options (Veo 3.1)</span>
@@ -743,7 +829,7 @@
                       <div id="characterVoiceRow" style="margin-top:6px; font-size:13px; color:#8b949e;"></div>
                       <div style="margin-top:8px;">
                         <label for="videoVoiceSelect" style="font-size:13px; font-weight:600;">🌐 Country language / voice profile</label>
-                        <input type="search" class="voice-country-search" data-target="videoVoiceSelect" placeholder="Search country / voice…" aria-label="Search video voice by country, language or voice name" title="Filter by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="videoVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span>
+                        <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="videoVoiceSelect" placeholder="Search country / voice…" aria-label="Search video voice by country, language or voice name" title="Filter by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="videoVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span>
                         <select id="videoVoiceSelect" onchange="onVideoVoiceChange()" aria-label="Video country language and associated voice profile" style="max-width:100%;"></select>
                         <div style="font-size:12px; color:#8b949e; margin-top:4px;">Dialogue/narration uses this country language voice (male + female per country) or your saved voice profile/style. A character sheet's mapped voice still wins for that character.</div>
                       </div>
@@ -754,7 +840,7 @@
                 <div id="audioPanel" class="audio-panel" style="display:none;">
                     <h4>🎙️ Voice profiles &amp; text to speech</h4>
                     <label for="speakWithSelect">Speak with — 🌐 country language / voice profile</label>
-<input type="search" class="voice-country-search" data-target="speakWithSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="speakWithSelect" role="status" style="font-size:12px;color:#8b949e"></span>
+<input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="speakWithSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="speakWithSelect" role="status" style="font-size:12px;color:#8b949e"></span>
 <select id="speakWithSelect" onchange="tw12OnSpeakWithChange()"></select>
 <div class="voice-coverage" style="font-size:12px;color:#8b949e;margin-top:4px"></div>
 <div id="mayaPanel" class="tw12-panel" style="display:none; margin-top:8px;">
@@ -991,9 +1077,7 @@
                         <button type="button" class="primary" onclick="sendChat('audio')">🔊 Speak</button>
                     </div>
                 </div>
-            </div>
-                </div>
-                <div class="composer-mode" data-composer="story">
+            <div class="composer-mode" data-composer="story">
   <div id="chatAttachChips-story" class="attach-chips"></div>
   <div style="display:flex; gap:8px;">
     <div class="composer-wrap">
@@ -1010,6 +1094,8 @@
     <button type="button" class="primary" onclick="tw12SendStory()">📖 Create Story</button>
   </div>
 </div>
+                </div>
+                </div>
                 <div class="dc-divider" id="dcDivider" role="separator" aria-orientation="vertical"
                      aria-label="Resize Agent flow panel" tabindex="0"
                      title="Drag to resize the Agent flow panel (240–760px). Arrow keys resize, Home or double-click resets to 350px."></div>
@@ -1048,7 +1134,7 @@
                       </svg>
                       <div class="va-name" id="vaName">Server voice</div>
                       <div class="va-state" id="vaNationality"></div>
-                      <input type="search" class="voice-country-search" data-target="vaNationalitySelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:170px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="vaNationalitySelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
+                      <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="vaNationalitySelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:170px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="vaNationalitySelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
                               aria-label="Avatar country and voice accent" title="Avatar country/language — face and speaking accent follow this selection; Auto matches the selected voice"
                               style="width:auto;max-width:100%;font-size:12px;margin-top:2px">
                         <option value="">🌍 Auto — match voice accent</option>
@@ -1056,12 +1142,15 @@
                       <div class="va-state" id="vaState">Idle</div>
                       <div class="va-controls">
                         <button type="button" class="primary" id="vaTalkBtn" onclick="vaTalkToggle()" title="Talk to the agent — interrupts reading (barge-in)">🎤 Talk to me</button>
-                        <button type="button" class="secondary" onclick="vaInterrupt()" title="Stop the avatar speaking">⏹ Interrupt</button>
+                        <button type="button" class="secondary" onclick="vaGreet()">👋 Greet</button>
+                        <button type="button" class="secondary" id="vaPauseBtn" onclick="toggleVoicePause()">⏸ Pause</button>
+                        <button type="button" class="secondary" onclick="vaInterrupt()" title="Stop the avatar speaking">⏹ Stop</button>
+                        <button type="button" class="secondary" id="vaVoiceToggle" onclick="toggleTTS()">🔇 Voice: OFF</button>
                       </div>
                       <div class="va-caption" id="vaCaption" aria-live="polite"></div>
                     </div>
                     <div class="card">
-                        <h3 style="margin:0 0 4px;">Agent flow — Sankey diagram</h3>
+                        <h3 style="margin:0 0 4px;">Agent flow</h3>
                         <div class="agent-avatar-bar">
                             <div class="agent-avatar-head">
                                 <span id="agentAvatarHint"></span>
@@ -1073,7 +1162,7 @@
                     </div>
                     <div class="card console-card">
                         <div class="console-head">
-                            <h4 style="margin:0;">Console — System &amp; Tool Execution Log</h4>
+                            <h4 style="margin:0;">Console</h4>
                             <span><button type="button" class="secondary" onclick="loadConsole()">Refresh</button>
                             <button type="button" class="secondary" onclick="clearConsoleLogs()">Clear</button></span>
                         </div>
@@ -1941,6 +2030,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
             if (btn) btn.classList.add('active');
             const panelId = (id === 'media-studio') ? 'chat' : id;
+            const chatPanel = document.getElementById('chat');
+            if (chatPanel) chatPanel.dataset.section = id;
             if (id === 'director-agents') {
                 document.getElementById('director').classList.add('active');
                 document.getElementById('agents').classList.add('active');
@@ -1956,14 +2047,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.querySelectorAll('.mode-btn').forEach(b => {
                 const m = b.getAttribute('data-mode');
                 b.style.display = (id === 'media-studio')
-                    ? (m === 'auto' ? 'none' : '')
-                    : (m === 'auto' ? '' : 'none');
+                    ? ((m === 'auto' || m === 'general') ? 'none' : '')
+                    : ((m === 'auto' || m === 'general') ? '' : 'none');
             });
             const pointer = document.getElementById('openMediaStudioPointer');
             if (pointer) pointer.style.display = (id === 'chat') ? '' : 'none';
             if (id === 'chat') {
                 const autoBtn = document.querySelector('.mode-btn[data-mode="auto"]');
-                if (chatMediaMode !== 'auto' && autoBtn) setMediaMode('auto', autoBtn);
+                if (!['auto','general'].includes(chatMediaMode) && autoBtn) setMediaMode('auto', autoBtn);
                 if (typeof tw12StartFreshChat === 'function') tw12StartFreshChat('auto');
                 loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
             }
@@ -2343,6 +2434,56 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return label;
         }
         let agentVoiceAudio = null;      // HTMLAudioElement for server/profile speech
+        let agentVoiceRate = 1;
+        let agentVoicePaused = false;
+        try { agentVoiceRate = parseFloat(localStorage.getItem('agent-bench-voice-speed')) || 1; } catch (e) {}
+        function onVoiceSpeedChange(value) {
+            agentVoiceRate = Math.min(2, Math.max(0.5, parseFloat(value) || 1));
+            try { localStorage.setItem('agent-bench-voice-speed', String(agentVoiceRate)); } catch (e) {}
+            if (agentVoiceAudio) agentVoiceAudio.playbackRate = agentVoiceRate;
+        }
+        function renderVoicePauseButtons() {
+            ['voicePauseBtn','vaPauseBtn'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = agentVoicePaused ? '▶ Resume' : '⏸ Pause';
+            });
+            const sel = document.getElementById('voiceSpeedSelect');
+            if (sel && [...sel.options].some(o => parseFloat(o.value) === agentVoiceRate))
+                sel.value = String(agentVoiceRate);
+        }
+        function toggleVoicePause() {
+            vaPrimeAudioContext();
+            if (!agentVoicePaused) {
+                agentVoicePaused = true;
+                if (agentVoiceAudio && !agentVoiceAudio.paused) agentVoiceAudio.pause();
+                if (window.speechSynthesis && window.speechSynthesis.speaking)
+                    window.speechSynthesis.pause();
+                vaSetState('idle', '⏸ Paused');
+                agentVoiceStatus('⏸ Voice paused — Resume to continue.');
+            } else {
+                agentVoicePaused = false;
+                if (agentVoiceAudio && agentVoiceAudio.paused && agentVoiceAudio.currentTime > 0)
+                    agentVoiceAudio.play().catch(() => {});
+                if (window.speechSynthesis && window.speechSynthesis.paused)
+                    window.speechSynthesis.resume();
+                vaSetState('speaking', 'Talking…');
+                agentVoiceStatus('🔊 Reading aloud…');
+            }
+            renderVoicePauseButtons();
+        }
+        function testAgentVoice() {
+            vaPrimeAudioContext();
+            speakText('Hello. This is the selected country voice.', { force: true });
+        }
+        function vaGreet() {
+            vaPrimeAudioContext();
+            const h = new Date().getHours();
+            const part = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+            vaExpression('happy');
+            const box = document.getElementById('voiceAvatar');
+            if (box) { box.classList.add('speaking'); setTimeout(() => box.classList.remove('speaking'), 1600); }
+            speakText(part + '. How can I help you today?', { force: true });
+        }
         let agentVoiceSeq = 0;           // invalidates stale speech jobs on stop/new
         const agentVoiceTexts = {};      // id -> text for per-message Read buttons
         let agentVoiceTextSeq = 0;
@@ -2683,13 +2824,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 ?'live server catalog'+(vaServerCatalog.azure_configured?' (Edge + Azure)':' (Edge)')+
                  (vaServerCatalog.fetched_at?', fetched '+vaServerCatalog.fetched_at:'')
                 :'bundled offline catalog';
-            return 'Male + female option for every country: '+c.total+
-                '/'+c.total+' (exact pair: '+c.exactPair+
-                ' · completed by labelled nearest/language-only: '+
-                c.pairCompleted+') · Exact native server voice: '+
-                c.exact+'/'+c.total+' countries · nearest accent: '+
-                c.nearest+' · language-only/simulated: '+c.other+
-                ' ('+c.voices+' voices, '+c.locales+' locales, '+source+')';
+            return '♀ + ♂ every country: '+c.total+'/'+c.total+
+                ' · exact pair '+c.exactPair+
+                ' · nearest/language-only '+c.pairCompleted+
+                ' · exact native '+c.exact+'/'+c.total+
+                ' · '+c.voices+' voices / '+c.locales+' locales ('+source+')';
         }
         function vaRenderCoverage(){
             const text=vaCoverageText();
@@ -3563,6 +3702,23 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                             span.textContent = !query.trim() ? ''
                                 : n + (n === 1 ? ' match' : ' matches');
                         });
+                    if (sel.id === 'chatVoiceSelect') {
+                        const list = document.getElementById('chatVoiceMatches');
+                        if (list) {
+                            list.innerHTML = '';
+                            if (query.trim()) {
+                                [...sel.querySelectorAll('option')]
+                                  .filter(o => !o.dataset.voiceSearchPlaceholder)
+                                  .slice(0, 12).forEach(o => {
+                                    const b = document.createElement('button');
+                                    b.type = 'button'; b.className = 'secondary';
+                                    b.textContent = o.textContent.trim();
+                                    b.onclick = () => { sel.value = o.value; onAgentVoiceChange(o.value); };
+                                    list.appendChild(b);
+                                  });
+                            }
+                        }
+                    }
                 });
         }
         function onVoiceCountrySearch(input) {
@@ -3572,8 +3728,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function renderAgentVoiceControls() {
             vaEnsureVoicePick();
-            const label = ttsEnabled ? '🔊 Voice: ON' : '🔇 Voice: OFF';
-            ['chatVoiceToggle', 'dirVoiceToggle', 'dirChatVoiceToggle'].forEach(id => {
+            const label = ttsEnabled ? '🔊 Voice: ON — reading replies' : '🔇 Enable voice — read replies to me';
+            ['chatVoiceToggle', 'dirVoiceToggle', 'dirChatVoiceToggle', 'vaVoiceToggle'].forEach(id => {
                 const el = document.getElementById(id); if (el) el.innerText = label;
             });
             const profiles = (typeof voiceProfiles !== 'undefined' && voiceProfiles) || [];
@@ -3640,6 +3796,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     'optional and last. ' + vaCoverageText();
             });
             renderVoiceAvatar();
+            renderVoicePauseButtons();
             vaRenderCoverage();
             vaApplyVoiceSearch();
         }
@@ -3655,6 +3812,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (ttsEnabled) speakText('Voice ready.', { force: true });
         }
         function stopSpeaking() {
+            agentVoicePaused = false;
+            if (typeof renderVoicePauseButtons === 'function') renderVoicePauseButtons();
             agentVoiceSeq++;
             if (window.speechSynthesis) window.speechSynthesis.cancel();
             vaSetTalking(false);
@@ -3705,9 +3864,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const utter = new SpeechSynthesisUtterance(chunk);
                 if (matched.voice) utter.voice = matched.voice;
                 utter.lang = accent;
-                utter.onstart = () => { if (seq === agentVoiceSeq) vaStartTextSync(chunk, Math.max(600, chunk.length * 68)); };
+                utter.rate = agentVoiceRate;
+                utter.onstart = () => { if (seq === agentVoiceSeq) vaStartTextSync(chunk, Math.max(600, chunk.length * 68 / agentVoiceRate)); };
                 utter.onboundary = (ev) => { if (seq === agentVoiceSeq && ev.charIndex != null)
-                    vaStartTextSync(chunk.slice(ev.charIndex), Math.max(300, (chunk.length - ev.charIndex) * 68)); };
+                    vaStartTextSync(chunk.slice(ev.charIndex), Math.max(300, (chunk.length - ev.charIndex) * 68 / agentVoiceRate)); };
                 utter.onend = () => { if (seq === agentVoiceSeq && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) { agentVoiceStatus(''); vaSetTalking(false); } };
                 utter.onerror = () => { if (seq === agentVoiceSeq) vaSetTalking(false); };
                 window.speechSynthesis.speak(utter);
@@ -3825,6 +3985,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 await new Promise((resolve, reject) => {
                     const audio = new Audio(job.audio_url);
                     agentVoiceAudio = audio;
+                    audio.playbackRate = agentVoiceRate;
                     audio.preload = 'auto';
                     audio.crossOrigin = 'anonymous';
                     let started = false;
@@ -3884,6 +4045,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             });
         }
         setTimeout(()=>{renderVoiceAvatar(); vaBlinkLoop();},0);
+        /* Browsers may autofill an email into a search box (seen in
+           the avatar country search); search boxes never take email. */
+        document.querySelectorAll('.voice-country-search').forEach(inp=>{
+            inp.setAttribute('autocomplete','off');
+            inp.setAttribute('autocapitalize','off');
+            inp.setAttribute('spellcheck','false');
+            if(inp.value && inp.value.includes('@')){
+                inp.value='';
+                if(inp.dataset.target) vaVoiceSearchQueries[inp.dataset.target]='';
+            }
+        });
         if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => renderAgentVoiceControls();
         function readMessageAloud(id) {
             vaPrimeAudioContext();
@@ -4836,14 +5008,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         // --- Chat media mode & video options ---
-        function sessionModeFor(chatMode) { return chatMode === 'auto' ? 'general' : chatMode; }
-        function modeInputEl(mode) { return document.getElementById('chatInput-' + mode); }
+        function sessionModeFor(chatMode) { return (chatMode === 'auto' || chatMode === 'general') ? 'general' : chatMode; }
+        function modeInputEl(mode) { return document.getElementById('chatInput-' + (mode === 'general' ? 'auto' : mode)); }
         function modeFiles(mode) { return chatPendingFilesByMode[mode] || (chatPendingFilesByMode[mode] = []); }
         function setMediaMode(mode, btn) {
             chatMediaMode = mode;
+            const composerMode = (mode === 'general') ? 'auto' : mode;
             if (['image','video','audio','story'].includes(mode)) { try { localStorage.setItem('agent-bench-media-mode', mode); } catch (e) {} }
             document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
-            document.querySelectorAll('.composer-mode').forEach(c => c.classList.toggle('active', c.dataset.composer === mode));
+            document.querySelectorAll('.composer-mode').forEach(c => c.classList.toggle('active', c.dataset.composer === composerMode));
             document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
             if (mode === 'video') {
                 const pick = (id, val) => { const el = document.getElementById(id);
@@ -4857,7 +5030,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (mode === 'image') applyImageOptionsToControls();
             document.getElementById('audioPanel').style.display = mode === 'audio' ? 'block' : 'none';
             if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
-            const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
+            const titles = { auto: '💬 General sessions', general: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
             document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
             renderRefineStyles();
             loadSessions();
@@ -4894,7 +5067,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         // --- Refine prompt ---
-        // Short list only: the five key recommendations associated with
+        // Short list only: the four key recommendations associated with
         // the current category — General chat, Image, Audio, or Video.
         // Switching composer swaps the whole list; other categories'
         // options are never mixed in.
@@ -4910,7 +5083,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (!sel) return;
             const category = refineCategoryForMode(chatMediaMode);
             if (sel.value) refinePickByCategory[sel.dataset.category || category] = sel.value;
-            const options = refineStylesAll.filter(s => s.category === category).slice(0, 5);
+            const options = refineStylesAll.filter(s => s.category === category).slice(0, 4);
             sel.dataset.category = category;
             sel.innerHTML = `<option value="">-- ${REFINE_CATEGORY_LABELS[category]}: choose one --</option>` +
                 options.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`).join('');
@@ -8127,7 +8300,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const lr = data.last_route || {};
                 const line = lr.agent_name
                     ? `Last message → ${lr.agent_name}: ${lr.reason || ''}`
-                    : 'Auto agent selection — send a message to see the route.';
+                    : '';
                 const el = document.getElementById('lastRouteLine');
                 if (el) el.innerText = line;
             }).catch(() => {});
@@ -8385,7 +8558,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             slot.innerHTML = `<div class="refine-clip-panel" role="group" aria-label="Refine this clip" style="border:1px solid #30363d; border-radius:8px; padding:10px; margin-top:8px;">
                 <b>🎬 Refine this clip</b> <span style="color:#8b949e; font-size:12px;">${escapeHtml(previewPath.split('/').pop())} — a new clip is generated from this clip's preview frame; the original stays unchanged.</span>
                 <label>🌐 Country language / voice profile</label>
-                <input type="search" class="voice-country-search" data-target="${rcVoiceId}" placeholder="Search country / voice…" aria-label="Search refine voice by country, language or voice name" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="${rcVoiceId}" role="status" style="font-size:12px;color:#8b949e"></span>
+                <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="${rcVoiceId}" placeholder="Search country / voice…" aria-label="Search refine voice by country, language or voice name" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="${rcVoiceId}" role="status" style="font-size:12px;color:#8b949e"></span>
                 <select id="${rcVoiceId}" class="rc-voice" style="max-width:100%;">${profOpts}</select>
                 <label>Dialogue</label><input class="rc-dialogue" placeholder="Line the character says">
                 <label>Look</label><input class="rc-look" placeholder="Character look / clothing">

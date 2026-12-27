@@ -614,25 +614,30 @@ logged-in sites, see your screen, or fix what it cannot reproduce/verify.
 
 ## Prompt refinement — short key options per category
 
-The ✦ Refine dropdown shows **only the five key recommendations for the
+The ✦ Refine dropdown shows **only the four key recommendations for the
 current category** — General chat, Image, Audio, or Video — never a mixed
 list: General (Clear & concise · Step by step · Explain simply · Compare
-options · Professional tone), Image (Photorealistic · Cinematic · Product
-shot · Illustration · Poster), Audio (Natural narration · Warm & friendly ·
-Energetic promo · Calm storytelling · Clear announcement), Video
-(Cinematic · Product demo · Social short · Documentary · Animation).
+options), Image (Photorealistic · Cinematic · Product
+shot · Illustration), Audio (Natural narration · Warm & friendly ·
+Energetic promo · Calm storytelling), Video
+(Cinematic · Product demo · Social short · Documentary).
 Switching composer swaps the list and remembers each category's pick.
 Options show the short label only — no “Key: …” description line.
 Refined prompts stay short (one line for Image/Video, spoken words only for
 Audio, so no delivery label is ever read aloud). Refine still replaces only
 the typed text in place — session, mode, and attachments are untouched.
 
-## Chat parity + agent voice (2026-12-23)
+## Chat parity + agent voice (2026-12-23, refreshed 2026-12-27)
 
-Chat opens like the preview: Auto-detect/General only (Image/Video/Audio/Story
-live in Media Studio, with the Open Media Studio pointer), session list with
-folders/search, Agent selector (Auto / Director), Refine prompt, paperclip
-upload, Agent flow Sankey + Console.
+Chat opens like the preview: **Auto-detect · General** mode pills only
+(Image/Video/Audio/Story live in Media Studio, with the Open Media Studio
+pointer; legacy media buttons are hidden in Chat even before scripts run),
+full-height session list with count/New/search/folders, Agent selector
+(Auto / Director), a labelled **🔊 Agent voice** panel (enable read-replies,
+country/voice search with visible matching ♀/♂ pick buttons, Test voice,
+Pause/Resume, Stop, speed, mic device/language + Test mic), Refine prompt,
+paperclip-in-composer upload, avatar above **Agent flow**, and **Console**
+below it. Avatar controls include Talk, Greet, Pause/Resume, Stop and Voice.
 
 **Voice enable:** the **🔇/🔊 Voice** toggle in Chat and Director & Agents
 makes the agent read its replies aloud; the choice and the speaking voice

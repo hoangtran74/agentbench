@@ -549,7 +549,7 @@ REFINE_STYLES = {
         "{draft}, animated, smooth motion, consistent style, clear beats"),
 }
 # Older style ids keep working through the API but are not listed: the
-# dropdown only ever shows the current category's five key options.
+# dropdown only ever shows the current category's four key options.
 LEGACY_REFINE_STYLE_ALIASES = {
     "image-editorial": "image-illustration",
     "image-3d": "image-photorealistic",
@@ -6707,9 +6707,15 @@ def api_refine_prompt(req: RefineReq):
 
 @app.get("/api/refine-styles")
 def api_refine_styles():
-    # Short key list only: five associated options per category.
+    # Short key list only: four associated options per category.
+    # The fifth style in each category stays resolvable through the
+    # API for older picks but is not listed (preview shows four).
     styles = []
+    per_category = {}
     for style_id, (label, category, mode, hint, _template) in REFINE_STYLES.items():
+        per_category[category] = per_category.get(category, 0) + 1
+        if per_category[category] > 4:
+            continue
         styles.append({"id": style_id, "label": label, "category": category,
                        "mode": mode, "hint": hint})
     return {"styles": styles,
