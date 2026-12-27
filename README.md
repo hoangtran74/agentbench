@@ -17,15 +17,20 @@ read-replies, Voice by country search, voice + Speed + ▶ Test voice,
 Send request, session cards with 📁 Add project folder, 2D avatar card
 (○ Ready pill, 🎤 Talk / 👋 Greet / 🔇 Voice off, "Send when I finish
 speaking" — no country search/select in the avatar card, matching
-the preview; country/accent is picked in 🔊 Agent voice), filled-band Agent flow
-Sankey (fits the rail, names wrap, no horizontal scroll) and
+the preview; country/accent is picked in 🔊 Agent voice), Agent flow
+Sankey matching the preview (You → Auto Router → agent avatar
+icon-nodes → Text/Image/Video/Actual outcomes, Director excluded,
+filled ribbons at real counts, click a node to select it and edit its
+avatar in the editor below the diagram, empty-state line when no flow
+yet; counts/links/last route persist in the state volume across
+recreate instead of resetting to Idle · 0) and
 🖥️ Console. Country/voice search boxes are readonly until focused so
 browser email autofill cannot fill them.
 General sends as General (no auto media/agent detection); switching
 Auto↔General, Chat↔🎬 Media Studio or media mode retains each mode's open
 session and transcript — only ➕ New chat starts fresh. Media Studio
 (🖼️ Image · 🎬 Video · 🎙️ Audio · 📖 Story) keeps the same right rail:
-filled-band **Agent flow** Sankey diagram with 🖥️ **Console** log below it
+the same **Agent flow** Sankey diagram + avatar editor with 🖥️ **Console** log below it
 (resizable divider kept, refreshed on entering Media Studio); only the
 animated avatar is General Chat only and hides in Media Studio. App-shell layout: only the chat output
 scrolls, ✦ Refine (4 options per category) and the multiline composer

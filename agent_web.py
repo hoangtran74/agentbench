@@ -2034,17 +2034,18 @@ AGENT_AVATAR_CHARACTERS = {"bot": "🤖", "owl": "🦉", "fox": "🦊",
 AGENT_AVATAR_ACCESSORIES = {"none": "", "sunglasses": "🕶️", "headset": "🎧",
                             "cap": "🧢", "star": "⭐"}
 AGENT_AVATAR_COLOR_NAMES = {"blue": "#1f6feb", "purple": "#8957e5",
-                            "orange": "#bc4c00", "green": "#238636",
-                            "pink": "#a40e4c", "teal": "#0a7ea4"}
+                            "green": "#238636", "orange": "#db6d28",
+                            "pink": "#bf3989", "teal": "#1b7c83"}
 AGENT_AVATAR_CHARACTER_DEFAULTS = {
     "analyst": ("bot", "blue"), "ancestry_helper": ("owl", "purple"),
     "coder": ("fox", "green"), "default": ("cat", "orange"),
     "git_deployer_agent": ("astronaut", "teal"), "director": ("wizard", "purple"),
     "internet_access_agent": ("wizard", "pink"), "reporter": ("bot", "blue"),
 }
-AGENT_AVATAR_COLORS = ["#1f6feb", "#8957e5", "#d29922", "#238636", "#da3633",
-                       "#2da44e", "#bc4c00", "#8250df", "#0a7ea4", "#a40e4c",
-                       "#57606a", "#1a7f37"]
+AGENT_AVATAR_COLORS = ["#1f6feb", "#8957e5", "#238636", "#db6d28",
+                       "#bf3989", "#1b7c83", "#d29922", "#da3633",
+                       "#2da44e", "#bc4c00", "#8250df", "#0a7ea4",
+                       "#a40e4c", "#57606a", "#1a7f37"]
 AGENT_AVATAR_DEFAULTS = {
     "default": ("🤖", "#1f6feb"),
     "analyst": ("🔎", "#8957e5"),
@@ -2200,6 +2201,77 @@ FLOW_LINKS = {}  # (source, target) -> count; sources/targets like "you", "route
 LAST_ROUTE = {"agent_id": None, "agent_name": None, "reason": None, "message": None, "at": None}
 DIRECTOR_RUNS = 0
 FLOW_LOCK = threading.Lock()
+# Preview parity: flow counts/links/last route survive a restart or
+# container recreate (the preview keeps them server-side), instead of
+# resetting every node to Idle · 0. Stored in the state volume
+# (AGENTBENCH_STATE_DIR=/app/state in Docker), never in the tracked
+# workspace, so runtime counts cannot be committed by accident.
+FLOW_STATE_PATH = os.path.join(
+    _derive_dir("AGENTBENCH_STATE_DIR", ".agentbench"), "agent_flow.json")
+
+
+def _flow_clean_counts(raw) -> dict:
+    out = {}
+    if isinstance(raw, dict):
+        for k, v in list(raw.items())[:200]:
+            try:
+                n = int(v)
+            except Exception:
+                continue
+            if n > 0:
+                out[str(k)[:80]] = min(n, 1000000000)
+    return out
+
+
+def _load_flow_state():
+    try:
+        with open(FLOW_STATE_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return
+    if not isinstance(data, dict):
+        return
+    counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
+    FLOW_COUNTS["agents"] = _flow_clean_counts(counts.get("agents"))
+    FLOW_COUNTS["outcomes"] = _flow_clean_counts(counts.get("outcomes"))
+    links = data.get("links")
+    if isinstance(links, list):
+        for row in links[:500]:
+            if not isinstance(row, dict):
+                continue
+            src, tgt = str(row.get("source") or "")[:80], str(row.get("target") or "")[:80]
+            try:
+                value = int(row.get("value") or 0)
+            except Exception:
+                continue
+            if src and tgt and value > 0:
+                FLOW_LINKS[(src, tgt)] = min(value, 1000000000)
+    last = data.get("last_route")
+    if isinstance(last, dict):
+        for key in LAST_ROUTE:
+            value = last.get(key)
+            LAST_ROUTE[key] = str(value)[:200] if value else None
+
+
+def _save_flow_state_locked():
+    """Persist flow state; caller holds FLOW_LOCK. Best effort only."""
+    try:
+        os.makedirs(os.path.dirname(FLOW_STATE_PATH), exist_ok=True)
+        payload = {
+            "counts": FLOW_COUNTS,
+            "links": [{"source": s, "target": t, "value": v}
+                      for (s, t), v in sorted(FLOW_LINKS.items())],
+            "last_route": LAST_ROUTE,
+        }
+        tmp = FLOW_STATE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp, FLOW_STATE_PATH)
+    except Exception as e:
+        log_console("FLOW", f"Could not save agent flow state: {e}")
+
+
+_load_flow_state()
 
 
 def _flow_bump(link):
@@ -2218,6 +2290,7 @@ def record_route(agent_id: str, reason: str, message: str, outcome: str = None):
             "at": datetime.now().strftime("%H:%M:%S")})
         if outcome:
             record_outcome_locked(agent_id, outcome)
+        _save_flow_state_locked()
 
 
 def record_outcome_locked(agent_id: str, outcome: str):
@@ -2228,6 +2301,7 @@ def record_outcome_locked(agent_id: str, outcome: str):
 def record_outcome(agent_id: str, outcome: str):
     with FLOW_LOCK:
         record_outcome_locked(agent_id, outcome)
+        _save_flow_state_locked()
 
 
 def record_director_outcome(outcome: str):
@@ -2235,6 +2309,7 @@ def record_director_outcome(outcome: str):
     with FLOW_LOCK:
         FLOW_COUNTS["outcomes"][outcome] = FLOW_COUNTS["outcomes"].get(outcome, 0) + 1
         _flow_bump(("director", f"out:{outcome}"))
+        _save_flow_state_locked()
 
 
 def flow_snapshot() -> dict:
@@ -2254,7 +2329,9 @@ def flow_snapshot() -> dict:
     # no Director node, no Director ribbons, no approval-outcome nodes.
     # The Director tab itself is unchanged.
     links = [l for l in links if l["source"] != "director"
-             and l["target"] != "agent:director"]
+             and l["target"] != "agent:director"
+             and l["target"] not in ("out:audio", "out:approved",
+                                     "out:rejected")]
     nodes = []
     nodes.append({"id": "you", "label": "You",
                   "status": "Active" if sum(agent_counts.values()) else "Idle",
@@ -2267,7 +2344,9 @@ def flow_snapshot() -> dict:
             continue  # Director is not a Sankey node (preview parity)
         nodes.append({"id": f"agent:{aid}", "agent_id": aid, "label": ag["name"],
                       "avatar_icon": ag.get("avatar_icon") or agent_avatar(aid)[0],
-                      "avatar_color": ag.get("avatar_color") or agent_avatar(aid)[1],
+                      "avatar_color": AGENT_AVATAR_COLOR_NAMES.get(
+                          ag.get("avatar_color_name") or "",
+                          ag.get("avatar_color") or agent_avatar(aid)[1]),
                       "avatar_character": ag.get("avatar_character") or agent_avatar_full(aid)["character"],
                       "avatar_color_name": ag.get("avatar_color_name") or agent_avatar_full(aid)["color_name"],
                       "avatar_accessory": ag.get("avatar_accessory") or "none",
@@ -2275,8 +2354,8 @@ def flow_snapshot() -> dict:
                       "status": "Active" if last_route.get("agent_id") == aid else "Idle",
                       "count": agent_counts.get(aid, 0)})
     for outcome, label in FLOW_OUTCOME_LABELS.items():
-        if outcome in ("approved", "rejected"):
-            continue  # Director approval outcomes are not in the diagram
+        if outcome in ("audio", "approved", "rejected"):
+            continue  # preview outcome column: Text/Image/Video/Actual only
         nodes.append({"id": f"out:{outcome}", "label": label,
                       "status": "Active" if outcome_counts.get(outcome, 0) else "Idle",
                       "count": outcome_counts.get(outcome, 0)})
@@ -4590,6 +4669,7 @@ def _run_actual_video_job(job_id: str):
             json.dump(meta, f, indent=2)
         with VIDEO_JOBS_LOCK:
             job.update({"status": "ready", "video_path": rel, "error": None})
+        record_outcome("default", "actual_video")
         log_console("VIDEO", f"Actual video ready: {rel} (from {job['preview_path']})")
     except Exception as e:
         _kind, _msg = format_provider_error(e, "genai", VIDEO_MODEL)
@@ -4631,6 +4711,7 @@ def _run_actual_video_job(job_id: str):
                 with VIDEO_JOBS_LOCK:
                     job.update({"status": "ready", "video_path": rel,
                                 "error": None, "note": note})
+                record_outcome("default", "actual_video")
                 log_console("VIDEO", f"Local media_studio video ready: {rel}")
                 return
             except Exception as le:

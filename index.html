@@ -169,7 +169,7 @@
         .dir-session-sidebar .session-rows { max-height: 420px; }
         @media (max-width: 680px) { .dir-chat-layout { grid-template-columns: 1fr; } }
         /* Session list: resizable divider, project-folder sections (tenth batch) */
-        .dc-layout { grid-template-columns: var(--session-width, 252px) 6px minmax(0, 1fr) 8px var(--flow-width, 350px); }
+        .dc-layout { grid-template-columns: var(--session-width, 252px) 6px minmax(0, 1fr) 14px var(--flow-width, 350px); }
         .session-resizer { width: 8px; cursor: col-resize; background: transparent; border: none; padding: 0; }
         .session-resizer:hover, .session-resizer:focus { background: #1f6feb55; outline: none; }
         .session-resizer.dragging { background: #1f6feb; }
@@ -263,10 +263,41 @@
         .agent-avatar-head button { font-size: 12px; padding: 3px 9px; }
         .agent-avatar-circle { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px; border: 2px solid #30363d; }
         .sankey-agent-node { cursor: pointer; outline: none; }
-        .sankey-agent-node:focus-visible .sankey-node-bar { stroke: #58a6ff; stroke-width: 2; }
+        .sankey-agent-node:focus-visible .flow-node-ring { opacity: 1 !important; stroke-dasharray: 4 3; }
         .sankey-agent-node:hover .sankey-node-bar { stroke: #e6edf3; stroke-width: 1.5; }
-        .sankey-avatar-edit { cursor: pointer; }
+        .sankey-avatar-edit { cursor: pointer; opacity: 0; transition: opacity .12s; }
+        .sankey-agent-node:hover .sankey-avatar-edit,
+        .sankey-agent-node:focus-visible .sankey-avatar-edit { opacity: 1; }
         .sankey-avatar-edit:hover circle { stroke: #58a6ff; }
+        .flow-card { padding: 16px; background:#161b22; border:1px solid #30363d; }
+        .flow-card-head { display:flex; justify-content:space-between; align-items:center; margin:0 0 12px; }
+        .flow-card h3 { margin:0; font-size:14px; font-weight:650; letter-spacing:.01em; }
+        .flow-saving { color:#8b949e; font-size:12px; }
+        .flow-empty { color:#8b949e; font-size:13px; margin-top:10px; }
+        .sankey-wrap text { font-family: inherit; }
+        .flow-dash .card { margin-bottom:16px; }
+        .agent-avatar-picker { display:block; border:0; border-top:1px solid #30363d; border-radius:0; background:transparent; padding:16px 0 0; margin-top:16px; }
+        .flow-editor-head { display:flex; gap:12px; align-items:center; }
+        .flow-editor-avatar { position:relative; flex:none; width:56px; height:56px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:30px; background:#0d1117; border:2.5px solid #30363d; }
+        .flow-editor-avatar .flow-editor-dot { position:absolute; right:1px; bottom:1px; width:11px; height:11px; border-radius:50%; border:2px solid #161b22; }
+        .flow-editor-name { font-size:15px; font-weight:650; }
+        .flow-editor-status { color:#8b949e; font-size:12px; margin-top:2px; }
+        .flow-follow { background:none; border:0; color:#58a6ff; padding:0; margin-top:10px; cursor:pointer; font-size:13px; }
+        .flow-editor-label { margin:14px 0 8px; font-size:13px; font-weight:600; }
+        .flow-character-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+        .flow-character-grid button { display:flex; flex-direction:column; align-items:center; gap:3px; padding:8px 4px; border-radius:9px; background:#0d1117; border:1px solid #30363d; color:#e6edf3; cursor:pointer; font-size:12px; }
+        .flow-character-grid button.current { border-color:#58a6ff; background:rgba(88,166,255,.14); }
+        .flow-character-grid .flow-character-icon { font-size:28px; line-height:1; }
+        .flow-colour-toggle { background:none; border:0; color:#e6edf3; padding:0; margin-top:14px; cursor:pointer; font-size:13px; font-weight:600; }
+        .flow-colour-row { display:flex; align-items:center; gap:10px; margin-top:10px; flex-wrap:wrap; }
+        .flow-colour-row .avatar-color-choice { width:36px; height:36px; border-radius:50%; color:#fff; font-weight:700; }
+        .flow-accessory-row { display:flex; gap:7px; flex-wrap:wrap; margin-top:10px; }
+        .flow-accessory-row button { border-radius:999px; }
+        .flow-accessory-row button.current { border-color:#58a6ff; color:#58a6ff; }
+        .flow-reset { background:none; border:0; color:#58a6ff; padding:0; margin-top:12px; cursor:pointer; font-size:13px; }
+        .dc-divider { width:14px; }
+        .dc-divider::after { left:6px; width:5px; height:64px; top:50%; bottom:auto; transform:translateY(-50%); border-radius:999px; background:#30363d; }
+        .dc-divider:hover::after, .dc-divider:focus-visible::after { background:#58a6ff; }
         .agent-avatar-picker { display: none; border: 1px solid #30363d; border-radius: 8px; background: #0d1117; padding: 9px 10px; margin-top: 8px; }
         .agent-avatar-picker.open { display: block; }
         .agent-avatar-picker h4 { margin: 0 0 6px; font-size: 13px; }
@@ -704,7 +735,6 @@ nav button{border-radius:8px;padding:7px 13px}
 .va-autosend input{width:auto;margin:0}
 .va-caption{text-align:left}
 .flow-dash .card{background:#10161f;border:1px solid #21262d}
-.agent-avatar-bar:has(#agentAvatarHint:empty):not(:has(#agentAvatarClear:not([hidden]))){display:none}
 @media(max-width:900px){.avp-search{margin-left:0}.voice-avatar svg{height:200px}}
 /* ---- Browser-resize responsive layer (2026-12-27) ----
    Stored pane widths are inline custom properties, so they used to
@@ -721,7 +751,7 @@ nav button{flex:none;white-space:nowrap}
 .panel,.card,.dc-layout,.dc-left,.flow-dash,.session-sidebar{min-width:0;max-width:100%}
 img,video,canvas,svg,iframe{max-width:100%}
 input,select,textarea{max-width:100%}
-.dc-layout{grid-template-columns:minmax(200px,min(var(--session-width,252px),24vw)) 6px minmax(0,1fr) 8px minmax(260px,min(var(--flow-width,350px),30vw))}
+.dc-layout{grid-template-columns:minmax(200px,min(var(--session-width,252px),24vw)) 6px minmax(0,1fr) 14px minmax(260px,min(var(--flow-width,350px),30vw))}
 .tw12-apps-split{grid-template-columns:minmax(240px,min(var(--tw12-apps-width,420px),38vw)) 8px minmax(0,1fr)}
 .apps-split{grid-template-columns:minmax(220px,min(var(--apps-list-w,360px),36vw)) 8px minmax(0,1fr)}
 .chat-topbar,.chat-mode-row,.avp-head,.avp-row,.refine-bar,.video-opts,.tw12-row{min-width:0}
@@ -734,7 +764,7 @@ input,select,textarea{max-width:100%}
 .bubble{overflow-wrap:anywhere}
 @media(max-width:1400px){
   main{padding:14px}
-  .dc-layout{grid-template-columns:minmax(200px,min(var(--session-width,252px),22vw)) 6px minmax(0,1fr) 8px minmax(250px,min(var(--flow-width,350px),28vw))}
+  .dc-layout{grid-template-columns:minmax(200px,min(var(--session-width,252px),22vw)) 6px minmax(0,1fr) 14px minmax(250px,min(var(--flow-width,350px),28vw))}
 }
 @media(max-width:1180px){
   /* Centre keeps a usable width: flow rail moves below, full width. */
@@ -1311,15 +1341,13 @@ input,select,textarea{max-width:100%}
                       <label class="va-autosend"><input type="checkbox" id="vaAutoSend" onchange="try{localStorage.setItem('agent-bench-va-autosend',this.checked?'1':'0')}catch(e){}"> Send when I finish speaking</label>
                       <div class="va-caption" id="vaCaption" aria-live="polite"></div>
                     </div>
-                    <div class="card">
-                        <h3 style="margin:0 0 4px;">Agent flow</h3>
-                        <div class="agent-avatar-bar">
-                            <div class="agent-avatar-head">
-                                <span id="agentAvatarHint"></span>
-                                <button type="button" class="secondary" id="agentAvatarClear" onclick="clearFlowAgentSelection()" hidden>Clear selection</button>
-                            </div>
+                    <div class="card flow-card">
+                        <div class="flow-card-head">
+                            <h3>Agent flow</h3>
+                            <span id="flowSaving" class="flow-saving" hidden>Saving…</span>
                         </div>
                         <div class="sankey-wrap" id="sankeyWrap"><div style="color:#8b949e; font-size:13px;">Loading agent flow…</div></div>
+                        <div id="flowEmpty" class="flow-empty" hidden>No flow yet — send a chat message and the ribbons will fill in.</div>
                         <div class="agent-avatar-picker" id="agentAvatarPicker"></div>
                     </div>
                     <div class="card console-card">
@@ -8437,7 +8465,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         // --- Flow dashboard: vertical Sankey (nodes = bar + name + status + count) ---
-        let flowWidth = Math.min(760, Math.max(240, parseInt(localStorage.getItem('agent-bench-flow-width') || '350', 10) || 350));
+        let flowWidth = Math.min(760, Math.max(240, parseInt(localStorage.getItem('agent-bench-dash-width') || localStorage.getItem('agent-bench-flow-width') || '350', 10) || 350));
         const FLOW_COLORS = ['#1f6feb', '#8957e5', '#d29922', '#238636', '#da3633', '#2da44e', '#bc4c00', '#8250df', '#0a7ea4', '#a40e4c', '#57606a', '#1a7f37'];
         function flowColor(id) {
             let h = 0;
@@ -8448,7 +8476,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         const AVATAR_ICON_CHOICES = ['🤖','🔎','📰','🐍','🚀','🌐','🌳','🧠','🛠️','🎨','📊','🧭','🦉','🐙','⭐','💡','🦊','🐱','🧑‍🚀','🧙'];
         const AVATAR_CHARACTERS = {bot:'🤖', owl:'🦉', fox:'🦊', cat:'🐱', astronaut:'🧑‍🚀', wizard:'🧙'};
         const AVATAR_ACCESSORIES = {none:'', sunglasses:'🕶️', headset:'🎧', cap:'🧢', star:'⭐'};
-        const AVATAR_COLOR_NAMES = {blue:'#1f6feb', purple:'#8957e5', orange:'#bc4c00', green:'#238636', pink:'#a40e4c', teal:'#0a7ea4'};
+        const AVATAR_COLOR_NAMES = {blue:'#1f6feb', purple:'#8957e5', green:'#238636', orange:'#db6d28', pink:'#bf3989', teal:'#1b7c83'};
         const AVATAR_CHARACTER_DEFAULTS = {analyst:['bot','blue'], ancestry_helper:['owl','purple'], coder:['fox','green'], default:['cat','orange'], git_deployer_agent:['astronaut','teal'], internet_access_agent:['wizard','pink'], reporter:['bot','blue']};
         const AVATAR_DEFAULTS = {
             default: ['🤖', '#1f6feb'], analyst: ['🔎', '#8957e5'],
@@ -8458,12 +8486,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             ancestry_helper: ['🌳', '#2da44e']
         };
         let lastFlowData = null;
-        let avatarEditAgentId = '';
-        let selectedFlowAgents = new Set();
+        let selectedFlowAgentId = '';
+        let flowSelectionPinned = false;
+        let flowColourOpen = false;
+        let flowAvatarSaving = false;
         try {
-            selectedFlowAgents = new Set(JSON.parse(
-                localStorage.getItem('agent-bench-flow-selected-agents') || '[]'));
-        } catch (e) { selectedFlowAgents = new Set(); }
+            selectedFlowAgentId = localStorage.getItem(
+                'agent-bench-flow-selected-agent') || '';
+            flowSelectionPinned = !!selectedFlowAgentId;
+        } catch (e) { selectedFlowAgentId = ''; }
         function agentAvatarOf(node) {
             const aid = node.agent_id || String(node.id || '').replace(/^agent:/, '');
             const d = AVATAR_DEFAULTS[aid] || ['🤖', flowColor(node.id || aid)];
@@ -8476,81 +8507,111 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 accessoryIcon: AVATAR_ACCESSORIES[accessory],
                 icon: node.avatar_character ? AVATAR_CHARACTERS[character]
                     : (AVATAR_ICON_CHOICES.includes(node.avatar_icon) ? node.avatar_icon : d[0]),
-                color: FLOW_COLORS.includes(String(node.avatar_color || '').toLowerCase())
-                    ? String(node.avatar_color).toLowerCase() : d[1]
+                color: AVATAR_COLOR_NAMES[colorName] || d[1]
             };
         }
         function flowAgentNodes(data) {
             return (data.nodes || []).filter(n => n.id.startsWith('agent:'));
         }
-        function saveFlowAgentSelection() {
-            localStorage.setItem('agent-bench-flow-selected-agents',
-                JSON.stringify([...selectedFlowAgents]));
+        function flowActiveAgentId(data) {
+            const agents = flowAgentNodes(data);
+            const working = agents.find(n =>
+                n.status === 'Working' || n.status === 'Awaiting');
+            if (working) return agentAvatarOf(working).id;
+            const last = data.last_route?.agent_id;
+            if (last && agents.some(n => agentAvatarOf(n).id === last)) return last;
+            const active = agents.find(n => n.status === 'Active');
+            if (active) return agentAvatarOf(active).id;
+            return agents.some(n => agentAvatarOf(n).id === 'default')
+                ? 'default' : (agents[0] ? agentAvatarOf(agents[0]).id : '');
         }
-        function toggleFlowAgent(aid) {
-            if (selectedFlowAgents.has(aid)) selectedFlowAgents.delete(aid);
-            else selectedFlowAgents.add(aid);
-            saveFlowAgentSelection();
+        function selectFlowAgent(aid) {
+            selectedFlowAgentId = aid;
+            flowSelectionPinned = true;
+            try {
+                localStorage.setItem('agent-bench-flow-selected-agent', aid);
+            } catch (e) {}
             if (lastFlowData) drawFlow(lastFlowData);
         }
-        function clearFlowAgentSelection() {
-            selectedFlowAgents.clear();
-            saveFlowAgentSelection();
+        function followActiveFlowAgent() {
+            flowSelectionPinned = false;
+            selectedFlowAgentId = '';
+            try {
+                localStorage.removeItem('agent-bench-flow-selected-agent');
+            } catch (e) {}
             if (lastFlowData) drawFlow(lastFlowData);
+        }
+        function toggleFlowColour() {
+            flowColourOpen = !flowColourOpen;
+            renderAgentAvatarPicker();
         }
         function renderAgentAvatars(data) {
-            // The avatar itself lives in the Sankey node (drawFlow); this
-            // only prunes stale selections and updates hint/clear/picker.
             const agents = flowAgentNodes(data);
             const live = new Set(agents.map(n => agentAvatarOf(n).id));
-            let pruned = false;
-            for (const aid of [...selectedFlowAgents]) {
-                if (!live.has(aid)) { selectedFlowAgents.delete(aid); pruned = true; }
+            if (flowSelectionPinned && !live.has(selectedFlowAgentId)) {
+                flowSelectionPinned = false;
+                selectedFlowAgentId = '';
             }
-            if (pruned) saveFlowAgentSelection();
-            const hasSel = selectedFlowAgents.size > 0;
-            const hint = document.getElementById('agentAvatarHint');
-            if (hint) hint.textContent = '';
-            const clearBtn = document.getElementById('agentAvatarClear');
-            if (clearBtn) clearBtn.hidden = !hasSel;
-            if (avatarEditAgentId && live.has(avatarEditAgentId)) {
-                renderAgentAvatarPicker();
+            if (!flowSelectionPinned) {
+                selectedFlowAgentId = flowActiveAgentId(data);
             }
+            renderAgentAvatarPicker();
         }
         function openAgentAvatarPicker(aid) {
-            avatarEditAgentId = avatarEditAgentId === aid ? '' : aid;
-            renderAgentAvatarPicker();
+            selectFlowAgent(aid);
         }
         function renderAgentAvatarPicker(statusText, isError) {
             const picker = document.getElementById('agentAvatarPicker');
             if (!picker) return;
+            const saving = document.getElementById('flowSaving');
+            if (saving) saving.hidden = !flowAvatarSaving;
             const node = lastFlowData
-                ? flowAgentNodes(lastFlowData).find(n => agentAvatarOf(n).id === avatarEditAgentId)
+                ? flowAgentNodes(lastFlowData).find(
+                    n => agentAvatarOf(n).id === selectedFlowAgentId)
                 : null;
-            if (!node) { picker.className = 'agent-avatar-picker'; picker.innerHTML = ''; return; }
+            if (!node) { picker.innerHTML = ''; return; }
             const av = agentAvatarOf(node);
-            picker.className = 'agent-avatar-picker open';
-            picker.innerHTML = `<h4>Change avatar — ${escapeHtml(node.label)}</h4>
-                <div class="picker-label">Character</div>
-                <div class="avatar-choice-row">${Object.entries(AVATAR_CHARACTERS).map(([name, icon]) =>
-                    `<button type="button" class="avatar-icon-choice${name === av.character ? ' current' : ''}"
-                        title="${name}" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_character:'${name}'})">${icon}</button>`).join('')}
+            const activeId = flowActiveAgentId(lastFlowData);
+            const activeNode = flowAgentNodes(lastFlowData).find(
+                n => agentAvatarOf(n).id === activeId);
+            const dotColor = node.status === 'Working'
+                    || node.status === 'Awaiting' ? '#e3b341'
+                : node.status === 'Active' ? '#3fb950'
+                : node.status === 'Failed' ? '#f85149' : '#6e7681';
+            const cap = name => name.charAt(0).toUpperCase() + name.slice(1);
+            picker.innerHTML = `
+                <div class="flow-editor-head">
+                    <div class="flow-editor-avatar" style="border-color:${av.color}">${av.icon}${av.accessoryIcon ? `<span style="position:absolute;right:-2px;top:-4px;font-size:16px">${av.accessoryIcon}</span>` : ''}<span class="flow-editor-dot" style="background:${dotColor}"></span></div>
+                    <div>
+                        <div class="flow-editor-name">${escapeHtml(node.label)}</div>
+                        <div class="flow-editor-status"><span style="color:${dotColor}">●</span> ${escapeHtml(node.status)} · ${node.count || 0} routed</div>
+                    </div>
                 </div>
-                <div class="picker-label">Colour &amp; accessory</div>
-                <div class="avatar-choice-row">${Object.entries(AVATAR_COLOR_NAMES).map(([name, color]) =>
+                ${flowSelectionPinned && activeNode && activeId !== av.id
+                    ? `<button type="button" class="flow-follow" onclick="followActiveFlowAgent()">Follow active agent (${escapeHtml(activeNode.label)})</button>` : ''}
+                <div class="flow-editor-label">Change ${escapeHtml(node.label)}'s avatar</div>
+                <div class="flow-character-grid">${Object.entries(AVATAR_CHARACTERS).map(([name, icon]) =>
+                    `<button type="button" class="${name === av.character ? 'current' : ''}"
+                        onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_character:'${name}'})"><span class="flow-character-icon">${icon}</span><span>${cap(name)}</span></button>`).join('')}
+                </div>
+                <button type="button" class="flow-colour-toggle" aria-expanded="${flowColourOpen}" onclick="toggleFlowColour()">Colour &amp; accessory ${flowColourOpen ? '▾' : '▸'}</button>
+                ${flowColourOpen ? `
+                <div class="flow-colour-row">${Object.entries(AVATAR_COLOR_NAMES).map(([name, color]) =>
                     `<button type="button" class="avatar-color-choice${name === av.colorName ? ' current' : ''}"
-                        title="${name}" style="background:${color};"
-                        onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_color_name:'${name}'})"></button>`).join('')}
+                        title="${cap(name)}" aria-label="${cap(name)}" style="background:${color};"
+                        onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_color_name:'${name}'})">${name === av.colorName ? '✓' : ''}</button>`).join('')}
+                    <span>${cap(av.colorName)}</span>
                 </div>
-                <div class="avatar-choice-row" style="margin-top:5px;">${Object.entries(AVATAR_ACCESSORIES).map(([name, icon]) =>
-                    `<button type="button" class="avatar-icon-choice${name === av.accessory ? ' current' : ''}"
-                        title="${name}" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_accessory:'${name}'})">${icon || '∅'}</button>`).join('')}
-                    <button type="button" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {reset_avatar:true})">Reset to default</button>
+                <div class="flow-accessory-row">${Object.entries(AVATAR_ACCESSORIES).map(([name, icon]) =>
+                    `<button type="button" class="secondary${name === av.accessory ? ' current' : ''}"
+                        onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {avatar_accessory:'${name}'})">${icon ? icon + ' ' : ''}${cap(name)}</button>`).join('')}
                 </div>
-                <div class="picker-status${isError ? ' error' : ''}">${escapeHtml(statusText || `${av.colorName} ${av.character}${av.accessory !== 'none' ? ' with ' + av.accessory : ''} — pick to save immediately.`)}</div>`;
+                <button type="button" class="flow-reset" onclick="saveAgentAvatar('${escapeHtml(av.id)}', '', '', {reset_avatar:true})">Reset to default avatar</button>` : ''}
+                ${statusText ? `<div class="picker-status${isError ? ' error' : ''}">${escapeHtml(statusText)}</div>` : ''}`;
         }
         async function saveAgentAvatar(aid, icon, color, extra) {
-            renderAgentAvatarPicker('Saving avatar…');
+            flowAvatarSaving = true;
+            renderAgentAvatarPicker();
             try {
                 const res = await ownerFetch(`/api/agents/${encodeURIComponent(aid)}/avatar`, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -8560,9 +8621,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (!res.ok || data.error) {
                     throw new Error(data.error || 'Avatar could not be saved.');
                 }
+                flowAvatarSaving = false;
                 await renderFlow();
-                renderAgentAvatarPicker('✓ Avatar saved.');
             } catch (e) {
+                flowAvatarSaving = false;
                 renderAgentAvatarPicker('Avatar not saved: ' + e.message +
                     ' Changing an avatar writes the agent file, so the owner token (🔑 Owner, top) may be needed.', true);
             }
@@ -8570,7 +8632,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function applyFlowWidth() {
             const layout = document.getElementById('dcLayout');
             if (layout) layout.style.setProperty('--flow-width', flowWidth + 'px');
-            localStorage.setItem('agent-bench-flow-width', String(flowWidth));
+            localStorage.setItem('agent-bench-dash-width', String(flowWidth)); localStorage.setItem('agent-bench-flow-width', String(flowWidth));
         }
         function updateRouteLine() {
             fetch('/api/flow').then(r => r.json()).then(data => {
@@ -8582,38 +8644,95 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (el) el.innerText = line;
             }).catch(() => {});
         }
-        // Node geometry for the horizontal Sankey. Every node reserves a
-        // minimum-height slot (28px bar + 8px gap) so its two label lines
-        // (name + status, 11px each) never collide with the next node's,
-        // even when the node is idle (count 0). Height beyond the minimum
-        // is shared out in proportion to routed count (evenly when a whole
-        // column is idle), so active nodes still read as bigger. Diagram
-        // height grows with the tallest column instead of squeezing labels.
-        function flowNodeGeometry(layers, colW, colGap) {
-            const rowH = 52, pad = 6, minH = 44, gap = 8;
-            const maxRows = Math.max(...layers.map(l => l.length));
-            const H = Math.max(120, maxRows * rowH + pad * 2);
-            const avail = H - pad * 2;
-            const geom = {}; // id -> {x, y, h, nameY, statusY}
+        // Preview-matched horizontal Sankey geometry: You (blue) ->
+        // Auto Router (green) -> agents (avatar badge + name/status)
+        // -> outcomes (Text/Image/Video/Actual). Columns sit at the
+        // preview's proportions, not four equal boxes: the agent
+        // label column is the wide one, You/Router labels sit low
+        // beside their tall bars, and outcome labels sit right of
+        // their bars. Rows are tall enough that name + status never
+        // collide; extra height follows routed count.
+        const FLOW_OUTCOME_COLORS = {text:'#6e7681', image:'#238636',
+            video_preview:'#8957e5', actual_video:'#bc8cff'};
+        function flowNodeColor(n) {
+            if (n.id === 'you') return '#58a6ff';
+            if (n.id === 'router') return '#3fb950';
+            if (n.id.startsWith('agent:')) return agentAvatarOf(n).color;
+            if (n.id.startsWith('out:')) {
+                return FLOW_OUTCOME_COLORS[n.id.slice(4)] || flowColor(n.id);
+            }
+            return flowColor(n.id);
+        }
+        function flowNodeGeometry(layers, totalW) {
+            // Preview measurements: 12px bars, agent min-height 30/gap
+            // 10, other min 14/gap 18, height grows with agent count
+            // (390px at 8 agents), column gaps split the free space
+            // 22% / 26% / 52%, outcome labels 62-104px.
+            const agentCount = layers[2]?.length || 0;
+            const outcomeCount = layers[3]?.length || 0;
+            const H = Math.max(190, agentCount * 48 - 10,
+                               outcomeCount * 40 - 18) + 16;
+            const barW = 12;
+            const outcomeLabelW = Math.max(62, Math.min(104, totalW - 260));
+            const free = Math.max(60, totalW - 4 * barW - outcomeLabelW);
+            const gaps = [free * 0.22, free * 0.26, free * 0.52];
+            const xs = [0,
+                        barW + gaps[0],
+                        2 * barW + gaps[0] + gaps[1],
+                        totalW - barW - outcomeLabelW];
+            const geom = {};
             layers.forEach((layer, li) => {
-                const x = li * (colW + colGap);
+                const x = Math.round(xs[li] ?? 0);
+                const minH = li === 2 ? 30 : 14;
+                const gap = li === 2 ? 10 : 18;
+                const iconR = 14;
+                const labelX = li === 2 ? x + barW + iconR + 6 : x + barW + 6;
+                const labelW = li === 3 ? outcomeLabelW - 6
+                    : li === 2 ? Math.max(36, xs[3] - labelX - 6)
+                    : Math.max(28, (gaps[li] || 40) - 8);
+                const place = (n, y, h) => {
+                    geom[n.id] = {x, y, h, barW, labelX, labelW,
+                                  iconCx: x + barW, iconR};
+                };
                 if (layer.length === 1) {
-                    const h = Math.max(minH, avail * 0.8);
-                    const y = pad + (avail - h) / 2;
-                    geom[layer[0].id] = { x, y, h, nameY: y + h / 2 - 2, statusY: y + h / 2 + 11 };
+                    place(layer[0], 8, H - 16);
                     return;
                 }
-                const total = layer.reduce((s, n) => s + (n.count || 0), 0);
-                const extra = Math.max(0, avail - (layer.length * minH + (layer.length - 1) * gap));
-                let y = pad;
+                const avail = H - 16;
+                const total = layer.reduce((sum, n) => sum + (n.count || 0), 0);
+                const extra = Math.max(0,
+                    avail - (layer.length * minH + (layer.length - 1) * gap));
+                let y = 8;
                 layer.forEach(n => {
-                    const share = total > 0 ? (n.count || 0) / total : 1 / layer.length;
+                    const share = total > 0 ? (n.count || 0) / total : 0;
                     const h = minH + extra * share;
-                    geom[n.id] = { x, y, h, nameY: y + h / 2 - 2, statusY: y + h / 2 + 11 };
+                    place(n, y, h);
                     y += h + gap;
                 });
             });
-            return { geom, H };
+            return {geom, H};
+        }
+        function flowWrapLabel(label, labelW, charW) {
+            const maxChars = Math.max(4, Math.floor(labelW / charW));
+            const words = String(label).split(/\s+/).filter(Boolean);
+            const lines = [];
+            let cur = '';
+            for (const w of words) {
+                if (cur && (cur + ' ' + w).length > maxChars) {
+                    lines.push(cur); cur = w;
+                } else cur = cur ? cur + ' ' + w : w;
+            }
+            if (cur) lines.push(cur);
+            if (lines.length > 2) {
+                const second = lines.slice(1).join(' ');
+                lines.length = 2;
+                lines[1] = second.length > maxChars
+                    ? second.slice(0, Math.max(1, maxChars - 1)).trimEnd() + '…'
+                    : second;
+            }
+            return lines.map(line => line.length > maxChars
+                ? line.slice(0, Math.max(1, maxChars - 1)).trimEnd() + '…'
+                : line);
         }
         async function renderFlow() {
             let data;
@@ -8630,71 +8749,76 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             renderAgentAvatars(data);
             const nodes = data.nodes || [];
             const links = data.links || [];
-            // Nodes (with agent icons) render even before any flow exists,
-            // so agents can be selected/customised straight away.
             const byId = {};
             nodes.forEach(n => byId[n.id] = n);
-            // Horizontal Sankey: You → Auto Router → agents → outcomes, left to right.
-            // Agents that can work simultaneously are stacked vertically in one column.
-            // The Director is not in the diagram (its tab still shows runs/approvals).
+            const order = {};
+            nodes.forEach((n, i) => order[n.id] = i);
+            // Horizontal Sankey: You -> Auto Router -> agents ->
+            // outcomes, left to right. Director is not in the diagram.
             const layers = [
                 nodes.filter(n => n.id === 'you'),
                 nodes.filter(n => n.id === 'router'),
                 nodes.filter(n => n.id.startsWith('agent:')),
                 nodes.filter(n => n.id.startsWith('out:'))
             ].filter(l => l.length);
-            // Fit the rail exactly: no horizontal scroll at default
-            // width; names wrap fully inside their column.
-            const totalW = Math.max(260, wrap.clientWidth || (flowWidth - 28));
-            const colGap = Math.max(10, Math.round(totalW * 0.035));
-            const colW = (totalW - (layers.length - 1) * colGap) / layers.length;
-            const { geom, H } = flowNodeGeometry(layers, colW, colGap);
+            const totalW = Math.max(220, wrap.clientWidth || (flowWidth - 32));
+            const {geom, H} = flowNodeGeometry(layers, totalW);
             const ns = 'http://www.w3.org/2000/svg';
             const svg = document.createElementNS(ns, 'svg');
             svg.setAttribute('viewBox', `0 0 ${totalW} ${H}`);
             svg.setAttribute('role', 'img');
             svg.setAttribute('aria-label', 'Agent flow Sankey diagram');
-            // Ribbons (links) first, so nodes draw on top. Ribbon height is
-            // proportional to the real routed count at each end.
+            const mk = (tag, attrs, text) => {
+                const el = document.createElementNS(ns, tag);
+                for (const [k, v] of Object.entries(attrs || {})) {
+                    el.setAttribute(k, v);
+                }
+                if (text !== undefined) el.textContent = text;
+                return el;
+            };
+            // Filled ribbons first, so bars/badges/labels draw on top.
+            // Ribbon height is proportional to the real routed count
+            // at each end, stacked in node order (no lexical crossing).
             links.forEach(l => {
                 const src = geom[l.source], tgt = geom[l.target];
                 if (!src || !tgt) return;
-                const sOut = links.filter(x => x.source === l.source).reduce((a, x) => a + x.value, 0) || 1;
-                const tIn = links.filter(x => x.target === l.target).reduce((a, x) => a + x.value, 0) || 1;
-                const sBefore = links.filter(x => x.source === l.source && x.target < l.target).reduce((a, x) => a + x.value, 0);
-                const tBefore = links.filter(x => x.target === l.target && x.source < l.source).reduce((a, x) => a + x.value, 0);
-                const y0a = src.y + (sBefore / sOut) * src.h, y0b = src.y + ((sBefore + l.value) / sOut) * src.h;
-                const y1a = tgt.y + (tBefore / tIn) * tgt.h, y1b = tgt.y + ((tBefore + l.value) / tIn) * tgt.h;
-                const x0 = src.x + colW, x1 = tgt.x, xm = (x0 + x1) / 2;
-                const path = document.createElementNS(ns, 'path');
-                path.setAttribute('d', `M ${x0} ${y0a} C ${xm} ${y0a}, ${xm} ${y1a}, ${x1} ${y1a} L ${x1} ${y1b} C ${xm} ${y1b}, ${xm} ${y0b}, ${x0} ${y0b} Z`);
-                // Ribbon colour follows the agent it belongs to (avatar colour);
-                // with a selection active, other agents' ribbons dim right down.
+                const outLinks = links.filter(x => x.source === l.source)
+                    .sort((a, b) => (order[a.target] ?? 0) - (order[b.target] ?? 0));
+                const inLinks = links.filter(x => x.target === l.target)
+                    .sort((a, b) => (order[a.source] ?? 0) - (order[b.source] ?? 0));
+                const sOut = outLinks.reduce((a, x) => a + x.value, 0) || 1;
+                const tIn = inLinks.reduce((a, x) => a + x.value, 0) || 1;
+                const sBefore = outLinks.slice(0, outLinks.indexOf(l))
+                    .reduce((a, x) => a + x.value, 0);
+                const tBefore = inLinks.slice(0, inLinks.indexOf(l))
+                    .reduce((a, x) => a + x.value, 0);
+                const y0a = src.y + (sBefore / sOut) * src.h;
+                const y0b = src.y + ((sBefore + l.value) / sOut) * src.h;
+                const y1a = tgt.y + (tBefore / tIn) * tgt.h;
+                const y1b = tgt.y + ((tBefore + l.value) / tIn) * tgt.h;
+                const x0 = src.x + src.barW, x1 = tgt.x, xm = (x0 + x1) / 2;
                 const linkAgent = l.source.startsWith('agent:') ? byId[l.source]
                     : l.target.startsWith('agent:') ? byId[l.target] : null;
-                path.setAttribute('fill', linkAgent ? agentAvatarOf(linkAgent).color : flowColor(l.source));
-                const linkDimmed = selectedFlowAgents.size > 0 && linkAgent
-                    && !selectedFlowAgents.has(agentAvatarOf(linkAgent).id);
-                path.setAttribute('opacity', linkDimmed ? '0.06'
-                    : selectedFlowAgents.size > 0 && linkAgent ? '0.8' : '0.72');
-                const title = document.createElementNS(ns, 'title');
-                title.textContent = `${byId[l.source]?.label || l.source} → ${byId[l.target]?.label || l.target}: ${l.value}`;
-                path.appendChild(title);
+                const path = mk('path', {
+                    d: `M ${x0} ${y0a} C ${xm} ${y0a}, ${xm} ${y1a}, ${x1} ${y1a} L ${x1} ${y1b} C ${xm} ${y1b}, ${xm} ${y0b}, ${x0} ${y0b} Z`,
+                    fill: linkAgent ? agentAvatarOf(linkAgent).color
+                                    : flowNodeColor(byId[l.source] || {id: l.source}),
+                    opacity: '0.32'
+                });
+                path.appendChild(mk('title', {},
+                    `${byId[l.source]?.label || l.source} → ${byId[l.target]?.label || l.target}: ${l.value}`));
                 svg.appendChild(path);
             });
-            // Nodes: coloured bar + name + status dot/word + count (no
-            // descriptions). An agent's icon is part of its node: the bar
-            // widens into an avatar badge with the icon centred in it, the
-            // whole node click toggles selection, and its ✎ badge opens
-            // the avatar picker.
+            // Nodes: preview style -- tall coloured bar, circular
+            // avatar badge for agents (status dot on the badge, ✎ on
+            // hover/focus), name + status beside it, no descriptions.
             Object.entries(geom).forEach(([id, g]) => {
                 const n = byId[id];
                 const isAgent = id.startsWith('agent:');
                 const av = isAgent ? agentAvatarOf(n) : null;
-                const isSelected = isAgent && selectedFlowAgents.has(av.id);
-                const isDimmed = selectedFlowAgents.size > 0 && isAgent && !isSelected;
-                const group = document.createElementNS(ns, 'g');
-                group.setAttribute('opacity', isDimmed ? '0.22' : '1');
+                const isSelected = isAgent && av.id === selectedFlowAgentId;
+                const isActive = n.status === 'Active' || n.status === 'Working';
+                const group = mk('g', {});
                 if (isAgent) {
                     group.setAttribute('class', 'sankey-agent-node');
                     group.setAttribute('tabindex', '0');
@@ -8702,113 +8826,109 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     group.setAttribute('aria-pressed', String(isSelected));
                     group.setAttribute('aria-label',
                         `${isSelected ? 'Deselect' : 'Select'} ${n.label} (${n.status} · ${n.count})`);
-                    group.addEventListener('click', () => toggleFlowAgent(av.id));
+                    group.addEventListener('click', () => selectFlowAgent(av.id));
                     group.addEventListener('keydown', e => {
                         if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault(); toggleFlowAgent(av.id);
+                            e.preventDefault(); selectFlowAgent(av.id);
                         } else if (e.key.toLowerCase() === 'e') {
                             e.preventDefault(); openAgentAvatarPicker(av.id);
                         }
                     });
                 }
-                const barW = isAgent ? Math.min(42, colW * 0.62) : Math.max(14, colW * 0.5);
-                const bar = document.createElementNS(ns, 'rect');
-                bar.setAttribute('class', 'sankey-node-bar');
-                bar.setAttribute('x', g.x); bar.setAttribute('y', g.y);
-                bar.setAttribute('width', barW);
-                bar.setAttribute('height', Math.max(2, g.h));
-                bar.setAttribute('rx', isAgent ? 9 : 4);
-                bar.setAttribute('fill', av ? av.color : flowColor(id));
-                if (isSelected) {
-                    bar.setAttribute('stroke', '#e6edf3');
-                    bar.setAttribute('stroke-width', '2');
-                }
-                group.appendChild(bar);
-                const labelX = g.x + barW + 8;
                 if (isAgent) {
-                    const iconEl = document.createElementNS(ns, 'text');
-                    iconEl.setAttribute('x', g.x + barW / 2);
-                    iconEl.setAttribute('y', g.y + g.h / 2);
-                    iconEl.setAttribute('text-anchor', 'middle');
-                    iconEl.setAttribute('dominant-baseline', 'central');
-                    iconEl.setAttribute('font-size', '15');
-                    iconEl.setAttribute('class', 'sankey-node-icon');
-                    iconEl.textContent = av.icon;
-                    group.appendChild(iconEl);
+                    group.appendChild(mk('rect', {
+                        class: 'flow-node-ring', x: g.x - 3, y: g.y + 1,
+                        width: (g.labelX + g.labelW) - g.x + 6,
+                        height: Math.max(10, g.h - 2), rx: 8, fill: 'none',
+                        stroke: '#58a6ff', 'stroke-width': 2,
+                        opacity: isSelected ? '1' : '0'
+                    }));
+                }
+                group.appendChild(mk('rect', {
+                    class: 'sankey-node-bar', x: g.x, y: g.y,
+                    width: g.barW, height: Math.max(2, g.h), rx: 3,
+                    fill: flowNodeColor(n),
+                    opacity: n.count > 0 ? '0.9' : isSelected ? '0.65' : '0.4'
+                }));
+                const cy = g.y + g.h / 2;
+                if (isAgent) {
+                    group.appendChild(mk('circle', {
+                        cx: g.iconCx, cy, r: g.iconR, fill: '#161b22',
+                        stroke: av.color, 'stroke-width': 2
+                    }));
+                    group.appendChild(mk('text', {
+                        x: g.iconCx, y: cy, 'text-anchor': 'middle',
+                        'dominant-baseline': 'central',
+                        'font-size': 15,
+                        class: 'sankey-node-icon'
+                    }, av.icon));
                     if (av.accessoryIcon) {
-                        const accEl = document.createElementNS(ns, 'text');
-                        accEl.setAttribute('x', g.x + barW - 4);
-                        accEl.setAttribute('y', g.y + g.h - 5);
-                        accEl.setAttribute('text-anchor', 'middle');
-                        accEl.setAttribute('font-size', '9');
-                        accEl.setAttribute('class', 'sankey-node-accessory');
-                        accEl.textContent = av.accessoryIcon;
-                        group.appendChild(accEl);
+                        group.appendChild(mk('text', {
+                            x: g.iconCx + g.iconR - 2, y: cy - g.iconR + 3,
+                            'text-anchor': 'middle', 'font-size': 10,
+                            class: 'sankey-node-accessory'
+                        }, av.accessoryIcon));
                     }
-                    // ✎ badge on the node's top-right corner.
-                    const edit = document.createElementNS(ns, 'g');
-                    edit.setAttribute('class', 'sankey-avatar-edit');
-                    edit.setAttribute('role', 'button');
-                    edit.setAttribute('aria-label', `Change ${n.label} avatar`);
-                    const editBg = document.createElementNS(ns, 'circle');
-                    editBg.setAttribute('cx', g.x + barW); editBg.setAttribute('cy', g.y + 1);
-                    editBg.setAttribute('r', 7.5);
-                    editBg.setAttribute('fill', '#161b22');
-                    editBg.setAttribute('stroke', '#30363d');
-                    edit.appendChild(editBg);
-                    const editTxt = document.createElementNS(ns, 'text');
-                    editTxt.setAttribute('x', g.x + barW); editTxt.setAttribute('y', g.y + 1);
-                    editTxt.setAttribute('text-anchor', 'middle');
-                    editTxt.setAttribute('dominant-baseline', 'central');
-                    editTxt.setAttribute('font-size', '9');
-                    editTxt.setAttribute('fill', '#8b949e');
-                    editTxt.textContent = '✎';
-                    edit.appendChild(editTxt);
-                    edit.addEventListener('click', e => {
-                        e.stopPropagation(); openAgentAvatarPicker(av.id);
-                    });
-                    group.appendChild(edit);
+                    group.appendChild(mk('circle', {
+                        cx: g.iconCx + g.iconR - 2, cy: cy + g.iconR - 2,
+                        r: 4, stroke: '#161b22', 'stroke-width': 1.4,
+                        fill: n.status === 'Working' || n.status === 'Awaiting' ? '#e3b341'
+                            : n.status === 'Failed' ? '#f85149'
+                            : isActive ? '#3fb950' : '#6e7681'
+                    }));
                 }
-                const nameEl = document.createElementNS(ns, 'text');
-                nameEl.setAttribute('fill', '#e6edf3'); nameEl.setAttribute('font-size', '10');
-                if (isSelected) nameEl.setAttribute('font-weight', '700');
-                // Wrap the full name inside its column (never clipped,
-                // never forcing horizontal scroll).
-                const maxChars = Math.max(6, Math.floor((colW - (labelX - g.x) - 2) / 5.4));
-                const words = String(n.label).split(/\s+/);
-                const lines = []; let cur = '';
-                for (const w of words) {
-                    if (cur && (cur + ' ' + w).length > maxChars) { lines.push(cur); cur = w; }
-                    else cur = cur ? cur + ' ' + w : w;
-                }
-                if (cur) lines.push(cur);
+                const lines = flowWrapLabel(n.label, g.labelW, 5.2);
+                const nameEl = mk('text', {
+                    fill: isSelected ? '#58a6ff' : '#e6edf3',
+                    'font-size': 9.5, 'font-weight': isSelected ? 700 : 600
+                });
+                const lowLabel = id === 'you' || id === 'router';
+                const nameBaseY = lowLabel
+                    ? H - 30 - (lines.length - 1) * 11
+                    : cy - 2 - (lines.length - 1) * 5.5;
                 lines.forEach((line, li) => {
-                    const t = document.createElementNS(ns, 'tspan');
-                    t.setAttribute('x', labelX);
-                    t.setAttribute('y', g.y + 13 + li * 11);
-                    t.textContent = line;
-                    nameEl.appendChild(t);
+                    nameEl.appendChild(mk('tspan',
+                        {x: g.labelX, y: nameBaseY + li * 11}, line));
                 });
                 group.appendChild(nameEl);
-                const statusY = g.y + g.h - 6;
-                const dot = document.createElementNS(ns, 'circle');
-                dot.setAttribute('cx', labelX + 3); dot.setAttribute('cy', statusY - 4); dot.setAttribute('r', 3.5);
-                dot.setAttribute('fill', n.status === 'Working' ? '#f85149' : n.status === 'Active' ? '#3fb950' : n.status === 'Failed' ? '#f85149' : '#8b949e');
-                group.appendChild(dot);
-                const st = document.createElementNS(ns, 'text');
-                st.setAttribute('x', labelX + 10); st.setAttribute('y', statusY);
-                st.setAttribute('fill', '#8b949e'); st.setAttribute('font-size', '11');
-                st.textContent = `${n.status} · ${n.count}`;
+                const statusText = n.count > 0 && id !== 'you' && id !== 'router'
+                    ? `${n.status} · ${n.count}` : n.status;
+                const statusLines = flowWrapLabel(statusText, g.labelW, 4.7);
+                const st = mk('text', {
+                    x: g.labelX,
+                    y: lowLabel ? H - 13 : cy + 10 + (lines.length - 1) * 5.5,
+                    'font-size': 8.5,
+                    fill: n.status === 'Working' || n.status === 'Awaiting' ? '#e3b341'
+                        : isActive ? '#3fb950'
+                        : n.status === 'Failed' ? '#f85149' : '#8b949e'
+                }, statusLines[0] || statusText);
                 group.appendChild(st);
-                const title = document.createElementNS(ns, 'title');
-                title.textContent = isAgent
-                    ? `${n.label} — ${n.status} · ${n.count}. Click node to ${isSelected ? 'deselect' : 'select'}; ✎ changes avatar.`
-                    : `${n.label} — ${n.status} · ${n.count}`;
-                group.appendChild(title);
+                if (!isAgent) {
+                    const dotY = (lowLabel ? H - 13
+                        : cy + 10 + (lines.length - 1) * 5.5) - 3;
+                    // Status dot only where it fits before the label;
+                    // agent status dot lives on the avatar badge.
+                    if (g.labelW > 44) {
+                        group.insertBefore(mk('circle', {
+                            cx: g.labelX + 2.5, cy: dotY, r: 2.5,
+                            fill: isActive ? '#3fb950' : '#6e7681'
+                        }), st);
+                        st.setAttribute('x', g.labelX + 8);
+                    }
+                }
+                group.appendChild(mk('title', {}, isAgent
+                    ? `${n.label} — ${n.status} · ${n.count} flowed in. Avatar: ${av.colorName} ${av.character}. Tap to select.`
+                    : `${n.label} — ${n.status} · ${n.count} flowed in.`));
                 svg.appendChild(group);
             });
             wrap.innerHTML = '';
             wrap.appendChild(svg);
+            const empty = document.getElementById('flowEmpty');
+            if (empty) empty.hidden = links.length > 0;
+        }
+        function redrawFlow() {
+            if (lastFlowData) drawFlow(lastFlowData);
+            else renderFlow();
         }
         function initFlowResize() {
             applyFlowWidth();
@@ -8823,10 +8943,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (!dragging) return;
                 flowWidth = Math.min(760, Math.max(240, startW + (startX - e.clientX)));
                 applyFlowWidth();
-                renderFlow();
+                redrawFlow();
             });
             divider.addEventListener('pointerup', () => { dragging = false; });
-            divider.addEventListener('dblclick', () => { flowWidth = 350; applyFlowWidth(); renderFlow(); });
+            divider.addEventListener('dblclick', () => {
+                flowWidth = 350; applyFlowWidth(); redrawFlow();
+            });
             divider.addEventListener('keydown', e => {
                 const step = e.shiftKey ? 40 : 10;
                 if (e.key === 'ArrowLeft') { flowWidth = Math.min(760, flowWidth + step); }
@@ -8835,10 +8957,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 else return;
                 e.preventDefault();
                 applyFlowWidth();
-                renderFlow();
+                redrawFlow();
             });
             if (window.ResizeObserver) {
-                new ResizeObserver(() => renderFlow()).observe(document.querySelector('.flow-dash') || document.getElementById('sankeyWrap'));
+                let lastW = 0;
+                new ResizeObserver(entries => {
+                    const w = entries[0]?.contentRect?.width || 0;
+                    if (Math.abs(w - lastW) < 2) return;
+                    lastW = w;
+                    redrawFlow();
+                }).observe(document.getElementById('sankeyWrap')
+                            || document.querySelector('.flow-dash'));
             }
         }
 
