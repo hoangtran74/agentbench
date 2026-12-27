@@ -23,9 +23,11 @@ Sankey (fits the rail, names wrap, no horizontal scroll) and
 browser email autofill cannot fill them.
 General sends as General (no auto media/agent detection); switching
 Auto↔General, Chat↔🎬 Media Studio or media mode retains each mode's open
-session and transcript — only ➕ New chat starts fresh. The avatar/flow/
-console rail is hidden in Media Studio (🖼️ Image · 🎬 Video · 🎙️ Audio ·
-📖 Story, full-width centre). App-shell layout: only the chat output
+session and transcript — only ➕ New chat starts fresh. Media Studio
+(🖼️ Image · 🎬 Video · 🎙️ Audio · 📖 Story) keeps the same right rail:
+filled-band **Agent flow** Sankey diagram with 🖥️ **Console** log below it
+(resizable divider kept, refreshed on entering Media Studio); only the
+animated avatar is General Chat only and hides in Media Studio. App-shell layout: only the chat output
 scrolls, ✦ Refine (4 options per category) and the multiline composer
 (Enter send, Shift+Enter newline) stay pinned at the bottom.
 
