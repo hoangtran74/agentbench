@@ -685,9 +685,14 @@ country language/accent; a character sheet's mapped voice profile still
 wins for that character, and a clone profile is never replaced by a
 default voice.
 The **Search country / voice…** box beside each voice selector (Chat,
-Director, Speak with, Video voice, avatar country) filters the list as you type by
-country, language, locale, voice name or male/female, shows the match
-count, and keeps your current selection pinned; clearing it restores
-the full list.
+Director, Audio Speak with, Video voice, Refine this clip, avatar
+country) filters that selector only — Video and Audio searches are
+independent. Matching is strict: the option's own country, language,
+locale, voice name and male/female (so "vietnam male" shows only the
+Vietnamese male voice, and "united states" does not pull in every
+nearest-accent option that points at en-US). The dropdown is rebuilt
+with only the matches and a match count; your current pick is kept as
+a labelled placeholder while it is hidden by the search, and clearing
+the box restores the full list with your pick intact.
 Dictation language stays separate — it is the language you speak, not the
 avatar's accent. Every assistant message also has **🔊 Read to me / ⏹ Stop**.

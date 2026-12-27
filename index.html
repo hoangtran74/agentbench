@@ -3318,90 +3318,176 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             speakBrowser(failed.text,agentVoiceSeq,failed.pick);
         }
 
-        /* Voice-by-country search: filters every voice list (Chat,
-           Director, Media Studio Speak with, avatar country) as you
-           type -- country, language, locale, voice name, male/female.
-           The current selection stays visible (pinned) even when it
-           does not match, so filtering never changes the pick. */
-        let vaVoiceSearchQuery = '';
+        /* Voice-by-country search (Chat, Director, Video, Audio
+           Speak with, avatar country, Refine this clip).
+           Each selector has its OWN query: typing in Video must not
+           filter Audio (or vice versa). Matching is strict -- the
+           option's own country, language, locale, voice name and
+           gender only. The old search matched the whole label plus
+           the optgroup text, so "male" matched every option in a
+           "male + female" group and "United States" matched every
+           nearest-accent option pointing at en-US. The filtered
+           list is rebuilt with only the matches (hidden options are
+           not reliably hidden in every native dropdown); the
+           current pick is preserved as a labelled placeholder
+           option carrying its value, so filtering never changes
+           the pick and clearing restores the full list. */
+        const vaVoiceSearchQueries = {};
         function vaSearchNorm(t) {
             return String(t || '').normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '').toLowerCase();
+                .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+                .replace(/[^a-z0-9]+/g, ' ').trim();
+        }
+        function vaOptionSearchFields(opt, groupLabel) {
+            const label = String(opt.textContent || '').trim();
+            /* Country part is before the first " · "; the locale is
+               the first locale token, before any "→ nearest …"
+               target, whose country/locale must NOT match. */
+            const head = label.split('→')[0];
+            const country = head.split('·')[0]
+                .replace(/[^\p{L}\p{N} ,.'’-]/gu, ' ').trim();
+            const locMatch = head.match(/\b([a-z]{2,3}-[A-Za-z]{2})\b/);
+            const locale = locMatch ? locMatch[1] : '';
+            let language = '', demonym = '';
+            if (locale) {
+                const lang = locale.split('-')[0].toLowerCase();
+                const region = locale.split('-')[1].toUpperCase();
+                try {
+                    language = new Intl.DisplayNames(['en'],
+                        { type: 'language' }).of(lang) || '';
+                } catch (e) {}
+                demonym = (typeof VA_DEMONYM !== 'undefined' &&
+                    VA_DEMONYM[region]) || '';
+            }
+            /* Voice name: after the em dash, minus gender/provider
+               suffixes; plus the voice id tail of the value. */
+            const dash = label.split('—');
+            const voiceName = dash.length > 1
+                ? dash.slice(1).join('—')
+                    .replace(/\((?:F|M)\)/g, ' ')
+                    .replace(/·.*$/, ' ') : '';
+            const valueTail = String(opt.value || '')
+                .split(/[:/]/).pop().replace(/Neural$/, '');
+            const isFemale = /\(F\)|\bFemale\b/.test(label);
+            const isMale = !isFemale && /\(M\)|\bMale\b/.test(label);
+            /* Group text counts only for kind words (exact, nearest,
+               language-only, profile, style, browser, default);
+               its male/female wording must not set gender. */
+            const kind = vaSearchNorm(groupLabel)
+                .replace(/\b(male|female)\b/g, ' ');
+            const aliases = [];
+            const cNorm = vaSearchNorm(country);
+            if (cNorm === 'united states') aliases.push('usa us america american');
+            if (cNorm === 'united kingdom') aliases.push('uk britain british england');
+            if (cNorm === 'united arab emirates') aliases.push('uae emirates');
+            if (/korea/.test(cNorm)) aliases.push('korea korean');
+            if (cNorm === 'viet nam' || cNorm === 'vietnam')
+                aliases.push('vietnam vietnamese');
+            if (!locale) aliases.push(vaSearchNorm(label));
+            const hay = vaSearchNorm([country, locale,
+                locale.replace('-', ' '), language, demonym,
+                voiceName, valueTail, kind, aliases.join(' ')]
+                .join(' '));
+            return { hay, words: hay.split(' ').filter(Boolean),
+                     isFemale, isMale };
         }
         function vaOptionMatches(opt, groupLabel, tokens) {
             if (!tokens.length) return true;
-            let hay = vaSearchNorm((groupLabel || '') + ' ' +
-                opt.textContent + ' ' + opt.value);
-            const isFemale = /\(f\)|\bfemale\b/.test(hay);
-            const isMale = /\(m\)|\bmale\b/.test(
-                hay.replace(/\bfemale\b/g, ' '));
-            if (isFemale) hay += ' woman';
-            if (isMale) hay += ' man';
-            return tokens.every(t =>
-                t === 'male' ? isMale :
-                t === 'female' ? isFemale : hay.includes(t));
+            const f = vaOptionSearchFields(opt, groupLabel);
+            return tokens.every(t => {
+                if (t === 'male' || t === 'man') return f.isMale;
+                if (t === 'female' || t === 'woman') return f.isFemale;
+                return f.words.some(w => w.startsWith(t)) ||
+                    f.hay.replace(/ /g, '').includes(t.replace(/-/g, ''));
+            });
         }
-        function vaFilterVoiceSelect(sel, tokens) {
-            if (!sel) return 0;
-            sel.querySelectorAll('option[data-voice-search-empty]')
-                .forEach(o => o.remove());
-            let matched = 0;
-            const check = (opt, groupLabel) => {
-                const hit = vaOptionMatches(opt, groupLabel, tokens);
-                if (hit) matched++;
-                const show = hit || opt.selected;
-                opt.hidden = !show;
-                opt.style.display = show ? '' : 'none';
-                return show;
-            };
-            [...sel.children].forEach(child => {
+        function vaFilterVoiceSelect(sel, query) {
+            if (!sel || !sel.id) return 0;
+            const tokens = vaSearchNorm(query).split(' ').filter(Boolean);
+            /* Snapshot the full list; a re-render replaces innerHTML
+               wholesale, which is detected and re-snapshotted. */
+            if (sel._vaFullHtml == null ||
+                (sel.innerHTML !== sel._vaFullHtml &&
+                 sel.innerHTML !== sel._vaFilteredHtml)) {
+                sel._vaFullHtml = sel.innerHTML;
+                sel._vaFullValue = sel.value;
+            }
+            if (!tokens.length) {
+                if (sel.innerHTML !== sel._vaFullHtml) {
+                    const keep = sel.value;
+                    sel.innerHTML = sel._vaFullHtml;
+                    sel.value = keep;
+                    sel._vaFilteredHtml = null;
+                }
+                return sel.querySelectorAll('option').length;
+            }
+            const currentValue = sel.value;
+            const tpl = document.createElement('template');
+            tpl.innerHTML = sel._vaFullHtml;
+            let matched = 0, currentLabel = '';
+            const out = [];
+            [...tpl.content.children].forEach(child => {
                 if (child.tagName === 'OPTGROUP') {
-                    let any = false;
-                    [...child.children].forEach(opt => {
-                        if (check(opt, child.label)) any = true;
+                    const hits = [...child.children].filter(opt => {
+                        if (opt.value === currentValue && !currentLabel)
+                            currentLabel = opt.textContent.trim();
+                        return vaOptionMatches(opt, child.label, tokens);
                     });
-                    child.hidden = !any;
-                    child.style.display = any ? '' : 'none';
+                    if (hits.length) {
+                        matched += hits.length;
+                        const g = document.createElement('optgroup');
+                        g.label = child.label;
+                        hits.forEach(o => g.appendChild(o));
+                        out.push(g);
+                    }
                 } else if (child.tagName === 'OPTION') {
-                    check(child, '');
+                    if (child.value === currentValue && !currentLabel)
+                        currentLabel = child.textContent.trim();
+                    if (vaOptionMatches(child, '', tokens)) {
+                        matched++;
+                        out.push(child);
+                    }
                 }
             });
-            if (tokens.length && !matched) {
-                const empty = document.createElement('option');
-                empty.value = '';
-                empty.disabled = true;
-                empty.dataset.voiceSearchEmpty = '1';
-                empty.textContent = 'No voices match “' +
-                    vaVoiceSearchQuery.trim() + '”';
-                sel.appendChild(empty);
+            const currentMatches = out.some(node =>
+                node.tagName === 'OPTION'
+                    ? node.value === currentValue
+                    : [...node.children].some(o => o.value === currentValue));
+            sel.innerHTML = '';
+            if (!currentMatches) {
+                const ph = document.createElement('option');
+                ph.value = currentValue;
+                ph.dataset.voiceSearchPlaceholder = '1';
+                ph.textContent = matched
+                    ? 'Current pick (hidden by search): ' +
+                      (currentLabel || currentValue || 'none')
+                    : 'No voices match “' + query.trim() + '” — current pick kept';
+                sel.appendChild(ph);
             }
+            out.forEach(node => sel.appendChild(node));
+            sel.value = currentValue;
+            sel._vaFilteredHtml = sel.innerHTML;
             return matched;
         }
-        function vaApplyVoiceSearch() {
-            const tokens = vaSearchNorm(vaVoiceSearchQuery)
-                .split(/\s+/).filter(Boolean);
-            document.querySelectorAll('.voice-country-search')
-                .forEach(inp => {
-                    if (inp !== document.activeElement &&
-                        inp.value !== vaVoiceSearchQuery)
-                        inp.value = vaVoiceSearchQuery;
-                });
-            const counts = {};
+        function vaApplyVoiceSearch(onlyId) {
             document.querySelectorAll(
-                '.agent-voice-select, #speakWithSelect, #videoVoiceSelect, #vaNationalitySelect')
+                '.agent-voice-select, #speakWithSelect, #videoVoiceSelect, #vaNationalitySelect, .rc-voice')
                 .forEach(sel => {
-                    counts[sel.id] = vaFilterVoiceSelect(sel, tokens);
-                });
-            document.querySelectorAll('.voice-search-status')
-                .forEach(span => {
-                    const n = counts[span.dataset.target];
-                    span.textContent = !tokens.length || n == null ? ''
-                        : n + (n === 1 ? ' match' : ' matches');
+                    if (!sel.id || (onlyId && sel.id !== onlyId)) return;
+                    const query = vaVoiceSearchQueries[sel.id] || '';
+                    const n = vaFilterVoiceSelect(sel, query);
+                    document.querySelectorAll(
+                        '.voice-search-status[data-target="' + sel.id + '"]')
+                        .forEach(span => {
+                            span.textContent = !query.trim() ? ''
+                                : n + (n === 1 ? ' match' : ' matches');
+                        });
                 });
         }
         function onVoiceCountrySearch(input) {
-            vaVoiceSearchQuery = input ? input.value : '';
-            vaApplyVoiceSearch();
+            if (!input || !input.dataset.target) return;
+            vaVoiceSearchQueries[input.dataset.target] = input.value;
+            vaApplyVoiceSearch(input.dataset.target);
         }
         function renderAgentVoiceControls() {
             vaEnsureVoicePick();
@@ -8144,13 +8230,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const card = btn.closest('.img-card, .thumb') || btn.parentElement;
             let slot = card.querySelector('.refine-clip-slot');
             if (!slot) { slot = document.createElement('div'); slot.className = 'refine-clip-slot'; card.appendChild(slot); }
+            const rcVoiceId = 'rcVoice-' + Math.random().toString(36).slice(2, 9);
             const profOpts = (typeof tw12CountryVoiceOptions === 'function')
                 ? tw12CountryVoiceOptions('', 'Keep current voice')
                 : '<option value="">Keep current voice</option>';
             slot.innerHTML = `<div class="refine-clip-panel" role="group" aria-label="Refine this clip" style="border:1px solid #30363d; border-radius:8px; padding:10px; margin-top:8px;">
                 <b>🎬 Refine this clip</b> <span style="color:#8b949e; font-size:12px;">${escapeHtml(previewPath.split('/').pop())} — a new clip is generated from this clip's preview frame; the original stays unchanged.</span>
                 <label>🌐 Country language / voice profile</label>
-                <select class="rc-voice" style="max-width:100%;">${profOpts}</select>
+                <input type="search" class="voice-country-search" data-target="${rcVoiceId}" placeholder="Search country / voice…" aria-label="Search refine voice by country, language or voice name" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="${rcVoiceId}" role="status" style="font-size:12px;color:#8b949e"></span>
+                <select id="${rcVoiceId}" class="rc-voice" style="max-width:100%;">${profOpts}</select>
                 <label>Dialogue</label><input class="rc-dialogue" placeholder="Line the character says">
                 <label>Look</label><input class="rc-look" placeholder="Character look / clothing">
                 <label>Action</label><input class="rc-action" placeholder="What happens">
