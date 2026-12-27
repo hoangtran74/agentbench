@@ -662,5 +662,10 @@ the actual provider, exact voice, locale and tier. If server/profile
 speech fails there is **no automatic browser fallback** — a plain error
 with **Retry** and an explicit **Use browser voice instead** button.
 Media Studio **Speak with** offers the same real server country voices.
+The **Search country / voice…** box beside each voice selector (Chat,
+Director, Speak with, avatar country) filters the list as you type by
+country, language, locale, voice name or male/female, shows the match
+count, and keeps your current selection pinned; clearing it restores
+the full list.
 Dictation language stays separate — it is the language you speak, not the
 avatar's accent. Every assistant message also has **🔊 Read to me / ⏹ Stop**.

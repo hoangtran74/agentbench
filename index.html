@@ -576,7 +576,7 @@
                             <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
                             <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
                             <button type="button" class="secondary" id="dirChatVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
-                            <select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
+                            <input type="search" class="voice-country-search" data-target="dirChatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirChatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
                             <span class="voice-status" id="dirChatVoiceStatus"></span>
                             <span class="voice-coverage" style="font-size:12px;color:#8b949e"></span>
                         </div>
@@ -606,7 +606,7 @@
                     <input id="dirVerifyCmd" placeholder="Verify command (optional, e.g. python -m pytest -q)" style="flex:1; min-width:220px;">
                     <button type="button" class="primary" onclick="runDirector()">Run Objective</button>
                     <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
-                    <select id="dirVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
+                    <input type="search" class="voice-country-search" data-target="dirVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
                     <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval (backup + verify still run)</label>
                 </div>
             </div>
@@ -662,7 +662,7 @@
 
 
                         <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Voice: OFF</button>
-                        <select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
+                        <input type="search" class="voice-country-search" data-target="chatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="chatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
                         <select class="mic-device-select" style="width:auto;max-width:220px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device" title="Microphone for Mark Talk, host mic and recording. Chat dictation uses the browser/Windows default input."></select>
                         <select class="mic-language-select" style="width:auto;" onchange="onMicLanguageChange(this.value)" aria-label="Dictation language" title="Language you speak into Chat/avatar dictation"></select>
                         <button type="button" class="secondary" onclick="testMicrophone('micDiagStatus')">Test mic</button>
@@ -713,6 +713,7 @@
                 <div id="audioPanel" class="audio-panel" style="display:none;">
                     <h4>🎙️ Voice profiles &amp; text to speech</h4>
                     <label for="speakWithSelect">Speak with</label>
+<input type="search" class="voice-country-search" data-target="speakWithSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="speakWithSelect" role="status" style="font-size:12px;color:#8b949e"></span>
 <select id="speakWithSelect" onchange="tw12OnSpeakWithChange()"></select>
 <div class="voice-coverage" style="font-size:12px;color:#8b949e;margin-top:4px"></div>
 <div id="mayaPanel" class="tw12-panel" style="display:none; margin-top:8px;">
@@ -966,7 +967,7 @@
                       </svg>
                       <div class="va-name" id="vaName">Server voice</div>
                       <div class="va-state" id="vaNationality"></div>
-                      <select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
+                      <input type="search" class="voice-country-search" data-target="vaNationalitySelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:170px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="vaNationalitySelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
                               aria-label="Avatar country and voice accent" title="Avatar country/language — face and speaking accent follow this selection; Auto matches the selected voice"
                               style="width:auto;max-width:100%;font-size:12px;margin-top:2px">
                         <option value="">🌍 Auto — match voice accent</option>
@@ -2806,6 +2807,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             catch(e){return '';}
         }
         function onAvatarNationalityChange(locale){
+            vaPrimeAudioContext();
             /* Selecting a country switches to that country's REAL
                server voice (exact, or labelled nearest / language-
                only), keeping gender where possible. It never merely
@@ -3036,6 +3038,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         escapeHtml(c.flag+' '+country+' · '+c.locale+mark(c))+
                         '</option>').join('')+'</optgroup>').join('');
             sel.dataset.catalogKey=key;
+            if(typeof vaApplyVoiceSearch==='function')vaApplyVoiceSearch();
             sel.title='Avatar country/language — all '+vaAllCountries().length+
                 ' countries/territories; selecting one switches to that '+
                 'country\u2019s real server voice (✓ exact, → nearest, or '+
@@ -3233,16 +3236,35 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 vaMouth(vaVisemeAt(text,frac),0.45+0.55*Math.abs(Math.sin(frac*text.length*1.7)));
             },55);
         }
-        function vaStartAudioSync(audio,text){
-            vaExpression(vaExpressionFor(text)); vaCaption(text);
-            vaSetTalking(true,'Talking…');
+        /* Prime the AudioContext inside the user gesture (voice pick,
+           Voice toggle, Read to me). Synthesis is async, so creating
+           it later -- on play -- left it suspended: the caption and
+           lip sync ran ("reading") while the routed audio was silent,
+           then sound caught up. That was test voice seeming to read
+           first and speak after. */
+        function vaPrimeAudioContext(){
             try{
                 vaAudioCtx=vaAudioCtx||new (window.AudioContext||window.webkitAudioContext)();
+                if(vaAudioCtx.state==='suspended')vaAudioCtx.resume();
+            }catch(e){vaAudioCtx=null;}
+            return vaAudioCtx;
+        }
+        function vaAttachAnalyser(audio){
+            /* Only route through WebAudio when the context is actually
+               running; a suspended context silences the element.
+               Without the analyser, lip sync uses timing instead. */
+            vaAnalyser=null;
+            if(!vaAudioCtx||vaAudioCtx.state!=='running')return false;
+            try{
                 if(!audio._vaSrc){audio._vaSrc=vaAudioCtx.createMediaElementSource(audio);
                     vaAnalyser=vaAudioCtx.createAnalyser(); vaAnalyser.fftSize=256;
                     audio._vaSrc.connect(vaAnalyser); vaAnalyser.connect(vaAudioCtx.destination);}
-                vaAudioCtx.resume();
-            }catch(e){vaAnalyser=null;}
+                return true;
+            }catch(e){vaAnalyser=null;return false;}
+        }
+        function vaStartAudioSync(audio,text){
+            vaExpression(vaExpressionFor(text)); vaCaption(text);
+            vaSetTalking(true,'Talking…');
             const data=new Uint8Array(128);
             if(vaTimer)clearInterval(vaTimer);
             vaTimer=setInterval(()=>{
@@ -3286,6 +3308,92 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const failed=vaLastFailedSpeech;
             stopSpeaking();
             speakBrowser(failed.text,agentVoiceSeq,failed.pick);
+        }
+
+        /* Voice-by-country search: filters every voice list (Chat,
+           Director, Media Studio Speak with, avatar country) as you
+           type -- country, language, locale, voice name, male/female.
+           The current selection stays visible (pinned) even when it
+           does not match, so filtering never changes the pick. */
+        let vaVoiceSearchQuery = '';
+        function vaSearchNorm(t) {
+            return String(t || '').normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        }
+        function vaOptionMatches(opt, groupLabel, tokens) {
+            if (!tokens.length) return true;
+            let hay = vaSearchNorm((groupLabel || '') + ' ' +
+                opt.textContent + ' ' + opt.value);
+            const isFemale = /\(f\)|\bfemale\b/.test(hay);
+            const isMale = /\(m\)|\bmale\b/.test(
+                hay.replace(/\bfemale\b/g, ' '));
+            if (isFemale) hay += ' woman';
+            if (isMale) hay += ' man';
+            return tokens.every(t =>
+                t === 'male' ? isMale :
+                t === 'female' ? isFemale : hay.includes(t));
+        }
+        function vaFilterVoiceSelect(sel, tokens) {
+            if (!sel) return 0;
+            sel.querySelectorAll('option[data-voice-search-empty]')
+                .forEach(o => o.remove());
+            let matched = 0;
+            const check = (opt, groupLabel) => {
+                const hit = vaOptionMatches(opt, groupLabel, tokens);
+                if (hit) matched++;
+                const show = hit || opt.selected;
+                opt.hidden = !show;
+                opt.style.display = show ? '' : 'none';
+                return show;
+            };
+            [...sel.children].forEach(child => {
+                if (child.tagName === 'OPTGROUP') {
+                    let any = false;
+                    [...child.children].forEach(opt => {
+                        if (check(opt, child.label)) any = true;
+                    });
+                    child.hidden = !any;
+                    child.style.display = any ? '' : 'none';
+                } else if (child.tagName === 'OPTION') {
+                    check(child, '');
+                }
+            });
+            if (tokens.length && !matched) {
+                const empty = document.createElement('option');
+                empty.value = '';
+                empty.disabled = true;
+                empty.dataset.voiceSearchEmpty = '1';
+                empty.textContent = 'No voices match “' +
+                    vaVoiceSearchQuery.trim() + '”';
+                sel.appendChild(empty);
+            }
+            return matched;
+        }
+        function vaApplyVoiceSearch() {
+            const tokens = vaSearchNorm(vaVoiceSearchQuery)
+                .split(/\s+/).filter(Boolean);
+            document.querySelectorAll('.voice-country-search')
+                .forEach(inp => {
+                    if (inp !== document.activeElement &&
+                        inp.value !== vaVoiceSearchQuery)
+                        inp.value = vaVoiceSearchQuery;
+                });
+            const counts = {};
+            document.querySelectorAll(
+                '.agent-voice-select, #speakWithSelect, #vaNationalitySelect')
+                .forEach(sel => {
+                    counts[sel.id] = vaFilterVoiceSelect(sel, tokens);
+                });
+            document.querySelectorAll('.voice-search-status')
+                .forEach(span => {
+                    const n = counts[span.dataset.target];
+                    span.textContent = !tokens.length || n == null ? ''
+                        : n + (n === 1 ? ' match' : ' matches');
+                });
+        }
+        function onVoiceCountrySearch(input) {
+            vaVoiceSearchQuery = input ? input.value : '';
+            vaApplyVoiceSearch();
         }
         function renderAgentVoiceControls() {
             vaEnsureVoicePick();
@@ -3358,8 +3466,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             });
             renderVoiceAvatar();
             vaRenderCoverage();
+            vaApplyVoiceSearch();
         }
         function onAgentVoiceChange(value) {
+            vaPrimeAudioContext();
             agentVoicePick = value || vaDefaultServerPick();
             vaPersistVoicePick(true);
             /* A direct pick means that voice's own country; drop any
@@ -3377,6 +3487,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             agentVoiceStatus('');
         }
         function toggleTTS() {
+            vaPrimeAudioContext();
             ttsEnabled = !ttsEnabled;
             try { localStorage.setItem('agent-bench-voice-enabled', ttsEnabled ? '1' : '0'); } catch (e) {}
             renderAgentVoiceControls();
@@ -3533,17 +3644,46 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 pending = (i + 1 < chunks.length)
                     ? prepareChunk(chunks[i + 1]) : null;
                 if (pending) pending.catch(() => {});
-                agentVoiceStatus(job.voice_label
-                    ? '🔊 Reading aloud · ' + job.voice_label + '…'
-                    : '🔊 Reading aloud · ' + accent + ' accent…');
+                /* Buffer before claiming to read: status, caption and
+                   lip sync start on the 'playing' event, together
+                   with the sound -- never read-first-speak-after. */
                 await new Promise((resolve, reject) => {
-                    agentVoiceAudio = new Audio(job.audio_url);
-                    agentVoiceAudio.preload = 'auto';
-                    agentVoiceAudio.crossOrigin = 'anonymous';
-                    agentVoiceAudio.onplay = () => vaStartAudioSync(agentVoiceAudio, chunk);
-                    agentVoiceAudio.onended = () => { vaSetTalking(false); resolve(); };
-                    agentVoiceAudio.onerror = () => reject(new Error('Could not play the generated voice clip.'));
-                    agentVoiceAudio.play().catch(reject);
+                    const audio = new Audio(job.audio_url);
+                    agentVoiceAudio = audio;
+                    audio.preload = 'auto';
+                    audio.crossOrigin = 'anonymous';
+                    let started = false;
+                    const begin = () => {
+                        if (started || seq !== agentVoiceSeq) return;
+                        started = true;
+                        agentVoiceStatus(job.voice_label
+                            ? '🔊 Reading aloud · ' + job.voice_label + '…'
+                            : '🔊 Reading aloud · ' + accent + ' accent…');
+                        vaStartAudioSync(audio, chunk);
+                    };
+                    audio.onplaying = begin;
+                    audio.onended = () => { vaSetTalking(false); resolve(); };
+                    audio.onerror = () => reject(new Error('Could not play the generated voice clip.'));
+                    const playNow = async () => {
+                        if (seq !== agentVoiceSeq) { resolve(); return; }
+                        /* Resume first; if the context will not run,
+                           play direct (no analyser routing). */
+                        if (vaAudioCtx && vaAudioCtx.state === 'suspended') {
+                            try { await Promise.race([vaAudioCtx.resume(),
+                                new Promise(r => setTimeout(r, 400))]); }
+                            catch (e) {}
+                        }
+                        vaAttachAnalyser(audio);
+                        audio.play().catch(reject);
+                    };
+                    if (audio.readyState >= 3) playNow();
+                    else {
+                        let played = false;
+                        const once = () => { if (!played) { played = true; playNow(); } };
+                        audio.oncanplay = once;
+                        setTimeout(once, 2500); /* never hang on buffering */
+                        audio.load();
+                    }
                 });
             }
             if (seq === agentVoiceSeq) agentVoiceStatus('');
@@ -3571,6 +3711,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         setTimeout(()=>{renderVoiceAvatar(); vaBlinkLoop();},0);
         if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => renderAgentVoiceControls();
         function readMessageAloud(id) {
+            vaPrimeAudioContext();
             const text = agentVoiceTexts[id];
             if (text) speakText(text, { force: true });
         }
@@ -8641,6 +8782,7 @@ function tw12RenderSpeakWith() {
     const n = tw12El('mayaStyleName'); if (n) n.value = stylePick.name || '';
   }
   if (typeof vaRenderCoverage === 'function') vaRenderCoverage();
+  if (typeof vaApplyVoiceSearch === 'function') vaApplyVoiceSearch();
 }
 function tw12OnSpeakWithChange() {
   const sel = tw12El('speakWithSelect');
