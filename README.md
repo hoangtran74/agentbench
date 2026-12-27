@@ -5,6 +5,33 @@ workspace of agents, tools, apps, and data. Chat (General/Image/Video/Audio/
 Story), Agents, Files (local + GitLab source), Apps (import, Web IDE,
 running-app preview with streamed GUI), Director, and Engine tabs.
 
+
+## Chat + Media Studio parity (2026-12-27)
+
+💬 Chat shows Auto-detect · ✨ General only, with the 🔊 Agent voice panel
+(grouped Voice / 🎤 Microphone / ▶️ Playback), 2D avatar, 🌊 Agent flow
+Sankey (fits the rail, names wrap, no horizontal scroll) and 🖥️ Console.
+General sends as General (no auto media/agent detection); switching
+Auto↔General, Chat↔🎬 Media Studio or media mode retains each mode's open
+session and transcript — only ➕ New chat starts fresh. The avatar/flow/
+console rail is hidden in Media Studio (🖼️ Image · 🎬 Video · 🎙️ Audio ·
+📖 Story, full-width centre). App-shell layout: only the chat output
+scrolls, ✦ Refine (4 options per category) and the multiline composer
+(Enter send, Shift+Enter newline) stay pinned at the bottom.
+
+Media Studio: Story sources come from workspace data
+(`GET /api/story`: reference_images, profile_sheets, video_clips,
+video_projects; picked ids resolve server-side) with a country-voice
+picker; Audio/Story creations persist into their mode's chat session and
+folder list. Locally created profile sheets register immediately for
+Video/Story with their audio-profile mapping (default None, merged into
+`/api/video/character-sheets`). Image/Video camera: Auto angle/view,
+range select, 0.5–5x zoom slider (Video keeps zoom motion too), badges
+restore per message. Deleted media removes the chat item entirely;
+Open full size/original is in-page at original size with Fit/Download;
+⏳ hourglass animates on generation; refine-clip carries sheets and
+references and shows the result.
+
 ## Run
 
 ```bash

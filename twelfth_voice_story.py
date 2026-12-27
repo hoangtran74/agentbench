@@ -280,6 +280,9 @@ class StoryReq(BaseModel):
     profile_sheet_ids: list = []
     video_clip_ids: list = []
     video_project_ids: list = []
+    folder_id: str = ""       # pending folder on first submit
+    fresh_session: bool = False
+    voice_id: str = ""        # country/server voice pick (alternative)
     uploaded_reference_images: list = []                # alternative grouped form
 
 
@@ -302,6 +305,9 @@ class CloneSpeakReq(BaseModel):
     profile_id: str
     text: str
     takes: int = 3
+    session_id: str = ""
+    folder_id: str = ""
+    fresh_session: bool = False
     # Avatar country/language selection: target accent/pronunciation
     # for the cloned exact sample. Empty = profile language.
     locale: str = ""
@@ -311,6 +317,9 @@ class CloneSpeakReq(BaseModel):
 class Maya1Req(BaseModel):
     profile_id: str = ""  # saved voice style (kind=style)
     text: str
+    session_id: str = ""
+    folder_id: str = ""
+    fresh_session: bool = False
     description: str = ""
     preset: str = ""
     emotion_tags: list = []
@@ -1032,7 +1041,12 @@ def register_voice_story(app, ctx):
         _log("AUDIO", f"Cloned '{prof.get('name')}' with ZipVoice "
                       f"({len(scored)} takes, best score {best['score']:.3f}, "
                       f"{locale or 'profile'} accent)")
-        return {"status": "ready", "profile_id": req.profile_id,
+        _sid = record_audio_creation(
+            req, text, best["path"],
+            f"Clone of your sample · {prof.get('name')}",
+            {"voice_profile_id": req.profile_id})
+        return {"status": "ready", "session_id": _sid,
+                "profile_id": req.profile_id,
                 "profile_name": prof.get("name"), "text": text,
                 "locale": locale, "accent_locale": locale,
                 "audio_path": best["path"],
@@ -1104,7 +1118,11 @@ def register_voice_story(app, ctx):
             else out_rel
         if not os.path.isfile(safe_path(path)):
             return err("Maya1 finished but produced no audio file.", 502)
-        return {"status": "ready", "text": text,
+        _sid = record_audio_creation(
+            req, text, path,
+            f"Voice style (Maya1){' · ' + style['name'] if style else ''}",
+            {"voice_profile_id": (style or {}).get("id")})
+        return {"status": "ready", "session_id": _sid, "text": text,
                 "profile_id": (style or {}).get("id"),
                 "profile_name": (style or {}).get("name", ""),
                 "is_voice_style": bool(style),
@@ -1291,6 +1309,22 @@ def register_voice_story(app, ctx):
                 "auto_selected": True,
                 "folder": folder_store()["folder"]}
 
+    def record_audio_creation(req, text, audio_path, label, extra=None):
+        """Persist an Audio creation into its audio chat session."""
+        record = C("record_media_session")
+        if not callable(record):
+            return getattr(req, "session_id", "") or ""
+        try:
+            return record("audio", getattr(req, "session_id", "") or "",
+                          getattr(req, "folder_id", "") or "",
+                          bool(getattr(req, "fresh_session", False)),
+                          user_text=text,
+                          assistant_text=f"🔊 {label}",
+                          media_path=audio_path, extra=extra or {})
+        except Exception as e:
+            _log("AUDIO", f"Audio session record failed: {e}")
+            return getattr(req, "session_id", "") or ""
+
     # -- Story mode (item 15 + 19) -------------------------------------------
     STORY_REL = "data/story_sessions.json"
 
@@ -1324,17 +1358,47 @@ def register_voice_story(app, ctx):
                              req.projects
                              or list(req.video_project_ids or [])),
         }
-        # Normalise bare path strings to {path, name}.
-        for key in ("reference_images", "video_clips"):
-            sources[key] = [
-                {"path": s, "name": os.path.basename(s)} if isinstance(s, str)
-                else dict(s) for s in sources[key] if s]
-        sources["profile_sheets"] = [
-            {"path": s, "name": os.path.basename(s)} if isinstance(s, str)
-            else dict(s) for s in sources["profile_sheets"] if s]
-        sources["projects"] = [dict(p) if isinstance(p, dict)
-                                else {"id": str(p), "name": str(p)}
-                                for p in sources["projects"] if p]
+        # Resolve picked ids to real paths server-side from the story
+        # inventory (reference images, sheets, clips, projects).
+        inv_fn = C("story_source_inventory")
+        inv = inv_fn() if callable(inv_fn) else {}
+        def by_key(rows):
+            out = {}
+            for r in rows or []:
+                for k in (r.get("id"), r.get("path"), r.get("name")):
+                    if k is not None:
+                        out[str(k)] = r
+            return out
+        maps = {"reference_images": by_key(inv.get("reference_images")),
+                "profile_sheets": by_key(inv.get("profile_sheets")),
+                "video_clips": by_key(inv.get("video_clips")),
+                "projects": by_key(inv.get("video_projects"))}
+        def resolve(key, item):
+            if isinstance(item, dict):
+                hit = None
+                for k in (item.get("id"), item.get("path")):
+                    if k is not None and str(k) in maps[key]:
+                        hit = maps[key][str(k)]
+                        break
+                return {**(hit or {}), **item,
+                        "path": item.get("path") or (hit or {}).get("path"),
+                        "id": item.get("id") or (hit or {}).get("id")}
+            hit = maps[key].get(str(item))
+            if hit:
+                return dict(hit)
+            return {"path": item, "name": os.path.basename(str(item))}
+        for key in ("reference_images", "video_clips", "profile_sheets"):
+            sources[key] = [resolve(key, s) for s in sources[key] if s]
+        projects = []
+        for item in sources["projects"]:
+            if isinstance(item, dict):
+                hit = maps["projects"].get(str(item.get("id"))) or {}
+                projects.append({**hit, **item})
+            else:
+                hit = maps["projects"].get(str(item))
+                projects.append(dict(hit) if hit
+                                else {"id": str(item), "name": str(item)})
+        sources["projects"] = projects
         return sources
 
     def resolve_story_voices(sources, voice_profile_id):
@@ -1343,7 +1407,15 @@ def register_voice_story(app, ctx):
         profiles = {p.get("id"): p for p in _load_profiles()}
         mappings = sheet_mappings()
         narration = None
-        if voice_profile_id:
+        if voice_profile_id and (voice_profile_id.startswith("server:")
+                                 or voice_profile_id in
+                                 ("default", "aria", "helio", "maya1")):
+            # Country/server voice pick: narration in that country
+            # language voice (labelled, never a silent substitute).
+            narration = {"profile_id": None, "voice_id": voice_profile_id,
+                         "profile_name": voice_profile_id,
+                         "clone_source": None}
+        elif voice_profile_id:
             prof = profiles.get(voice_profile_id)
             if not prof:
                 return None, err(
@@ -1433,12 +1505,12 @@ def register_voice_story(app, ctx):
             if req.session_id:
                 previous = next((r for r in rows
                                  if r.get("id") == req.session_id), None)
-                if not previous:
-                    return err("That story session no longer exists — "
-                               "start a new story.", 404)
+                # Unknown/stale id: start a new story session instead
+                # of 404ing the follow-up (unified chat sessions).
             prev_sources = (previous or {}).get("sources")
             sources = norm_sources(req, prev_sources)
             voice_profile_id = (req.voice_profile_id or "").strip() or \
+                (req.voice_id or "").strip() or \
                 ((previous or {}).get("voice_profile_id") or "")
             missing = check_source_paths(sources)
             if missing:
@@ -1496,9 +1568,19 @@ def register_voice_story(app, ctx):
                               if not has_key else
                               "No llm_call hook is configured in ctx, so "
                               "structured fallback scenes are shown.")
+            # Unified session: the story lives in a mode=story chat
+            # session (created on first submit, folder pending), so it
+            # appears in the Story session/folder list.
+            _resolve = C("resolve_media_session")
+            _chat_sess = _resolve("story", req.session_id or "",
+                                  req.folder_id or "",
+                                  bool(req.fresh_session)) \
+                if callable(_resolve) else None
+            _session_id = (_chat_sess or {}).get("id") or \
+                (previous or {}).get("id") or \
+                f"story-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
             story = {
-                "id": (previous or {}).get("id") or
-                      f"story-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}",
+                "id": _session_id,
                 "mode": "story",
                 "title": prompt[:60],
                 "prompt": prompt,
@@ -1517,6 +1599,18 @@ def register_voice_story(app, ctx):
             rows = [r for r in rows if r.get("id") != story["id"]]
             rows.append(story)
             save_story_store(rows)
+            _record = C("record_media_session")
+            if callable(_record):
+                _scene_text = "\n\n".join(
+                    f"Scene {i + 1}" + (f" — {sc.get('title')}" if sc.get("title") else "")
+                    + f"\n{sc.get('narration') or sc.get('text') or ''}"
+                    for i, sc in enumerate(scenes))
+                _record("story", story["id"], req.folder_id or "",
+                        user_text=prompt,
+                        assistant_text=_scene_text or "📖 Story created.",
+                        extra={"story_scenes": scenes,
+                               "voice_profile_id": voice_profile_id or None,
+                               "story_sources": sources})
         # Pin a server-side restore point so a reset reopens Story here.
         pin_restore("story", "story", story["id"], "", prompt)
         _log("STORY", f"Story {story['id']}: {count} scenes "

@@ -605,18 +605,53 @@
         .sheet-picker{margin-top:8px;border:1px solid #30363d;border-radius:8px;padding:10px}
         .msg-voice-bar{margin-top:6px;display:flex;gap:6px;align-items:center}.msg-voice-bar button{font-size:12px;padding:2px 8px}.voice-status{font-size:12px;color:#8b949e}
         .sheet-chip{display:inline-flex;gap:6px;align-items:center;border:1px solid #1f6feb;border-radius:14px;padding:2px 10px;margin:2px;font-size:12px}
+
+/* ---- Parity batch: app shell, media rail hidden, modern panels ---- */
+#chat.panel.active{height:calc(100dvh - 108px);min-height:0}
+#chat .dc-layout{height:100%;min-height:0}
+#chat .dc-left>.card{overflow:hidden;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.28)}
+#chat .chat-card>*{flex:none}
+#chat #chatOutputWrap{flex:1 1 auto;min-height:110px;overflow:hidden;display:flex}
+#chat #chatOutputWrap:has(#chatBox:empty){display:none}
+#chat #chatBox{flex:1;height:auto;min-height:0;overflow-y:auto;border-radius:12px}
+#chat .refine-bar{margin-top:auto;padding-top:10px}
+#chat .composer-mode.active{flex:none}
+#chat .chat-agent-voice-panel,#chat #videoOptionsPanel,#chat #audioPanel,#chat #storyPanel{flex:0 1 auto;max-height:36vh;overflow-y:auto;border-radius:12px}
+#chat[data-section="media-studio"] .flow-dash,#chat[data-section="media-studio"] .dc-divider{display:none!important}
+#chat[data-section="media-studio"] .dc-layout{grid-template-columns:var(--session-width,252px) 6px minmax(0,1fr)}
+#chat[data-section="media-studio"] .chat-topbar{display:none}
+.voice-avatar{border:1px solid #30363d;box-shadow:0 8px 24px rgba(0,0,0,.30)}
+.flow-dash .card{border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.24)}
+.sankey-wrap{overflow:hidden!important}
+.sankey-wrap svg{min-width:0!important;width:100%}
+.avp-group{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px solid #21262d;border-radius:10px;background:#10161f}
+.avp-group-label{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8b949e;flex:0 0 86px}
+.composer-mode .composer-wrap textarea{border-radius:16px;padding:11px 14px 11px 40px;margin:0;width:100%;box-sizing:border-box;resize:vertical;min-height:44px;max-height:140px;font:inherit;background:#0d1117;color:#e6edf3;border:1px solid #30363d}
+.media-viewer-body-scroll{overflow:auto;max-width:94vw;max-height:82vh}
+.media-viewer img.original-size{max-width:none;max-height:none}
+.media-viewer img.fit-size{max-width:94vw;max-height:80vh}
+.zoom-slider{display:flex;gap:8px;align-items:center}
+.zoom-slider input[type=range]{width:130px;margin:0}
+.chat-card{background:linear-gradient(180deg,#141b26,#0d1117)}
+.chat-mode-row .mode-btn{box-shadow:0 2px 10px rgba(0,0,0,.25);transition:transform .12s,background .12s}
+.chat-mode-row .mode-btn:hover{transform:translateY(-1px)}
+.bubble{border-radius:16px;box-shadow:0 4px 16px rgba(0,0,0,.22)}
+.session-sidebar{border-radius:14px}
+.tw12-panel,.video-opts,.audio-panel,.profile-sheet-panel{border-radius:12px;background:#10161f}
+button.primary{border-radius:999px}button.secondary{border-radius:999px}
+@media(max-width:900px){#chat.panel.active{height:auto}#chat .dc-layout{height:auto}#chat #chatBox{min-height:260px}}
     </style>
 </head>
 <body>
     <header>
-        <h1>Agent Bench</h1>
+        <h1>🕶️ Agent Bench</h1>
         <nav>
-            <button type="button" class="active" onclick="showTab('chat', this)">Chat</button>
-            <button type="button" onclick="showTab('media-studio', this)">Media Studio</button>
-            <button type="button" onclick="showTab('files', this)">Files</button>
-            <button type="button" onclick="showTab('apps', this)">Apps</button>
-            <button type="button" onclick="showTab('director-agents', this)">Director &amp; Agents <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
-            <button type="button" onclick="showTab('engine', this)">Engine</button>
+            <button type="button" class="active" onclick="showTab('chat', this)">💬 Chat</button>
+            <button type="button" onclick="showTab('media-studio', this)">🎬 Media Studio</button>
+            <button type="button" onclick="showTab('files', this)">🗂️ Files</button>
+            <button type="button" onclick="showTab('apps', this)">🧩 Apps</button>
+            <button type="button" onclick="showTab('director-agents', this)">🧭 Director &amp; Agents <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
+            <button type="button" onclick="showTab('engine', this)">⚙️ Engine</button>
         <button type="button" id="tw12OwnerTokenBtn" onclick="tw12PromptOwnerToken(false)"
         title="Owner token for Import / Web IDE / app backends (kept only for this browser session)">🔑 Owner</button>
         </nav>
@@ -641,7 +676,7 @@
                         <div id="dirChatBox" style="max-height:420px; overflow:auto; border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
                         <div style="display:flex; gap:8px; margin-top:8px; align-items:flex-start;">
                             <textarea id="dirChatInput" rows="2" style="margin:0; flex:1;" placeholder="Message the Director… e.g. fix: paste traceback, or research: how does X work?" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendDirectorChat();}"></textarea>
-                            <button type="button" class="primary" onclick="sendDirectorChat()">Send</button>
+                            <button type="button" class="primary" onclick="sendDirectorChat()">➤ Send</button>
                         </div>
                         <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:13px; color:#8b949e;">
                             <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
@@ -732,30 +767,33 @@
 
 
 
-                        <button type="button" class="secondary" onclick="clearChat()">Clear Chat</button>
+                        <button type="button" class="secondary" onclick="clearChat()">🧹 Clear Chat</button>
                     </div>
                 </div>
                 <div class="chat-mode-row">
-                    <button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">Auto-detect</button>
-                    <button type="button" class="secondary mode-btn" data-mode="general" onclick="setMediaMode('general', this)">General</button>
-                    <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">Image</button>
-                    <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">Video</button>
+                    <button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">💬 Auto-detect</button>
+                    <button type="button" class="secondary mode-btn" data-mode="general" onclick="setMediaMode('general', this)">✨ General</button>
+                    <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">🖼️ Image</button>
+                    <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">🎬 Video</button>
                     <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
                     <button type="button" class="secondary mode-btn" data-mode="story" onclick="setMediaMode('story', this)">📖 Story</button>
-                    <span id="openMediaStudioPointer" style="font-size:13px; color:#8b949e;">Image, Video, Audio and Story live in
-                      <button type="button" class="secondary" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1])">Open 🎬 Media Studio</button></span>
+                    <span id="openMediaStudioPointer"><button type="button" class="secondary" style="font-size:12px;padding:5px 10px;border-radius:999px;" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1])">🎬 Media Studio →</button></span>
                 </div>
                 <div class="chat-agent-voice-panel" aria-label="Agent voice">
                     <div class="avp-head"><span class="avp-title">🔊 Agent voice</span><span class="voice-coverage" style="font-size:12px;color:#8b949e"></span></div>
-                    <div class="avp-row">
+                    <div class="avp-group"><span class="avp-group-label">🔊 Voice</span>
                         <button type="button" class="secondary" id="chatVoiceToggle" onclick="toggleTTS()" title="When ON, the agent reads its replies aloud">🔇 Voice: OFF</button>
                         <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="chatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="chatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="chatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Agent speaking voice"></select>
+                    </div>
+                    <div class="avp-group"><span class="avp-group-label">🎤 Microphone</span>
                         <select class="mic-device-select" style="width:auto;max-width:220px;" onchange="onMicDeviceChange(this.value)" aria-label="Microphone input device" title="Microphone for Mark Talk, host mic and recording. Chat dictation uses the browser/Windows default input."></select>
                         <select class="mic-language-select" style="width:auto;" onchange="onMicLanguageChange(this.value)" aria-label="Dictation language" title="Language you speak into Chat/avatar dictation"></select>
-                        <button type="button" class="secondary" onclick="testMicrophone('micDiagStatus')">Test mic</button>
+                        <button type="button" class="secondary" onclick="testMicrophone('micDiagStatus')">🎤 Test mic</button>
                         <span class="voice-status" id="micDiagStatus" role="status"></span>
                         <span class="voice-status" id="chatVoiceStatus"></span>
-                        <button type="button" class="secondary" onclick="testAgentVoice()">Test voice</button>
+                    </div>
+                    <div class="avp-group"><span class="avp-group-label">▶️ Playback</span>
+                        <button type="button" class="secondary" onclick="testAgentVoice()">🔊 Test voice</button>
                         <button type="button" class="secondary" id="voicePauseBtn" onclick="toggleVoicePause()">⏸ Pause</button>
                         <button type="button" class="secondary" onclick="stopSpeaking()">⏹ Stop</button>
                         <label style="font-size:12px;color:#8b949e;">Speed
@@ -788,7 +826,7 @@
                         </select></div>
                     <div><label>Camera angle</label>
                         <select id="videoCameraAngle" onchange="onVideoOptionsChange()">
-                            <option value="eye-level" selected>Eye-level</option>
+                            <option value="auto" selected>Auto</option><option value="eye-level">Eye-level</option>
                             <option value="low-angle">Low angle</option>
                             <option value="high-angle">High angle</option>
                             <option value="overhead">Overhead / top-down</option>
@@ -801,7 +839,7 @@
                         <select id="videoCameraView" onchange="onVideoOptionsChange()">
                             <option value="wide">Wide shot</option>
                             <option value="full">Full shot</option>
-                            <option value="medium" selected>Medium shot</option>
+                            <option value="auto" selected>Auto</option><option value="medium">Medium shot</option>
                             <option value="medium-close-up">Medium close-up</option>
                             <option value="close-up">Close-up</option>
                             <option value="extreme-close-up">Extreme close-up</option>
@@ -809,7 +847,7 @@
                     <div><label>Range</label>
                         <select id="videoCameraRange" onchange="onVideoOptionsChange()">
                             <option value="close">Close range</option>
-                            <option value="medium" selected>Medium range</option>
+                            <option value="auto">Auto</option><option value="medium" selected>Medium range</option>
                             <option value="long">Long range</option>
                             <option value="extreme-long">Extreme long range</option>
                         </select></div>
@@ -821,7 +859,9 @@
                             <option value="fast-in">Fast zoom in</option>
                             <option value="fast-out">Fast zoom out</option>
                         </select></div>
-                    <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9 · Eye-level · Medium shot · Medium range · No zoom</span>
+                    <div><label>Zoom framing</label>
+                        <span class="zoom-slider"><input type="range" id="videoZoomFraming" min="0.5" max="5" step="0.25" value="1" oninput="onVideoOptionsChange()" aria-label="Video zoom framing 0.5 to 5 times"><span id="videoZoomFramingVal">1x</span></span></div>
+                    <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9 · Auto angle · Auto view · Medium range · No zoom · 1x zoom framing</span>
                     <div class="sheet-picker" style="flex-basis:100%;">
                       <div style="font-size:13px; font-weight:600;">📋 Image Profiles / Character Sheets (up to 6)</div>
                       <div id="characterSheetList" style="font-size:13px; color:#8b949e;">Loading character sheets…</div>
@@ -931,7 +971,8 @@
 <div id="storyPanel" class="tw12-panel" style="display:none;">
   <h4>📖 Story sources</h4>
   <div class="tw12-row">
-    <label for="storyVoiceProfile">🎙️ Voice profile</label>
+    <label for="storyVoiceProfile">🎙️ Country language / voice profile</label>
+    <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="storyVoiceProfile" placeholder="Search country / voice…" aria-label="Search story voice by country, language or voice name" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="storyVoiceProfile" role="status" style="font-size:12px;color:#8b949e"></span>
     <select id="storyVoiceProfile" onchange="tw12OnStoryVoiceChange()">
       <option value="">None — no narration voice profile</option>
     </select>
@@ -963,17 +1004,6 @@
                     <select id="refineStyleSelect" aria-label="Refine style"><option value="">-- General: choose one --</option></select>
                     <button type="button" class="secondary" onclick="refinePrompt()">Refine</button>
                 </div>
-                <div id="refineReview" class="refine-review" style="display:none;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                        <strong style="font-size:13px;">Refined prompt (<span id="refineStyleLabel"></span>)</strong>
-                        <span id="refineNote" style="font-size:12px; color:#8b949e;"></span>
-                    </div>
-                    <div class="refined-text" id="refineText"></div>
-                    <div style="display:flex; gap:8px;">
-                        <button type="button" class="primary" onclick="useRefinedPrompt()">Use refined prompt</button>
-                        <button type="button" class="secondary" onclick="discardRefinedPrompt()">Discard</button>
-                    </div>
-                </div>
                 <!-- Per-mode composers: Image, Video and Audio each have their own
                      input, draft, reference-file upload and send button; Auto-detect
                      is the general-request input. Switching options never mixes
@@ -984,10 +1014,10 @@
                         <div class="composer-wrap">
                             <button type="button" class="attach-btn" title="Attach files (up to 5, 6 MB each)" onclick="document.getElementById('chatFileInput-auto').click()">📎</button>
                             <input type="file" id="chatFileInput-auto" multiple hidden onchange="onChatFilesChosen(this, 'auto')">
-                            <input id="chatInput-auto" style="margin:0;" placeholder="Message your agent..." onkeydown="if(event.key==='Enter') sendChat('auto')">
+                            <textarea id="chatInput-auto" rows="1" placeholder="Message your agent..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat();}"></textarea>
                         </div>
                         <button type="button" class="mic-btn" id="chatMicBtn-auto" title="Speak message" onclick="toggleMic('chatInput-auto', 'chatMicBtn-auto', true)">🎤</button>
-                        <button type="button" class="primary" onclick="sendChat('auto')">Send</button>
+                        <button type="button" class="primary" onclick="sendChat()">➤ Send</button>
                     </div>
                 </div>
                 <div class="composer-mode" data-composer="image">
@@ -995,7 +1025,7 @@
                         <span style="font-size:13px; font-weight:600;">🖼️ Image camera</span>
                         <div><label>Camera angle</label>
                             <select id="imageCameraAngle" onchange="onImageOptionsChange()">
-                                <option value="eye-level" selected>Eye-level</option>
+                                <option value="auto" selected>Auto</option><option value="eye-level">Eye-level</option>
                                 <option value="low-angle">Low angle</option>
                                 <option value="high-angle">High angle</option>
                                 <option value="overhead">Overhead / top-down</option>
@@ -1008,7 +1038,7 @@
                             <select id="imageCameraView" onchange="onImageOptionsChange()">
                                 <option value="wide">Wide shot</option>
                                 <option value="full">Full shot</option>
-                                <option value="medium" selected>Medium shot</option>
+                                <option value="auto" selected>Auto</option><option value="medium">Medium shot</option>
                                 <option value="medium-close-up">Medium close-up</option>
                                 <option value="close-up">Close-up</option>
                                 <option value="extreme-close-up">Extreme close-up</option>
@@ -1016,20 +1046,13 @@
                         <div><label>Range</label>
                             <select id="imageCameraRange" onchange="onImageOptionsChange()">
                                 <option value="close">Close range</option>
-                                <option value="medium" selected>Medium range</option>
+                                <option value="auto">Auto</option><option value="medium" selected>Medium range</option>
                                 <option value="long">Long range</option>
                                 <option value="extreme-long">Extreme long range</option>
                             </select></div>
                         <div><label>Zoom</label>
-                            <select id="imageCameraZoom" onchange="onImageOptionsChange()">
-                                <option value="ultra-wide">0.5x ultra-wide</option>
-                                <option value="wide">0.75x wide</option>
-                                <option value="standard" selected>1x standard</option>
-                                <option value="telephoto-2x">2x telephoto</option>
-                                <option value="telephoto-3x">3x telephoto</option>
-                                <option value="super-telephoto-5x">5x super-telephoto</option>
-                            </select></div>
-                        <span class="opts-badge" id="imageOptsBadge">Eye-level · Medium shot · Medium range · 1x standard zoom</span>
+                            <span class="zoom-slider"><input type="range" id="imageCameraZoom" min="0.5" max="5" step="0.25" value="1" oninput="onImageOptionsChange()" aria-label="Image zoom 0.5 to 5 times"><span id="imageCameraZoomVal">1x</span></span></div>
+                        <span class="opts-badge" id="imageOptsBadge">Auto angle · Auto view · Medium range · 1x zoom</span>
                     </div>
                     <div class="profile-sheet-panel">
                         <label style="display:flex; align-items:center; gap:6px; margin:0; color:#e6edf3;"><input type="checkbox" id="profileSheetToggle" style="width:auto; margin:0;"> 📋 Profile sheet — one image, four views (front, left, right, rear)</label>
@@ -1047,10 +1070,10 @@
                         <div class="composer-wrap">
                             <button type="button" class="attach-btn" title="Attach a reference image (up to 5 files, 6 MB each)" onclick="document.getElementById('chatFileInput-image').click()">📎</button>
                             <input type="file" id="chatFileInput-image" multiple hidden onchange="onChatFilesChosen(this, 'image')">
-                            <input id="chatInput-image" style="margin:0;" placeholder="Describe the image to create (attach a reference image to build from it)..." onkeydown="if(event.key==='Enter') sendChat('image')">
+                            <textarea id="chatInput-image" rows="1" placeholder="Describe the image to create (attach a reference image to build from it)..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat('image');}"></textarea>
                         </div>
                         <button type="button" class="mic-btn" id="chatMicBtn-image" title="Speak message" onclick="toggleMic('chatInput-image', 'chatMicBtn-image', true)">🎤</button>
-                        <button type="button" class="primary" onclick="sendChat('image')">Create Image</button>
+                        <button type="button" class="primary" onclick="sendChat('image')">🖼️ Create Image</button>
                     </div>
                 </div>
                 <div class="composer-mode" data-composer="video">
@@ -1059,10 +1082,10 @@
                         <div class="composer-wrap">
                             <button type="button" class="attach-btn" title="Attach a reference image (up to 5 files, 6 MB each)" onclick="document.getElementById('chatFileInput-video').click()">📎</button>
                             <input type="file" id="chatFileInput-video" multiple hidden onchange="onChatFilesChosen(this, 'video')">
-                            <input id="chatInput-video" style="margin:0;" placeholder="Describe the video to create (attach a reference image to build from it)..." onkeydown="if(event.key==='Enter') sendChat('video')">
+                            <textarea id="chatInput-video" rows="1" placeholder="Describe the video to create (attach a reference image to build from it)..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat('video');}"></textarea>
                         </div>
                         <button type="button" class="mic-btn" id="chatMicBtn-video" title="Speak message" onclick="toggleMic('chatInput-video', 'chatMicBtn-video', true)">🎤</button>
-                        <button type="button" class="primary" onclick="sendChat('video')">Create Video</button>
+                        <button type="button" class="primary" onclick="sendChat('video')">🎬 Create Video</button>
                     </div>
                 </div>
                 <div class="composer-mode" data-composer="audio">
@@ -1071,7 +1094,7 @@
                         <div class="composer-wrap">
                             <button type="button" class="attach-btn" title="Attach a reference file (up to 5 files, 6 MB each)" onclick="document.getElementById('chatFileInput-audio').click()">📎</button>
                             <input type="file" id="chatFileInput-audio" multiple hidden onchange="onChatFilesChosen(this, 'audio')">
-                            <input id="chatInput-audio" style="margin:0;" placeholder="Type the text to read aloud..." onkeydown="if(event.key==='Enter') sendChat('audio')">
+                            <textarea id="chatInput-audio" rows="1" placeholder="Type the text to read aloud..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat('audio');}"></textarea>
                         </div>
                         <button type="button" class="mic-btn" id="chatMicBtn-audio" title="Speak message" onclick="toggleMic('chatInput-audio', 'chatMicBtn-audio', true)">🎤</button>
                         <button type="button" class="primary" onclick="sendChat('audio')">🔊 Speak</button>
@@ -1085,9 +1108,7 @@
               onclick="document.getElementById('chatFileInput-story').click()">📎</button>
       <input type="file" id="chatFileInput-story" multiple hidden accept="image/*"
              onchange="onChatFilesChosen(this, 'story')">
-      <input id="chatInput-story" style="margin:0;"
-             placeholder="Describe the story to create from the picked sources…"
-             onkeydown="if(event.key==='Enter') tw12SendStory()">
+      <textarea id="chatInput-story" rows="1" placeholder="Describe the story to create from the picked sources…" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); tw12SendStory();}"></textarea>
     </div>
     <button type="button" class="mic-btn" id="chatMicBtn-story" title="Speak message"
             onclick="toggleMic('chatInput-story', 'chatMicBtn-story', true)">🎤</button>
@@ -1150,7 +1171,7 @@
                       <div class="va-caption" id="vaCaption" aria-live="polite"></div>
                     </div>
                     <div class="card">
-                        <h3 style="margin:0 0 4px;">Agent flow</h3>
+                        <h3 style="margin:0 0 4px;">🌊 Agent flow</h3>
                         <div class="agent-avatar-bar">
                             <div class="agent-avatar-head">
                                 <span id="agentAvatarHint"></span>
@@ -1162,7 +1183,7 @@
                     </div>
                     <div class="card console-card">
                         <div class="console-head">
-                            <h4 style="margin:0;">Console</h4>
+                            <h4 style="margin:0;">🖥️ Console</h4>
                             <span><button type="button" class="secondary" onclick="loadConsole()">Refresh</button>
                             <button type="button" class="secondary" onclick="clearConsoleLogs()">Clear</button></span>
                         </div>
@@ -1497,6 +1518,7 @@
                 <div class="media-viewer-bar">
                     <span class="name" id="mediaViewerName"></span>
                     <span style="display:flex; gap:6px; flex:none;">
+                        <button type="button" class="secondary" id="mediaViewerFit" onclick="toggleMediaViewerFit(this)">Fit</button>
                         <a class="secondary" id="mediaViewerDownload" href="#" download>⬇ Download</a>
                         <button type="button" class="secondary" onclick="closeMediaViewer()">Close ✕</button>
                     </span>
@@ -1957,15 +1979,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // Chat media features (ported from the hosted preview).
         let chatMediaMode = 'auto';  // auto | image | video
         let videoOptions = { length: 'short', quality: 'standard', view: 'landscape',
-            camera_angle: 'eye-level', camera_view: 'medium', camera_range: 'medium', camera_zoom: 'none' };
+            camera_angle: 'auto', camera_view: 'auto', camera_range: 'medium', camera_zoom: 'none', camera_zoom_framing: 1 };
         try { Object.assign(videoOptions, JSON.parse(localStorage.getItem('agent-bench-video-options') || '{}')); } catch (e) {}
         let lastVideoOptionsLabel = 'Short 4s · Standard 720p · Landscape 16:9';
-        let imageOptions = { camera_angle: 'eye-level', camera_view: 'medium',
-            camera_range: 'medium', camera_zoom: 'standard' };
+        let imageOptions = { camera_angle: 'auto', camera_view: 'auto',
+            camera_range: 'medium', camera_zoom: 1 };
         try { Object.assign(imageOptions, JSON.parse(localStorage.getItem('agent-bench-image-options') || '{}')); } catch (e) {}
-        let lastImageOptionsLabel = 'Eye-level · Medium shot · Medium range · 1x standard zoom';
+        let lastImageOptionsLabel = 'Auto angle · Auto view · Medium range · 1x zoom';
         let lastChatMessage = '';
-        let chatPendingFilesByMode = { auto: [], image: [], video: [], audio: [] };  // per-mode files, never mixed
+        let chatPendingFilesByMode = { general: [], image: [], video: [], audio: [], story: [] };  // auto+general share one bucket  // per-mode files, never mixed
         let chatSessions = [];  // sessions of the current mode
         let pendingFolderByMode = {};  // folder chosen via New chat; session created only on first submit
         let activeSessionByMode = {};  // mode -> session id, remembered across visits
@@ -2053,9 +2075,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const pointer = document.getElementById('openMediaStudioPointer');
             if (pointer) pointer.style.display = (id === 'chat') ? '' : 'none';
             if (id === 'chat') {
-                const autoBtn = document.querySelector('.mode-btn[data-mode="auto"]');
-                if (!['auto','general'].includes(chatMediaMode) && autoBtn) setMediaMode('auto', autoBtn);
-                if (typeof tw12StartFreshChat === 'function') tw12StartFreshChat('auto');
+                // Avatar/flow/console rail shows in Chat only (hidden in
+                // Media Studio by CSS). Returning restores the open
+                // Auto/General session + transcript — never fresh here.
+                if (!['auto','general'].includes(chatMediaMode)) {
+                    let lastChat = 'auto';
+                    try { lastChat = localStorage.getItem('agent-bench-chat-mode') || 'auto'; } catch (e) {}
+                    if (!['auto','general'].includes(lastChat)) lastChat = 'auto';
+                    const b = document.querySelector(`.mode-btn[data-mode="${lastChat}"]`);
+                    if (b) setMediaMode(lastChat, b);
+                }
                 loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
             }
             if (id === 'media-studio') {
@@ -2064,8 +2093,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (!['image','video','audio','story'].includes(last)) last = 'image';
                 const mb = document.querySelector(`.mode-btn[data-mode="${last}"]`);
                 if (mb) setMediaMode(last, mb);
-                if (typeof tw12StartFreshChat === 'function') tw12StartFreshChat(last);
-                loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
+                loadAgents(); loadVoiceProfiles(); loadSessions(); updateChatVisibility();
                 loadCharacterSheets();
             }
             if (id === 'files') showFilesView(currentFilesView || 'all');
@@ -2771,7 +2799,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         nearestHtml+=opt(value,country.flag+' '+country.country+
                             ' · '+country.locale+' → nearest '+rec.locale+
                             ' ('+nc.country+') — '+vaVoiceShortName(rec)+
-                            ' ('+(rec.gender==='Male'?'M':'F')+')'+
+                            ' '+(rec.gender==='Male'?'♂':'♀')+
                             (rec.provider==='azure'?' · Azure':'')+
                             (have.size?' · no exact '+genderWord+
                                 ' voice for '+country.country:''));
@@ -3446,7 +3474,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const text=finalText.trim();
                 if(text){
                     const input=document.getElementById('chatInput-auto');
-                    if(input){input.value=text; vaSetState('thinking'); sendChat('auto'); return;}
+                    if(input){input.value=text; vaSetState('thinking'); sendChat(); return;}
                 }
                 if(vaState==='listening')vaSetState('idle','⚠️ Mic: nothing heard on '+micLabel+' ('+rec.lang+')');
             };
@@ -4257,19 +4285,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const label = { short: 'Short', medium: 'Medium', long: 'Long' }[opts.length] || 'Short';
             const qual = { standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[opts.quality] || 'Standard 720p';
             const view = { landscape: 'Landscape 16:9', portrait: 'Portrait 9:16', square: 'Square 1:1', cinematic: 'Cinematic 21:9' }[opts.view] || 'Landscape 16:9';
-            const angle = { 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
-            const cview = { wide: 'Wide shot', full: 'Full shot', medium: 'Medium shot', 'medium-close-up': 'Medium close-up', 'close-up': 'Close-up', 'extreme-close-up': 'Extreme close-up' }[opts.camera_view];
-            const range = { close: 'Close range', medium: 'Medium range', long: 'Long range', 'extreme-long': 'Extreme long range' }[opts.camera_range];
+            const angle = { auto: 'Auto angle', 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
+            const cview = { auto: 'Auto view', wide: 'Wide shot', full: 'Full shot', medium: 'Medium shot', 'medium-close-up': 'Medium close-up', 'close-up': 'Close-up', 'extreme-close-up': 'Extreme close-up' }[opts.camera_view];
+            const range = { auto: 'Auto range', close: 'Close range', medium: 'Medium range', long: 'Long range', 'extreme-long': 'Extreme long range' }[opts.camera_range];
             const zoom = { none: 'No zoom', 'slow-in': 'Slow zoom in', 'slow-out': 'Slow zoom out', 'fast-in': 'Fast zoom in', 'fast-out': 'Fast zoom out' }[opts.camera_zoom];
-            return [`${label} ${secs}s`, qual, view, angle, cview, range, zoom].filter(Boolean).join(' · ');
+            const framing = opts.camera_zoom_framing != null ? `${Number(opts.camera_zoom_framing)}x zoom framing` : '';
+            return [`${label} ${secs}s`, qual, view, angle, cview, range, zoom, framing].filter(Boolean).join(' · ');
         }
 
         function imageOptionsLabel(opts) {
             opts = opts || {};
-            const angle = { 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
-            const cview = { wide: 'Wide shot', full: 'Full shot', medium: 'Medium shot', 'medium-close-up': 'Medium close-up', 'close-up': 'Close-up', 'extreme-close-up': 'Extreme close-up' }[opts.camera_view];
-            const range = { close: 'Close range', medium: 'Medium range', long: 'Long range', 'extreme-long': 'Extreme long range' }[opts.camera_range];
-            const zoom = { 'ultra-wide': '0.5x ultra-wide zoom', wide: '0.75x wide zoom', standard: '1x standard zoom', 'telephoto-2x': '2x telephoto zoom', 'telephoto-3x': '3x telephoto zoom', 'super-telephoto-5x': '5x super-telephoto zoom' }[opts.camera_zoom];
+            const angle = { auto: 'Auto angle', 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
+            const cview = { auto: 'Auto view', wide: 'Wide shot', full: 'Full shot', medium: 'Medium shot', 'medium-close-up': 'Medium close-up', 'close-up': 'Close-up', 'extreme-close-up': 'Extreme close-up' }[opts.camera_view];
+            const range = { auto: 'Auto range', close: 'Close range', medium: 'Medium range', long: 'Long range', 'extreme-long': 'Extreme long range' }[opts.camera_range];
+            const zoomNum = { 'ultra-wide': 0.5, wide: 0.75, standard: 1, 'telephoto-2x': 2, 'telephoto-3x': 3, 'super-telephoto-5x': 5 }[opts.camera_zoom] ?? Number(opts.camera_zoom || 1);
+            const zoom = `${zoomNum}x zoom`;
             return [angle, cview, range, zoom].filter(Boolean).join(' · ');
         }
         function applyImageOptionsToControls() {
@@ -4278,7 +4308,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             pick('imageCameraAngle', imageOptions.camera_angle);
             pick('imageCameraView', imageOptions.camera_view);
             pick('imageCameraRange', imageOptions.camera_range);
-            pick('imageCameraZoom', imageOptions.camera_zoom);
+            const z = document.getElementById('imageCameraZoom');
+            const named = { 'ultra-wide': 0.5, wide: 0.75, standard: 1, 'telephoto-2x': 2, 'telephoto-3x': 3, 'super-telephoto-5x': 5 };
+            if (z) z.value = named[imageOptions.camera_zoom] ?? (Number(imageOptions.camera_zoom) || 1);
             onImageOptionsChange();
         }
         function onImageOptionsChange() {
@@ -4286,8 +4318,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 camera_angle: document.getElementById('imageCameraAngle').value,
                 camera_view: document.getElementById('imageCameraView').value,
                 camera_range: document.getElementById('imageCameraRange').value,
-                camera_zoom: document.getElementById('imageCameraZoom').value
+                camera_zoom: Number(document.getElementById('imageCameraZoom').value) || 1
             };
+            const zv = document.getElementById('imageCameraZoomVal');
+            if (zv) zv.innerText = imageOptions.camera_zoom + 'x';
             try { localStorage.setItem('agent-bench-image-options', JSON.stringify(imageOptions)); } catch (e) {}
             lastImageOptionsLabel = imageOptionsLabel(imageOptions);
             document.getElementById('imageOptsBadge').innerText = lastImageOptionsLabel;
@@ -4335,6 +4369,18 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             </div>`;
         }
 
+        function sheetMappingHtml(path) {
+            const isSheet = /profile-sheet/.test(path) ||
+                (typeof characterSheets !== 'undefined' && characterSheets.some(sh => sh.path === path));
+            if (!isSheet) return '';
+            const sheet = (typeof characterSheets !== 'undefined')
+                ? characterSheets.find(sh => sh.path === path) : null;
+            const mapped = sheet ? (sheet.audio_profile_id || '') : '';
+            const profiles = (typeof tw12Profiles !== 'undefined' && tw12Profiles.length)
+                ? tw12Profiles : (typeof voiceProfiles !== 'undefined' ? voiceProfiles : []);
+            const key = sheet ? (sheet.id || path) : path;
+            return `<div class="img-actions"><label style="font-size:12px;">🎙️ Audio profile <select class="sheet-map-select" onchange="tw12MapSheetAudio('${escapeHtml(String(key))}', this.value)"><option value="">None</option>${profiles.map(pr => `<option value="${escapeHtml(pr.id)}" ${pr.id === mapped ? 'selected' : ''}>🎙️ ${escapeHtml(pr.name)}</option>`).join('')}</select></label></div>`;
+        }
         function imageCardHtml(path, v) {
             const e = encPath(path);
             const name = path.split('/').pop();
@@ -4356,7 +4402,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         ${actual ? `<button type="button" class="secondary" onclick="regenerateAudioVoice(this, '${escapeHtml(path)}')">↻ Regenerate with audio + voice</button>` : `<button type="button" class="secondary" onclick="startActualVideo(this, '${escapeHtml(path)}')">▶ View actual video</button>`}
                         <button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(path)}')">🎬 Refine this clip</button>
                         <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
-                        <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
+                        <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}', this)">Delete</button></div>
                     <div class="refine-clip-slot"></div>
                     ${playerHtml}${lfHtml}
                     <div class="actual-video-status"></div>
@@ -4366,9 +4412,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <img src="/api/image/${e}?v=${v || ''}" alt="${escapeHtml(name)}" style="cursor:pointer; max-width:100%;"
                      onclick="openMediaViewer('image', '/api/image/${e}?v=${v || ''}', '${escapeHtml(name)}')">
                 <div class="img-actions"><span>${escapeHtml(path)}</span>
+                    <button type="button" class="secondary" onclick="openMediaViewer('image', '/api/image/${e}?v=${v || ''}', '${escapeHtml(name)}')">Open full size</button>
+                    <button type="button" class="secondary" onclick="openMediaViewer('image', '/api/image/${e}?v=${v || ''}', '${escapeHtml(name)}')">Open original</button>
                     <a class="secondary" href="/api/download/${e}" download="${escapeHtml(name)}">⬇ Download</a>
                     <button type="button" class="secondary" onclick="renameMedia('${escapeHtml(path)}')">Rename</button>
-                    <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}')">Delete</button></div>
+                    <button type="button" class="danger" onclick="deleteMedia('${escapeHtml(path)}', this)">Delete</button></div>
+                ${sheetMappingHtml(path)}
             </div>`;
         }
 
@@ -4400,8 +4449,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const card = btn.closest('.img-card');
             const statusEl = card ? card.querySelector('.actual-video-status') : null;
             btn.disabled = true;
-            btn.innerText = 'Generating actual video…';
-            if (statusEl) statusEl.innerText = 'Generating the actual video from this preview frame only. This usually takes a minute or two…';
+            btn.innerHTML = hourglassHtml() + ' Generating actual video…';
+            if (statusEl) statusEl.innerHTML = hourglassHtml() + ' Generating the actual video from this preview frame only. This usually takes a minute or two…';
             let res;
             try {
                 res = await fetch('/api/video/actual', {
@@ -4458,7 +4507,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     btn.innerText = '▶ Retry actual video';
                     if (statusEl) statusEl.innerHTML = `<span class="error">Video generation timed out after 10 minutes.</span>`;
                 } else if (statusEl) {
-                    statusEl.innerText = 'Generating the actual video from this preview frame only…';
+                    statusEl.innerHTML = hourglassHtml() + ' Generating the actual video from this preview frame only…';
                 }
             }, 3000);
         }
@@ -4468,7 +4517,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // end, draw to canvas) and saves it server-side as its own image
         // message in the same session, linked back onto the video.
         async function saveLastFrame(btn, previewPath, videoPath) {
-            const card = btn.closest('.img-card');
+            const card = btn.closest('.img-card, .thumb, .media-viewer-inner') || btn.parentElement;
             const video = card ? card.querySelector('.actual-video-player video, video') : null;
             if (!video) { alert('The actual video player could not be found — tap “View actual video” first.'); return; }
             btn.disabled = true;
@@ -4591,16 +4640,28 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (!viewer || !body) return;
             document.getElementById('mediaViewerName').innerText = name || src;
             const dl = document.getElementById('mediaViewerDownload');
-            dl.href = src;
+            dl.href = src.replace('/api/image/', '/api/download/').replace('/api/preview/', '/api/download/').split('?')[0];
             if (name) dl.setAttribute('download', name);
-            if (kind === 'video') {
-                body.innerHTML = `<video controls autoplay playsinline preload="metadata" src="${src}" style="max-width:100%;"></video>`;
+            if (false) {
             } else if (kind === 'audio') {
                 body.innerHTML = `<audio controls autoplay preload="metadata" src="${src}" style="width:min(520px, 90vw);"></audio>`;
+            } else if (kind === 'video') {
+                const vpath = decodeURIComponent(src.replace('/api/preview/', '').split('?')[0]);
+                body.innerHTML = `<div><video controls autoplay playsinline preload="metadata" src="${src}" style="max-width:94vw;max-height:76vh;"></video><div class="img-actions"><button type="button" class="secondary" onclick="saveLastFrame(this, '${escapeHtml(vpath)}', '${escapeHtml(vpath)}')">🖼️ Save last frame as reference image</button></div></div>`;
             } else {
-                body.innerHTML = `<img src="${src}" alt="${escapeHtml(name || 'Image')}">`;
+                body.className = 'media-viewer-body-scroll';
+                body.innerHTML = `<img class="original-size" src="${src}" alt="${escapeHtml(name || 'Image')}">`;
             }
+            const fitBtn = document.getElementById('mediaViewerFit');
+            if (fitBtn) { fitBtn.style.display = kind === 'image' ? '' : 'none'; fitBtn.innerText = 'Fit'; }
             viewer.classList.add('open');
+        }
+        function toggleMediaViewerFit(btn) {
+            const img = document.querySelector('#mediaViewerBody img');
+            if (!img) return;
+            const fit = img.classList.toggle('fit-size');
+            img.classList.toggle('original-size', !fit);
+            btn.innerText = fit ? 'Original size' : 'Fit';
         }
         function closeMediaViewer() {
             const viewer = document.getElementById('mediaViewer');
@@ -5010,11 +5071,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // --- Chat media mode & video options ---
         function sessionModeFor(chatMode) { return (chatMode === 'auto' || chatMode === 'general') ? 'general' : chatMode; }
         function modeInputEl(mode) { return document.getElementById('chatInput-' + (mode === 'general' ? 'auto' : mode)); }
-        function modeFiles(mode) { return chatPendingFilesByMode[mode] || (chatPendingFilesByMode[mode] = []); }
+        function attachBucket(mode) { return (mode === 'auto' || mode === 'general') ? 'general' : mode; }
+        function modeFiles(mode) { const b = attachBucket(mode || chatMediaMode); return chatPendingFilesByMode[b] || (chatPendingFilesByMode[b] = []); }
         function setMediaMode(mode, btn) {
             chatMediaMode = mode;
             const composerMode = (mode === 'general') ? 'auto' : mode;
             if (['image','video','audio','story'].includes(mode)) { try { localStorage.setItem('agent-bench-media-mode', mode); } catch (e) {} }
+            if (['auto','general'].includes(mode)) { try { localStorage.setItem('agent-bench-chat-mode', mode); } catch (e) {} }
             document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
             document.querySelectorAll('.composer-mode').forEach(c => c.classList.toggle('active', c.dataset.composer === composerMode));
             document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
@@ -5025,6 +5088,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 pick('videoView', videoOptions.view); pick('videoCameraAngle', videoOptions.camera_angle);
                 pick('videoCameraView', videoOptions.camera_view); pick('videoCameraRange', videoOptions.camera_range);
                 pick('videoCameraZoom', videoOptions.camera_zoom);
+                const vf = document.getElementById('videoZoomFraming');
+                if (vf) vf.value = Number(videoOptions.camera_zoom_framing) || 1;
                 onVideoOptionsChange();
             }
             if (mode === 'image') applyImageOptionsToControls();
@@ -5059,8 +5124,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 camera_angle: document.getElementById('videoCameraAngle').value,
                 camera_view: document.getElementById('videoCameraView').value,
                 camera_range: document.getElementById('videoCameraRange').value,
-                camera_zoom: document.getElementById('videoCameraZoom').value
+                camera_zoom: document.getElementById('videoCameraZoom').value,
+                camera_zoom_framing: Number((document.getElementById('videoZoomFraming') || {}).value) || 1
             };
+            const vfv = document.getElementById('videoZoomFramingVal');
+            if (vfv) vfv.innerText = videoOptions.camera_zoom_framing + 'x';
             try { localStorage.setItem('agent-bench-video-options', JSON.stringify(videoOptions)); } catch (e) {}
             lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
             document.getElementById('videoOptsBadge').innerText = lastVideoOptionsLabel;
@@ -5107,7 +5175,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const draft = input.value.trim();
             const sel = document.getElementById('refineStyleSelect');
             const style = sel.value;
-            const review = document.getElementById('refineReview');
             if (!draft) { alert('Type a prompt first, then refine it.'); return; }
             if (!style) { alert('Choose a ' + REFINE_CATEGORY_LABELS[refineCategoryForMode(chatMediaMode)] + ' refinement first.'); return; }
             const res = await fetch('/api/refine-prompt', {
@@ -5143,7 +5210,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // Discard leaves the session, the typed text and every attached
             // reference image untouched — only the review panel closes.
             pendingRefined = null;
-            document.getElementById('refineReview').style.display = 'none';
         }
 
         // --- Chat attachments (paperclip + drag-and-drop) ---
@@ -5176,8 +5242,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         function renderAttachChips(mode) {
-            mode = mode || chatMediaMode;
-            const wrap = document.getElementById('chatAttachChips-' + mode);
+            mode = attachBucket(mode || chatMediaMode);
+            const wrap = document.getElementById('chatAttachChips-' + (mode === 'general' ? 'auto' : mode));
             if (!wrap) return;
             wrap.innerHTML = modeFiles(mode).map((f, i) => {
                 const thumb = f.type.startsWith('image/') ? `<img src="${URL.createObjectURL(f)}" alt="">` : '📄';
@@ -5227,7 +5293,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return;
             }
             const sentFiles = modeFiles(mode).slice();
-            chatPendingFilesByMode[mode] = [];
+            chatPendingFilesByMode[attachBucket(mode)] = [];
             renderAttachChips(mode);
 
             const box = document.getElementById('chatBox');
@@ -5249,6 +5315,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             agentRow.className = 'msg-row agent';
             const agentBubble = document.createElement('div');
             agentBubble.className = 'bubble';
+            if (['image','video'].includes(mode)) agentBubble.innerHTML = hourglassHtml() + ' Generating…';
             agentRow.appendChild(agentBubble);
             box.appendChild(agentRow);
             box.scrollTop = box.scrollHeight;
@@ -5271,14 +5338,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 video_camera_view: videoOptions.camera_view,
                 video_camera_range: videoOptions.camera_range,
                 video_camera_zoom: videoOptions.camera_zoom,
+                video_camera_zoom_framing: videoOptions.camera_zoom_framing || 1,
                 image_camera_angle: imageOptions.camera_angle,
                 image_camera_view: imageOptions.camera_view,
                 image_camera_range: imageOptions.camera_range,
-                image_camera_zoom: imageOptions.camera_zoom,
+                image_camera_zoom: String(imageOptions.camera_zoom),
                 session_id: activeSessionByMode[sessionModeFor(mode)] || '',
                 fresh_session: !activeSessionByMode[sessionModeFor(mode)],
                 folder_id: pendingFolderByMode[sessionModeFor(mode)] || '',
                 profile_sheet: profileSheet,
+                profile_audio_profile_id: profileSheet ? ((document.getElementById('psAudioProfile') || {}).value || '') : '',
                 profile_attrs: profileAttrs,
                 video_profile_sheet_ids: mode === 'video' ? pickedSheetIds : [],
                 video_voice_id: mode === 'video' && typeof videoVoicePick === 'function' ? videoVoicePick() : '',
@@ -5293,6 +5362,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 updateRouteLine();
                 renderFlow();
                 loadSessions();
+                if (mode === 'image') { loadCharacterSheets(); if (typeof tw12LoadStorySources === 'function') { tw12StoryLoaded = false; tw12LoadStorySources(true); } }
             });
             updateChatVisibility();
         }
@@ -5785,7 +5855,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     <div class="meta"><b>${escapeHtml(name)}</b>${orientBadge}<br>${escapeHtml(f)}<br>${fmtFileMeta(f)}</div>
                     <div class="row">${openBtn}<a class="secondary" href="/api/download/${enc}" download>⬇ Download</a>
                     ${portraitBtn}
-                    ${kind === 'video' ? `<button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(f)}')">🎬 Refine this clip</button>` : ''}
+                    ${kind === 'video' ? `<button type="button" class="secondary" onclick="openRefineClip(this, '${escapeHtml(f)}')">🎬 Refine this clip</button><button type="button" class="secondary" onclick="saveLastFrame(this, '${escapeHtml(f)}', '${escapeHtml(f)}')">🖼️ Save last frame as reference image</button>` : ''}
                     <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
                     ${kind === 'audio' ? `<button type="button" class="secondary" onclick="tw12SaveClipAsProfile('${escapeHtml(f)}', '', '', this)">🎙️ Save as voice profile</button>` : ''}
                     <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
@@ -6122,7 +6192,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (!slot) { deleteMedia(path); return; }
             slot.innerHTML = `<div class="media-delete-panel" role="alertdialog"><p>Delete this ${kindLabel(path)} file?</p>
                 <div class="del-name">${escapeHtml(path)}</div>
-                <p style="color:#8b949e;font-size:12px;">It will be removed from this chat, the preview viewer, and Files. The chat message stays and shows it as deleted — this can't be undone.</p>
+                <p style="color:#8b949e;font-size:12px;">It will be removed from this chat, the preview viewer, and Files. The chat item is removed entirely, no placeholder — this can't be undone.</p>
                 <div style="display:flex;gap:6px;"><button type="button" class="danger" onclick="confirmMediaDelete('${escapeHtml(path)}')">Delete file</button>
                 <button type="button" class="secondary" onclick="loadFiles()">Cancel</button></div></div>`;
         }
@@ -7145,7 +7215,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const list = chatSessions.filter(s => !q || sessionDisplayTitle(s).toLowerCase().includes(q));
             document.getElementById('sessionCount').innerText = chatSessions.length ? `${chatSessions.length} session${chatSessions.length > 1 ? 's' : ''}` : '';
             const modeLabel = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio', story: 'Story' }[mode] || 'General';
-            document.getElementById('sessionListTitle').innerText = `💬 ${modeLabel} sessions`;
+            const modeEmoji = { general: '💬', image: '🖼️', video: '🎬', audio: '🎙️', story: '📖' }[mode] || '💬';
+            document.getElementById('sessionListTitle').innerText = `${modeEmoji} ${modeLabel} sessions`;
             const folders = chatFolders.filter(f => f.mode === mode);
             const folderOf = (s) => (s.folder_id || null);
             const inFolder = (fid) => list.filter(s => folderOf(s) === fid);
@@ -7341,7 +7412,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <span class="audio-clip-note" style="font-size:12px; color:#8b949e;"></span></div>`;
         }
         function sessionMessageHtml(m) {
-            if (m.media_deleted) return `<div style="color:#8b949e; font-size:13px;">🗑️ This file was deleted.</div>`;
+            if (m.media_deleted) return '';  // deleted item: no placeholder
             // A creation's reference images: show ALL of them, in attach
             // order, as thumbnails (tenth batch) — never just the first.
             const refImgs = (m.ref_images || []).filter(r => r && r.path);
@@ -7396,6 +7467,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             for (const m of messages) {
                 // Legacy provider switch/error-only messages are not
                 // posted in chat (Console holds that record now).
+                if (m.media_deleted && m.role === 'assistant') continue;
                 if (m.role === 'assistant' && !cleanStream(m.content || '').trim()
                         && !m.media_path && !/\[\[(IMAGE|VIDEO):/.test(m.content || '')) continue;
                 const row = document.createElement('div');
@@ -7410,6 +7482,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     : renderMarkdown(m.content)) : '';
                 if (m.image_options && Object.keys(m.image_options).length) {
                     bubble.innerHTML += `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(imageOptionsLabel(m.image_options))}</span></div>`;
+                }
+                if (m.video_options && Object.keys(m.video_options).length) {
+                    bubble.innerHTML += `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(videoOptionsLabel(m.video_options))}</span></div>`;
                 }
                 if (m.role === 'assistant') {
                     const media = sessionMessageHtml(m);
@@ -7437,6 +7512,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (mode === 'image' && lastImageOpts) {
                 imageOptions = { ...imageOptions, ...lastImageOpts.image_options };
                 applyImageOptionsToControls();
+            }
+            const lastVideoOpts = [...messages].reverse().find(m => m.video_options && Object.keys(m.video_options).length);
+            if (mode === 'video' && lastVideoOpts) {
+                videoOptions = { ...videoOptions, ...lastVideoOpts.video_options };
+                const mb = document.querySelector('.mode-btn[data-mode="video"]');
+                // Restore controls without switching/wiping the session.
+                const pick = (id, val) => { const el = document.getElementById(id);
+                    if (el && [...el.options].some(o => o.value === val)) el.value = val; };
+                pick('videoLength', videoOptions.length); pick('videoQuality', videoOptions.quality);
+                pick('videoView', videoOptions.view); pick('videoCameraAngle', videoOptions.camera_angle);
+                pick('videoCameraView', videoOptions.camera_view); pick('videoCameraRange', videoOptions.camera_range);
+                pick('videoCameraZoom', videoOptions.camera_zoom);
+                const vf = document.getElementById('videoZoomFraming');
+                if (vf) vf.value = Number(videoOptions.camera_zoom_framing) || 1;
+                onVideoOptionsChange();
             }
             if (lastImage && lastImage.profile_sheet) {
                 document.getElementById('profileSheetToggle').checked = true;
@@ -7615,11 +7705,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (typeof loadFiles === 'function') loadFiles();
             loadSessions();
         }
-        async function deleteMedia(path) {
-            if (!confirm(`Delete ${path}? The chat message stays and shows a "file deleted" placeholder.`)) return;
+        async function deleteMedia(path, btn) {
+            if (!confirm(`Delete ${path}? The chat item is removed entirely.`)) return;
             const res = await fetch('/api/media/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
             const data = await res.json();
             if (!res.ok || data.error) { alert(data.error || 'Delete failed.'); return; }
+            if (btn) { const item = btn.closest('.msg-row, .thumb, .img-card'); if (item) item.remove(); }
+            if (typeof updateChatVisibility === 'function') updateChatVisibility();
             if (typeof loadImages === 'function') loadImages();
             if (typeof loadFiles === 'function') loadFiles();
             loadSessions();
@@ -8051,12 +8143,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     <div class="pic" onclick="openMediaViewer('image', '/api/image/${e}?v=${im.v}', '${escapeHtml(im.name)}')"><img loading="lazy" src="/api/image/${e}?v=${im.v}" alt="${escapeHtml(im.name)}"></div>
                     <div class="meta"><b class="line-clamp-2">${escapeHtml(im.name)}</b>${escapeHtml(im.path)}<br>${fmtSize(im.size)} · ${mediaTsHtml(im)}</div>
                     <div class="row">
-                        <button type="button" class="secondary" onclick="openMediaViewer('image', '/api/image/${e}?v=${im.v}', '${escapeHtml(im.name)}')">Open</button>
+                        <button type="button" class="secondary" onclick="openMediaViewer('image', '/api/image/${e}?v=${im.v}', '${escapeHtml(im.name)}')">Open full size</button>
                         <a class="secondary" href="/api/download/${e}" download="${escapeHtml(im.name)}">⬇ Download</a>
                         <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(im.path)}')">Rename</button>
                         <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(im.path)}')">Delete</button>
                     </div>
-                    <div class="row">${mediaFolderMenuHtml('image', 'workspace', im.path, fid)}</div>
+                    <div class="row">${mediaFolderMenuHtml('image', 'workspace', im.path, fid)}</div>${sheetMappingHtml(im.path)}
                     <div class="media-file-actions" id="mfa-${escapeHtml(e)}"></div>
                 </div>`;
             };
@@ -8097,7 +8189,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         <a class="secondary" href="/api/download/${e}" download>⬇ Download</a>
                         <button type="button" class="secondary" onclick="renameMediaFile('${escapeHtml(f)}')">Rename</button>
                         <button type="button" class="danger" onclick="askDeleteMedia('${escapeHtml(f)}')">Delete</button></div>
-                        <div class="row">${mediaFolderMenuHtml('image', 'workspace', f, fid)}</div>
+                        <div class="row">${mediaFolderMenuHtml('image', 'workspace', f, fid)}</div>${sheetMappingHtml(f)}
                         <div class="media-file-actions" id="mfa-${escapeHtml(e)}"></div>
                     </div>`;
                 }).join('');
@@ -8313,7 +8405,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // column is idle), so active nodes still read as bigger. Diagram
         // height grows with the tallest column instead of squeezing labels.
         function flowNodeGeometry(layers, colW, colGap) {
-            const rowH = 36, pad = 6, minH = 28, gap = 8;
+            const rowH = 52, pad = 6, minH = 44, gap = 8;
             const maxRows = Math.max(...layers.map(l => l.length));
             const H = Math.max(120, maxRows * rowH + pad * 2);
             const avail = H - pad * 2;
@@ -8366,8 +8458,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 nodes.filter(n => n.id.startsWith('agent:')),
                 nodes.filter(n => n.id.startsWith('out:'))
             ].filter(l => l.length);
-            const colW = 96, colGap = 64, labelW = 150;
-            const totalW = layers.length * colW + (layers.length - 1) * colGap + labelW;
+            // Fit the rail exactly: no horizontal scroll at default
+            // width; names wrap fully inside their column.
+            const totalW = Math.max(260, wrap.clientWidth || (flowWidth - 28));
+            const colGap = Math.max(14, Math.round(totalW * 0.05));
+            const colW = (totalW - (layers.length - 1) * colGap) / layers.length;
             const { geom, H } = flowNodeGeometry(layers, colW, colGap);
             const ns = 'http://www.w3.org/2000/svg';
             const svg = document.createElementNS(ns, 'svg');
@@ -8490,17 +8585,33 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     group.appendChild(edit);
                 }
                 const nameEl = document.createElementNS(ns, 'text');
-                nameEl.setAttribute('x', labelX); nameEl.setAttribute('y', g.nameY);
-                nameEl.setAttribute('fill', '#e6edf3'); nameEl.setAttribute('font-size', '11');
+                nameEl.setAttribute('fill', '#e6edf3'); nameEl.setAttribute('font-size', '10');
                 if (isSelected) nameEl.setAttribute('font-weight', '700');
-                nameEl.textContent = String(n.label);
+                // Wrap the full name inside its column (never clipped,
+                // never forcing horizontal scroll).
+                const maxChars = Math.max(6, Math.floor((colW - (labelX - g.x) - 2) / 5.4));
+                const words = String(n.label).split(/\s+/);
+                const lines = []; let cur = '';
+                for (const w of words) {
+                    if (cur && (cur + ' ' + w).length > maxChars) { lines.push(cur); cur = w; }
+                    else cur = cur ? cur + ' ' + w : w;
+                }
+                if (cur) lines.push(cur);
+                lines.forEach((line, li) => {
+                    const t = document.createElementNS(ns, 'tspan');
+                    t.setAttribute('x', labelX);
+                    t.setAttribute('y', g.y + 13 + li * 11);
+                    t.textContent = line;
+                    nameEl.appendChild(t);
+                });
                 group.appendChild(nameEl);
+                const statusY = g.y + g.h - 6;
                 const dot = document.createElementNS(ns, 'circle');
-                dot.setAttribute('cx', labelX + 3); dot.setAttribute('cy', g.statusY - 4); dot.setAttribute('r', 3.5);
+                dot.setAttribute('cx', labelX + 3); dot.setAttribute('cy', statusY - 4); dot.setAttribute('r', 3.5);
                 dot.setAttribute('fill', n.status === 'Working' ? '#f85149' : n.status === 'Active' ? '#3fb950' : n.status === 'Failed' ? '#f85149' : '#8b949e');
                 group.appendChild(dot);
                 const st = document.createElementNS(ns, 'text');
-                st.setAttribute('x', labelX + 10); st.setAttribute('y', g.statusY);
+                st.setAttribute('x', labelX + 10); st.setAttribute('y', statusY);
                 st.setAttribute('fill', '#8b949e'); st.setAttribute('font-size', '11');
                 st.textContent = `${n.status} · ${n.count}`;
                 group.appendChild(st);
@@ -8594,13 +8705,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 scene: val('.rc-scene'), style: val('.rc-style'), camera: val('.rc-camera'),
                 notes: val('.rc-notes'), lip_sync: !!(panel.querySelector('.rc-lipsync')||{}).checked, video_profile_sheet_ids: pickedSheetIds, length: val('.rc-length'), quality: val('.rc-quality'), view: val('.rc-view'), camera_angle: val('.rc-camera-angle'), camera_view: val('.rc-camera-view'), camera_range: val('.rc-camera-range'), camera_zoom: val('.rc-camera-zoom') };
             const status = panel.querySelector('.rc-status');
-            status.innerText = 'Refining… generating a new clip from the original preview frame.';
+            status.innerHTML = hourglassHtml() + ' Refining… generating a new clip from the original preview frame.';
             btn.disabled = true;
             try {
                 const res = await fetch('/api/videos/refine-clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
                 const data = await res.json();
                 if (!res.ok || data.error) { status.innerHTML = `<span style="color:#f85149;">${escapeHtml(data.error || 'Refinement failed.')}</span>`; btn.disabled = false; return; }
-                status.innerText = data.status === 'ready' ? `✓ ${data.badge}` : `${data.badge} — preview generation failed; see the Video chat session to retry.`;
+                status.innerHTML = (data.status === 'ready' ? `✓ ${escapeHtml(data.badge)}` : `${escapeHtml(data.badge)} — preview generation failed; see the Video chat session to retry.`)
+                    + (data.preview_path ? `<div class="img-gallery">${imageCardHtml(data.preview_path, Date.now())}</div>` : '');
                 if (data.session_id) { activeSessionByMode.video = data.session_id; }
                 loadSessions(); loadFiles();
             } catch (e) { status.innerText = 'Refinement failed: ' + e.message; btn.disabled = false; }
@@ -8620,160 +8732,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 /* tw12 renderer owns the list (styles + collapsible). */
                 tw12LoadVoiceProfiles();
             }
-            const list = document.getElementById('voiceProfileList');
-            if (false && list) {
-                list.innerHTML = voiceProfiles.length ? voiceProfiles.map(p => {
-                    const rec = p.recording_url ? `<audio controls preload="metadata" src="${p.recording_url}"></audio>` : '<span style="color:#8b949e; font-size:12px;">Example profile — no recording yet</span>';
-                    const using = selectedProfileId === p.id;
-                    return `<div class="vp-row"><b>${escapeHtml(p.name)}</b><span style="color:#8b949e;">${escapeHtml(p.voice_label || '')}</span>${rec}
-                        <button type="button" class="secondary" onclick="useVoiceProfile('${p.id}')">${using ? 'Speaking with this ✓' : 'Use for speech'}</button>
-                        <button type="button" class="secondary" onclick="renameVoiceProfileUI('${p.id}')">Rename</button>
-                        <button type="button" class="secondary" onclick="cloneVoiceProfileUI('${p.id}')">⧉ Clone</button>
-                        <button type="button" class="danger" onclick="deleteVoiceProfile('${p.id}')">Delete</button></div>`;
-                }).join('') : '<div style="color:#8b949e; font-size:13px;">No voice profiles yet — record one below.</div>';
-            }
-            const startFrom = document.getElementById('vpStartFrom');
-            if (startFrom) {
-                const prev = startFrom.value;
-                startFrom.innerHTML = '<option value="">Record a new voice</option>' +
-                    voiceProfiles.map(p => `<option value="${p.id}" ${prev === p.id ? 'selected' : ''}>Clone: ${escapeHtml(p.name)} — ${escapeHtml(p.voice_label || '')}</option>`).join('');
-                if (prev && !voiceProfiles.some(p => p.id === prev)) startFrom.value = '';
-            }
-            const sel = document.getElementById('speakProfileSelect');
-            if (sel) {
-                sel.innerHTML = '<option value="">Default voice (no profile)</option>' +
-                    voiceProfiles.map(p => `<option value="${p.id}" ${selectedProfileId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} — ${escapeHtml(p.voice_label || '')}</option>`).join('');
-                sel.onchange = () => { selectedProfileId = sel.value; loadVoiceProfiles(); };
-            }
-            renderAgentVoiceControls();
-        }
-        // (agent voice selects are refreshed in loadVoiceProfiles via renderAgentVoiceControls)
-        async function renameVoiceProfileUI(id) {
-            const cur = (voiceProfiles.find(p => p.id === id) || {}).name || '';
-            const name = prompt('Rename voice profile:', cur);
-            if (!name || !name.trim() || name.trim() === cur) return;
-            const res = await fetch(`/api/voice-profiles/${encodeURIComponent(id)}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim() }) });
-            const data = await res.json();
-            if (!res.ok || data.error) { alert(data.error || 'Could not rename the voice profile.'); return; }
-            loadVoiceProfiles(); loadFiles();
-        }
-        function useVoiceProfile(id) {
-            selectedProfileId = id;
-            loadVoiceProfiles();
-        }
-        function cloneVoiceProfileUI(id) {
-            const src = voiceProfiles.find(p => p.id === id);
-            if (!src) return;
-            const sel = document.getElementById('vpStartFrom');
-            if (sel) sel.value = id;
-            document.getElementById('vpName').value = (src.name || 'Voice') + ' (copy)';
-            /* clone semantics: no preset voice */
-            onVpStartFromChange();
-            document.getElementById('vpName').focus();
-            document.getElementById('vpName').scrollIntoView({ block: 'nearest' });
-        }
-        function onVpStartFromChange() {
-            const sel = document.getElementById('vpStartFrom');
-            const note = document.getElementById('vpCloneNote');
-            const row = document.getElementById('vpRecordRow');
-            const saveBtn = document.getElementById('vpSaveBtn');
-            const src = sel && sel.value ? voiceProfiles.find(p => p.id === sel.value) : null;
-            if (src) {
-                note.style.display = 'block';
-                note.innerText = `Cloning "${src.name}" — reuses its recording, so no need to record again. The clone speaks with the voice below (changeable).`;
-                row.style.display = 'none';
-                saveBtn.disabled = false;
-            } else {
-                note.style.display = 'none';
-                row.style.display = 'flex';
-                saveBtn.disabled = !recordedBlob;
-            }
-        }
-        async function deleteVoiceProfile(id) {
-            if (!confirm('Delete this voice profile?')) return;
-            await fetch(`/api/voice-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
-            if (selectedProfileId === id) selectedProfileId = '';
-            loadVoiceProfiles();
-        }
-        async function toggleVoiceRecording() {
-            const btn = document.getElementById('vpRecordBtn');
-            const label = document.getElementById('vpRecordingLabel');
-            if (mediaRecorder && mediaRecorder.state === 'recording') {
-                mediaRecorder.stop();
-                return;
-            }
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                alert('Microphone recording is not available in this browser.');
-                return;
-            }
-            await releaseMicConsumers('record');
-            let stream;
-            try {
-                stream = await getMicStream();
-            } catch (err) {
-                alert('Microphone access was blocked or unavailable: ' + micErrorText(err));
-                return;
-            }
-            recordedChunks = [];
-            mediaRecorder = new MediaRecorder(stream);
-            mediaRecorder.ondataavailable = e => { if (e.data.size) recordedChunks.push(e.data); };
-            mediaRecorder.onstop = () => {
-                stream.getTracks().forEach(t => t.stop());
-                recordedBlob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
-                const preview = document.getElementById('vpPreview');
-                preview.src = URL.createObjectURL(recordedBlob);
-                preview.style.display = 'block';
-                document.getElementById('vpSaveBtn').disabled = false;
-                btn.innerText = '● Record';
-                btn.classList.remove('recording');
-                label.style.display = 'none';
-                clearInterval(recordingTimer);
-            };
-            mediaRecorder.start();
-            recordingStart = Date.now();
-            btn.innerText = '■ Stop';
-            btn.classList.add('recording');
-            label.style.display = 'inline';
-            recordingTimer = setInterval(() => {
-                label.innerText = 'Recording ' + Math.floor((Date.now() - recordingStart) / 1000) + 's…';
-            }, 500);
-        }
-        function discardVoiceRecording() {
-            recordedBlob = null;
-            document.getElementById('vpPreview').style.display = 'none';
-            document.getElementById('vpSaveBtn').disabled = true;
-        }
-        async function saveVoiceProfile() {
-            const name = document.getElementById('vpName').value.trim();
-            if (!name) { alert('Give the profile a name first.'); return; }
-            const cloneSourceId = document.getElementById('vpStartFrom').value;
-            if (cloneSourceId) {
-                const res = await fetch('/api/voice-profiles/clone', {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ source_id: cloneSourceId, name, voice_id: 'clone' })
-                });
-                const data = await res.json();
-                if (!res.ok || data.error) { alert(data.error || 'Could not clone the profile.'); return; }
-                document.getElementById('vpName').value = '';
-                document.getElementById('vpStartFrom').value = '';
-                onVpStartFromChange();
-                selectedProfileId = data.profile.id;
-                loadVoiceProfiles();
-                return;
-            }
-            if (!recordedBlob) { alert('Record your voice first.'); return; }
-            const fd = new FormData();
-            fd.append('name', name);
-            fd.append('voice_id', 'clone');
-            fd.append('duration_ms', String(Date.now() - recordingStart));
-            fd.append('recording', recordedBlob, 'recording.webm');
-            const res = await fetch('/api/voice-profiles', { method: 'POST', body: fd });
-            const data = await res.json();
-            if (!res.ok || data.error) { alert(data.error || 'Could not save the profile.'); return; }
-            document.getElementById('vpName').value = '';
-            discardVoiceRecording();
-            selectedProfileId = data.profile.id;
-            loadVoiceProfiles();
         }
         async function speakChat(text, mode) {
             const box = document.getElementById('chatBox');
@@ -8786,7 +8744,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             agentRow.className = 'msg-row agent';
             const agentBubble = document.createElement('div');
             agentBubble.className = 'bubble';
-            agentBubble.innerHTML = '<div class="actual-video-status">SPEECH GENERATING…</div>';
+            agentBubble.innerHTML = '<div class="actual-video-status">' + hourglassHtml() + ' SPEECH GENERATING…</div>';
             agentRow.appendChild(agentBubble);
             box.appendChild(agentRow);
             box.scrollTop = box.scrollHeight;
@@ -8797,16 +8755,19 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     : { text, profile_id: selectedProfileId || '', voice_id: 'default' };
                 if (payload.voice_id === 'maya1' || payload.clone) {
                     const url = payload.clone ? '/api/voice/clone-speak' : '/api/voice/maya1/speak';
+                    const _sess = { session_id: activeSessionByMode.audio || '',
+                        folder_id: pendingFolderByMode.audio || '',
+                        fresh_session: !activeSessionByMode.audio };
                     const body = payload.clone
-                        ? { text, profile_id: payload.profile_id,
+                        ? { ..._sess, text, profile_id: payload.profile_id,
                             locale: payload.locale || '',
                             accent_locale: payload.accent_locale || payload.locale || '' }
-                        : { text, profile_id: payload.profile_id || '',
+                        : { ..._sess, text, profile_id: payload.profile_id || '',
                             description: payload.maya_description || '',
                             emotion_tags: payload.emotion_tags || [],
                             locale: payload.locale || '',
                             accent_locale: payload.accent_locale || payload.locale || '' };
-                    agentBubble.innerHTML = '<div class="actual-video-status">' +
+                    agentBubble.innerHTML = '<div class="actual-video-status">' + hourglassHtml() + ' ' +
                         (payload.clone ? 'CLONING YOUR VOICE…' : 'DESIGNING VOICE STYLE (MAYA1)…') + '</div>';
                     const res = await fetch(url, { method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -8814,6 +8775,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     data = await res.json();
                     if (!res.ok || data.error || !data.audio_path)
                         throw new Error(data.error || 'Speech generation failed.');
+                    if (data.session_id) { activeSessionByMode.audio = data.session_id; delete pendingFolderByMode.audio; if (typeof tw12FreshModes !== 'undefined') delete tw12FreshModes.audio; try { localStorage.setItem('agent-bench-active-sessions', JSON.stringify(activeSessionByMode)); } catch (e2) {} }
                     const e = encPath(data.audio_path);
                     const profName = data.profile_name ||
                         ((typeof tw12Profiles !== 'undefined' &&
@@ -8822,16 +8784,19 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         <audio controls preload="metadata" src="/api/preview/${e}" style="width:100%;"></audio>
                         <div style="font-size:13px; color:#8b949e; margin-top:6px;">${escapeHtml(payload.clone ? '🎙️ Clone of your sample' : '🎭 Voice style (Maya1)')}${profName ? ' · ' + escapeHtml(profName) : ''}</div>
                         <div style="font-size:13px; margin-top:4px;"><b>Spoken text:</b> ${escapeHtml(text)}</div>
-                        <div class="img-actions"><a class="secondary" href="/api/preview/${e}" target="_blank" rel="noopener">Open original</a>
+                        <div class="img-actions"><button type="button" class="secondary" onclick="openMediaViewer('audio', '/api/preview/${e}', 'audio')">Open original</button>
                         <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`
                         + audioClipActionsHtml(data.audio_path, payload.clone ? '' : (data.profile_id || payload.profile_id || ''), payload.clone ? '' : profName);
                     if (typeof tw12RefreshAudioFolderMenus === 'function') tw12RefreshAudioFolderMenus();
-                    renderFlow();
+                    renderFlow(); loadSessions();
                     return;
                 }
                 const res = await fetch('/api/speech', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ text, profile_id: '',
+                        session_id: activeSessionByMode.audio || '',
+                        folder_id: pendingFolderByMode.audio || '',
+                        fresh_session: !activeSessionByMode.audio,
                         voice_id: payload.voice_id || 'default',
                         server_voice: payload.server_voice || '',
                         locale: payload.locale || '',
@@ -8839,8 +8804,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 });
                 data = await res.json();
                 if (!res.ok || data.error) throw new Error(data.error || 'Could not start speech.');
+                if (data.session_id) { activeSessionByMode.audio = data.session_id; delete pendingFolderByMode.audio; if (typeof tw12FreshModes !== 'undefined') delete tw12FreshModes.audio; }
                 if (data.voice_label) agentBubble.innerHTML =
-                    '<div class="actual-video-status">SPEECH GENERATING… ' +
+                    '<div class="actual-video-status">' + hourglassHtml() + ' SPEECH GENERATING… ' +
                     escapeHtml(data.voice_label) + '</div>';
             } catch (err) {
                 agentBubble.innerHTML = `<div class="actual-video-status"><span class="error">SPEECH FAILED: ${escapeHtml(err.message)}</span></div><button type="button" class="secondary" onclick="speakChat(${JSON.stringify(text)})">Retry speech</button>`;
@@ -8864,11 +8830,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         <audio controls preload="metadata" src="/api/preview/${e}" style="width:100%;"></audio>
                         <div style="font-size:13px; color:#8b949e; margin-top:6px;">${escapeHtml(job.voice_label || '')}${job.profile_name ? ' · ' + escapeHtml(job.profile_name) : ''}</div>
                         <div style="font-size:13px; margin-top:4px;"><b>Spoken text:</b> ${escapeHtml(text)}</div>
-                        <div class="img-actions"><a class="secondary" href="/api/preview/${e}" target="_blank" rel="noopener">Open original</a>
+                        <div class="img-actions"><button type="button" class="secondary" onclick="openMediaViewer('audio', '/api/preview/${e}', 'audio')">Open original</button>
                         <a class="secondary" href="/api/download/${e}" download>⬇ Download</a></div>`
                         + audioClipActionsHtml(job.audio_path, '', '');
                     if (typeof tw12RefreshAudioFolderMenus === 'function') tw12RefreshAudioFolderMenus();
-                    renderFlow();
+                    renderFlow(); loadSessions();
                 } else if (job.status === 'failed') {
                     clearInterval(timer);
                     agentBubble.innerHTML = `<div class="actual-video-status"><span class="error">SPEECH FAILED: ${escapeHtml(job.error || 'Speech generation failed.')}</span></div><button type="button" class="secondary" onclick="speakChat(${JSON.stringify(text)})">Retry speech</button>`;
@@ -9140,7 +9106,26 @@ async function tw12RestoreGeneration() {
    so /api/chat creates one). Clicking a listed session still continues it;
    ➕ New chat still works. */
 const tw12FreshModes = {};
+const tw12TranscriptByMode = {};  // sessionMode -> chatBox HTML
+function tw12SessionMode(mode) { return (mode === 'auto' || mode === 'general') ? 'general' : mode; }
+function tw12SaveTranscript(mode) {
+  const box = tw12El('chatBox');
+  if (box) tw12TranscriptByMode[tw12SessionMode(mode)] = box.innerHTML;
+}
+function tw12RestoreTranscript(mode) {
+  const box = tw12El('chatBox');
+  const sm = tw12SessionMode(mode);
+  if (box && tw12TranscriptByMode[sm] != null) {
+    box.innerHTML = tw12TranscriptByMode[sm];
+    box.scrollTop = box.scrollHeight;
+    if (typeof updateChatVisibility === 'function') updateChatVisibility();
+    return true;
+  }
+  return false;
+}
 function tw12StartFreshChat(mode) {
+  // Explicit New chat / delete only: switching mode/tab never calls this.
+  tw12TranscriptByMode[tw12SessionMode(mode)] = '';
   const sessionMode = mode === 'auto' ? 'general' : mode;
   tw12FreshModes[sessionMode] = true;
   if (typeof activeSessionByMode !== 'undefined') {
@@ -9283,10 +9268,13 @@ function tw12RenderStoryVoice() {
   const sel = tw12El('storyVoiceProfile');
   if (!sel) return;
   const remembered = tw12Store('agent-bench-story-voice-profile', '');
-  const pick = tw12Profiles.some(p => p.id === remembered) ? remembered
+  const pick = (tw12Profiles.some(p => p.id === remembered) ||
+      /^server:(voice|nearest|locale):/.test(remembered) ||
+      ['default','aria','helio','maya1'].includes(remembered)) ? remembered
     : (tw12Profiles.length ? tw12Profiles[0].id : '');
-  sel.innerHTML = tw12ProfileOptions(pick, true);
+  sel.innerHTML = tw12CountryVoiceOptions(pick, 'None — no narration voice');
   sel.value = pick;
+  if (typeof vaApplyVoiceSearch === 'function') vaApplyVoiceSearch();
 }
 function tw12OnStoryVoiceChange() {
   const sel = tw12El('storyVoiceProfile');
@@ -9313,6 +9301,8 @@ async function tw12MapSheetAudio(sheetId, profileId) {
   try {
     await tw12OwnerJson('/api/voice-profiles/sheet-mapping', tw12JsonOpts('POST',
       { sheet_id: sheetId, profile_id: profileId || null }));
+    if (typeof loadCharacterSheets === 'function') loadCharacterSheets();
+    tw12StoryLoaded = false; tw12LoadStorySources(true);
   } catch (e) { alert('Could not save the audio mapping: ' + e.message); }
 }
 function tw12ProfileListCollapsed() {
@@ -9799,7 +9789,9 @@ async function tw12SendStory() {
     profile_sheet_ids: tw12StoryChecked('storySheets'),
     video_clip_ids: tw12StoryChecked('storyClips'),
     video_project_ids: tw12StoryChecked('storyProjects'),
-    session_id: (typeof activeSessionByMode !== 'undefined' && activeSessionByMode.story) || ''
+    session_id: (typeof activeSessionByMode !== 'undefined' && activeSessionByMode.story) || '',
+    folder_id: (typeof pendingFolderByMode !== 'undefined' && pendingFolderByMode.story) || '',
+    fresh_session: !(typeof activeSessionByMode !== 'undefined' && activeSessionByMode.story)
   };
   input.value = '';
   const box = tw12El('chatBox');
@@ -9817,7 +9809,7 @@ async function tw12SendStory() {
   addBubble('user', tw12Esc(prompt) +
     '<div style="margin-top:6px;"><span class="opts-badge">📖 STORY · ' + tw12Esc(payload.length) +
     (voiceName ? ' · 🎙️ ' + tw12Esc(voiceName) : '') + '</span></div>');
-  const agentBubble = addBubble('agent', '<div class="actual-video-status">STORY GENERATING…</div>');
+  const agentBubble = addBubble('agent', '<div class="actual-video-status">' + (typeof hourglassHtml === 'function' ? hourglassHtml() : '⏳') + ' 📖 STORY GENERATING…</div>');
   /* Record the generating intent BEFORE sending (item 21): a reset or tab
      switch mid-generation reopens Story, not General. */
   await tw12PinRestore({ mode: 'story', session_id: payload.session_id, draft: prompt,
@@ -9831,6 +9823,11 @@ async function tw12SendStory() {
       if (typeof renderAttachChips === 'function') renderAttachChips('story');
     }
     tw12NoteFirstMessage('story', data.session_id);
+    if (data.session_id && typeof activeSessionByMode !== 'undefined') {
+      activeSessionByMode.story = data.session_id;
+      if (typeof pendingFolderByMode !== 'undefined') delete pendingFolderByMode.story;
+      tw12Save('agent-bench-active-sessions', activeSessionByMode);
+    }
     await tw12PinRestore({ mode: 'story', session_id: data.session_id || payload.session_id,
       status: 'done', pinned_at: Date.now() });
     const scenes = (data.scenes || []).map((s, i) =>
@@ -12081,7 +12078,8 @@ function tw12OnModeChange(mode) {
   if (story) story.style.display = mode === 'story' ? 'block' : 'none';
   if (mode === 'story') { tw12LoadVoiceProfiles(); tw12LoadStorySources(false); }
   if (mode === 'audio') tw12LoadVoiceProfiles();
-  tw12StartFreshChat(mode);
+  // Retain per-mode open session + transcript across switches.
+  tw12RestoreTranscript(mode);
 }
 function tw12Init() {
   tw12RefreshOwnerBtn();
@@ -12095,6 +12093,8 @@ function tw12Init() {
     window.__tw12ModeWrapped = true;
     const original = setMediaMode;
     window.setMediaMode = function (mode, btn) {
+      const prev = (typeof chatMediaMode !== 'undefined') ? chatMediaMode : mode;
+      if (prev !== mode) tw12SaveTranscript(prev);
       original(mode, btn);
       tw12OnModeChange(mode);
     };
@@ -12115,7 +12115,7 @@ function tw12Init() {
   tw12LoadVoiceProfiles();
   tw12LoadApps();
   tw12IdeLoadScopes();
-  tw12StartFreshChat(typeof chatMediaMode !== 'undefined' ? chatMediaMode : 'auto');
+  if (typeof loadSessions === 'function') loadSessions();
   tw12RestoreGeneration();
   /* Keep the inline directory honest after Files reloads. */
   setInterval(() => {

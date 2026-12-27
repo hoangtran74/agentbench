@@ -440,6 +440,7 @@ LEGACY_VIDEO_VIEWS = {"square": "1:1", "cinematic": "21:9"}  # pre-alignment bad
 # selected angle/view/range/zoom are written into the preview-frame and
 # actual-video prompts and stored on the clip like length/quality/view).
 VIDEO_CAMERA_ANGLES = {
+    "auto": "auto camera angle, chosen to suit the subject and scene",
     "eye-level": "eye-level camera angle",
     "low-angle": "low camera angle looking up at the subject",
     "high-angle": "high camera angle looking down at the subject",
@@ -450,6 +451,7 @@ VIDEO_CAMERA_ANGLES = {
     "aerial": "aerial drone camera angle",
 }
 VIDEO_CAMERA_VIEWS = {
+    "auto": "auto camera view, framing chosen to suit the subject",
     "wide": "wide establishing shot",
     "full": "full shot showing the whole subject",
     "medium": "medium shot",
@@ -458,6 +460,7 @@ VIDEO_CAMERA_VIEWS = {
     "extreme-close-up": "extreme close-up shot",
 }
 VIDEO_CAMERA_RANGES = {
+    "auto": "auto range from the subject, chosen to suit the scene",
     "close": "close range to the subject",
     "medium": "medium range from the subject",
     "long": "long range from the subject",
@@ -471,8 +474,9 @@ VIDEO_CAMERA_ZOOMS = {
     "fast-out": "fast zoom out",
 }
 DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape",
-                         "camera_angle": "eye-level", "camera_view": "medium",
-                         "camera_range": "medium", "camera_zoom": "none"}
+                         "camera_angle": "auto", "camera_view": "auto",
+                         "camera_range": "medium", "camera_zoom": "none",
+                         "camera_zoom_framing": 1}
 # Image camera direction mirrors Video's angle/view/range; zoom is the
 # still-photo focal framing (a still has no slow/fast zoom motion).
 IMAGE_CAMERA_ZOOMS = {
@@ -483,8 +487,8 @@ IMAGE_CAMERA_ZOOMS = {
     "telephoto-3x": "3x telephoto zoom, strongly compressed perspective",
     "super-telephoto-5x": "5x super-telephoto zoom, very compressed perspective",
 }
-DEFAULT_IMAGE_OPTIONS = {"camera_angle": "eye-level", "camera_view": "medium",
-                         "camera_range": "medium", "camera_zoom": "standard"}
+DEFAULT_IMAGE_OPTIONS = {"camera_angle": "auto", "camera_view": "auto",
+                         "camera_range": "medium", "camera_zoom": "1"}
 
 # Chat attachments: at most 5 files, 6 MB each.
 MAX_CHAT_ATTACHMENTS = 5
@@ -495,7 +499,7 @@ TEXT_ATTACHMENT_EXTS = (
 )
 
 # Prompt refinement: a SHORT list of key recommendations per category.
-# Only the five options associated with the current composer are shown:
+# Only the four options associated with the current composer are shown:
 # General chat (auto/story), Image, Audio, or Video. Each entry is
 # (label, category, mode, hint, template); labels/hints stay short and
 # templates add only the key descriptors for that category. The template
@@ -511,8 +515,6 @@ REFINE_STYLES = {
         "{draft} Explain simply, with one example."),
     "general-compare": ("Compare options", "general", "auto", "table + recommendation",
         "{draft} Compare the options in a short table and recommend one."),
-    "general-professional": ("Professional tone", "general", "auto", "polished + next steps",
-        "{draft} Use a professional tone and end with next steps."),
     # Image
     "image-photorealistic": ("Photorealistic", "image", "image", "natural light, sharp detail",
         "{draft}, photorealistic, natural light, sharp detail"),
@@ -522,8 +524,6 @@ REFINE_STYLES = {
         "{draft}, clean product photo, studio light, neutral background"),
     "image-illustration": ("Illustration", "image", "image", "bold, consistent style",
         "{draft}, polished illustration, bold composition, consistent style"),
-    "image-poster": ("Poster", "image", "image", "clear hierarchy, legible type",
-        "{draft}, poster design, clear hierarchy, legible type, high contrast"),
     # Audio — the refined text is spoken aloud, so it stays script-only:
     # no delivery labels or directions are added to the words themselves.
     "audio-natural": ("Natural narration", "audio", "audio", "clear, conversational",
@@ -534,8 +534,6 @@ REFINE_STYLES = {
         "{draft}"),
     "audio-calm": ("Calm storytelling", "audio", "audio", "soft, unhurried pauses",
         "{draft}"),
-    "audio-clear": ("Clear announcement", "audio", "audio", "slow, distinct phrasing",
-        "{draft}"),
     # Video
     "video-cinematic": ("Cinematic", "video", "video", "smooth move, dramatic light",
         "{draft}, cinematic shot, smooth camera move, dramatic light"),
@@ -545,12 +543,14 @@ REFINE_STYLES = {
         "{draft}, vertical social short, fast hook, bold on-screen text"),
     "video-documentary": ("Documentary", "video", "video", "natural light, steady shot",
         "{draft}, documentary shot, natural light, steady camera"),
-    "video-animation": ("Animation", "video", "video", "smooth motion, clear beats",
-        "{draft}, animated, smooth motion, consistent style, clear beats"),
 }
 # Older style ids keep working through the API but are not listed: the
 # dropdown only ever shows the current category's four key options.
 LEGACY_REFINE_STYLE_ALIASES = {
+    "general-professional": "general-clear",
+    "image-poster": "image-illustration",
+    "audio-clear": "audio-natural",
+    "video-animation": "video-cinematic",
     "image-editorial": "image-illustration",
     "image-3d": "image-photorealistic",
     "doc-spec": "general-steps",
@@ -956,6 +956,198 @@ def session_public(sess: dict) -> dict:
             "message_count": len(sess.get("messages", [])),
             "created_at": sess.get("created_at", ""),
             "updated_at": sess.get("updated_at", "")}
+
+
+# --- Profile sheets, story inventory, media-session recording -----------
+# Locally created profile sheets register in data/character_sheets.json so
+# they are pickable in Video/Story immediately; the audio-profile mapping
+# (data/profile_sheet_audio.json, default None) merges into every sheet
+# list. Story sources are inventoried from the real workspace data.
+def _sheet_mappings() -> dict:
+    try:
+        with open(safe_path("data/profile_sheet_audio.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def merged_character_sheets() -> list:
+    from thirteenth_video import load_character_sheets
+    sheets = [dict(x) for x in load_character_sheets(WORKSPACE_DIR)]
+    seen = {str(x.get("path") or "") for x in sheets}
+    # Sheets created locally before registration existed (or by hand):
+    # any profile-sheet image on disk is pickable too.
+    img_dir = os.path.join(WORKSPACE_DIR, "data", "images")
+    try:
+        for fn in sorted(os.listdir(img_dir)):
+            rel = f"data/images/{fn}"
+            if fn.startswith("profile-sheet") and rel not in seen and \
+                    fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+                sheets.append({"id": "sheet-" + os.path.splitext(fn)[0],
+                               "path": rel, "name": os.path.splitext(fn)[0]})
+                seen.add(rel)
+    except OSError:
+        pass
+    mappings = _sheet_mappings()
+    profiles = {}
+    try:
+        profiles = {x.get("id"): x.get("name", "") for x in load_voice_profiles()}
+    except Exception:
+        pass
+    for sh in sheets:
+        mapped = None
+        for key in (sh.get("id"), sh.get("path")):
+            if key is not None and str(key) in mappings:
+                mapped = mappings[str(key)]
+                break
+        if mapped is None:
+            mapped = sh.get("audio_profile_id") or None
+        sh["audio_profile_id"] = mapped
+        sh["audio_profile_name"] = profiles.get(mapped) if mapped else None
+        sh["voice_name"] = sh["audio_profile_name"] or sh.get("voice_name") or None
+        if not sh.get("id"):
+            sh["id"] = sh.get("path") or ""
+        if not sh.get("name"):
+            sh["name"] = os.path.basename(sh.get("path") or str(sh["id"]))
+    return sheets
+
+
+def register_profile_sheet(rel: str, attrs: dict = None,
+                           audio_profile_id: str = "") -> dict:
+    """Register a just-created profile sheet + its audio mapping (None
+    default). Returns the merged sheet record."""
+    sheet_id = "sheet-" + os.path.splitext(os.path.basename(rel))[0]
+    path = safe_path("data/character_sheets.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        rows = data.get("character_sheets") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            rows = []
+    except Exception:
+        rows = []
+    rows = [r for r in rows if not (isinstance(r, dict)
+            and (r.get("path") == rel or str(r.get("id")) == sheet_id))]
+    rows.append({"id": sheet_id, "path": rel,
+                 "name": os.path.splitext(os.path.basename(rel))[0],
+                 "profile_attrs": attrs or {},
+                 "audio_profile_id": audio_profile_id or None})
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"character_sheets": rows}, f, indent=2)
+    os.replace(tmp, path)
+    # Mapping file is the shared store the mapping select writes.
+    mpath = safe_path("data/profile_sheet_audio.json")
+    mappings = _sheet_mappings()
+    for key in (sheet_id, rel):
+        if audio_profile_id:
+            mappings[key] = audio_profile_id
+        else:
+            mappings.pop(key, None)
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    tmp = mpath + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(mappings, f, indent=2)
+    os.replace(tmp, mpath)
+    log_console("MEDIA", f"Profile sheet registered: {rel} "
+                f"(audio profile: {audio_profile_id or 'None'})")
+    return next((x for x in merged_character_sheets()
+                 if x.get("path") == rel), {"id": sheet_id, "path": rel})
+
+
+def _scan_media(rel_dir: str, exts: tuple, recursive=False) -> list:
+    out = []
+    base = os.path.join(WORKSPACE_DIR, rel_dir)
+    if not os.path.isdir(base):
+        return out
+    if recursive:
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for fn in sorted(files):
+                if fn.lower().endswith(exts):
+                    full = os.path.join(root, fn)
+                    out.append({"id": rel_of(full), "path": rel_of(full),
+                                "name": fn})
+    else:
+        for fn in sorted(os.listdir(base)):
+            if fn.lower().endswith(exts) and os.path.isfile(os.path.join(base, fn)):
+                rel = f"{rel_dir}/{fn}"
+                out.append({"id": rel, "path": rel, "name": fn})
+    return out
+
+
+def story_source_inventory() -> dict:
+    """Real Story sources from workspace data: reference images, profile
+    sheets (merged mappings), video clips and video projects (movies)."""
+    img_exts = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    refs = [r for r in _scan_media("data/images", img_exts)
+            if not r["name"].startswith(("profile-sheet", "last-frame"))]
+    refs += _scan_media("data/uploads", img_exts)
+    clips = _scan_media("data/videos", (".mp4", ".webm", ".mov", ".m4v"),
+                        recursive=True)
+    clips = [c for c in clips if "/previews/" not in c["path"]]
+    projects = []
+    try:
+        with open(safe_path("data/movies.json"), encoding="utf-8") as f:
+            mdata = json.load(f)
+        rows = mdata.get("movies") if isinstance(mdata, dict) else mdata
+        for mv in rows or []:
+            if not isinstance(mv, dict) or not mv.get("id"):
+                continue
+            mclips = mv.get("clips") or mv.get("movie_clips") or []
+            projects.append({
+                "id": str(mv["id"]),
+                "name": mv.get("title") or mv.get("name") or str(mv["id"]),
+                "clip_count": len(mclips),
+                "clips": [{"path": c.get("path") if isinstance(c, dict) else c,
+                           "name": (c.get("name") if isinstance(c, dict) else None)
+                           or os.path.basename(str(c.get("path") if isinstance(c, dict) else c))}
+                          for c in mclips if (c.get("path") if isinstance(c, dict) else c)],
+                "video_path": mv.get("video_path") or "",
+            })
+    except Exception:
+        pass
+    return {"reference_images": refs,
+            "profile_sheets": merged_character_sheets(),
+            "video_clips": clips, "video_projects": projects}
+
+
+def resolve_media_session(mode: str, session_id: str = "",
+                          folder_id: str = "", fresh: bool = False) -> dict:
+    """Session for an Audio/Story creation: the given session when it is
+    in this mode; a fresh one on first submit (folder pending applied);
+    an unknown/stale id creates a new session instead of 404ing the
+    follow-up. Never writes into another mode."""
+    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    if session_id:
+        sess = get_chat_session(session_id)
+        if sess and sess.get("mode") == mode:
+            return sess
+    try:
+        return create_chat_session(mode, folder_id or None)
+    except ValueError:
+        return create_chat_session(mode)
+
+
+def record_media_session(mode: str, session_id: str = "", folder_id: str = "",
+                         fresh: bool = False, user_text: str = "",
+                         assistant_text: str = "", media_path: str = "",
+                         extra: dict = None) -> str:
+    """Persist an Audio/Story creation into its chat session (created on
+    first submit) so it appears in that mode's session/folder list."""
+    sess = resolve_media_session(mode, session_id, folder_id, fresh)
+    sid = sess["id"]
+    if user_text:
+        append_session_message(sid, {"role": "user", "content": user_text,
+                                     "media_mode": mode})
+    msg = {"role": "assistant", "content": assistant_text or "",
+           "media_mode": mode, "media_path": media_path or ""}
+    if extra:
+        msg.update(extra)
+    append_session_message(sid, msg)
+    return sid
 
 
 def _session_title_from(text: str) -> str:
@@ -1975,6 +2167,10 @@ ROUTE_FILE_RE = re.compile(
 def route_message(message: str, has_attachments: bool, media_mode: str):
     """Pick the agent for a message. Returns (agent_id, reason)."""
     text = message or ""
+    if media_mode == "general":
+        # General pill: no auto media/agent detection at all — the
+        # General Assistant answers, whatever the wording.
+        return "default", "General mode: the General Assistant handles it (no auto-detection)."
     if media_mode == "audio":
         return "default", "Audio creation lives in Media Studio; General Assistant handles this."
     if re.search(r"\b(ask (the )?director|director[,!:]|research|troubleshoot|diagnose|root cause)\b", text, re.I):
@@ -3389,6 +3585,18 @@ def _run_speech_job(job_id: str):
                 while len(SPEECH_CACHE) > SPEECH_CACHE_MAX:
                     SPEECH_CACHE.pop(next(iter(SPEECH_CACHE)))
         record_outcome(job.get("agent_id", "tts"), "audio")
+        if job.get("session_id") and not job.get("session_recorded"):
+            job["session_recorded"] = True
+            try:
+                record_media_session(
+                    "audio", job["session_id"], job.get("folder_id", ""),
+                    user_text=job.get("text", ""),
+                    assistant_text=f"🔊 {voice_label}",
+                    media_path=rel,
+                    extra={"voice_label": voice_label,
+                           "voice_profile_id": job.get("profile_id")})
+            except Exception as _e:
+                log_console("AUDIO", f"Audio session record failed: {_e}")
         log_console("AUDIO", f"Speech ready: {rel} ({voice_label})")
     except Exception as e:
         _kind, _msg = format_provider_error(
@@ -3987,6 +4195,31 @@ def video_markers(before: dict, after: dict) -> str:
 # ---------------------------------------------------------------------------
 # VIDEO OPTIONS / ACTUAL-VIDEO JOBS
 # ---------------------------------------------------------------------------
+def _zoom_framing_value(raw, default=1):
+    """Numeric zoom framing 0.5-5x (slider) or a legacy named tier.
+    Returns float or None when invalid."""
+    named = {"ultra-wide": 0.5, "wide": 0.75, "standard": 1,
+             "telephoto-2x": 2, "telephoto-3x": 3, "super-telephoto-5x": 5}
+    if raw is None or raw == "":
+        return float(default)
+    if isinstance(raw, (int, float)):
+        v = float(raw)
+    else:
+        t = str(raw).strip().lower().rstrip("x")
+        if t in named:
+            return float(named[t])
+        try:
+            v = float(t)
+        except ValueError:
+            return None
+    return v if 0.5 <= v <= 5 else None
+
+
+def _zoom_label(v) -> str:
+    v = _zoom_framing_value(v)
+    return f"{v:g}x zoom" if v is not None else ""
+
+
 def normalize_legacy_video_options(opts: dict) -> dict:
     """Map pre-Veo stored options tier-for-tier for anything NEW that
     inherits from an old clip (continuation/refinement/retry/actual video):
@@ -4017,7 +4250,9 @@ def normalize_legacy_video_options(opts: dict) -> dict:
                        ("camera_zoom", VIDEO_CAMERA_ZOOMS)):
         val = str(opts.get(key) or DEFAULT_VIDEO_OPTIONS[key]).strip().lower()
         cam[key] = val if val in table else DEFAULT_VIDEO_OPTIONS[key]
-    return {"length": length, "quality": quality, "view": view, **cam}
+    framing = _zoom_framing_value(opts.get("camera_zoom_framing"))
+    return {"length": length, "quality": quality, "view": view, **cam,
+            "camera_zoom_framing": framing if framing is not None else 1}
 
 
 def validate_video_options(opts: dict):
@@ -4053,7 +4288,11 @@ def validate_video_options(opts: dict):
     if view == "9:16": view = "portrait"
     if view not in VIDEO_VIEWS:
         return None, f"Invalid video view '{view}': Veo 3.1 views are landscape 16:9 or portrait 9:16."
-    return {"length": length, "quality": quality, "view": view, **cam}, None
+    framing = _zoom_framing_value(opts.get("camera_zoom_framing"))
+    if framing is None:
+        return None, "Invalid camera zoom framing: use the 0.5x-5x slider."
+    return {"length": length, "quality": quality, "view": view, **cam,
+            "camera_zoom_framing": framing}, None
 
 
 def video_camera_direction(opts: dict) -> str:
@@ -4062,7 +4301,8 @@ def video_camera_direction(opts: dict) -> str:
     return ("Camera: " + VIDEO_CAMERA_ANGLES[opts["camera_angle"]] + ", "
             + VIDEO_CAMERA_VIEWS[opts["camera_view"]] + ", "
             + VIDEO_CAMERA_RANGES[opts["camera_range"]] + ", "
-            + VIDEO_CAMERA_ZOOMS[opts["camera_zoom"]] + ".")
+            + VIDEO_CAMERA_ZOOMS[opts["camera_zoom"]]
+            + f", {_zoom_label(opts.get('camera_zoom_framing'))} framing.")
 
 
 def normalize_image_options(opts: dict) -> dict:
@@ -4071,10 +4311,11 @@ def normalize_image_options(opts: dict) -> dict:
     out = {}
     for key, table in (("camera_angle", VIDEO_CAMERA_ANGLES),
                        ("camera_view", VIDEO_CAMERA_VIEWS),
-                       ("camera_range", VIDEO_CAMERA_RANGES),
-                       ("camera_zoom", IMAGE_CAMERA_ZOOMS)):
+                       ("camera_range", VIDEO_CAMERA_RANGES)):
         val = str(opts.get(key) or DEFAULT_IMAGE_OPTIONS[key]).strip().lower()
         out[key] = val if val in table else DEFAULT_IMAGE_OPTIONS[key]
+    zoom = _zoom_framing_value(opts.get("camera_zoom"))
+    out["camera_zoom"] = zoom if zoom is not None else 1
     return out
 
 
@@ -4084,13 +4325,16 @@ def validate_image_options(opts: dict):
     out = {}
     for key, table, label in (("camera_angle", VIDEO_CAMERA_ANGLES, "image camera angle"),
                               ("camera_view", VIDEO_CAMERA_VIEWS, "image camera view"),
-                              ("camera_range", VIDEO_CAMERA_RANGES, "image camera range"),
-                              ("camera_zoom", IMAGE_CAMERA_ZOOMS, "image camera zoom")):
+                              ("camera_range", VIDEO_CAMERA_RANGES, "image camera range")):
         val = str(opts.get(key) or DEFAULT_IMAGE_OPTIONS[key]).strip().lower()
         if val not in table:
             return None, (f"Invalid {label} '{val}': choose "
                           + ", ".join(table) + ".")
         out[key] = val
+    zoom = _zoom_framing_value(opts.get("camera_zoom"))
+    if zoom is None:
+        return None, "Invalid image camera zoom: use the 0.5x-5x slider."
+    out["camera_zoom"] = zoom
     return out, None
 
 
@@ -4099,8 +4343,8 @@ def image_camera_direction(opts: dict) -> str:
     opts = normalize_image_options(opts or {})
     return ("Camera: " + VIDEO_CAMERA_ANGLES[opts["camera_angle"]] + ", "
             + VIDEO_CAMERA_VIEWS[opts["camera_view"]] + ", "
-            + VIDEO_CAMERA_RANGES[opts["camera_range"]] + ", "
-            + IMAGE_CAMERA_ZOOMS[opts["camera_zoom"]] + ".")
+            + VIDEO_CAMERA_RANGES[opts["camera_range"]]
+            + f", {_zoom_label(opts['camera_zoom'])} framing.")
 
 
 def image_options_label(opts: dict) -> str:
@@ -4108,18 +4352,15 @@ def image_options_label(opts: dict) -> str:
         return ""
     opts = normalize_image_options(opts)
     labels = (
-        {"eye-level": "Eye-level", "low-angle": "Low angle",
+        {"auto": "Auto angle", "eye-level": "Eye-level", "low-angle": "Low angle",
          "high-angle": "High angle", "overhead": "Overhead", "dutch": "Dutch tilt",
          "over-shoulder": "Over-shoulder", "pov": "POV", "aerial": "Aerial"}[opts["camera_angle"]],
-        {"wide": "Wide shot", "full": "Full shot", "medium": "Medium shot",
+        {"auto": "Auto view", "wide": "Wide shot", "full": "Full shot", "medium": "Medium shot",
          "medium-close-up": "Medium close-up", "close-up": "Close-up",
          "extreme-close-up": "Extreme close-up"}[opts["camera_view"]],
-        {"close": "Close range", "medium": "Medium range",
+        {"auto": "Auto range", "close": "Close range", "medium": "Medium range",
          "long": "Long range", "extreme-long": "Extreme long range"}[opts["camera_range"]],
-        {"ultra-wide": "0.5x ultra-wide zoom", "wide": "0.75x wide zoom",
-         "standard": "1x standard zoom", "telephoto-2x": "2x telephoto zoom",
-         "telephoto-3x": "3x telephoto zoom",
-         "super-telephoto-5x": "5x super-telephoto zoom"}[opts["camera_zoom"]],
+        _zoom_label(opts["camera_zoom"]),
     )
     return " · ".join(labels)
 
@@ -4148,13 +4389,13 @@ def video_options_label(opts: dict) -> str:
         parts.append({"standard": "Standard 720p", "hd": "HD 1080p", "ultra": "Ultra 4K"}.get(opts.get("quality", ""), qual))
     if view:
         parts.append(f"{view_label} {view}" if view_label else view)
-    cam_labels = (("camera_angle", {"eye-level": "Eye-level", "low-angle": "Low angle",
+    cam_labels = (("camera_angle", {"auto": "Auto angle", "eye-level": "Eye-level", "low-angle": "Low angle",
                     "high-angle": "High angle", "overhead": "Overhead", "dutch": "Dutch tilt",
                     "over-shoulder": "Over-shoulder", "pov": "POV", "aerial": "Aerial"}),
-                  ("camera_view", {"wide": "Wide shot", "full": "Full shot", "medium": "Medium shot",
+                  ("camera_view", {"auto": "Auto view", "wide": "Wide shot", "full": "Full shot", "medium": "Medium shot",
                     "medium-close-up": "Medium close-up", "close-up": "Close-up",
                     "extreme-close-up": "Extreme close-up"}),
-                  ("camera_range", {"close": "Close range", "medium": "Medium range",
+                  ("camera_range", {"auto": "Auto range", "close": "Close range", "medium": "Medium range",
                     "long": "Long range", "extreme-long": "Extreme long range"}),
                   ("camera_zoom", {"none": "No zoom", "slow-in": "Slow zoom in",
                     "slow-out": "Slow zoom out", "fast-in": "Fast zoom in",
@@ -4162,6 +4403,8 @@ def video_options_label(opts: dict) -> str:
     for key, labels in cam_labels:
         if opts.get(key) in labels:
             parts.append(labels[opts[key]])
+    if opts.get("camera_zoom_framing") is not None:
+        parts.append(_zoom_label(opts["camera_zoom_framing"]) + " framing")
     return " · ".join(parts)
 
 
@@ -6022,18 +6265,20 @@ class ChatReq(BaseModel):
     video_length: str = "short"
     video_quality: str = "standard"
     video_view: str = "landscape"
-    video_camera_angle: str = "eye-level"
-    video_camera_view: str = "medium"
+    video_camera_angle: str = "auto"
+    video_camera_view: str = "auto"
     video_camera_range: str = "medium"
     video_camera_zoom: str = "none"
-    image_camera_angle: str = "eye-level"
-    image_camera_view: str = "medium"
+    video_camera_zoom_framing: float = 1
+    image_camera_angle: str = "auto"
+    image_camera_view: str = "auto"
     image_camera_range: str = "medium"
-    image_camera_zoom: str = "standard"
+    image_camera_zoom: str = "1"
     session_id: str | None = ""  # null/empty = fresh: auto-assign a new session
     fresh_session: bool = False  # first submitted prompt of a fresh chat: create its session now
     folder_id: str = ""  # folder chosen via New chat, applied when that first prompt creates the session
     profile_sheet: bool = False
+    profile_audio_profile_id: str = ""  # sheet voice mapping; "" = None
     profile_attrs: dict = {}  # outer_wrap, tattoos, scars, other
     # Thirteenth batch: Video Image Profiles / Character Sheets (up to 6).
     # Each sheet's mapped voice profile is auto-included and wins
@@ -6073,10 +6318,11 @@ class VideoActualReq(BaseModel):
     length: str = "short"
     quality: str = "standard"
     view: str = "landscape"
-    camera_angle: str = "eye-level"
-    camera_view: str = "medium"
+    camera_angle: str = "auto"
+    camera_view: str = "auto"
     camera_range: str = "medium"
     camera_zoom: str = "none"
+    camera_zoom_framing: float = 1
 
 class FolderReq(BaseModel):
     path: str
@@ -6156,6 +6402,9 @@ class SpeechReq(BaseModel):
     gender: str = ""
     maya_description: str = ""
     emotion_tags: list = []
+    session_id: str = ""   # Audio session this creation persists into
+    folder_id: str = ""    # pending folder on first submit
+    fresh_session: bool = False
 
 
 class CloneVoiceReq(BaseModel):
@@ -6303,7 +6552,7 @@ def api_chat(req: ChatReq, request: _Request):
     if req.video_profile_sheet_id:
         _sheet_ids.append(req.video_profile_sheet_id)
     _sheets, _sheet_err = validate_sheet_selection(
-        _sheet_ids, load_character_sheets(WORKSPACE_DIR), req.media_mode)
+        _sheet_ids, merged_character_sheets(), req.media_mode)
     if _sheet_err:
         return JSONResponse({"error": _sheet_err}, status_code=400)
     _sheet_dialogue = extract_dialogue_lines(message, _sheets) if _sheets else []
@@ -6375,7 +6624,7 @@ def api_chat(req: ChatReq, request: _Request):
     # feeds at send time. With no engine key configured the answer is the
     # fetched headlines themselves, with sources and links -- never invented.
     live_news_text = ""
-    if HEADLINE_RE.search(message or ""):
+    if req.media_mode != "general" and HEADLINE_RE.search(message or ""):
         news = fetch_live_news(limit=10)
         if news["items"]:
             lines = ["Here are today's confirmed top headlines, from live news feeds:\n"]
@@ -6431,7 +6680,8 @@ def api_chat(req: ChatReq, request: _Request):
     video_opts, video_err = validate_video_options({
         "length": req.video_length, "quality": req.video_quality, "view": req.video_view,
         "camera_angle": req.video_camera_angle, "camera_view": req.video_camera_view,
-        "camera_range": req.video_camera_range, "camera_zoom": req.video_camera_zoom})
+        "camera_range": req.video_camera_range, "camera_zoom": req.video_camera_zoom,
+        "camera_zoom_framing": req.video_camera_zoom_framing})
     extra_system = ""
     if media_attachments and req.media_mode in ("image", "video"):
         # Reference-image creation: generate from ALL attached references
@@ -6617,6 +6867,16 @@ def api_chat(req: ChatReq, request: _Request):
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             with open(dest, "wb") as f:
                 f.write(data)
+            if req.profile_sheet:
+                # Register locally so the sheet is pickable in
+                # Video/Story at once, with its audio mapping (None
+                # default) saved from the creation form.
+                try:
+                    register_profile_sheet(
+                        rel, profile_attrs,
+                        (req.profile_audio_profile_id or "").strip())
+                except Exception as _e:
+                    log_console("MEDIA", f"Profile sheet register failed: {_e}")
             payload = {"path": rel, "name": name, "v": os.stat(dest).st_mtime_ns}
             marker = "[[IMAGE:" + base64.urlsafe_b64encode(
                 json.dumps(payload).encode("utf-8")).decode("ascii") + "]]"
@@ -6710,9 +6970,8 @@ def api_refine_prompt(req: RefineReq):
 
 @app.get("/api/refine-styles")
 def api_refine_styles():
-    # Short key list only: four associated options per category.
-    # The fifth style in each category stays resolvable through the
-    # API for older picks but is not listed (preview shows four).
+    # Short key list only: exactly four associated options per
+    # category (preview parity); older ids resolve via aliases.
     styles = []
     per_category = {}
     for style_id, (label, category, mode, hint, _template) in REFINE_STYLES.items():
@@ -6767,7 +7026,8 @@ def api_video_actual(req: VideoActualReq):
     opts, err = validate_video_options(
         {"length": req.length, "quality": req.quality, "view": req.view,
          "camera_angle": req.camera_angle, "camera_view": req.camera_view,
-         "camera_range": req.camera_range, "camera_zoom": req.camera_zoom})
+         "camera_range": req.camera_range, "camera_zoom": req.camera_zoom,
+         "camera_zoom_framing": req.camera_zoom_framing})
     if err:
         return JSONResponse({"error": err}, status_code=400)
     preview_full = resolve_existing(req.preview_path)
@@ -6813,8 +7073,8 @@ def api_video_provider():
 
 
 class LastFrameReq(BaseModel):
-    session_id: str
-    preview_path: str
+    session_id: str = ""
+    preview_path: str = ""
     video_path: str
     image_base64: str
     content_type: str = "image/png"
@@ -6847,24 +7107,16 @@ def api_save_last_frame(req: LastFrameReq):
     its last-frame reference, ready to be attached as the reference image
     for the next image/video creation. (Tenth batch, ported from the
     hosted preview.)"""
-    sess = get_chat_session(req.session_id)
-    if not sess:
-        return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
-    preview_full = resolve_existing(req.preview_path)
-    if not preview_full or not os.path.isfile(preview_full):
-        return JSONResponse({"error": "That video preview no longer exists."}, status_code=404)
+    sess = get_chat_session(req.session_id) if req.session_id else None
     video_full = resolve_existing(req.video_path)
     if not video_full or not os.path.isfile(video_full):
         return JSONResponse({"error": "Generate the actual video first — the last frame can only be saved once the playable video exists. Tap 'View actual video' on the video, then save its last frame."}, status_code=400)
     video_msg = None
-    for m in sess.get("messages", []):
-        if m.get("role") == "assistant" and req.preview_path in _message_preview_paths(m):
-            video_msg = m
-            break
-    if not video_msg:
-        return JSONResponse({"error": "That video message could not be found in this session."}, status_code=404)
-    if video_msg.get("media_deleted"):
-        return JSONResponse({"error": "That video file was deleted — its last frame can't be saved."}, status_code=400)
+    if sess:
+        for m in sess.get("messages", []):
+            if m.get("role") == "assistant" and req.preview_path in _message_preview_paths(m):
+                video_msg = m
+                break
     try:
         raw = base64.b64decode(req.image_base64, validate=False)
     except Exception:
@@ -6876,7 +7128,7 @@ def api_save_last_frame(req: LastFrameReq):
     ct = (req.content_type or "image/png").lower()
     ext = "jpg" if ("jpeg" in ct or "jpg" in ct) else ("webp" if "webp" in ct else "png")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    short = (video_msg.get("id") or "video").replace("msg-", "")[:8]
+    short = ((video_msg or {}).get("id") or "video").replace("msg-", "")[:8]
     name = f"last-frame-{short}-{stamp}.{ext}"
     rel = f"data/images/{name}"
     full = safe_path(rel)
@@ -6884,20 +7136,23 @@ def api_save_last_frame(req: LastFrameReq):
     with open(full, "wb") as f:
         f.write(raw)
     frame_msg = {"role": "assistant", "content": "✓ Last frame saved.",
-                 "agent_id": video_msg.get("agent_id", ""), "media_mode": "image",
+                 "agent_id": (video_msg or {}).get("agent_id", ""),
+                 "media_mode": "image",
                  "media_path": rel, "media_name": name,
-                 "last_frame_of": video_msg.get("id") or req.preview_path}
-    append_session_message(req.session_id, frame_msg)
-    # Link the saved frame back onto the video message.
-    with CHAT_SESSIONS_LOCK:
-        s = CHAT_SESSIONS.get(req.session_id)
-        if s:
-            for m in s.get("messages", []):
-                if m is video_msg or m.get("id") == video_msg.get("id"):
-                    m["last_frame_path"] = rel
-                    m["last_frame_name"] = name
-                    m["last_frame_message_id"] = frame_msg.get("id")
-            _save_chat_sessions_locked()
+                 "last_frame_of": (video_msg or {}).get("id") or req.preview_path}
+    if sess:
+        append_session_message(req.session_id, frame_msg)
+        # Link the saved frame back onto the video message.
+        if video_msg:
+            with CHAT_SESSIONS_LOCK:
+                s = CHAT_SESSIONS.get(req.session_id)
+                if s:
+                    for m in s.get("messages", []):
+                        if m.get("id") == video_msg.get("id"):
+                            m["last_frame_path"] = rel
+                            m["last_frame_name"] = name
+                            m["last_frame_message_id"] = frame_msg.get("id")
+                    _save_chat_sessions_locked()
     log_console("MEDIA", f"Last frame of video {req.preview_path} saved as reference image {rel} ({len(raw)} bytes).")
     return {"status": "saved", "image_path": rel, "image_name": name,
             "image_message_id": frame_msg.get("id"), "last_frame_path": rel}
@@ -7201,6 +7456,7 @@ class RefineClipReq(BaseModel):
     camera_view: str = ""
     camera_range: str = ""
     camera_zoom: str = ""
+    camera_zoom_framing: float = 0  # 0 = keep
     lip_sync: bool = True  # Better lip sync (word-timed)
     video_profile_sheet_ids: list = []
 
@@ -7237,8 +7493,25 @@ def api_refine_video_clip(req: RefineClipReq):
         if _rv.get("profile_id"):
             fields["voice_profile_id"] = _rv["profile_id"]
         voice_label = _rv["label"] + (f" · {_rv['locale']}" if _rv.get("locale") else "")
-    sess = resolve_chat_session("video", req.session_id)
+    sess = resolve_media_session("video", req.session_id)
     session_id = sess["id"]
+    # Sheets + references carry into the refinement (picked sheets win;
+    # otherwise the original clip's sheets/references are kept).
+    from thirteenth_video import validate_sheet_selection, sheet_direction
+    _orig_for_sheets = next((m for m in reversed(sess.get("messages", []))
+                             if m.get("media_path") == preview_path
+                             or preview_path in (m.get("content") or "")), None)
+    _sheet_ids = list(req.video_profile_sheet_ids or []) or \
+        list((_orig_for_sheets or {}).get("video_profile_sheet_ids") or [])
+    _sheets, _sheet_err = validate_sheet_selection(
+        _sheet_ids, merged_character_sheets(), "video")
+    if _sheet_err:
+        return JSONResponse({"error": _sheet_err}, status_code=400)
+    _ref_images = list((_orig_for_sheets or {}).get("ref_images") or [])
+    if not any(r.get("path") == preview_path for r in _ref_images
+               if isinstance(r, dict)):
+        _ref_images = [{"path": preview_path,
+                        "name": os.path.basename(preview_path)}] + _ref_images
     # Original clip's stored options/description, legacy-mapped for the new clip.
     orig_msg = next((m for m in reversed(sess.get("messages", []))
                      if m.get("media_path") == preview_path or preview_path in (m.get("content") or "")), None)
@@ -7250,7 +7523,8 @@ def api_refine_video_clip(req: RefineClipReq):
                    "camera_angle": fields["camera_angle"] or kept["camera_angle"],
                    "camera_view": fields["camera_view"] or kept["camera_view"],
                    "camera_range": fields["camera_range"] or kept["camera_range"],
-                   "camera_zoom": fields["camera_zoom"] or kept["camera_zoom"]}
+                   "camera_zoom": fields["camera_zoom"] or kept["camera_zoom"],
+                   "camera_zoom_framing": req.camera_zoom_framing or kept.get("camera_zoom_framing", 1)}
     opts, err = validate_video_options(new_opts_in)
     if err:
         return JSONResponse({"error": err}, status_code=400)
@@ -7274,9 +7548,18 @@ def api_refine_video_clip(req: RefineClipReq):
               + video_camera_direction(opts))
     if fields["dialogue"]:
         prompt += f' The character says: "{fields["dialogue"]}"' + (f" in the voice: {voice_label}." if voice_label else ".")
+    if _sheets:
+        prompt += " " + sheet_direction(_sheets, [], lip_sync=req.lip_sync)
+    _ref_names = ", ".join(r.get("name") or r.get("path", "")
+                           for r in _ref_images if isinstance(r, dict))
+    if _ref_names:
+        prompt += (f" Keep matching the original reference image(s): "
+                   f"{_ref_names}.")
     append_session_message(session_id, {"role": "user", "content": prompt, "media_mode": "video",
                                         "media_path": preview_path,
-                                        "ref_images": [{"path": preview_path, "name": os.path.basename(preview_path)}],
+                                        "ref_images": _ref_images,
+                                        "video_profile_sheet_ids": _sheet_ids,
+                                        "character_sheets": _sheets,
                                         "video_refinement": refinement, "video_options": opts})
     # Run the agent turn (vision input = original preview frame only). With
     # no key this fails honestly and the refined clip lands in failed/Retry
@@ -7310,6 +7593,9 @@ def api_refine_video_clip(req: RefineClipReq):
     msg = {"role": "assistant", "content": content, "media_mode": "video",
            "media_path": new_preview or preview_path, "refined_from": preview_path,
            "video_refinement": refinement, "video_options": opts,
+           "ref_images": _ref_images,
+           "video_profile_sheet_ids": _sheet_ids,
+           "character_sheets": _sheets,
            "voice_id": fields["voice_id"], "voice_label": voice_label,
            "voice_profile_id": fields["voice_profile_id"], "status": status}
     append_session_message(session_id, msg)
@@ -7502,6 +7788,9 @@ def api_speech(req: SpeechReq):
                            f"{locale} · language-only/simulated "
                            "(no neural voice for this language)")
     edge_voice, edge_locale = edge_voice_for(voice_id, locale, gender)
+    _audio_sess = resolve_media_session(
+        "audio", req.session_id or "", req.folder_id or "",
+        bool(req.fresh_session))
     job_id = uuid.uuid4().hex[:12]
     job = {"id": job_id, "status": "pending", "text": text,
            "profile_id": req.profile_id or None,
@@ -7512,6 +7801,7 @@ def api_speech(req: SpeechReq):
            "tier": tier,
            "locale": locale, "accent_locale": locale,
            "edge_voice": edge_voice, "edge_locale": edge_locale,
+           "session_id": _audio_sess["id"], "folder_id": req.folder_id or "",
            "agent_id": "tts", "audio_path": None, "error": None,
            "created_at": datetime.now().strftime("%H:%M:%S")}
     cache_key = _speech_cache_key(text, server_voice, voice_id,
@@ -7528,7 +7818,15 @@ def api_speech(req: SpeechReq):
                         "voice_name": cached["voice_name"],
                         "voice_locale": cached["voice_locale"],
                         "tier": cached["tier"], "cached": True})
+        if not job.get("session_recorded"):
+            job["session_recorded"] = True
+            record_media_session(
+                "audio", _audio_sess["id"], req.folder_id or "",
+                user_text=text, assistant_text=f"🔊 {cached['voice_label']}",
+                media_path=cached["audio_path"],
+                extra={"voice_label": cached["voice_label"]})
         return {"job_id": job_id, "status": "ready", "cached": True,
+                "session_id": _audio_sess["id"],
                 "audio_url": f"/api/preview/{cached['audio_path']}",
                 "voice_label": cached["voice_label"],
                 "locale": locale, "accent_locale": locale,
@@ -7540,6 +7838,7 @@ def api_speech(req: SpeechReq):
     thread = threading.Thread(target=_run_speech_job, args=(job_id,), daemon=True)
     thread.start()
     return {"job_id": job_id, "status": "pending",
+            "session_id": _audio_sess["id"],
             "voice_label": voice_label, "locale": locale,
             "accent_locale": locale, "edge_voice": edge_voice,
             "edge_locale": edge_locale, "voice_name": voice_name,
@@ -7889,17 +8188,23 @@ def api_media_delete(req: MediaDeleteReq):
                 os.remove(full + suffix)
         except OSError:
             pass
+    removed_items = 0
     with CHAT_SESSIONS_LOCK:
         for sess in CHAT_SESSIONS.values():
+            kept = []
             for m in sess.get("messages", []):
-                if m.get("media_path") == path:
-                    m["media_deleted"] = True
-                    m["media_path"] = ""
+                # Deleted media: the chat item is removed entirely,
+                # no placeholder left behind.
+                if m.get("role") == "assistant" and m.get("media_path") == path:
+                    removed_items += 1
+                    continue
                 if m.get("last_frame_path") == path:
                     m["last_frame_path"] = ""
                     m["last_frame_message_id"] = None
                 if m.get("video_path") == path:
                     m["video_path"] = ""
+                kept.append(m)
+            sess["messages"] = kept
         _save_chat_sessions_locked()
     # Drop any media-folder assignment for the deleted file.
     with MEDIA_FOLDERS_LOCK:
@@ -7908,7 +8213,7 @@ def api_media_delete(req: MediaDeleteReq):
             MEDIA_ASSIGNMENTS.pop(_media_folder_key(kind, "workspace", path), None)
             _save_media_folders_locked()
     log_console("FILES", f"Deleted media {path}")
-    return {"status": "deleted", "path": path}
+    return {"status": "deleted", "path": path, "removed_chat_items": removed_items}
 
 
 # --- Files media project folders (tenth batch) -------------------------------
@@ -9788,6 +10093,10 @@ try:
         "clean_env": clean_env, "load_voice_profiles": load_voice_profiles,
         "save_voice_profiles": save_voice_profiles,
         "create_chat_session": create_chat_session,
+        "record_media_session": record_media_session,
+        "resolve_media_session": resolve_media_session,
+        "story_source_inventory": story_source_inventory,
+        "merged_character_sheets": merged_character_sheets,
         "story_in_chat_sessions": True,
         "owner_token": _owner_token_value(),
         "engine_keys": lambda: dict(ENGINE_CONFIG.get("keys") or {}),
@@ -9864,27 +10173,21 @@ except Exception as _e:  # never block startup on twelfth modules
 try:
     from thirteenth_video import register_thirteenth as _register_thirteenth
     _register_thirteenth(app, {"WORKSPACE_DIR": WORKSPACE_DIR,
-                               "log_console": log_console})
+                               "log_console": log_console,
+                               "merged_character_sheets": merged_character_sheets})
 except Exception as _e:
     log_console("THIRTEENTH", f"Thirteenth-batch registration failed: {_e}")
 
 
 @app.get("/api/story")
 def api_story_sources():
-    """Story source inventory for the Story panel."""
-    try:
-        export = {}
-        _p = safe_path("data/preview_export.json")
-        if os.path.isfile(_p):
-            with open(_p, encoding="utf-8") as _f:
-                export = json.load(_f)
-    except Exception:
-        export = {}
-    from thirteenth_video import load_character_sheets
-    return {"character_sheets": load_character_sheets(WORKSPACE_DIR),
+    """Story source inventory for the Story panel, from workspace data:
+    reference_images / profile_sheets / video_clips / video_projects
+    (picked ids resolve to paths server-side on POST /api/story)."""
+    inv = story_source_inventory()
+    return {**inv,
+            "character_sheets": inv["profile_sheets"],
             "voice_profiles": load_voice_profiles(),
-            "apps": [a.get("name") for a in export.get("apps", [])],
-            "media_folders": export.get("media_folders", []),
             "note": "Story is text; no default voice is substituted for a profile."}
 
 

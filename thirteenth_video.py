@@ -333,7 +333,10 @@ def register_thirteenth(app, ctx):
 
     @app.get("/api/video/character-sheets")
     def api_character_sheets():
-        sheets = load_character_sheets(workspace_dir)
+        # Merged: registry + locally created sheets + saved audio
+        # mappings (default None), so a just-created sheet is pickable.
+        merged = ctx.get("merged_character_sheets")
+        sheets = merged() if callable(merged) else load_character_sheets(workspace_dir)
         return {"character_sheets": sheets, "max": MAX_CHARACTER_SHEETS,
                 "note": "A sheet's mapped voice profile is included "
                         "automatically; no Character voice selection is "
