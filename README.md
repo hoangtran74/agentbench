@@ -621,8 +621,9 @@ options · Professional tone), Image (Photorealistic · Cinematic · Product
 shot · Illustration · Poster), Audio (Natural narration · Warm & friendly ·
 Energetic promo · Calm storytelling · Clear announcement), Video
 (Cinematic · Product demo · Social short · Documentary · Animation).
-Switching composer swaps the list and remembers each category's pick;
-refined prompts stay short (one line for Image/Video, spoken words only for
+Switching composer swaps the list and remembers each category's pick.
+Options show the short label only — no “Key: …” description line.
+Refined prompts stay short (one line for Image/Video, spoken words only for
 Audio, so no delivery label is ever read aloud). Refine still replaces only
 the typed text in place — session, mode, and attachments are untouched.
 
@@ -675,9 +676,16 @@ neural voice never silently becomes en-US. The status line always names
 the actual provider, exact voice, locale and tier. If server/profile
 speech fails there is **no automatic browser fallback** — a plain error
 with **Retry** and an explicit **Use browser voice instead** button.
-Media Studio **Speak with** offers the same real server country voices.
+Media Studio **Audio → Speak with** and **Video → Country language /
+voice profile** both offer the same choice: your saved voice
+profiles/styles plus the real server country voices (male + female per
+country). The Video pick is remembered, travels with the preview turn,
+View actual video, and Refine this clip, and sets the dialogue/narration
+country language/accent; a character sheet's mapped voice profile still
+wins for that character, and a clone profile is never replaced by a
+default voice.
 The **Search country / voice…** box beside each voice selector (Chat,
-Director, Speak with, avatar country) filters the list as you type by
+Director, Speak with, Video voice, avatar country) filters the list as you type by
 country, language, locale, voice name or male/female, shows the match
 count, and keeps your current selection pinned; clearing it restores
 the full list.

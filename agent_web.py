@@ -2718,6 +2718,91 @@ def find_catalog_voice(provider, voice_id, voices=None):
     matches.sort(key=lambda r: 0 if r["provider"] == "edge" else 1)
     return matches[0] if matches else None
 
+def resolve_media_voice(value):
+    """Resolve a Video/Audio country-language voice pick.
+
+    Accepts '' (sheet voice / none), a saved voice-profile/style id,
+    default/aria/helio/maya1, or a real server country voice
+    (server:voice:<provider>:<name>, server:nearest:<locale>:<spec>,
+    server:locale:<locale>[:female|male]). Returns (info, error);
+    info names label/locale/gender/tier so dialogue direction and
+    stored messages carry the associated country language, never a
+    silent browser/default substitute. A clone profile keeps its
+    exact sample; a style keeps its Maya1 design."""
+    raw = (value or "").strip()
+    if not raw:
+        return None, None
+    prof = next((p for p in load_voice_profiles()
+                 if str(p.get("id")) == raw), None)
+    if prof:
+        style = prof.get("kind") == "style"
+        return {"voice_id": raw, "profile_id": raw,
+                "label": prof.get("name", raw),
+                "locale": normalize_speech_locale(
+                    prof.get("language") or prof.get("locale") or "",
+                    fallback="") or "",
+                "gender": "", "tier": "style" if style else "profile",
+                "kind": "style" if style else "clone"}, None
+    low = raw.lower()
+    if low in ("default", "aria", "helio", "server:default",
+               "server:aria", "server:helio"):
+        persona = low.split(":")[-1]
+        locale = "en-GB" if persona == "helio" else "en-US"
+        return {"voice_id": raw, "profile_id": "",
+                "label": SPEECH_VOICES[persona][0], "locale": locale,
+                "gender": "male" if persona == "helio" else "female",
+                "tier": "exact", "kind": "persona"}, None
+    if low == "maya1":
+        return {"voice_id": raw, "profile_id": "",
+                "label": "Maya1 expressive (voice design)",
+                "locale": "", "gender": "", "tier": "style",
+                "kind": "style"}, None
+    if raw.startswith("server:locale:"):
+        rest = raw[len("server:locale:"):]
+        loc_raw, _, gender = rest.partition(":")
+        gender = gender.strip().lower() or "female"
+        if gender not in ("female", "male"):
+            return None, f"Invalid voice gender '{gender}' — use female or male."
+        locale = normalize_speech_locale(loc_raw, fallback="")
+        if not locale:
+            return None, f"Invalid country language locale '{loc_raw}'."
+        resolved = resolve_server_voice(locale, gender, strict_gender=True)
+        rec = resolved["record"]
+        label = (f"{rec['voice_id']} · {rec['locale']}" if rec else
+                 f"{locale} {gender} · language-only/simulated")
+        return {"voice_id": raw, "profile_id": "", "label": label,
+                "locale": locale, "gender": gender,
+                "tier": resolved["tier"], "kind": "server"}, None
+    spec = ""
+    requested_locale = ""
+    if raw.startswith("server:voice:"):
+        spec = raw[len("server:voice:"):]
+    elif raw.startswith("server:nearest:"):
+        requested_locale, _, spec = raw[len("server:nearest:"):].partition(":")
+    if spec:
+        provider, sep, name = spec.partition(":")
+        if not sep or provider not in ("edge", "azure"):
+            provider, name = "", spec
+        if not VOICE_NAME_RE.match(name or ""):
+            return None, f"Invalid server voice '{spec}' — pick a named voice from the country voice list."
+        if provider == "azure" and not azure_speech_config()[0]:
+            return None, ("Azure Speech is not configured on this server "
+                          "(set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION "
+                          "in .env); pick an Edge server voice instead.")
+        rec = find_catalog_voice(provider, name)
+        if not rec:
+            return None, f"Unknown server voice '{name}' — it is not in the current server voice catalog."
+        locale = normalize_speech_locale(requested_locale, fallback="") \
+            or rec["locale"]
+        tier = "exact" if rec["locale"] == locale else "nearest"
+        return {"voice_id": raw, "profile_id": "",
+                "label": f"{rec['voice_id']} · {rec['locale']}",
+                "locale": locale,
+                "gender": str(rec.get("gender", "")).lower(),
+                "tier": tier, "kind": "server"}, None
+    return None, (f"Unknown voice '{raw}' — choose a country language "
+                  "voice or a saved voice profile.")
+
 
 def _edge_synthesize(text, voice_id):
     import asyncio
@@ -4057,6 +4142,13 @@ def _run_actual_video_job(job_id: str):
             motion_prompt = (
                 "Animate this exact image as the first frame, keeping the scene, subject "
                 "and framing identical to it. Motion only: " + motion_prompt)
+        _vv = job.get("video_voice") or {}
+        if _vv:
+            motion_prompt += (
+                f" Dialogue/narration voice: {_vv.get('label', '')}"
+                + (f" in locale {_vv['locale']}" if _vv.get("locale") else "")
+                + "; speak in that country language/accent, lip-sync "
+                  "only the speaker, other mouths closed.")
         client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
                               http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
         operation = client.models.generate_videos(
@@ -4095,6 +4187,7 @@ def _run_actual_video_job(job_id: str):
             f.write(video_bytes)
         meta = {"preview_path": job["preview_path"], "video_path": rel,
                 "options": opts, "prompt": job.get("prompt", ""),
+                "video_voice": job.get("video_voice"),
                 "length_label": video_options_label(opts)}
         with open(os.path.join(os.path.dirname(full), os.path.basename(full) + ".meta.json"),
                   "w", encoding="utf-8") as f:
@@ -5787,6 +5880,9 @@ class ChatReq(BaseModel):
     video_profile_sheet_ids: list = []
     video_profile_sheet_id: str = ""  # singular legacy alias
     character_voice: str = ""
+    # Country language / associated voice profile for Video dialogue
+    # (Audio uses Speak with): profile id or server country voice.
+    video_voice_id: str = ""
     lip_sync: bool = True  # Better lip sync, word-timed to cloned voice
 
 
@@ -5812,6 +5908,7 @@ class RefineReq(BaseModel):
 class VideoActualReq(BaseModel):
     preview_path: str
     prompt: str = ""
+    video_voice_id: str = ""
     length: str = "short"
     quality: str = "standard"
     view: str = "landscape"
@@ -6040,6 +6137,13 @@ def api_chat(req: ChatReq, request: _Request):
     if _sheet_err:
         return JSONResponse({"error": _sheet_err}, status_code=400)
     _sheet_dialogue = extract_dialogue_lines(message, _sheets) if _sheets else []
+    _video_voice, _video_voice_err = (resolve_media_voice(
+        req.video_voice_id or req.character_voice)
+        if req.media_mode == "video" else (None, None))
+    if _video_voice_err:
+        return JSONResponse({"error": _video_voice_err}, status_code=400)
+    if req.media_mode == "video" and _video_voice and not _sheet_dialogue:
+        _sheet_dialogue = extract_dialogue_lines(message, [])
     # Multiple reference images (tenth batch): a creation stores ALL
     # attached reference images in attach order (ref_images), and the
     # generator is passed every one of them with its file name + the
@@ -6222,6 +6326,17 @@ def api_chat(req: ChatReq, request: _Request):
             for x in _sheets) + ". Sheet voice wins over any character "
             "voice selection; clone each line from that profile's "
             "original sample, never a default voice. ")
+    if req.media_mode == "video" and _video_voice:
+        extra_system += (
+            f"Country language / voice for dialogue and narration: "
+            f"{_video_voice['label']}"
+            + (f" · locale {_video_voice['locale']}" if _video_voice.get("locale") else "")
+            + (f" · {_video_voice['gender']}" if _video_voice.get("gender") else "")
+            + f" ({_video_voice['tier']}). Speak dialogue in that "
+              "country language/accent with lip sync to the speaker; "
+              "a character sheet's mapped voice profile still wins "
+              "for that character, and a clone profile is never "
+              "replaced by a default voice. ")
     if req.media_mode == "video" and prev_media and is_refinement_prompt(message):
         extra_system += ("Prompt continue refinement: this follow-up "
                          "refines the latest clip in this session, carrying "
@@ -6255,6 +6370,7 @@ def api_chat(req: ChatReq, request: _Request):
                 "video_profile_sheet_ids": _sheet_ids,
                 "character_sheets": _sheets,
                 "dialogue_attribution": _sheet_dialogue,
+                "video_voice": _video_voice,
                 "lip_sync": bool(req.lip_sync)}
     append_session_message(session_id, user_msg)
     CHAT_HISTORY.append({"role": "user", "content": display_message})
@@ -6333,6 +6449,7 @@ def api_chat(req: ChatReq, request: _Request):
                 "video_profile_sheet_ids": _sheet_ids,
                 "character_sheets": _sheets,
                 "dialogue_attribution": _sheet_dialogue,
+                "video_voice": _video_voice,
                 "video_length": req.video_length, "video_quality": req.video_quality,
                 "video_view": req.video_view, "lip_sync": bool(req.lip_sync)})
             CHAT_HISTORY.append({"role": "assistant", "content": text})
@@ -6463,9 +6580,13 @@ def api_video_actual(req: VideoActualReq):
                       "Ask the agent to create the video preview again."}, status_code=400)
     if not preview_full.lower().endswith(IMAGE_EXTS):
         return JSONResponse({"error": "The preview starting image must be an image file."}, status_code=400)
+    voice, voice_err = resolve_media_voice(req.video_voice_id)
+    if voice_err:
+        return JSONResponse({"error": voice_err}, status_code=400)
     job_id = uuid.uuid4().hex[:12]
     job = {"id": job_id, "status": "pending", "preview_path": req.preview_path,
            "prompt": req.prompt or "", "options": opts, "video_path": None, "error": None,
+           "video_voice": voice,
            "created_at": datetime.now().strftime("%H:%M:%S")}
     with VIDEO_JOBS_LOCK:
         VIDEO_JOBS[job_id] = job
@@ -6909,10 +7030,12 @@ def api_refine_video_clip(req: RefineClipReq):
         voice_label = prof.get("name", "")
         fields["voice_id"] = prof.get("voice_id", "default")
     elif fields["voice_id"]:
-        if fields["voice_id"].lower() not in SPEECH_VOICES:
-            return JSONResponse({"error": f"Unknown voice '{fields['voice_id']}' — choose default, aria or helio, or a voice profile."}, status_code=400)
-        fields["voice_id"] = fields["voice_id"].lower()
-        voice_label = SPEECH_VOICES[fields["voice_id"]][0]
+        _rv, _rv_err = resolve_media_voice(fields["voice_id"])
+        if _rv_err or not _rv:
+            return JSONResponse({"error": _rv_err or "Unknown voice — choose a country language voice or a voice profile."}, status_code=400)
+        if _rv.get("profile_id"):
+            fields["voice_profile_id"] = _rv["profile_id"]
+        voice_label = _rv["label"] + (f" · {_rv['locale']}" if _rv.get("locale") else "")
     sess = resolve_chat_session("video", req.session_id)
     session_id = sess["id"]
     # Original clip's stored options/description, legacy-mapped for the new clip.

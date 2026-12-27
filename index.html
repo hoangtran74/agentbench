@@ -706,13 +706,19 @@
                       <div id="characterSheetList" style="font-size:13px; color:#8b949e;">Loading character sheets…</div>
                       <div id="characterSheetPicked"></div>
                       <div id="characterVoiceRow" style="margin-top:6px; font-size:13px; color:#8b949e;"></div>
+                      <div style="margin-top:8px;">
+                        <label for="videoVoiceSelect" style="font-size:13px; font-weight:600;">🌐 Country language / voice profile</label>
+                        <input type="search" class="voice-country-search" data-target="videoVoiceSelect" placeholder="Search country / voice…" aria-label="Search video voice by country, language or voice name" title="Filter by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="videoVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span>
+                        <select id="videoVoiceSelect" onchange="onVideoVoiceChange()" aria-label="Video country language and associated voice profile" style="max-width:100%;"></select>
+                        <div style="font-size:12px; color:#8b949e; margin-top:4px;">Dialogue/narration uses this country language voice (male + female per country) or your saved voice profile/style. A character sheet's mapped voice still wins for that character.</div>
+                      </div>
                       <div style="font-size:12px; color:#8b949e; margin-top:4px;">Attribute dialogue by voice name — Dudu: "…" Bubu: "…" — each line is cloned from that character's own profile sample. A sheet's voice is included automatically; no Character voice selection is needed when a sheet voice exists.</div>
                       <button type="button" class="secondary" style="margin-top:6px;" onclick="createAnotherImageProfile()">＋ Create a new image profile</button>
                     </div>
                 </div>
                 <div id="audioPanel" class="audio-panel" style="display:none;">
                     <h4>🎙️ Voice profiles &amp; text to speech</h4>
-                    <label for="speakWithSelect">Speak with</label>
+                    <label for="speakWithSelect">Speak with — 🌐 country language / voice profile</label>
 <input type="search" class="voice-country-search" data-target="speakWithSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="speakWithSelect" role="status" style="font-size:12px;color:#8b949e"></span>
 <select id="speakWithSelect" onchange="tw12OnSpeakWithChange()"></select>
 <div class="voice-coverage" style="font-size:12px;color:#8b949e;margin-top:4px"></div>
@@ -2627,6 +2633,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     renderAgentVoiceControls();
                     if(typeof tw12RenderSpeakWith==='function')
                         tw12RenderSpeakWith();
+                    if(typeof tw12RenderVideoVoice==='function')
+                        tw12RenderVideoVoice();
                 })
                 .catch(err=>{
                     vaServerCatalog={voices:[],source:'bundled',
@@ -3380,7 +3388,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 });
             const counts = {};
             document.querySelectorAll(
-                '.agent-voice-select, #speakWithSelect, #vaNationalitySelect')
+                '.agent-voice-select, #speakWithSelect, #videoVoiceSelect, #vaNationalitySelect')
                 .forEach(sel => {
                     counts[sel.id] = vaFilterVoiceSelect(sel, tokens);
                 });
@@ -4027,7 +4035,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 res = await fetch('/api/video/actual', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ preview_path: previewPath, prompt: lastChatMessage || '', ...videoOptions })
+                    body: JSON.stringify({ preview_path: previewPath, prompt: lastChatMessage || '', video_voice_id: (typeof videoVoicePick === 'function' ? videoVoicePick() : ''), ...videoOptions })
                 });
             } catch (err) {
                 btn.disabled = false;
@@ -4690,7 +4698,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const options = refineStylesAll.filter(s => s.category === category).slice(0, 5);
             sel.dataset.category = category;
             sel.innerHTML = `<option value="">-- ${REFINE_CATEGORY_LABELS[category]}: choose one --</option>` +
-                options.map(s => `<option value="${escapeHtml(s.id)}" title="${escapeHtml(s.hint || '')}">${escapeHtml(s.label)}${s.hint ? ' — ' + escapeHtml(s.hint) : ''}</option>`).join('');
+                options.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`).join('');
             const remembered = refinePickByCategory[category];
             sel.value = (remembered && options.some(s => s.id === remembered)) ? remembered : '';
         }
@@ -4874,6 +4882,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 profile_sheet: profileSheet,
                 profile_attrs: profileAttrs,
                 video_profile_sheet_ids: mode === 'video' ? pickedSheetIds : [],
+                video_voice_id: mode === 'video' && typeof videoVoicePick === 'function' ? videoVoicePick() : '',
                 lip_sync: true
             }, agentBubble, () => {
                 if (mode === 'video') {
@@ -8135,13 +8144,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const card = btn.closest('.img-card, .thumb') || btn.parentElement;
             let slot = card.querySelector('.refine-clip-slot');
             if (!slot) { slot = document.createElement('div'); slot.className = 'refine-clip-slot'; card.appendChild(slot); }
-            const profOpts = (voiceProfiles || []).map(p => `<option value="${p.id}">${escapeHtml(p.name)} (voice profile)</option>`).join('');
+            const profOpts = (typeof tw12CountryVoiceOptions === 'function')
+                ? tw12CountryVoiceOptions('', 'Keep current voice')
+                : '<option value="">Keep current voice</option>';
             slot.innerHTML = `<div class="refine-clip-panel" role="group" aria-label="Refine this clip" style="border:1px solid #30363d; border-radius:8px; padding:10px; margin-top:8px;">
                 <b>🎬 Refine this clip</b> <span style="color:#8b949e; font-size:12px;">${escapeHtml(previewPath.split('/').pop())} — a new clip is generated from this clip's preview frame; the original stays unchanged.</span>
-                <label>Character voice</label>
-                <select class="rc-voice"><option value="">Keep current voice</option><option value="default">Your voice</option><option value="aria">Aria</option><option value="helio">Helio</option></select>
-                <label>Or voice profile</label>
-                <select class="rc-profile"><option value="">No voice profile</option>${profOpts}</select>
+                <label>🌐 Country language / voice profile</label>
+                <select class="rc-voice" style="max-width:100%;">${profOpts}</select>
                 <label>Dialogue</label><input class="rc-dialogue" placeholder="Line the character says">
                 <label>Look</label><input class="rc-look" placeholder="Character look / clothing">
                 <label>Action</label><input class="rc-action" placeholder="What happens">
@@ -8167,7 +8176,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const panel = btn.closest('.refine-clip-panel');
             const val = sel => panel.querySelector(sel).value.trim();
             const body = { session_id: activeSessionByMode.video || '', preview_path: previewPath,
-                voice_id: val('.rc-voice'), voice_profile_id: val('.rc-profile'),
+                voice_id: val('.rc-voice'), voice_profile_id: '',
                 dialogue: val('.rc-dialogue'), look: val('.rc-look'), action: val('.rc-action'),
                 scene: val('.rc-scene'), style: val('.rc-style'), camera: val('.rc-camera'),
                 notes: val('.rc-notes'), lip_sync: !!(panel.querySelector('.rc-lipsync')||{}).checked, video_profile_sheet_ids: pickedSheetIds, length: val('.rc-length'), quality: val('.rc-quality'), view: val('.rc-view') };
@@ -8763,6 +8772,52 @@ function tw12ProfileOptions(selectedId, includeNone) {
                     : '🎙️ ' + tw12Esc(p.name) + ' (clone of your sample)') + '</option>').join('');
   return html;
 }
+
+function tw12CountryVoiceOptions(pick, noneLabel) {
+  /* Shared Video + Audio list: saved voice profiles/styles first,
+     then real server country voices (male + female per country,
+     exact/nearest/language-only labelled), Maya1, defaults. */
+  const server = (typeof vaServerVoiceGroups === 'function')
+    ? vaServerVoiceGroups(pick, false) : { html: '', values: new Set() };
+  const clones = tw12Profiles.filter(p => !tw12IsStyle(p));
+  const styles = tw12Profiles.filter(tw12IsStyle);
+  const opts = list => list.map(p => '<option value="' + tw12Esc(p.id) + '"' +
+    (p.id === pick ? ' selected' : '') + '>' + (tw12IsStyle(p) ? '🎭 ' : '🎙️ ') +
+    tw12Esc(p.name) + (tw12IsStyle(p) ? ' (voice style)' : ' (voice profile — clone)') + '</option>').join('');
+  return (noneLabel != null
+      ? '<option value=""' + (!pick ? ' selected' : '') + '>' + tw12Esc(noneLabel) + '</option>' : '') +
+    (clones.length ? '<optgroup label="Your voice profiles (clone)">' + opts(clones) + '</optgroup>' : '') +
+    (styles.length ? '<optgroup label="Your voice styles (designed)">' + opts(styles) + '</optgroup>' : '') +
+    server.html +
+    '<optgroup label="Expressive voice design">' +
+      '<option value="maya1"' + (pick === 'maya1' ? ' selected' : '') + '>🎭 Maya1 expressive (CPU) — voice design</option></optgroup>' +
+    '<optgroup label="Default voices">' + TW12_DEFAULT_VOICES.map(d =>
+      '<option value="' + d.id + '"' + (pick === d.id ? ' selected' : '') + '>' + tw12Esc(d.label) + '</option>').join('') +
+    '</optgroup>';
+}
+function videoVoicePick() {
+  const sel = document.getElementById('videoVoiceSelect');
+  if (sel && sel.value) return sel.value;
+  try { return localStorage.getItem('agent-bench-video-voice') || ''; } catch (e) { return ''; }
+}
+function onVideoVoiceChange() {
+  const sel = document.getElementById('videoVoiceSelect');
+  if (!sel) return;
+  try { localStorage.setItem('agent-bench-video-voice', sel.value); } catch (e) {}
+  if (typeof vaApplyVoiceSearch === 'function') vaApplyVoiceSearch();
+}
+function tw12RenderVideoVoice() {
+  const sel = tw12El('videoVoiceSelect');
+  if (!sel) return;
+  let pick = '';
+  try { pick = localStorage.getItem('agent-bench-video-voice') || ''; } catch (e) {}
+  sel.innerHTML = tw12CountryVoiceOptions(pick, 'Sheet voice / no country voice');
+  const valid = !pick || [...sel.options].some(o => o.value === pick) ||
+    /^server:(voice|nearest|locale):/.test(pick);
+  sel.value = valid ? pick : '';
+  if (!valid) { try { localStorage.setItem('agent-bench-video-voice', ''); } catch (e) {} }
+  if (typeof vaApplyVoiceSearch === 'function') vaApplyVoiceSearch();
+}
 function tw12RenderSpeakWith() {
   const sel = tw12El('speakWithSelect');
   if (!sel) return;
@@ -8904,6 +8959,7 @@ async function tw12LoadVoiceProfiles() {
     if (typeof voiceProfiles !== 'undefined') voiceProfiles = tw12Profiles;
   } catch (e) { tw12Profiles = []; }
   tw12RenderSpeakWith();
+  tw12RenderVideoVoice();
   tw12RenderStoryVoice();
   tw12RenderSheetAudioSelects();
   tw12RenderProfileList();
