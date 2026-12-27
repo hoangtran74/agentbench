@@ -706,6 +706,80 @@ nav button{border-radius:8px;padding:7px 13px}
 .flow-dash .card{background:#10161f;border:1px solid #21262d}
 .agent-avatar-bar:has(#agentAvatarHint:empty):not(:has(#agentAvatarClear:not([hidden]))){display:none}
 @media(max-width:900px){.avp-search{margin-left:0}.voice-avatar svg{height:200px}}
+/* ---- Browser-resize responsive layer (2026-12-27) ----
+   Stored pane widths are inline custom properties, so they used to
+   override every breakpoint and squeeze/overflow the centre column
+   when the window narrowed. Clamp the used widths to the viewport,
+   then stack rails in stages. Nothing may force horizontal scroll. */
+html,body{max-width:100%;overflow-x:hidden}
+body{height:100dvh}
+main{min-width:0;min-height:0}
+header{min-width:0}
+header h1{flex:none;white-space:nowrap}
+nav{flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:thin}
+nav button{flex:none;white-space:nowrap}
+.panel,.card,.dc-layout,.dc-left,.flow-dash,.session-sidebar{min-width:0;max-width:100%}
+img,video,canvas,svg,iframe{max-width:100%}
+input,select,textarea{max-width:100%}
+.dc-layout{grid-template-columns:minmax(200px,min(var(--session-width,252px),24vw)) 6px minmax(0,1fr) 8px minmax(260px,min(var(--flow-width,350px),30vw))}
+.tw12-apps-split{grid-template-columns:minmax(240px,min(var(--tw12-apps-width,420px),38vw)) 8px minmax(0,1fr)}
+.apps-split{grid-template-columns:minmax(220px,min(var(--apps-list-w,360px),36vw)) 8px minmax(0,1fr)}
+.chat-topbar,.chat-mode-row,.avp-head,.avp-row,.refine-bar,.video-opts,.tw12-row{min-width:0}
+.chat-agent-pick,.chat-topbar-right,.avp-search{min-width:0;flex-wrap:wrap}
+.route-line,.media-pointer,.voice-coverage{overflow-wrap:anywhere}
+.composer-mode.active{display:block;min-width:0}
+.composer-mode>div:has(>.composer-wrap){display:flex;gap:8px;align-items:flex-end;min-width:0;flex-wrap:wrap}
+.composer-mode .composer-wrap{flex:1 1 240px;min-width:0}
+.composer-mode button{flex:none}
+.bubble{overflow-wrap:anywhere}
+@media(max-width:1400px){
+  main{padding:14px}
+  .dc-layout{grid-template-columns:minmax(200px,min(var(--session-width,252px),22vw)) 6px minmax(0,1fr) 8px minmax(250px,min(var(--flow-width,350px),28vw))}
+}
+@media(max-width:1180px){
+  /* Centre keeps a usable width: flow rail moves below, full width. */
+  #chat.panel.active{height:auto}
+  #chat .dc-layout{height:auto;grid-template-columns:minmax(200px,min(var(--session-width,252px),30vw)) 6px minmax(0,1fr);grid-template-rows:minmax(0,auto) auto}
+  #chat .session-sidebar{grid-column:1;grid-row:1;max-height:calc(100dvh - 120px)}
+  #chat .session-resizer{grid-column:2;grid-row:1}
+  #chat .dc-left{grid-column:3;grid-row:1;min-height:min(720px,calc(100dvh - 120px))}
+  #chat .dc-divider{display:none}
+  #chat .flow-dash{grid-column:1/-1;grid-row:2;overflow:visible;margin-top:12px}
+  .voice-avatar svg{height:210px}
+  .sankey-wrap{overflow-x:auto!important}
+  .sankey-wrap svg{min-width:520px!important}
+}
+@media(max-width:900px){
+  header{padding:10px 12px;gap:10px}
+  main{padding:10px}
+  #chat .dc-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
+  #chat .session-sidebar{grid-column:1;grid-row:1;max-height:240px}
+  #chat .session-resizer{display:none}
+  #chat .dc-left{grid-column:1;grid-row:2;min-height:0}
+  #chat .flow-dash{grid-column:1;grid-row:3}
+  #chat .dc-left>.card{overflow:visible}
+  #chat #chatBox{min-height:240px;max-height:52dvh}
+  .files-layout,.dir-chat-layout,.tw12-ide-grid{grid-template-columns:minmax(0,1fr)}
+  .tw12-apps-split,.apps-split{grid-template-columns:minmax(0,1fr)}
+  .tw12-apps-divider,.apps-divider{display:none}
+  .tw12-apps-right{order:-1;padding-left:0;max-height:none}
+  .tw12-apps-left{max-height:none;padding-right:0}
+  .avp-search{margin-left:0;width:100%}
+  .avp-search .voice-country-search{flex:1;min-width:0;width:auto}
+  .bubble{max-width:92%}
+}
+@media(max-width:640px){
+  .chat-card{padding:10px}
+  .chat-topbar-right{width:100%;justify-content:space-between}
+  .mode-pill{flex-wrap:wrap}
+  .composer-mode .composer-wrap{flex:1 1 100%}
+  .composer-mode .primary{flex:1}
+  .refine-bar select{flex:1 1 100%;min-width:0}
+  .video-opts select{width:100%}
+  .video-opts>div{flex:1 1 140px;min-width:0}
+  .sankey-wrap svg{min-width:460px!important}
+  .voice-avatar svg{height:190px}
+}
 </style>
 </head>
 <body>

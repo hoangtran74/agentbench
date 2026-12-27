@@ -763,3 +763,5 @@ reopens, and written into the image-generation prompt. For a profile
 sheet the four-view layout takes precedence for angle/view, while the
 selected range and zoom framing apply consistently to each view.
 Validated server-side; an invalid camera value is a plain 400.
+
+**Responsive layout.** Resizing the browser keeps styling intact: stored session/flow pane widths are clamped to the viewport, the Agent flow + Console rail moves below the centre column at narrower widths, and everything stacks to one column on small windows with no horizontal scroll. The avatar stays General Chat only; Media Studio keeps Agent flow + Console.
