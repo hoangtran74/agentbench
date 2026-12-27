@@ -832,8 +832,8 @@
 </div>
                 <div id="chatOutputWrap"><div id="chatBox"></div></div>
                 <div class="refine-bar">
-                    <span style="font-size:13px; color:#8b949e;">✦ Refine prompt:</span>
-                    <select id="refineStyleSelect" aria-label="Refine style"><option value="">-- Choose a professional style --</option></select>
+                    <span style="font-size:13px; color:#8b949e;">✦ Refine:</span>
+                    <select id="refineStyleSelect" aria-label="Refine style"><option value="">-- General: choose one --</option></select>
                     <button type="button" class="secondary" onclick="refinePrompt()">Refine</button>
                 </div>
                 <div id="refineReview" class="refine-review" style="display:none;">
@@ -4641,6 +4641,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
             const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
             document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
+            renderRefineStyles();
             loadSessions();
         }
 
@@ -4670,19 +4671,38 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         // --- Refine prompt ---
+        // Short list only: the five key recommendations associated with
+        // the current category — General chat, Image, Audio, or Video.
+        // Switching composer swaps the whole list; other categories'
+        // options are never mixed in.
+        let refineStylesAll = [];
+        const refinePickByCategory = {};
+        const REFINE_CATEGORY_LABELS = { general: 'General', image: 'Image', audio: 'Audio', video: 'Video' };
+        function refineCategoryForMode(mode) {
+            return { auto: 'general', general: 'general', story: 'general',
+                     image: 'image', audio: 'audio', video: 'video' }[mode] || 'general';
+        }
+        function renderRefineStyles() {
+            const sel = document.getElementById('refineStyleSelect');
+            if (!sel) return;
+            const category = refineCategoryForMode(chatMediaMode);
+            if (sel.value) refinePickByCategory[sel.dataset.category || category] = sel.value;
+            const options = refineStylesAll.filter(s => s.category === category).slice(0, 5);
+            sel.dataset.category = category;
+            sel.innerHTML = `<option value="">-- ${REFINE_CATEGORY_LABELS[category]}: choose one --</option>` +
+                options.map(s => `<option value="${escapeHtml(s.id)}" title="${escapeHtml(s.hint || '')}">${escapeHtml(s.label)}${s.hint ? ' — ' + escapeHtml(s.hint) : ''}</option>`).join('');
+            const remembered = refinePickByCategory[category];
+            sel.value = (remembered && options.some(s => s.id === remembered)) ? remembered : '';
+        }
         async function loadRefineStyles() {
             const sel = document.getElementById('refineStyleSelect');
             try {
                 const res = await fetch('/api/refine-styles');
                 const data = await res.json();
-                const groups = { image: 'Image', video: 'Video', documentation: 'Documentation' };
-                sel.innerHTML = '<option value="">-- Choose a professional style --</option>' +
-                    Object.entries(groups).map(([cat, label]) =>
-                        `<optgroup label="${label}">` + (data.styles || []).filter(s => s.category === cat)
-                            .map(s => `<option value="${escapeHtml(s.id)}" data-mode="${escapeHtml(s.mode)}">${escapeHtml(s.label)}</option>`).join('') + '</optgroup>'
-                    ).join('');
+                refineStylesAll = data.styles || [];
+                renderRefineStyles();
             } catch (e) {
-                sel.innerHTML = '<option value="">-- Refine styles unavailable --</option>';
+                sel.innerHTML = '<option value="">-- Refine options unavailable --</option>';
             }
         }
 
@@ -4693,11 +4713,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const style = sel.value;
             const review = document.getElementById('refineReview');
             if (!draft) { alert('Type a prompt first, then refine it.'); return; }
-            if (!style) { alert('Choose a refine style first.'); return; }
+            if (!style) { alert('Choose a ' + REFINE_CATEGORY_LABELS[refineCategoryForMode(chatMediaMode)] + ' refinement first.'); return; }
             const res = await fetch('/api/refine-prompt', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ draft, style })
+                body: JSON.stringify({ draft, style, mode: chatMediaMode })
             });
             const data = await res.json();
             if (!res.ok || data.error) { alert(data.error || 'Could not refine the prompt.'); return; }

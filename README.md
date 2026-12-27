@@ -612,6 +612,20 @@ with the switch logged. Runs persist in `workspace/data/director-runs/`.
 It is only as capable as the configured model + tools: it cannot browse
 logged-in sites, see your screen, or fix what it cannot reproduce/verify.
 
+## Prompt refinement — short key options per category
+
+The ✦ Refine dropdown shows **only the five key recommendations for the
+current category** — General chat, Image, Audio, or Video — never a mixed
+list: General (Clear & concise · Step by step · Explain simply · Compare
+options · Professional tone), Image (Photorealistic · Cinematic · Product
+shot · Illustration · Poster), Audio (Natural narration · Warm & friendly ·
+Energetic promo · Calm storytelling · Clear announcement), Video
+(Cinematic · Product demo · Social short · Documentary · Animation).
+Switching composer swaps the list and remembers each category's pick;
+refined prompts stay short (one line for Image/Video, spoken words only for
+Audio, so no delivery label is ever read aloud). Refine still replaces only
+the typed text in place — session, mode, and attachments are untouched.
+
 ## Chat parity + agent voice (2026-12-23)
 
 Chat opens like the preview: Auto-detect/General only (Image/Video/Audio/Story

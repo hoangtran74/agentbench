@@ -446,62 +446,93 @@ TEXT_ATTACHMENT_EXTS = (
     ".xml", ".yaml", ".yml", ".log", ".rst", ".sh",
 )
 
-# Professional prompt-refinement styles (16), grouped by category.
-# Each style: (id, label, category, mode, template). The template is the
-# deterministic fallback used when no LLM key is configured; it adds only
-# generic style conventions around the user's own draft and invents no
-# new subject matter. When an LLM is available the draft is rewritten by
-# the configured engine instead (see refine_prompt_with_engine).
+# Prompt refinement: a SHORT list of key recommendations per category.
+# Only the five options associated with the current composer are shown:
+# General chat (auto/story), Image, Audio, or Video. Each entry is
+# (label, category, mode, hint, template); labels/hints stay short and
+# templates add only the key descriptors for that category. The template
+# is the deterministic fallback when no LLM key is configured; with an
+# LLM the draft is rewritten concisely instead (refine_prompt_with_engine).
 REFINE_STYLES = {
-    "image-photorealistic": ("Photorealistic photo", "image", "image",
-        "Photorealistic photo: {draft}. Shot on a full-frame camera, natural lighting, "
-        "sharp focus, realistic textures and colours, candid composition."),
-    "image-product": ("Product shot", "image", "image",
-        "Professional product photograph: {draft}. Clean studio lighting, neutral background, "
-        "product centred and in sharp focus, true-to-life colours, e-commerce ready."),
-    "image-cinematic": ("Cinematic film still", "image", "image",
-        "Cinematic film still: {draft}. Dramatic lighting, shallow depth of field, "
-        "anamorphic framing, film grain, moody colour grade."),
-    "image-editorial": ("Editorial illustration", "image", "image",
-        "Editorial illustration: {draft}. Bold composition, clear visual hierarchy, "
-        "magazine-ready, consistent illustration style."),
-    "image-3d": ("3D render", "image", "image",
-        "High-quality 3D render: {draft}. Detailed modelling, physically based materials, "
-        "soft studio lighting, clean background, crisp edges."),
-    "image-poster": ("Poster/infographic", "image", "image",
-        "Poster / infographic: {draft}. Clear headline hierarchy, legible typography, "
-        "balanced layout, high contrast, print-ready."),
-    "video-cinematic": ("Cinematic shot", "video", "video",
-        "Cinematic video shot: {draft}. Smooth camera movement, dramatic lighting, "
-        "shallow depth of field, filmic colour grade, 24fps look."),
-    "video-product": ("Product demo/commercial", "video", "video",
-        "Product demo / commercial video: {draft}. Clean studio setting, smooth product "
-        "reveal, clear call to action, bright even lighting."),
-    "video-social": ("Social short", "video", "video",
-        "Vertical social-media short: {draft}. Fast hook in the first seconds, bold "
-        "on-screen text, punchy pacing, mobile-first framing."),
-    "video-documentary": ("Documentary/explainer", "video", "video",
-        "Documentary / explainer video: {draft}. Natural lighting, steady handheld or "
-        "tripod shots, clear narration pacing, informative framing."),
-    "video-animation": ("Animation", "video", "video",
-        "Animated video: {draft}. Smooth motion, expressive characters, consistent "
-        "art style, clear storytelling beats."),
-    "doc-spec": ("Technical specification", "documentation", "auto",
-        "Technical specification for: {draft}. Include an overview, requirements, "
-        "architecture, interfaces, edge cases, and acceptance criteria."),
-    "doc-guide": ("User guide", "documentation", "auto",
-        "User guide for: {draft}. Write in plain language with step-by-step instructions, "
-        "prerequisites, examples, and troubleshooting."),
-    "doc-report": ("Business report/memo", "documentation", "auto",
-        "Business report / memo about: {draft}. Include an executive summary, key findings, "
-        "recommendation, and next steps, in a professional tone."),
-    "doc-api": ("API documentation", "documentation", "auto",
-        "API documentation for: {draft}. Include endpoints, request/response fields in a "
-        "table, example calls, and error codes."),
-    "doc-meeting": ("Meeting notes", "documentation", "auto",
-        "Meeting notes for: {draft}. Include attendees, agenda, decisions made, "
-        "and action items with owners."),
+    # General chat
+    "general-clear": ("Clear & concise", "general", "auto", "goal + output",
+        "{draft} Answer clearly, briefly, and directly."),
+    "general-steps": ("Step by step", "general", "auto", "short numbered steps",
+        "{draft} Give short numbered steps."),
+    "general-explain": ("Explain simply", "general", "auto", "plain words + example",
+        "{draft} Explain simply, with one example."),
+    "general-compare": ("Compare options", "general", "auto", "table + recommendation",
+        "{draft} Compare the options in a short table and recommend one."),
+    "general-professional": ("Professional tone", "general", "auto", "polished + next steps",
+        "{draft} Use a professional tone and end with next steps."),
+    # Image
+    "image-photorealistic": ("Photorealistic", "image", "image", "natural light, sharp detail",
+        "{draft}, photorealistic, natural light, sharp detail"),
+    "image-cinematic": ("Cinematic", "image", "image", "dramatic light, film still",
+        "{draft}, cinematic film still, dramatic light, shallow depth of field"),
+    "image-product": ("Product shot", "image", "image", "studio light, clean background",
+        "{draft}, clean product photo, studio light, neutral background"),
+    "image-illustration": ("Illustration", "image", "image", "bold, consistent style",
+        "{draft}, polished illustration, bold composition, consistent style"),
+    "image-poster": ("Poster", "image", "image", "clear hierarchy, legible type",
+        "{draft}, poster design, clear hierarchy, legible type, high contrast"),
+    # Audio — the refined text is spoken aloud, so it stays script-only:
+    # no delivery labels or directions are added to the words themselves.
+    "audio-natural": ("Natural narration", "audio", "audio", "clear, conversational",
+        "{draft}"),
+    "audio-warm": ("Warm & friendly", "audio", "audio", "friendly, gentle pace",
+        "{draft}"),
+    "audio-energetic": ("Energetic promo", "audio", "audio", "upbeat, punchy",
+        "{draft}"),
+    "audio-calm": ("Calm storytelling", "audio", "audio", "soft, unhurried pauses",
+        "{draft}"),
+    "audio-clear": ("Clear announcement", "audio", "audio", "slow, distinct phrasing",
+        "{draft}"),
+    # Video
+    "video-cinematic": ("Cinematic", "video", "video", "smooth move, dramatic light",
+        "{draft}, cinematic shot, smooth camera move, dramatic light"),
+    "video-product": ("Product demo", "video", "video", "clean reveal, bright light",
+        "{draft}, product demo, smooth reveal, bright studio light"),
+    "video-social": ("Social short", "video", "video", "fast hook, bold text",
+        "{draft}, vertical social short, fast hook, bold on-screen text"),
+    "video-documentary": ("Documentary", "video", "video", "natural light, steady shot",
+        "{draft}, documentary shot, natural light, steady camera"),
+    "video-animation": ("Animation", "video", "video", "smooth motion, clear beats",
+        "{draft}, animated, smooth motion, consistent style, clear beats"),
 }
+# Older style ids keep working through the API but are not listed: the
+# dropdown only ever shows the current category's five key options.
+LEGACY_REFINE_STYLE_ALIASES = {
+    "image-editorial": "image-illustration",
+    "image-3d": "image-photorealistic",
+    "doc-spec": "general-steps",
+    "doc-guide": "general-steps",
+    "doc-report": "general-professional",
+    "doc-api": "general-clear",
+    "doc-meeting": "general-professional",
+}
+REFINE_CATEGORY_BY_MODE = {
+    "auto": "general", "general": "general", "story": "general",
+    "image": "image", "audio": "audio", "video": "video",
+}
+
+
+def _refine_fallback(style_id: str, draft: str, template: str) -> str:
+    """Short deterministic fallback. Audio stays spoken words only —
+    punctuation carries the delivery, never a spoken label."""
+    text = " ".join((draft or "").split()).strip()
+    if style_id.startswith("audio-"):
+        if style_id == "audio-calm":
+            text = text.replace(". ", "... ")
+        if style_id == "audio-clear":
+            text = text.replace(" - ", ", ").replace(" — ", ", ")
+        if text and text[-1] not in ".!?…":
+            text += "!" if style_id == "audio-energetic" else "."
+        elif style_id == "audio-energetic" and text.endswith("."):
+            text = text[:-1] + "!"
+        return text
+    return template.format(draft=text.rstrip(" ,"))
+
 
 # Actual-video jobs (in-memory; a job is created by POST /api/video/actual
 # and polled with GET /api/video/jobs/{job_id}).
@@ -4179,11 +4210,12 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
     conventions around the user's own draft and invents no new subject
     matter. Returns {refined, style, category, mode, used_llm}.
     """
+    style_id = LEGACY_REFINE_STYLE_ALIASES.get(style_id, style_id)
     style = REFINE_STYLES.get(style_id)
     if not style:
         return {"error": f"Unknown refine style '{style_id}'."}
-    label, category, mode, template = style
-    fallback = template.format(draft=draft.strip())
+    label, category, mode, hint, template = style
+    fallback = _refine_fallback(style_id, draft, template)
     provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
     # A primary with no key cannot succeed; start on a configured slot.
@@ -4191,14 +4223,20 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
         candidates = candidates[1:]
     if not candidates or not candidates[0]["api_key"]:
         return {"refined": fallback, "style": style_id, "label": label,
-                "category": category, "mode": mode, "used_llm": False,
+                "category": category, "mode": mode, "hint": hint, "used_llm": False,
                 "note": "No LLM key is configured, so a style template was used."}
+    category_rule = {
+        "general": "One short prompt: goal, needed context, and desired output only.",
+        "image": "One short line: subject plus key visual descriptors only.",
+        "audio": ("Spoken words only — no labels, delivery directions, or "
+                  "explanation; punctuation marks the pauses."),
+        "video": "One short line: subject, action, camera, light, and mood only.",
+    }[category]
     system = (
-        f"You are a professional prompt engineer. Rewrite the user's draft as a "
-        f"{label} prompt ({category}). Keep the user's subject exactly as given; "
-        f"do not invent new subjects, objects, people or settings. Add only "
-        f"professional conventions for this style (composition, lighting, camera, "
-        f"structure, tone). Return only the refined prompt, no explanation.")
+        f"Rewrite the user's draft as a short {label} {category} prompt "
+        f"({hint}). Keep the subject and meaning exactly; invent nothing new. "
+        f"{category_rule} Keep it concise. "
+        f"Return only the refined prompt, no explanation.")
     switch_notes = []
     tried = []
     for idx, cand in enumerate(candidates):
@@ -4235,7 +4273,7 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
             # Provider switches were recorded in Console only; the
             # result carries only the refined prompt.
             return {"refined": refined, "style": style_id, "label": label,
-                    "category": category, "mode": mode, "used_llm": True,
+                    "category": category, "mode": mode, "hint": hint, "used_llm": True,
                     "provider": provider, "model": model}
         except Exception as e:
             kind = classify_provider_error(e)
@@ -4252,7 +4290,7 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
             log_console("ERROR", _redact_secrets(
                 f"LLM refine failed: {_msg} Using template fallback."))
             return {"refined": fallback, "style": style_id, "label": label,
-                    "category": category, "mode": mode, "used_llm": False,
+                    "category": category, "mode": mode, "hint": hint, "used_llm": False,
                     "error_kind": _kind,
                     "note": "A style template was used instead; details are "
                             "in the Console log."}
@@ -5768,6 +5806,7 @@ class SessionRenameReq(BaseModel):
 class RefineReq(BaseModel):
     draft: str
     style: str
+    mode: str = ""  # current composer; style must belong to its category
 
 
 class VideoActualReq(BaseModel):
@@ -6345,9 +6384,19 @@ def api_refine_prompt(req: RefineReq):
     draft = (req.draft or "").strip()
     if not draft:
         return JSONResponse({"error": "Draft prompt required."}, status_code=400)
-    if req.style not in REFINE_STYLES:
+    style_id = LEGACY_REFINE_STYLE_ALIASES.get(req.style, req.style)
+    style = REFINE_STYLES.get(style_id)
+    if not style:
         return JSONResponse({"error": f"Unknown refine style '{req.style}'."}, status_code=400)
-    result = refine_prompt_with_engine(draft, req.style)
+    # Coherent association: a style only refines its own category's
+    # composer (General chat / Image / Audio / Video).
+    wanted = REFINE_CATEGORY_BY_MODE.get((req.mode or "").strip().lower())
+    if wanted and style[1] != wanted:
+        return JSONResponse(
+            {"error": f"'{style[0]}' is a {style[1]} refinement — "
+                      f"choose a {wanted} option for this composer."},
+            status_code=400)
+    result = refine_prompt_with_engine(draft, style_id)
     if "error" in result:
         return JSONResponse({"error": result["error"]}, status_code=400)
     return result
@@ -6355,10 +6404,13 @@ def api_refine_prompt(req: RefineReq):
 
 @app.get("/api/refine-styles")
 def api_refine_styles():
+    # Short key list only: five associated options per category.
     styles = []
-    for style_id, (label, category, mode, _template) in REFINE_STYLES.items():
-        styles.append({"id": style_id, "label": label, "category": category, "mode": mode})
-    return {"styles": styles}
+    for style_id, (label, category, mode, hint, _template) in REFINE_STYLES.items():
+        styles.append({"id": style_id, "label": label, "category": category,
+                       "mode": mode, "hint": hint})
+    return {"styles": styles,
+            "categories": ["general", "image", "audio", "video"]}
 
 
 @app.post("/api/chat/attachments")
