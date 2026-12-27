@@ -696,3 +696,16 @@ a labelled placeholder while it is hidden by the search, and clearing
 the box restores the full list with your pick intact.
 Dictation language stays separate — it is the language you speak, not the
 avatar's accent. Every assistant message also has **🔊 Read to me / ⏹ Stop**.
+
+**Video camera options.** Media Studio → Video also offers **Camera
+angle** (eye-level, low, high, overhead/top-down, dutch tilt,
+over-shoulder, POV, aerial/drone), **Camera view** (wide, full, medium,
+medium close-up, close-up, extreme close-up), **Range** (close, medium,
+long, extreme long) and **Zoom** (none, slow/fast zoom in or out).
+Picks are remembered, shown in the options badge, stored on the clip,
+and written into the preview-frame prompt (composed from that angle,
+view and range) and the View-actual-video motion prompt (starting from
+that exact preview frame, then moving only as the camera direction
+requires). Refine this clip can change each one (empty = keep). Veo
+has no camera API parameters, so these are prompt-level directions,
+validated server-side like length/quality/view.

@@ -700,7 +700,42 @@
                             <option value="landscape" selected>Landscape 16:9</option>
                             <option value="portrait">Portrait 9:16</option>
                         </select></div>
-                    <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9</span>
+                    <div><label>Camera angle</label>
+                        <select id="videoCameraAngle" onchange="onVideoOptionsChange()">
+                            <option value="eye-level" selected>Eye-level</option>
+                            <option value="low-angle">Low angle</option>
+                            <option value="high-angle">High angle</option>
+                            <option value="overhead">Overhead / top-down</option>
+                            <option value="dutch">Dutch tilt</option>
+                            <option value="over-shoulder">Over-shoulder</option>
+                            <option value="pov">POV (first-person)</option>
+                            <option value="aerial">Aerial / drone</option>
+                        </select></div>
+                    <div><label>Camera view</label>
+                        <select id="videoCameraView" onchange="onVideoOptionsChange()">
+                            <option value="wide">Wide shot</option>
+                            <option value="full">Full shot</option>
+                            <option value="medium" selected>Medium shot</option>
+                            <option value="medium-close-up">Medium close-up</option>
+                            <option value="close-up">Close-up</option>
+                            <option value="extreme-close-up">Extreme close-up</option>
+                        </select></div>
+                    <div><label>Range</label>
+                        <select id="videoCameraRange" onchange="onVideoOptionsChange()">
+                            <option value="close">Close range</option>
+                            <option value="medium" selected>Medium range</option>
+                            <option value="long">Long range</option>
+                            <option value="extreme-long">Extreme long range</option>
+                        </select></div>
+                    <div><label>Zoom</label>
+                        <select id="videoCameraZoom" onchange="onVideoOptionsChange()">
+                            <option value="none" selected>No zoom</option>
+                            <option value="slow-in">Slow zoom in</option>
+                            <option value="slow-out">Slow zoom out</option>
+                            <option value="fast-in">Fast zoom in</option>
+                            <option value="fast-out">Fast zoom out</option>
+                        </select></div>
+                    <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9 · Eye-level · Medium shot · Medium range · No zoom</span>
                     <div class="sheet-picker" style="flex-basis:100%;">
                       <div style="font-size:13px; font-weight:600;">📋 Image Profiles / Character Sheets (up to 6)</div>
                       <div id="characterSheetList" style="font-size:13px; color:#8b949e;">Loading character sheets…</div>
@@ -1792,7 +1827,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
 
         // Chat media features (ported from the hosted preview).
         let chatMediaMode = 'auto';  // auto | image | video
-        let videoOptions = { length: 'short', quality: 'standard', view: 'landscape' };
+        let videoOptions = { length: 'short', quality: 'standard', view: 'landscape',
+            camera_angle: 'eye-level', camera_view: 'medium', camera_range: 'medium', camera_zoom: 'none' };
+        try { Object.assign(videoOptions, JSON.parse(localStorage.getItem('agent-bench-video-options') || '{}')); } catch (e) {}
         let lastVideoOptionsLabel = 'Short 4s · Standard 720p · Landscape 16:9';
         let lastChatMessage = '';
         let chatPendingFilesByMode = { auto: [], image: [], video: [], audio: [] };  // per-mode files, never mixed
@@ -4004,7 +4041,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const label = { short: 'Short', medium: 'Medium', long: 'Long' }[opts.length] || 'Short';
             const qual = { standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[opts.quality] || 'Standard 720p';
             const view = { landscape: 'Landscape 16:9', portrait: 'Portrait 9:16', square: 'Square 1:1', cinematic: 'Cinematic 21:9' }[opts.view] || 'Landscape 16:9';
-            return `${label} ${secs}s · ${qual} · ${view}`;
+            const angle = { 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
+            const cview = { wide: 'Wide shot', full: 'Full shot', medium: 'Medium shot', 'medium-close-up': 'Medium close-up', 'close-up': 'Close-up', 'extreme-close-up': 'Extreme close-up' }[opts.camera_view];
+            const range = { close: 'Close range', medium: 'Medium range', long: 'Long range', 'extreme-long': 'Extreme long range' }[opts.camera_range];
+            const zoom = { none: 'No zoom', 'slow-in': 'Slow zoom in', 'slow-out': 'Slow zoom out', 'fast-in': 'Fast zoom in', 'fast-out': 'Fast zoom out' }[opts.camera_zoom];
+            return [`${label} ${secs}s`, qual, view, angle, cview, range, zoom].filter(Boolean).join(' · ');
         }
 
         // Last frame + actual video state, keyed by preview path. Built by
@@ -4731,6 +4772,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
             document.querySelectorAll('.composer-mode').forEach(c => c.classList.toggle('active', c.dataset.composer === mode));
             document.getElementById('videoOptionsPanel').style.display = mode === 'video' ? 'flex' : 'none';
+            if (mode === 'video') {
+                const pick = (id, val) => { const el = document.getElementById(id);
+                    if (el && [...el.options].some(o => o.value === val)) el.value = val; };
+                pick('videoLength', videoOptions.length); pick('videoQuality', videoOptions.quality);
+                pick('videoView', videoOptions.view); pick('videoCameraAngle', videoOptions.camera_angle);
+                pick('videoCameraView', videoOptions.camera_view); pick('videoCameraRange', videoOptions.camera_range);
+                pick('videoCameraZoom', videoOptions.camera_zoom);
+                onVideoOptionsChange();
+            }
             document.getElementById('audioPanel').style.display = mode === 'audio' ? 'block' : 'none';
             if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
             const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
@@ -4758,8 +4808,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             videoOptions = {
                 length: document.getElementById('videoLength').value,
                 quality: document.getElementById('videoQuality').value,
-                view: document.getElementById('videoView').value
+                view: document.getElementById('videoView').value,
+                camera_angle: document.getElementById('videoCameraAngle').value,
+                camera_view: document.getElementById('videoCameraView').value,
+                camera_range: document.getElementById('videoCameraRange').value,
+                camera_zoom: document.getElementById('videoCameraZoom').value
             };
+            try { localStorage.setItem('agent-bench-video-options', JSON.stringify(videoOptions)); } catch (e) {}
             lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
             document.getElementById('videoOptsBadge').innerText = lastVideoOptionsLabel;
         }
@@ -4962,6 +5017,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 video_length: videoOptions.length,
                 video_quality: videoOptions.quality,
                 video_view: videoOptions.view,
+                video_camera_angle: videoOptions.camera_angle,
+                video_camera_view: videoOptions.camera_view,
+                video_camera_range: videoOptions.camera_range,
+                video_camera_zoom: videoOptions.camera_zoom,
                 session_id: activeSessionByMode[sessionModeFor(mode)] || '',
                 fresh_session: !activeSessionByMode[sessionModeFor(mode)],
                 folder_id: pendingFolderByMode[sessionModeFor(mode)] || '',
@@ -8251,6 +8310,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                   <span><label>Length</label><select class="rc-length"><option value="">Keep (Veo-mapped)</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option></select></span>
                   <span><label>Quality</label><select class="rc-quality"><option value="">Keep</option><option value="standard">Standard 720p</option><option value="hd">HD 1080p</option><option value="ultra">Ultra 4K</option></select></span>
                   <span><label>View</label><select class="rc-view"><option value="">Keep (Veo-mapped)</option><option value="landscape">Landscape 16:9</option><option value="portrait">Portrait 9:16</option></select></span>
+                  <span><label>Camera angle</label><select class="rc-camera-angle"><option value="">Keep</option><option value="eye-level">Eye-level</option><option value="low-angle">Low angle</option><option value="high-angle">High angle</option><option value="overhead">Overhead / top-down</option><option value="dutch">Dutch tilt</option><option value="over-shoulder">Over-shoulder</option><option value="pov">POV (first-person)</option><option value="aerial">Aerial / drone</option></select></span>
+                  <span><label>Camera view</label><select class="rc-camera-view"><option value="">Keep</option><option value="wide">Wide shot</option><option value="full">Full shot</option><option value="medium">Medium shot</option><option value="medium-close-up">Medium close-up</option><option value="close-up">Close-up</option><option value="extreme-close-up">Extreme close-up</option></select></span>
+                  <span><label>Range</label><select class="rc-camera-range"><option value="">Keep</option><option value="close">Close range</option><option value="medium">Medium range</option><option value="long">Long range</option><option value="extreme-long">Extreme long range</option></select></span>
+                  <span><label>Zoom</label><select class="rc-camera-zoom"><option value="">Keep</option><option value="none">No zoom</option><option value="slow-in">Slow zoom in</option><option value="slow-out">Slow zoom out</option><option value="fast-in">Fast zoom in</option><option value="fast-out">Fast zoom out</option></select></span>
                 </div>
                 <div style="display:flex; gap:8px; margin-top:8px;">
                   <button type="button" class="primary" onclick="submitRefineClip(this, '${escapeHtml(previewPath)}')">Refine clip</button>
@@ -8267,7 +8330,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 voice_id: val('.rc-voice'), voice_profile_id: '',
                 dialogue: val('.rc-dialogue'), look: val('.rc-look'), action: val('.rc-action'),
                 scene: val('.rc-scene'), style: val('.rc-style'), camera: val('.rc-camera'),
-                notes: val('.rc-notes'), lip_sync: !!(panel.querySelector('.rc-lipsync')||{}).checked, video_profile_sheet_ids: pickedSheetIds, length: val('.rc-length'), quality: val('.rc-quality'), view: val('.rc-view') };
+                notes: val('.rc-notes'), lip_sync: !!(panel.querySelector('.rc-lipsync')||{}).checked, video_profile_sheet_ids: pickedSheetIds, length: val('.rc-length'), quality: val('.rc-quality'), view: val('.rc-view'), camera_angle: val('.rc-camera-angle'), camera_view: val('.rc-camera-view'), camera_range: val('.rc-camera-range'), camera_zoom: val('.rc-camera-zoom') };
             const status = panel.querySelector('.rc-status');
             status.innerText = 'Refining… generating a new clip from the original preview frame.';
             btn.disabled = true;

@@ -436,7 +436,43 @@ VIDEO_VIEWS = {
     "portrait": "9:16",
 }
 LEGACY_VIDEO_VIEWS = {"square": "1:1", "cinematic": "21:9"}  # pre-alignment badges only
-DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape"}
+# Camera direction (prompt-level; Veo has no camera API parameters, so the
+# selected angle/view/range/zoom are written into the preview-frame and
+# actual-video prompts and stored on the clip like length/quality/view).
+VIDEO_CAMERA_ANGLES = {
+    "eye-level": "eye-level camera angle",
+    "low-angle": "low camera angle looking up at the subject",
+    "high-angle": "high camera angle looking down at the subject",
+    "overhead": "overhead top-down camera angle",
+    "dutch": "dutch-tilt camera angle",
+    "over-shoulder": "over-the-shoulder camera angle",
+    "pov": "first-person point-of-view camera",
+    "aerial": "aerial drone camera angle",
+}
+VIDEO_CAMERA_VIEWS = {
+    "wide": "wide establishing shot",
+    "full": "full shot showing the whole subject",
+    "medium": "medium shot",
+    "medium-close-up": "medium close-up shot",
+    "close-up": "close-up shot",
+    "extreme-close-up": "extreme close-up shot",
+}
+VIDEO_CAMERA_RANGES = {
+    "close": "close range to the subject",
+    "medium": "medium range from the subject",
+    "long": "long range from the subject",
+    "extreme-long": "extreme long range from the subject",
+}
+VIDEO_CAMERA_ZOOMS = {
+    "none": "no zoom, camera distance stays fixed",
+    "slow-in": "slow smooth zoom in",
+    "slow-out": "slow smooth zoom out",
+    "fast-in": "fast zoom in",
+    "fast-out": "fast zoom out",
+}
+DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape",
+                         "camera_angle": "eye-level", "camera_view": "medium",
+                         "camera_range": "medium", "camera_zoom": "none"}
 
 # Chat attachments: at most 5 files, 6 MB each.
 MAX_CHAT_ATTACHMENTS = 5
@@ -3959,7 +3995,14 @@ def normalize_legacy_video_options(opts: dict) -> dict:
     if view not in VIDEO_VIEWS: view = "landscape"
     quality = str(opts.get("quality", "standard")).lower()
     if quality not in VIDEO_QUALITIES: quality = "standard"
-    return {"length": length, "quality": quality, "view": view}
+    cam = {}
+    for key, table in (("camera_angle", VIDEO_CAMERA_ANGLES),
+                       ("camera_view", VIDEO_CAMERA_VIEWS),
+                       ("camera_range", VIDEO_CAMERA_RANGES),
+                       ("camera_zoom", VIDEO_CAMERA_ZOOMS)):
+        val = str(opts.get(key) or DEFAULT_VIDEO_OPTIONS[key]).strip().lower()
+        cam[key] = val if val in table else DEFAULT_VIDEO_OPTIONS[key]
+    return {"length": length, "quality": quality, "view": view, **cam}
 
 
 def validate_video_options(opts: dict):
@@ -3970,6 +4013,16 @@ def validate_video_options(opts: dict):
     length = str(opts.get("length", DEFAULT_VIDEO_OPTIONS["length"])).strip().lower()
     quality = str(opts.get("quality", DEFAULT_VIDEO_OPTIONS["quality"])).strip().lower()
     view = str(opts.get("view", DEFAULT_VIDEO_OPTIONS["view"])).strip().lower()
+    cam = {}
+    for key, table, label in (("camera_angle", VIDEO_CAMERA_ANGLES, "camera angle"),
+                              ("camera_view", VIDEO_CAMERA_VIEWS, "camera view"),
+                              ("camera_range", VIDEO_CAMERA_RANGES, "camera range"),
+                              ("camera_zoom", VIDEO_CAMERA_ZOOMS, "camera zoom")):
+        val = str(opts.get(key) or DEFAULT_VIDEO_OPTIONS[key]).strip().lower()
+        if val not in table:
+            return None, (f"Invalid {label} '{val}': choose "
+                          + ", ".join(table) + ".")
+        cam[key] = val
     m = re.match(r"^(\d+)s$", length)
     if m:
         secs = int(m.group(1))
@@ -3985,7 +4038,16 @@ def validate_video_options(opts: dict):
     if view == "9:16": view = "portrait"
     if view not in VIDEO_VIEWS:
         return None, f"Invalid video view '{view}': Veo 3.1 views are landscape 16:9 or portrait 9:16."
-    return {"length": length, "quality": quality, "view": view}, None
+    return {"length": length, "quality": quality, "view": view, **cam}, None
+
+
+def video_camera_direction(opts: dict) -> str:
+    """Prompt clause for the selected camera angle/view/range/zoom."""
+    opts = normalize_legacy_video_options(opts or {})
+    return ("Camera: " + VIDEO_CAMERA_ANGLES[opts["camera_angle"]] + ", "
+            + VIDEO_CAMERA_VIEWS[opts["camera_view"]] + ", "
+            + VIDEO_CAMERA_RANGES[opts["camera_range"]] + ", "
+            + VIDEO_CAMERA_ZOOMS[opts["camera_zoom"]] + ".")
 
 
 def video_options_label(opts: dict) -> str:
@@ -4012,6 +4074,20 @@ def video_options_label(opts: dict) -> str:
         parts.append({"standard": "Standard 720p", "hd": "HD 1080p", "ultra": "Ultra 4K"}.get(opts.get("quality", ""), qual))
     if view:
         parts.append(f"{view_label} {view}" if view_label else view)
+    cam_labels = (("camera_angle", {"eye-level": "Eye-level", "low-angle": "Low angle",
+                    "high-angle": "High angle", "overhead": "Overhead", "dutch": "Dutch tilt",
+                    "over-shoulder": "Over-shoulder", "pov": "POV", "aerial": "Aerial"}),
+                  ("camera_view", {"wide": "Wide shot", "full": "Full shot", "medium": "Medium shot",
+                    "medium-close-up": "Medium close-up", "close-up": "Close-up",
+                    "extreme-close-up": "Extreme close-up"}),
+                  ("camera_range", {"close": "Close range", "medium": "Medium range",
+                    "long": "Long range", "extreme-long": "Extreme long range"}),
+                  ("camera_zoom", {"none": "No zoom", "slow-in": "Slow zoom in",
+                    "slow-out": "Slow zoom out", "fast-in": "Fast zoom in",
+                    "fast-out": "Fast zoom out"}))
+    for key, labels in cam_labels:
+        if opts.get(key) in labels:
+            parts.append(labels[opts[key]])
     return " · ".join(parts)
 
 
@@ -4142,6 +4218,9 @@ def _run_actual_video_job(job_id: str):
             motion_prompt = (
                 "Animate this exact image as the first frame, keeping the scene, subject "
                 "and framing identical to it. Motion only: " + motion_prompt)
+        motion_prompt += " " + video_camera_direction(opts) + (
+            " Start from this exact preview frame, then move only as "
+            "that camera direction requires.")
         _vv = job.get("video_voice") or {}
         if _vv:
             motion_prompt += (
@@ -5869,6 +5948,10 @@ class ChatReq(BaseModel):
     video_length: str = "short"
     video_quality: str = "standard"
     video_view: str = "landscape"
+    video_camera_angle: str = "eye-level"
+    video_camera_view: str = "medium"
+    video_camera_range: str = "medium"
+    video_camera_zoom: str = "none"
     session_id: str | None = ""  # null/empty = fresh: auto-assign a new session
     fresh_session: bool = False  # first submitted prompt of a fresh chat: create its session now
     folder_id: str = ""  # folder chosen via New chat, applied when that first prompt creates the session
@@ -5912,6 +5995,10 @@ class VideoActualReq(BaseModel):
     length: str = "short"
     quality: str = "standard"
     view: str = "landscape"
+    camera_angle: str = "eye-level"
+    camera_view: str = "medium"
+    camera_range: str = "medium"
+    camera_zoom: str = "none"
 
 class FolderReq(BaseModel):
     path: str
@@ -6259,7 +6346,9 @@ def api_chat(req: ChatReq, request: _Request):
     # Video options travel with the turn so the agent generates the preview
     # frame in the requested view/quality, and the UI can badge the reply.
     video_opts, video_err = validate_video_options({
-        "length": req.video_length, "quality": req.video_quality, "view": req.video_view})
+        "length": req.video_length, "quality": req.video_quality, "view": req.video_view,
+        "camera_angle": req.video_camera_angle, "camera_view": req.video_camera_view,
+        "camera_range": req.video_camera_range, "camera_zoom": req.video_camera_zoom})
     extra_system = ""
     if media_attachments and req.media_mode in ("image", "video"):
         # Reference-image creation: generate from ALL attached references
@@ -6348,6 +6437,8 @@ def api_chat(req: ChatReq, request: _Request):
             f"Video options: length {VIDEO_LENGTHS[video_opts['length']]}s, "
             f"quality {VIDEO_QUALITIES[video_opts['quality']]}, "
             f"view {VIDEO_VIEWS[video_opts['view']]} ({video_opts['view']}). "
+            + video_camera_direction(video_opts) + " Compose the preview "
+            "frame itself from that camera angle, view and range. "
             f"When you create the video preview image, save it under "
             f"data/videos/previews/ in that aspect ratio and quality, and "
             f"say so in your reply. Do not claim the still preview is a playable video.")
@@ -6371,6 +6462,7 @@ def api_chat(req: ChatReq, request: _Request):
                 "character_sheets": _sheets,
                 "dialogue_attribution": _sheet_dialogue,
                 "video_voice": _video_voice,
+                "video_options": video_opts or {},
                 "lip_sync": bool(req.lip_sync)}
     append_session_message(session_id, user_msg)
     CHAT_HISTORY.append({"role": "user", "content": display_message})
@@ -6451,7 +6543,8 @@ def api_chat(req: ChatReq, request: _Request):
                 "dialogue_attribution": _sheet_dialogue,
                 "video_voice": _video_voice,
                 "video_length": req.video_length, "video_quality": req.video_quality,
-                "video_view": req.video_view, "lip_sync": bool(req.lip_sync)})
+                "video_view": req.video_view, "video_options": video_opts or {},
+                "lip_sync": bool(req.lip_sync)})
             CHAT_HISTORY.append({"role": "assistant", "content": text})
             log_console("CHAT", f"Generated {kind_label} saved to {rel} via {prov_label}")
             yield text
@@ -6570,7 +6663,9 @@ def api_video_actual(req: VideoActualReq):
     not used. Poll GET /api/video/jobs/{job_id} for the result.
     """
     opts, err = validate_video_options(
-        {"length": req.length, "quality": req.quality, "view": req.view})
+        {"length": req.length, "quality": req.quality, "view": req.view,
+         "camera_angle": req.camera_angle, "camera_view": req.camera_view,
+         "camera_range": req.camera_range, "camera_zoom": req.camera_zoom})
     if err:
         return JSONResponse({"error": err}, status_code=400)
     preview_full = resolve_existing(req.preview_path)
@@ -7000,6 +7095,10 @@ class RefineClipReq(BaseModel):
     length: str = ""    # empty = keep (legacy-mapped)
     quality: str = ""
     view: str = ""
+    camera_angle: str = ""   # empty = keep
+    camera_view: str = ""
+    camera_range: str = ""
+    camera_zoom: str = ""
     lip_sync: bool = True  # Better lip sync (word-timed)
     video_profile_sheet_ids: list = []
 
@@ -7016,9 +7115,9 @@ def api_refine_video_clip(req: RefineClipReq):
             m.get("video_path") == preview_path for m in MOVIES):
         return JSONResponse({"error": "Generated movies can't be refined — refine one of its source clips instead, then generate the movie again."}, status_code=400)
     fields = {k: (getattr(req, k) or "").strip() for k in
-              ("voice_id", "voice_profile_id", "dialogue", "look", "action", "scene", "style", "camera", "notes", "length", "quality", "view")}
+              ("voice_id", "voice_profile_id", "dialogue", "look", "action", "scene", "style", "camera", "notes", "length", "quality", "view", "camera_angle", "camera_view", "camera_range", "camera_zoom")}
     if not any(fields.values()) and not req.lip_sync:
-        return JSONResponse({"error": "Nothing to refine — change at least one thing (character voice, dialogue, look, action, scene, style, camera, notes, or length/quality/view)."}, status_code=400)
+        return JSONResponse({"error": "Nothing to refine — change at least one thing (character voice, dialogue, look, action, scene, style, camera, notes, length/quality/view, or camera angle/view/range/zoom)."}, status_code=400)
     full = resolve_existing(preview_path)
     if not full or not os.path.isfile(full) or not preview_path.lower().endswith(IMAGE_EXTS):
         return JSONResponse({"error": "That clip's preview frame could not be found, so it can't be refined from it."}, status_code=404)
@@ -7045,7 +7144,11 @@ def api_refine_video_clip(req: RefineClipReq):
     kept = normalize_legacy_video_options(orig_opts)
     new_opts_in = {"length": fields["length"] or kept["length"],
                    "quality": fields["quality"] or kept["quality"],
-                   "view": fields["view"] or kept["view"]}
+                   "view": fields["view"] or kept["view"],
+                   "camera_angle": fields["camera_angle"] or kept["camera_angle"],
+                   "camera_view": fields["camera_view"] or kept["camera_view"],
+                   "camera_range": fields["camera_range"] or kept["camera_range"],
+                   "camera_zoom": fields["camera_zoom"] or kept["camera_zoom"]}
     opts, err = validate_video_options(new_opts_in)
     if err:
         return JSONResponse({"error": err}, status_code=400)
@@ -7054,7 +7157,8 @@ def api_refine_video_clip(req: RefineClipReq):
     for k, lab in (("dialogue", "dialogue"), ("look", "look"), ("action", "action"),
                    ("scene", "scene"), ("style", "style"), ("camera", "camera"), ("notes", "notes")):
         if fields[k]: clauses.append(f"{lab}: {fields[k]}")
-    if fields["length"] or fields["quality"] or fields["view"]:
+    if any(fields[k] for k in ("length", "quality", "view", "camera_angle",
+                               "camera_view", "camera_range", "camera_zoom")):
         clauses.append("options: " + video_options_label(opts))
     summary = "; ".join(clauses)
     refinement = {**fields, "voice_label": voice_label, "summary": summary,
@@ -7064,7 +7168,8 @@ def api_refine_video_clip(req: RefineClipReq):
               f"preview frame at {preview_path}, keeping the same subject/scene except "
               "for the changes above, and save it under data/videos/previews/. "
               f"Video options (Veo 3.1): {VIDEO_LENGTHS[opts['length']]}s, "
-              f"{VIDEO_QUALITIES[opts['quality']]}, {VIDEO_VIEWS[opts['view']]}.")
+              f"{VIDEO_QUALITIES[opts['quality']]}, {VIDEO_VIEWS[opts['view']]}. "
+              + video_camera_direction(opts))
     if fields["dialogue"]:
         prompt += f' The character says: "{fields["dialogue"]}"' + (f" in the voice: {voice_label}." if voice_label else ".")
     append_session_message(session_id, {"role": "user", "content": prompt, "media_mode": "video",
