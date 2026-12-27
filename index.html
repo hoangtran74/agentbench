@@ -905,6 +905,46 @@
                     </div>
                 </div>
                 <div class="composer-mode" data-composer="image">
+                    <div id="imageOptionsPanel" class="video-opts">
+                        <span style="font-size:13px; font-weight:600;">🖼️ Image camera</span>
+                        <div><label>Camera angle</label>
+                            <select id="imageCameraAngle" onchange="onImageOptionsChange()">
+                                <option value="eye-level" selected>Eye-level</option>
+                                <option value="low-angle">Low angle</option>
+                                <option value="high-angle">High angle</option>
+                                <option value="overhead">Overhead / top-down</option>
+                                <option value="dutch">Dutch tilt</option>
+                                <option value="over-shoulder">Over-shoulder</option>
+                                <option value="pov">POV (first-person)</option>
+                                <option value="aerial">Aerial / drone</option>
+                            </select></div>
+                        <div><label>Camera view</label>
+                            <select id="imageCameraView" onchange="onImageOptionsChange()">
+                                <option value="wide">Wide shot</option>
+                                <option value="full">Full shot</option>
+                                <option value="medium" selected>Medium shot</option>
+                                <option value="medium-close-up">Medium close-up</option>
+                                <option value="close-up">Close-up</option>
+                                <option value="extreme-close-up">Extreme close-up</option>
+                            </select></div>
+                        <div><label>Range</label>
+                            <select id="imageCameraRange" onchange="onImageOptionsChange()">
+                                <option value="close">Close range</option>
+                                <option value="medium" selected>Medium range</option>
+                                <option value="long">Long range</option>
+                                <option value="extreme-long">Extreme long range</option>
+                            </select></div>
+                        <div><label>Zoom</label>
+                            <select id="imageCameraZoom" onchange="onImageOptionsChange()">
+                                <option value="ultra-wide">0.5x ultra-wide</option>
+                                <option value="wide">0.75x wide</option>
+                                <option value="standard" selected>1x standard</option>
+                                <option value="telephoto-2x">2x telephoto</option>
+                                <option value="telephoto-3x">3x telephoto</option>
+                                <option value="super-telephoto-5x">5x super-telephoto</option>
+                            </select></div>
+                        <span class="opts-badge" id="imageOptsBadge">Eye-level · Medium shot · Medium range · 1x standard zoom</span>
+                    </div>
                     <div class="profile-sheet-panel">
                         <label style="display:flex; align-items:center; gap:6px; margin:0; color:#e6edf3;"><input type="checkbox" id="profileSheetToggle" style="width:auto; margin:0;"> 📋 Profile sheet — one image, four views (front, left, right, rear)</label>
                         <div id="profileSheetFields" style="display:none;">
@@ -1831,6 +1871,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             camera_angle: 'eye-level', camera_view: 'medium', camera_range: 'medium', camera_zoom: 'none' };
         try { Object.assign(videoOptions, JSON.parse(localStorage.getItem('agent-bench-video-options') || '{}')); } catch (e) {}
         let lastVideoOptionsLabel = 'Short 4s · Standard 720p · Landscape 16:9';
+        let imageOptions = { camera_angle: 'eye-level', camera_view: 'medium',
+            camera_range: 'medium', camera_zoom: 'standard' };
+        try { Object.assign(imageOptions, JSON.parse(localStorage.getItem('agent-bench-image-options') || '{}')); } catch (e) {}
+        let lastImageOptionsLabel = 'Eye-level · Medium shot · Medium range · 1x standard zoom';
         let lastChatMessage = '';
         let chatPendingFilesByMode = { auto: [], image: [], video: [], audio: [] };  // per-mode files, never mixed
         let chatSessions = [];  // sessions of the current mode
@@ -4048,6 +4092,35 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return [`${label} ${secs}s`, qual, view, angle, cview, range, zoom].filter(Boolean).join(' · ');
         }
 
+        function imageOptionsLabel(opts) {
+            opts = opts || {};
+            const angle = { 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
+            const cview = { wide: 'Wide shot', full: 'Full shot', medium: 'Medium shot', 'medium-close-up': 'Medium close-up', 'close-up': 'Close-up', 'extreme-close-up': 'Extreme close-up' }[opts.camera_view];
+            const range = { close: 'Close range', medium: 'Medium range', long: 'Long range', 'extreme-long': 'Extreme long range' }[opts.camera_range];
+            const zoom = { 'ultra-wide': '0.5x ultra-wide zoom', wide: '0.75x wide zoom', standard: '1x standard zoom', 'telephoto-2x': '2x telephoto zoom', 'telephoto-3x': '3x telephoto zoom', 'super-telephoto-5x': '5x super-telephoto zoom' }[opts.camera_zoom];
+            return [angle, cview, range, zoom].filter(Boolean).join(' · ');
+        }
+        function applyImageOptionsToControls() {
+            const pick = (id, val) => { const el = document.getElementById(id);
+                if (el && [...el.options].some(o => o.value === val)) el.value = val; };
+            pick('imageCameraAngle', imageOptions.camera_angle);
+            pick('imageCameraView', imageOptions.camera_view);
+            pick('imageCameraRange', imageOptions.camera_range);
+            pick('imageCameraZoom', imageOptions.camera_zoom);
+            onImageOptionsChange();
+        }
+        function onImageOptionsChange() {
+            imageOptions = {
+                camera_angle: document.getElementById('imageCameraAngle').value,
+                camera_view: document.getElementById('imageCameraView').value,
+                camera_range: document.getElementById('imageCameraRange').value,
+                camera_zoom: document.getElementById('imageCameraZoom').value
+            };
+            try { localStorage.setItem('agent-bench-image-options', JSON.stringify(imageOptions)); } catch (e) {}
+            lastImageOptionsLabel = imageOptionsLabel(imageOptions);
+            document.getElementById('imageOptsBadge').innerText = lastImageOptionsLabel;
+        }
+
         // Last frame + actual video state, keyed by preview path. Built by
         // openSession from the session's messages and /api/videos, so a
         // reopened session shows the player and the saved frame without
@@ -4781,6 +4854,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 pick('videoCameraZoom', videoOptions.camera_zoom);
                 onVideoOptionsChange();
             }
+            if (mode === 'image') applyImageOptionsToControls();
             document.getElementById('audioPanel').style.display = mode === 'audio' ? 'block' : 'none';
             if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
             const titles = { auto: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
@@ -4967,6 +5041,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (typeof vaSetState === 'function') { vaExpression('neutral'); vaCaption(message); vaSetState('thinking'); }
             lastChatMessage = message;
             lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
+            lastImageOptionsLabel = imageOptionsLabel(imageOptions);
             input.value = '';
 
             // Upload attachments first; they travel with the message.
@@ -4988,7 +5063,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const attachHtml = attachments.length
                 ? `<div class="msg-attachments">${attachments.map(attachmentPreviewHtml).join('')}</div>` : '';
             const badgeHtml = mode === 'video'
-                ? `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>` : '';
+                ? `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span></div>`
+                : mode === 'image'
+                ? `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(lastImageOptionsLabel)}</span></div>` : '';
             const sheetHtml = (mode === 'image' && document.getElementById('profileSheetToggle').checked)
                 ? `<div style="margin-top:6px;"><span class="opts-badge">📋 PROFILE SHEET</span></div>` : '';
             userRow.innerHTML = `<div class="bubble">${attachHtml}${message ? escapeHtml(message) : escapeHtml('📎 ' + attachments.map(a => a.name).join(', '))}${badgeHtml}${sheetHtml}</div>`;
@@ -5021,6 +5098,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 video_camera_view: videoOptions.camera_view,
                 video_camera_range: videoOptions.camera_range,
                 video_camera_zoom: videoOptions.camera_zoom,
+                image_camera_angle: imageOptions.camera_angle,
+                image_camera_view: imageOptions.camera_view,
+                image_camera_range: imageOptions.camera_range,
+                image_camera_zoom: imageOptions.camera_zoom,
                 session_id: activeSessionByMode[sessionModeFor(mode)] || '',
                 fresh_session: !activeSessionByMode[sessionModeFor(mode)],
                 folder_id: pendingFolderByMode[sessionModeFor(mode)] || '',
@@ -5030,10 +5111,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 video_voice_id: mode === 'video' && typeof videoVoicePick === 'function' ? videoVoicePick() : '',
                 lip_sync: true
             }, agentBubble, () => {
-                if (mode === 'video') {
+                if (mode === 'video' || mode === 'image') {
                     const badge = document.createElement('div');
                     badge.style.marginTop = '8px';
-                    badge.innerHTML = `<span class="opts-badge">${escapeHtml(lastVideoOptionsLabel)}</span>`;
+                    badge.innerHTML = `<span class="opts-badge">${escapeHtml(mode === 'video' ? lastVideoOptionsLabel : lastImageOptionsLabel)}</span>`;
                     agentBubble.appendChild(badge);
                 }
                 updateRouteLine();
@@ -7154,6 +7235,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 bubble.innerHTML = m.content ? (m.role === 'assistant'
                     ? renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content) + directorLoopCardsHtml(m.content)
                     : renderMarkdown(m.content)) : '';
+                if (m.image_options && Object.keys(m.image_options).length) {
+                    bubble.innerHTML += `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(imageOptionsLabel(m.image_options))}</span></div>`;
+                }
                 if (m.role === 'assistant') {
                     const media = sessionMessageHtml(m);
                     if (media) bubble.innerHTML += media;
@@ -7176,6 +7260,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // Per-session composer state: restore the session's own creations so
             // it opens ready for continued refinement.
             const lastImage = [...messages].reverse().find(m => m.media_path && /\.(png|jpe?g|gif|webp)$/i.test(m.media_path) && !m.media_deleted);
+            const lastImageOpts = [...messages].reverse().find(m => m.image_options && Object.keys(m.image_options).length);
+            if (mode === 'image' && lastImageOpts) {
+                imageOptions = { ...imageOptions, ...lastImageOpts.image_options };
+                applyImageOptionsToControls();
+            }
             if (lastImage && lastImage.profile_sheet) {
                 document.getElementById('profileSheetToggle').checked = true;
                 document.getElementById('profileSheetFields').style.display = 'block';

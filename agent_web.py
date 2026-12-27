@@ -473,6 +473,18 @@ VIDEO_CAMERA_ZOOMS = {
 DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape",
                          "camera_angle": "eye-level", "camera_view": "medium",
                          "camera_range": "medium", "camera_zoom": "none"}
+# Image camera direction mirrors Video's angle/view/range; zoom is the
+# still-photo focal framing (a still has no slow/fast zoom motion).
+IMAGE_CAMERA_ZOOMS = {
+    "ultra-wide": "0.5x ultra-wide zoom, very wide field of view",
+    "wide": "0.75x wide zoom, wide field of view",
+    "standard": "1x standard zoom, natural field of view",
+    "telephoto-2x": "2x telephoto zoom, compressed perspective",
+    "telephoto-3x": "3x telephoto zoom, strongly compressed perspective",
+    "super-telephoto-5x": "5x super-telephoto zoom, very compressed perspective",
+}
+DEFAULT_IMAGE_OPTIONS = {"camera_angle": "eye-level", "camera_view": "medium",
+                         "camera_range": "medium", "camera_zoom": "standard"}
 
 # Chat attachments: at most 5 files, 6 MB each.
 MAX_CHAT_ATTACHMENTS = 5
@@ -4050,6 +4062,65 @@ def video_camera_direction(opts: dict) -> str:
             + VIDEO_CAMERA_ZOOMS[opts["camera_zoom"]] + ".")
 
 
+def normalize_image_options(opts: dict) -> dict:
+    """Stored image camera options, defaults for missing/invalid values."""
+    opts = dict(opts or {})
+    out = {}
+    for key, table in (("camera_angle", VIDEO_CAMERA_ANGLES),
+                       ("camera_view", VIDEO_CAMERA_VIEWS),
+                       ("camera_range", VIDEO_CAMERA_RANGES),
+                       ("camera_zoom", IMAGE_CAMERA_ZOOMS)):
+        val = str(opts.get(key) or DEFAULT_IMAGE_OPTIONS[key]).strip().lower()
+        out[key] = val if val in table else DEFAULT_IMAGE_OPTIONS[key]
+    return out
+
+
+def validate_image_options(opts: dict):
+    """Validate NEW image camera options. Returns (options, error)."""
+    opts = opts or {}
+    out = {}
+    for key, table, label in (("camera_angle", VIDEO_CAMERA_ANGLES, "image camera angle"),
+                              ("camera_view", VIDEO_CAMERA_VIEWS, "image camera view"),
+                              ("camera_range", VIDEO_CAMERA_RANGES, "image camera range"),
+                              ("camera_zoom", IMAGE_CAMERA_ZOOMS, "image camera zoom")):
+        val = str(opts.get(key) or DEFAULT_IMAGE_OPTIONS[key]).strip().lower()
+        if val not in table:
+            return None, (f"Invalid {label} '{val}': choose "
+                          + ", ".join(table) + ".")
+        out[key] = val
+    return out, None
+
+
+def image_camera_direction(opts: dict) -> str:
+    """Prompt clause for the selected still-image camera setup."""
+    opts = normalize_image_options(opts or {})
+    return ("Camera: " + VIDEO_CAMERA_ANGLES[opts["camera_angle"]] + ", "
+            + VIDEO_CAMERA_VIEWS[opts["camera_view"]] + ", "
+            + VIDEO_CAMERA_RANGES[opts["camera_range"]] + ", "
+            + IMAGE_CAMERA_ZOOMS[opts["camera_zoom"]] + ".")
+
+
+def image_options_label(opts: dict) -> str:
+    if not opts:
+        return ""
+    opts = normalize_image_options(opts)
+    labels = (
+        {"eye-level": "Eye-level", "low-angle": "Low angle",
+         "high-angle": "High angle", "overhead": "Overhead", "dutch": "Dutch tilt",
+         "over-shoulder": "Over-shoulder", "pov": "POV", "aerial": "Aerial"}[opts["camera_angle"]],
+        {"wide": "Wide shot", "full": "Full shot", "medium": "Medium shot",
+         "medium-close-up": "Medium close-up", "close-up": "Close-up",
+         "extreme-close-up": "Extreme close-up"}[opts["camera_view"]],
+        {"close": "Close range", "medium": "Medium range",
+         "long": "Long range", "extreme-long": "Extreme long range"}[opts["camera_range"]],
+        {"ultra-wide": "0.5x ultra-wide zoom", "wide": "0.75x wide zoom",
+         "standard": "1x standard zoom", "telephoto-2x": "2x telephoto zoom",
+         "telephoto-3x": "3x telephoto zoom",
+         "super-telephoto-5x": "5x super-telephoto zoom"}[opts["camera_zoom"]],
+    )
+    return " · ".join(labels)
+
+
 def video_options_label(opts: dict) -> str:
     """Human-readable badge, e.g. 'Short 4s · Standard 720p · Landscape 16:9'.
     A stored pre-alignment clip (length_sec 5/10/15, square/cinematic) keeps
@@ -5952,6 +6023,10 @@ class ChatReq(BaseModel):
     video_camera_view: str = "medium"
     video_camera_range: str = "medium"
     video_camera_zoom: str = "none"
+    image_camera_angle: str = "eye-level"
+    image_camera_view: str = "medium"
+    image_camera_range: str = "medium"
+    image_camera_zoom: str = "standard"
     session_id: str | None = ""  # null/empty = fresh: auto-assign a new session
     fresh_session: bool = False  # first submitted prompt of a fresh chat: create its session now
     folder_id: str = ""  # folder chosen via New chat, applied when that first prompt creates the session
@@ -6198,6 +6273,11 @@ def api_chat(req: ChatReq, request: _Request):
     message = (req.message or "").strip()
     if not message and not req.attachments:
         return JSONResponse({"error": "Message or attachment required."}, status_code=400)
+    image_opts, image_err = validate_image_options({
+        "camera_angle": req.image_camera_angle, "camera_view": req.image_camera_view,
+        "camera_range": req.image_camera_range, "camera_zoom": req.image_camera_zoom})
+    if req.media_mode == "image" and image_err:
+        return JSONResponse({"error": image_err}, status_code=400)
     # Per-mode sessions (fifth batch): the send is resolved server-side to a
     # session of the message's own mode; a session_id from another mode is
     # never written into. Auto-detect is the general mode.
@@ -6432,6 +6512,16 @@ def api_chat(req: ChatReq, request: _Request):
                          "its frame, character sheet(s), original references, "
                          "voice and dialogue forward; actual video "
                          "regenerates automatically. ")
+    if req.media_mode == "image" and image_opts:
+        extra_system += (
+            "Image camera options: " + image_options_label(image_opts) + ". "
+            + image_camera_direction(image_opts) + " Compose the still image "
+            "itself from that camera angle, view, range and zoom/focal framing. ")
+        if req.profile_sheet:
+            extra_system += (
+                "Profile-sheet layout takes precedence for angle/view: keep the "
+                "same subject in front, left, right and rear views in one sheet; "
+                "apply the selected range and zoom framing consistently to each view. ")
     if req.media_mode == "video" and video_opts:
         extra_system += (
             f"Video options: length {VIDEO_LENGTHS[video_opts['length']]}s, "
@@ -6463,6 +6553,7 @@ def api_chat(req: ChatReq, request: _Request):
                 "dialogue_attribution": _sheet_dialogue,
                 "video_voice": _video_voice,
                 "video_options": video_opts or {},
+                "image_options": image_opts if req.media_mode == "image" else {},
                 "lip_sync": bool(req.lip_sync)}
     append_session_message(session_id, user_msg)
     CHAT_HISTORY.append({"role": "user", "content": display_message})
@@ -6544,6 +6635,7 @@ def api_chat(req: ChatReq, request: _Request):
                 "video_voice": _video_voice,
                 "video_length": req.video_length, "video_quality": req.video_quality,
                 "video_view": req.video_view, "video_options": video_opts or {},
+                "image_options": image_opts if req.media_mode == "image" else {},
                 "lip_sync": bool(req.lip_sync)})
             CHAT_HISTORY.append({"role": "assistant", "content": text})
             log_console("CHAT", f"Generated {kind_label} saved to {rel} via {prov_label}")
@@ -6575,7 +6667,8 @@ def api_chat(req: ChatReq, request: _Request):
                     append_session_message(session_id, {"role": "assistant", "content": _det_caption + last["content"], "media_path": _mp, "ref_detection": ref_detection,
                                                         "agent_id": routed_agent, "route_reason": route_reason,
                                                         "media_mode": mode, "profile_sheet": bool(req.profile_sheet),
-                                                        "profile_attrs": profile_attrs})
+                                                        "profile_attrs": profile_attrs,
+                                                        "image_options": image_opts if req.media_mode == "image" else {}})
         except Exception as e:
             log_console("CHAT", f"Could not record reply in session: {e}")
 

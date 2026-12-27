@@ -709,3 +709,13 @@ that exact preview frame, then moving only as the camera direction
 requires). Refine this clip can change each one (empty = keep). Veo
 has no camera API parameters, so these are prompt-level directions,
 validated server-side like length/quality/view.
+
+**Image camera options.** Media Studio → Image offers the same
+**Camera angle**, **Camera view** and **Range** choices, plus still-photo
+**Zoom** framing (0.5x ultra-wide, 0.75x wide, 1x standard, 2x/3x
+telephoto, 5x super-telephoto). Picks are remembered, shown in the
+options badge, stored on the image message, restored when its session
+reopens, and written into the image-generation prompt. For a profile
+sheet the four-view layout takes precedence for angle/view, while the
+selected range and zoom framing apply consistently to each view.
+Validated server-side; an invalid camera value is a plain 400.
