@@ -466,8 +466,6 @@
         .chat-agent-voice-panel .agent-voice-select{flex:2 1 260px}
         .chat-agent-voice-panel .mic-device-select,.chat-agent-voice-panel .mic-language-select{flex:1 1 170px}
         .chat-agent-voice-panel button{white-space:normal}
-        .voice-avatar .voice-country-search{width:100% !important;box-sizing:border-box;margin-top:6px}
-        .voice-avatar #vaNationalitySelect{width:100% !important;box-sizing:border-box}
         .voice-avatar .va-name{overflow-wrap:anywhere;line-height:1.3}
         header{flex-wrap:wrap} nav{overflow-x:auto;min-width:0}
         .dc-layout{height:calc(100dvh - 112px);align-items:stretch}
@@ -697,10 +695,6 @@ nav button{border-radius:8px;padding:7px 13px}
 .va-name{font-weight:700}
 .va-nationality{color:#8b949e}
 .va-desc{color:#8b949e;font-size:13px;line-height:1.55;margin-top:8px}
-.va-country{margin-top:10px}
-.va-country summary{cursor:pointer;color:#58a6ff;font-size:13px}
-.va-country .voice-country-search{width:100%!important;box-sizing:border-box;margin-top:8px}
-.va-country #vaNationalitySelect{width:100%!important;box-sizing:border-box;margin-top:6px}
 .voice-avatar .va-controls{justify-content:flex-start;margin-top:12px}
 .voice-avatar .va-controls button{border-radius:9px;padding:9px 16px;font-weight:700}
 .va-autosend{display:flex;gap:7px;align-items:center;color:#8b949e;font-size:13px;margin-top:10px;cursor:pointer}
@@ -1232,11 +1226,6 @@ nav button{border-radius:8px;padding:7px 13px}
                       </svg>
                       <div class="va-name-line"><span class="va-name" id="vaName">Server voice</span> <span class="va-nationality" id="vaNationality"></span></div>
                       <div class="va-desc">Voice off — enable it in Agent voice, tap 👋 Greet to hear me, or Talk and speak.<br>Each voice has its own face matching its nationality. It listens, thinks, reacts, and lip-syncs — move your pointer over the face and its eyes follow you.</div>
-                      <details class="va-country"><summary>🌍 Country / accent</summary>
-                      <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="vaNationalitySelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="vaNationalitySelect" role="status"></span><select id="vaNationalitySelect" onchange="onAvatarNationalityChange(this.value)"
-                              aria-label="Avatar country and voice accent" title="Avatar country/language — face and speaking accent follow this selection; Auto matches the selected voice">
-                        <option value="">🌍 Auto — match voice accent</option>
-                      </select></details>
                       <div class="va-controls">
                         <button type="button" class="primary" id="vaTalkBtn" onclick="vaTalkToggle()" title="Talk to the agent — interrupts reading (barge-in)">🎤 Talk</button>
                         <button type="button" class="secondary" onclick="vaGreet()">👋 Greet</button>
@@ -3800,7 +3789,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function vaApplyVoiceSearch(onlyId) {
             document.querySelectorAll(
-                '.agent-voice-select, #speakWithSelect, #videoVoiceSelect, #vaNationalitySelect, .rc-voice')
+                '.agent-voice-select, #speakWithSelect, #videoVoiceSelect, .rc-voice')
                 .forEach(sel => {
                     if (!sel.id || (onlyId && sel.id !== onlyId)) return;
                     const query = vaVoiceSearchQueries[sel.id] || '';

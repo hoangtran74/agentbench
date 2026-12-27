@@ -16,7 +16,8 @@ read-replies, Voice by country search, voice + Speed + ▶ Test voice,
 🎤 Mic row), ✦ Refine prompt panel, "💬 General request" composer with
 Send request, session cards with 📁 Add project folder, 2D avatar card
 (○ Ready pill, 🎤 Talk / 👋 Greet / 🔇 Voice off, "Send when I finish
-speaking", 🌍 Country / accent collapsed), filled-band Agent flow
+speaking" — no country search/select in the avatar card, matching
+the preview; country/accent is picked in 🔊 Agent voice), filled-band Agent flow
 Sankey (fits the rail, names wrap, no horizontal scroll) and
 🖥️ Console. Country/voice search boxes are readonly until focused so
 browser email autofill cannot fill them.
@@ -705,11 +706,11 @@ catalog. The catalog is the live Edge neural voice list (unofficial,
 online, no key; cached 24h, with a bundled catalog offline). Optional
 **Azure Speech** (`AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` in `.env`,
 distinct from the Azure OpenAI slot) adds its official voices, labelled
-Azure. The avatar country select marks `✓ exact` / `→ nearest` /
-language-only; selecting a country switches to that country's real server
-voice (keeping your current gender — every country has both options),
-except a clone profile/Maya1 style,
-which keeps its exact sample/design with the country as accent locale.
+Azure. Selecting a country voice in 🔊 Agent voice switches to that
+country's real server voice (keeping your current gender — every country
+has both options) and the avatar face/accent follows it; there is no
+separate country search/select in the avatar card. A clone profile/Maya1
+style keeps its exact sample/design.
 Synthesis order: exact Edge/Azure → nearest same-language neural →
 gTTS only with an explicit accent TLD → espeak language voice
 (language-only) → Gemini prompted accent (simulated); a language with no
