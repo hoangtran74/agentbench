@@ -646,7 +646,15 @@
 #chat #chatBox{flex:1;height:auto;min-height:0;overflow-y:auto;border-radius:12px}
 #chat .refine-bar{margin-top:auto;padding-top:10px}
 #chat .composer-mode.active{flex:none}
-#chat .chat-agent-voice-panel,#chat #videoOptionsPanel,#chat #audioPanel,#chat #storyPanel{flex:0 1 auto;max-height:36vh;overflow-y:auto;border-radius:12px}
+#chat .chat-agent-voice-panel,#chat #videoOptionsPanel,#chat #audioPanel,#chat #storyPanel{flex:0 1 auto;max-height:52dvh;overflow-y:auto;border-radius:12px}
+/* Voice profiles & text to speech holds Speak-with, the profile list,
+   create/record/import and the host-mic card, so 36vh left it a cramped
+   scroll slit. Give it the centre column's spare height (chat output
+   shrinks first); it still scrolls internally on short windows and the
+   refine bar + composer stay pinned below it. */
+#chat #audioPanel{flex:1 1 auto;min-height:min(420px,50dvh);max-height:68dvh}
+#chat #chatOutputWrap{min-height:64px}
+@media(max-height:700px){#chat #audioPanel{min-height:44dvh}}
 /* Media Studio matches preview: Agent flow diagram + Console log
    rail on the right (resizable divider kept); only the animated
    avatar is General Chat only, so it alone hides here. */

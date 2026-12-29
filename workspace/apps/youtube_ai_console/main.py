@@ -18,6 +18,11 @@ def main():
         f"--server.address={host}",
         "--server.headless=true",
         "--browser.gatherUsageStats=false",
+        "--theme.base=dark",
+        "--theme.primaryColor=#7B6EF0",
+        "--theme.backgroundColor=#12111F",
+        "--theme.secondaryBackgroundColor=#1B1A31",
+        "--theme.textColor=#EDEDF7",
     ]
     print(f"Starting YouTube AI Control Console at http://{host}:{port} ...", flush=True)
     subprocess.run(cmd, check=True)
