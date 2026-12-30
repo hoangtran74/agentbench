@@ -222,7 +222,7 @@ def validate_sheet_selection(sheet_ids, sheets, media_mode):
     for sid in ids:
         s = by_key.get(sid)
         if s is None:
-            return [], f"Character sheet '{sid}' no longer exists — pick another sheet."
+            return [], f"Character sheet '{sid}' is not in the profile folder (Files → Images) — move it into that folder or pick another sheet."
         selected.append(s)
     return selected, None
 
@@ -242,6 +242,22 @@ def sheet_direction(selected, dialogue, lip_sync=True):
         "Match every attached reference exactly, all features locked "
         "(for a car: dual cockpits, windshield, body, wheels and trim — "
         "never a generic substitute).")
+    parts.append(
+        "FACE IDENTITY: each character's face matches their sheet front "
+        "view exactly — species, head/face shape, fur/skin colour and "
+        "pattern, markings/stripes in the same places, eye colour/size/"
+        "shape/spacing, nose/muzzle shape and colour, mouth, cheeks, "
+        "ears — same face at every angle, especially revealed turning "
+        "to camera or ending front-facing; never invent/redesign/swap/"
+        "average a face. SIGNATURE HEADWEAR: beanie/hat copied exactly "
+        "from the sheet (design, colour, full head coverage, ears/"
+        "features on the headwear, position), never shrunk/dropped/"
+        "swapped; headwear animal features stay on the headwear, never "
+        "merge into the character's own face. LIP-SYNC TIMING: speaker "
+        "faces camera before their first word (turn early from rear/"
+        "overhead), stays facing camera until final word ends, mouth "
+        "opens/closes/reshapes word by word; nobody mouths before first "
+        "word, in gaps, or after final word; non-speakers closed.")
     for d in dialogue or []:
         idx = d.get("speaker_index")
         if idx is not None and 0 <= idx < len(selected):

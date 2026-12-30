@@ -427,6 +427,7 @@ VIDEO_LENGTHS = {"short": 4, "medium": 6, "long": 8}  # label -> seconds (Veo 3.
 LEGACY_VIDEO_LENGTHS = {"short": 5, "medium": 10, "long": 15}  # pre-alignment badges
 LEGACY_LENGTH_MAP = {5: "short", 10: "medium", 15: "long", 4: "short", 6: "medium", 8: "long"}
 VIDEO_QUALITIES = {
+    "low": "360p",
     "standard": "720p",
     "hd": "1080p",
     "ultra": "4K",
@@ -1029,6 +1030,13 @@ def register_profile_sheet(rel: str, attrs: dict = None,
         rows = []
     rows = [r for r in rows if not (isinstance(r, dict)
             and (r.get("path") == rel or str(r.get("id")) == sheet_id))]
+    try:
+        _fid = ensure_image_profile_folder()
+        with MEDIA_FOLDERS_LOCK:
+            MEDIA_ASSIGNMENTS[_media_folder_key("image", "workspace", rel)] = _fid
+            _save_media_folders_locked()
+    except Exception:
+        pass
     rows.append({"id": sheet_id, "path": rel,
                  "name": os.path.splitext(os.path.basename(rel))[0],
                  "profile_attrs": attrs or {},
@@ -1357,6 +1365,48 @@ def media_kind_for_path(path: str):
 def _media_folder_id_for(kind: str, item_type: str, item_id: str):
     with MEDIA_FOLDERS_LOCK:
         return MEDIA_ASSIGNMENTS.get(_media_folder_key(kind, item_type, item_id))
+
+
+def ensure_image_profile_folder() -> str:
+    """The ONE Files -> Images folder whose sheets Video's picker offers.
+    Adopts an existing user folder named like a profile/character-sheet
+    folder (e.g. "Character Sheets"); otherwise creates it and files
+    existing registered sheets into it once, so nothing disappears."""
+    with MEDIA_FOLDERS_LOCK:
+        for f in MEDIA_FOLDERS:
+            if f.get("kind") == "image" and f.get("is_image_profile_folder"):
+                return f["id"]
+        for f in MEDIA_FOLDERS:
+            if f.get("kind") == "image" and re.search(
+                    r"profile|character.?sheet", f.get("name", ""), re.I):
+                f["is_image_profile_folder"] = 1
+                _save_media_folders_locked()
+                return f["id"]
+        fid = "image-profile-folder"
+        MEDIA_FOLDERS.append({"id": fid, "name": "Character Sheets",
+                              "kind": "image", "is_image_profile_folder": 1})
+        try:
+            for sh in merged_character_sheets():
+                if sh.get("path"):
+                    MEDIA_ASSIGNMENTS[_media_folder_key(
+                        "image", "workspace", sh["path"])] = fid
+        except Exception:
+            pass
+        _save_media_folders_locked()
+        return fid
+
+
+def profile_folder_character_sheets() -> list:
+    """Sheets Video may offer/use: only those filed in the profile
+    folder. Moving a sheet in/out in Files -> Images curates this."""
+    fid = ensure_image_profile_folder()
+    out = []
+    for sh in merged_character_sheets():
+        if sh.get("path") and _media_folder_id_for(
+                "image", "workspace", sh["path"]) == fid:
+            sh = dict(sh); sh["in_profile_folder"] = True
+            out.append(sh)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -4362,7 +4412,7 @@ def validate_video_options(opts: dict):
     if length not in VIDEO_LENGTHS:
         return None, f"Invalid video length '{length}': Veo 3.1 lengths are 4s, 6s or 8s (short, medium or long)."
     if quality not in VIDEO_QUALITIES:
-        return None, f"Invalid video quality '{quality}': choose standard, hd or ultra."
+        return None, f"Invalid video quality '{quality}': choose low (360p), standard, hd or ultra."
     if view == "16:9": view = "landscape"
     if view == "9:16": view = "portrait"
     if view not in VIDEO_VIEWS:
@@ -4465,7 +4515,7 @@ def video_options_label(opts: dict) -> str:
     if secs:
         parts.append(f"{label} {secs}s" if label else f"{secs}s")
     if qual:
-        parts.append({"standard": "Standard 720p", "hd": "HD 1080p", "ultra": "Ultra 4K"}.get(opts.get("quality", ""), qual))
+        parts.append({"low": "Low 360p", "standard": "Standard 720p", "hd": "HD 1080p", "ultra": "Ultra 4K"}.get(opts.get("quality", ""), qual))
     if view:
         parts.append(f"{view_label} {view}" if view_label else view)
     cam_labels = (("camera_angle", {"auto": "Auto angle", "eye-level": "Eye-level", "low-angle": "Low angle",
@@ -4575,6 +4625,19 @@ def _download_veo_video(client, generated_video) -> bytes:
     raise RuntimeError("Veo returned a video I could not download (unexpected response shape).")
 
 
+def _generate_videos_once(client, motion_prompt, image_bytes, mime, opts):
+    return client.models.generate_videos(
+        model=VIDEO_MODEL,
+        prompt=motion_prompt,
+        image=types.Image(image_bytes=image_bytes, mime_type=mime),
+        config=types.GenerateVideosConfig(
+            aspect_ratio=VIDEO_VIEWS[opts["view"]],
+            duration_seconds=VIDEO_LENGTHS[opts["length"]],
+            resolution="720p" if opts["quality"] == "low" else VIDEO_QUALITIES[opts["quality"]],
+        ),
+    )
+
+
 def _run_actual_video_job(job_id: str):
     """Background worker: generate one real video ONLY from the preview frame.
 
@@ -4617,6 +4680,28 @@ def _run_actual_video_job(job_id: str):
         motion_prompt += " " + video_camera_direction(opts) + (
             " Start from this exact preview frame, then move only as "
             "that camera direction requires.")
+        motion_prompt += (
+            " FACE IDENTITY: every character's face must match their "
+            "character sheet front view exactly — species, head/face shape, "
+            "fur/skin colour and pattern, markings/stripes in the same "
+            "places, eye colour/size/shape/spacing, nose/muzzle shape and "
+            "colour, mouth, cheeks and ears — the same face at every angle, "
+            "especially the face revealed turning to camera or ending "
+            "front-facing; never invent, redesign, swap or average a face. "
+            "SIGNATURE HEADWEAR: each character's beanie/hat is copied "
+            "exactly from their sheet (design, colour, full head coverage, "
+            "ears/features on the headwear, position) — never shrunk to a "
+            "patch, dropped or swapped; headwear animal features (pig "
+            "eyes/snout on a beanie) stay on the headwear and never merge "
+            "into the character's own face. LIP-SYNC TIMING: each speaker "
+            "turns face and mouth to camera BEFORE their first word (from a "
+            "rear/overhead start, turn early), stays facing camera until "
+            "their final word ends, mouth visibly opening/closing/reshaping "
+            "word by word with clear jaw movement; nobody mouths before the "
+            "first word, in gaps between lines, or after the final word; "
+            "non-speakers' mouths stay closed; keep speakers large enough "
+            "and camera steady enough during dialogue for mouths to read — "
+            "lip-sync accuracy beats extra action/camera movement.")
         _vv = job.get("video_voice") or {}
         if _vv:
             motion_prompt += (
@@ -4626,16 +4711,19 @@ def _run_actual_video_job(job_id: str):
                   "only the speaker, other mouths closed.")
         client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
                               http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
-        operation = client.models.generate_videos(
-            model=VIDEO_MODEL,
-            prompt=motion_prompt,
-            image=types.Image(image_bytes=image_bytes, mime_type=mime),
-            config=types.GenerateVideosConfig(
-                aspect_ratio=VIDEO_VIEWS[opts["view"]],
-                duration_seconds=VIDEO_LENGTHS[opts["length"]],
-                resolution=VIDEO_QUALITIES[opts["quality"]],
-            ),
-        )
+        operation = None
+        for _attempt in range(4):
+            try:
+                operation = _generate_videos_once(client, motion_prompt, image_bytes, mime, opts)
+                break
+            except Exception as _ge:
+                _txt = str(_ge).lower()
+                _transient = any(k in _txt for k in ("overload", "unavailable", "503", "500", "429", "rate", "timeout", "temporarily"))
+                if not _transient or _attempt == 3:
+                    raise
+                _wait = (30, 60, 120)[_attempt]
+                log_console("VIDEO", f"Video generator busy/overloaded (attempt {_attempt + 1}/4) — auto-retrying from same preview frame in {_wait}s: {_ge}")
+                time.sleep(_wait)
         # Poll the long-running operation (Veo typically takes a minute or two).
         deadline = time.time() + 600
         while not getattr(operation, "done", False):
@@ -4653,6 +4741,23 @@ def _run_actual_video_job(job_id: str):
         if not video_bytes:
             raise RuntimeError("Video generation finished but the video was empty.")
 
+        if opts["quality"] == "low":
+            # 360p is below Veo's minimum: downscale the real generated
+            # file to 640x360 / 360x640, audio kept (preview parity).
+            import tempfile
+            _w, _h = (360, 640) if opts["view"] == "portrait" else (640, 360)
+            with tempfile.TemporaryDirectory() as _td:
+                _src = os.path.join(_td, "in.mp4"); _dst = os.path.join(_td, "out.mp4")
+                with open(_src, "wb") as _f: _f.write(video_bytes)
+                _r = subprocess.run(["ffmpeg", "-y", "-i", _src, "-vf",
+                                     f"scale={_w}:{_h}:flags=lanczos,format=yuv420p",
+                                     "-c:v", "libx264", "-c:a", "aac",
+                                     "-movflags", "+faststart", _dst],
+                                    capture_output=True, text=True, timeout=300)
+                if _r.returncode != 0 or not os.path.isfile(_dst):
+                    raise RuntimeError(f"360p downscale failed: {_r.stderr[-400:]}")
+                with open(_dst, "rb") as _f: video_bytes = _f.read()
+            log_console("VIDEO", f"Actual video downscaled to {_w}x{_h} (Low 360p)")
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         slug = re.sub(r"[^a-z0-9_-]", "-", os.path.splitext(os.path.basename(job["preview_path"]))[0].lower())[:40] or "video"
         rel = f"data/videos/{slug}-{stamp}.mp4"
@@ -4687,7 +4792,7 @@ def _run_actual_video_job(job_id: str):
                     raise RuntimeError("ffmpeg or preview frame missing for local video")
                 opts = job["options"]
                 secs = VIDEO_LENGTHS[opts["length"]]
-                w, h = (720, 1280) if opts["view"] == "portrait" else (1280, 720)
+                w, h = ((360, 640) if opts["view"] == "portrait" else (640, 360)) if opts.get("quality") == "low" else ((720, 1280) if opts["view"] == "portrait" else (1280, 720))
                 stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
                 slug = re.sub(r"[^a-z0-9_-]", "-",
                               os.path.splitext(os.path.basename(job["preview_path"]))[0].lower())[:40] or "video"
@@ -6633,7 +6738,7 @@ def api_chat(req: ChatReq, request: _Request):
     if req.video_profile_sheet_id:
         _sheet_ids.append(req.video_profile_sheet_id)
     _sheets, _sheet_err = validate_sheet_selection(
-        _sheet_ids, merged_character_sheets(), req.media_mode)
+        _sheet_ids, profile_folder_character_sheets(), req.media_mode)
     if _sheet_err:
         return JSONResponse({"error": _sheet_err}, status_code=400)
     _sheet_dialogue = extract_dialogue_lines(message, _sheets) if _sheets else []
@@ -7585,7 +7690,7 @@ def api_refine_video_clip(req: RefineClipReq):
     _sheet_ids = list(req.video_profile_sheet_ids or []) or \
         list((_orig_for_sheets or {}).get("video_profile_sheet_ids") or [])
     _sheets, _sheet_err = validate_sheet_selection(
-        _sheet_ids, merged_character_sheets(), "video")
+        _sheet_ids, profile_folder_character_sheets(), "video")
     if _sheet_err:
         return JSONResponse({"error": _sheet_err}, status_code=400)
     _ref_images = list((_orig_for_sheets or {}).get("ref_images") or [])
@@ -7620,10 +7725,14 @@ def api_refine_video_clip(req: RefineClipReq):
     summary = "; ".join(clauses)
     refinement = {**fields, "voice_label": voice_label, "summary": summary,
                   "refined_from": preview_path, "options": opts}
+    # Refinement SKIPS preview generation (2026-12-30): the original
+    # preview frame is reused and the actual video is generated
+    # straight from it, refinement applied in video generation.
     prompt = ("Refine this video clip: " + summary +
-              ". Generate a NEW preview frame image-to-image from the original clip's "
-              f"preview frame at {preview_path}, keeping the same subject/scene except "
-              "for the changes above, and save it under data/videos/previews/. "
+              ". Reuse the original clip's preview frame at "
+              f"{preview_path} as the exact starting frame — do NOT "
+              "generate a new preview frame; apply the changes above "
+              "in the actual video generation. "
               f"Video options (Veo 3.1): {VIDEO_LENGTHS[opts['length']]}s, "
               f"{VIDEO_QUALITIES[opts['quality']]}, {VIDEO_VIEWS[opts['view']]}. "
               + video_camera_direction(opts))
@@ -7642,55 +7751,45 @@ def api_refine_video_clip(req: RefineClipReq):
                                         "video_profile_sheet_ids": _sheet_ids,
                                         "character_sheets": _sheets,
                                         "video_refinement": refinement, "video_options": opts})
-    # Run the agent turn (vision input = original preview frame only). With
-    # no key this fails honestly and the refined clip lands in failed/Retry
-    # state -- the original is never touched either way.
-    with open(full, "rb") as f:
-        frame_b64 = base64.b64encode(f.read()).decode("ascii")
-    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-            ".webp": "image/webp", ".gif": "image/gif"}.get(os.path.splitext(full)[1].lower(), "image/png")
-    history = [{"role": "user", "content": prompt}]
-    reply = ""
-    try:
-        for chunk in stream_agent_turn("default", history, save_to_chat=False,
-                                       extra_system="Refine the clip from its exact preview frame only; do not substitute another source.",
-                                       media_attachments=[{"path": preview_path, "mime_type": mime, "data_b64": frame_b64}]):
-            reply += chunk
-    except Exception as e:
-        reply = f"Refinement generation failed: {e}"
-    new_preview = ""
-    for m in re.finditer(r"\[\[IMAGE:([A-Za-z0-9_=\-]+)\]\]", reply):
-        try:
-            payload = json.loads(base64.urlsafe_b64decode(m.group(1) + "=" * (-len(m.group(1)) % 4)))
-            if payload.get("path") and payload["path"] != preview_path:
-                new_preview = payload["path"]
-        except Exception:
-            pass
-    status = "ready" if new_preview else "failed"
+    # Skip preview generation: start the actual-video job straight
+    # from the reused original frame with the refinement direction.
+    voice, _verr = resolve_media_voice(fields["voice_id"]) if fields["voice_id"] else (None, None)
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "pending", "preview_path": preview_path,
+           "prompt": prompt, "options": opts, "video_path": None,
+           "error": None, "video_voice": voice,
+           "created_at": datetime.now().strftime("%H:%M:%S")}
+    with VIDEO_JOBS_LOCK:
+        VIDEO_JOBS[job_id] = job
+    threading.Thread(target=_run_actual_video_job, args=(job_id,),
+                     daemon=True).start()
+    log_console("VIDEO", f"Refinement actual-video job {job_id} started "
+                         f"from reused frame {preview_path} (preview skipped)")
     badge = f"Refined from {os.path.basename(preview_path)} — {summary}"
-    content = (f"🎬 {badge}\n\n" + (reply.strip() or "Refined clip preview generated.")
-               if new_preview else
-               f"🎬 {badge}\n\nRefined clip preview could not be generated yet. {reply.strip()[:500]} Use Refine this clip again to retry.")
+    content = (f"🎬 {badge}\n\nRefining — actual video generating "
+               "straight from the original preview frame (no new "
+               "preview generated).")
     msg = {"role": "assistant", "content": content, "media_mode": "video",
-           "media_path": new_preview or preview_path, "refined_from": preview_path,
+           "media_path": preview_path, "refined_from": preview_path,
            "video_refinement": refinement, "video_options": opts,
            "ref_images": _ref_images,
            "video_profile_sheet_ids": _sheet_ids,
            "character_sheets": _sheets,
            "voice_id": fields["voice_id"], "voice_label": voice_label,
-           "voice_profile_id": fields["voice_profile_id"], "status": status}
+           "voice_profile_id": fields["voice_profile_id"],
+           "status": "ready", "video_job_id": job_id}
     append_session_message(session_id, msg)
     # Same Files folder as the original clip, when it has one.
     try:
         fid = _media_folder_id_for("video", "workspace", preview_path)
-        if fid and new_preview:
-            MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", new_preview)] = fid
+        if fid:
+            MEDIA_ASSIGNMENTS[_media_folder_key("video", "workspace", preview_path)] = fid
             _save_media_folders_locked()
     except Exception:
         pass
-    log_console("VIDEO", f"Clip refined from {preview_path}: {summary} ({status})")
-    return {"status": status, "session_id": session_id, "refined_from": preview_path,
-            "preview_path": new_preview or None, "badge": badge,
+    log_console("VIDEO", f"Clip refined from {preview_path}: {summary} (actual video job {job_id}, preview skipped)")
+    return {"status": "ready", "session_id": session_id, "refined_from": preview_path,
+            "preview_path": preview_path, "video_job_id": job_id, "badge": badge,
             "video_refinement": refinement, "options": opts,
             "label": video_options_label(opts), "message": msg}
 
@@ -10216,6 +10315,7 @@ try:
         ("/api/twelfth/ide/terminal/jobs/{job_id}/cancel", "/api/ide/jobs/{job_id}/cancel"),
         ("/api/twelfth/ide/terminal/complete", "/api/ide/complete"),
         ("/api/twelfth/ide/pip/reset", "/api/ide/reset-packages"),
+        ("/api/twelfth/ide/clear-python-cache", "/api/ide/clear-python-cache"),
         ("/api/twelfth/ide/pip/install", "/api/ide/install-requirements"),
         ("/api/twelfth/ide/create", "/api/ide/create"),
         ("/api/twelfth/ide/delete", "/api/ide/delete"),
@@ -10255,7 +10355,7 @@ try:
     from thirteenth_video import register_thirteenth as _register_thirteenth
     _register_thirteenth(app, {"WORKSPACE_DIR": WORKSPACE_DIR,
                                "log_console": log_console,
-                               "merged_character_sheets": merged_character_sheets})
+                               "merged_character_sheets": profile_folder_character_sheets})
 except Exception as _e:
     log_console("THIRTEENTH", f"Thirteenth-batch registration failed: {_e}")
 

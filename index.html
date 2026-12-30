@@ -653,7 +653,11 @@
    shrinks first); it still scrolls internally on short windows and the
    refine bar + composer stay pinned below it. */
 #chat #audioPanel{flex:1 1 auto;min-height:min(420px,50dvh);max-height:68dvh}
-#chat #chatOutputWrap{min-height:64px}
+/* Chat output respond box: tall by default (72dvh like preview,
+   560px floor); option panels scroll, output no longer a slit. */
+#chat.panel.active{height:auto;min-height:calc(100dvh - 108px)}
+#chat #chatOutputWrap{flex:1 1 auto;min-height:min(560px,72dvh)}
+#chat #chatBox{min-height:min(560px,72dvh)}
 @media(max-height:700px){#chat #audioPanel{min-height:44dvh}}
 /* Media Studio matches preview: Agent flow diagram + Console log
    rail on the right (resizable divider kept); only the animated
@@ -679,7 +683,7 @@
 .session-sidebar{border-radius:14px}
 .tw12-panel,.video-opts,.audio-panel,.profile-sheet-panel{border-radius:12px;background:#10161f}
 button.primary{border-radius:999px}button.secondary{border-radius:999px}
-@media(max-width:900px){#chat.panel.active{height:auto}#chat .dc-layout{height:auto}#chat #chatBox{min-height:260px}}
+@media(max-width:900px){.videos-split{grid-template-columns:1fr!important}#chat.panel.active{height:auto}#chat .dc-layout{height:auto}#chat #chatBox{min-height:260px}}
 /* ---- Preview-matched Chat (screenshot 2026-12-27, left localhost
    vs right preview): same panels, pills, emoji, avatar, Sankey ---- */
 header{padding:10px 16px;gap:18px;background:#0d1117}
@@ -796,7 +800,8 @@ input,select,textarea{max-width:100%}
   #chat .dc-left{grid-column:1;grid-row:2;min-height:0}
   #chat .flow-dash{grid-column:1;grid-row:3}
   #chat .dc-left>.card{overflow:visible}
-  #chat #chatBox{min-height:240px;max-height:52dvh}
+  #chat #chatBox{min-height:420px;max-height:72dvh}
+  #chat #chatOutputWrap{min-height:420px}
   .files-layout,.dir-chat-layout,.tw12-ide-grid{grid-template-columns:minmax(0,1fr)}
   .tw12-apps-split,.apps-split{grid-template-columns:minmax(0,1fr)}
   .tw12-apps-divider,.apps-divider{display:none}
@@ -999,6 +1004,7 @@ input,select,textarea{max-width:100%}
                         </select></div>
                     <div><label>Quality</label>
                         <select id="videoQuality" onchange="onVideoOptionsChange()">
+                            <option value="low">Low 360p</option>
                             <option value="standard" selected>Standard 720p</option>
                             <option value="hd">HD 1080p</option>
                             <option value="ultra">Ultra 4K</option>
@@ -1058,7 +1064,6 @@ input,select,textarea{max-width:100%}
                         <div style="font-size:12px; color:#8b949e; margin-top:4px;">Dialogue/narration uses this country language voice (male + female per country) or your saved voice profile/style. A character sheet's mapped voice still wins for that character.</div>
                       </div>
                       <div style="font-size:12px; color:#8b949e; margin-top:4px;">Attribute dialogue by voice name — Dudu: "…" Bubu: "…" — each line is cloned from that character's own profile sample. A sheet's voice is included automatically; no Character voice selection is needed when a sheet voice exists.</div>
-                      <button type="button" class="secondary" style="margin-top:6px;" onclick="createAnotherImageProfile()">＋ Create a new image profile</button>
                     </div>
                 </div>
                 <div id="audioPanel" class="audio-panel" style="display:none;">
@@ -1919,6 +1924,7 @@ input,select,textarea{max-width:100%}
       <select id="tw12IdeScope" onchange="tw12IdeSetScope(this.value)"></select>
       <button type="button" class="secondary" onclick="tw12IdeInstallRequirements()">Install requirements.txt</button>
       <button type="button" class="secondary" onclick="tw12IdeResetPackages()">Reset packages</button>
+      <button type="button" class="secondary" onclick="tw12IdeClearPythonCache()">🧹 Clear Python cache</button>
       <span class="tw12-note" id="tw12IdeScopeNote"></span>
     </div>
     <div class="tw12-ide-grid">
@@ -1955,7 +1961,7 @@ input,select,textarea{max-width:100%}
         <option value="600" selected>10 min</option>
         <option value="900">15 min</option>
       </select>
-      <span class="tw12-note">Install/setup commands automatically get 15 min. Tab completes paths,
+      <span class="tw12-note">Server commands (main.py/app.py/uvicorn…) ignore the Timeout picker and run until Cancel (4h safety cap). Install/setup commands automatically get 15 min. Tab completes paths,
         then recalls previous commands (Shift+Tab back, Esc restores what you typed). cd persists.</span>
     </div>
     <pre class="tw12-log tw12-term-out" id="tw12TermOut">Terminal ready.</pre>
@@ -2589,7 +2595,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             say('Testing mic on ' + location.origin + ' — speak now…');
             let stream = null, ctx = null;
             try {
-                stream = await getMicStream();
+                stream = await Promise.race([getMicStream(), new Promise((_, rej) =>
+                    setTimeout(() => rej(new Error('no microphone prompt appeared within 12 seconds — the outer window may be suppressing it in this embedded frame; open Agent Bench outside the frame at http://localhost:8000 and allow microphone there')), 12000))]);
                 const track = stream.getAudioTracks()[0];
                 const label = micTrackLabel(track);
                 await refreshMicDevices();
@@ -4497,7 +4504,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function videoOptionsLabel(opts) {
             const secs = opts.length_sec || { short: 4, medium: 6, long: 8 }[opts.length] || 4;
             const label = { short: 'Short', medium: 'Medium', long: 'Long' }[opts.length] || 'Short';
-            const qual = { standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[opts.quality] || 'Standard 720p';
+            const qual = { low: 'Low 360p', standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[opts.quality] || 'Standard 720p';
             const view = { landscape: 'Landscape 16:9', portrait: 'Portrait 9:16', square: 'Square 1:1', cinematic: 'Cinematic 21:9' }[opts.view] || 'Landscape 16:9';
             const angle = { auto: 'Auto angle', 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
             const cview = { auto: 'Auto view', wide: 'Wide shot', full: 'Full shot', medium: 'Medium shot', 'medium-close-up': 'Medium close-up', 'close-up': 'Close-up', 'extreme-close-up': 'Extreme close-up' }[opts.camera_view];
@@ -5612,11 +5619,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function renderCharacterSheets() {
             const host = document.getElementById('characterSheetList');
             if (!host) return;
-            if (!characterSheets.length) { host.innerHTML = 'No finished profile sheets yet — create one in Media Studio → Image with 📋 Profile sheet on.'; }
-            else host.innerHTML = characterSheets.map(sh => {
+            if (!characterSheets.length) { host.innerHTML = 'No profile sheets in the profile folder yet — create one in Media Studio → Image with 📋 Profile sheet on (new sheets are filed there), or move a sheet into the profile folder in Files → Images.'; }
+            else host.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:8px;">' + characterSheets.map(sh => {
                 const picked = pickedSheetIds.map(String).includes(String(sh.id));
-                return `<label style="display:block; margin:3px 0;"><input type="checkbox" style="width:auto;" ${picked ? 'checked' : ''} onchange="toggleCharacterSheet('${escapeHtml(String(sh.id))}', this.checked)"> ${escapeHtml(sh.name || sh.path || ('sheet ' + sh.id))}${sh.voice_name ? ' — 🎙️ ' + escapeHtml(sh.voice_name) : ' — no voice profile mapped'}</label>`;
-            }).join('');
+                const img = sh.path ? `<img src="/api/preview/${escapeHtml(sh.path)}" alt="${escapeHtml(sh.name || 'profile sheet')}" style="width:96px;height:72px;object-fit:cover;border-radius:8px;display:block;">` : '';
+                return `<label style="display:block;width:112px;padding:6px;border:1px solid ${picked ? '#1f6feb' : '#30363d'};border-radius:10px;cursor:pointer;">${img}<span style="display:flex;gap:4px;align-items:flex-start;margin-top:4px;"><input type="checkbox" style="width:auto;" ${picked ? 'checked' : ''} onchange="toggleCharacterSheet('${escapeHtml(String(sh.id))}', this.checked)"><span>${escapeHtml(sh.name || sh.path || ('sheet ' + sh.id))}<br><span style="color:#8b949e;font-size:11px;">${sh.voice_name ? '🎙️ ' + escapeHtml(sh.voice_name) : 'no voice mapped'}</span></span></span></label>`;
+            }).join('') + '</div><div style="font-size:12px;color:#8b949e;margin-top:4px;">Only sheets in the profile folder (Files → Images) are offered here — move a sheet into that folder to add it, out to remove it.</div>';
             const picked = characterSheets.filter(sh => pickedSheetIds.map(String).includes(String(sh.id)));
             const chips = document.getElementById('characterSheetPicked');
             if (chips) chips.innerHTML = picked.map((sh, i) =>
@@ -6118,6 +6126,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const collapsed = !!collapsedMediaFolders[key];
                 const movieBtn = (kind === 'video' && fid)
                     ? `<button type="button" onclick="openMovieBuilder('${fid}')">🎬 Generate movie</button>` : '';
+                    if (kind === 'video' && !collapsed) {
+                        return mediaGroupHeadHtml(kind, fid, items.length + movies.length, movieBtn) +
+                        `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;" class="videos-split">
+                           <div><h4 style="margin:6px 0;">🎞️ Single clips (${items.length})</h4><div class="img-grid">${items.map(fileCard).join('') || '<div style="color:#8b949e;">No single clips.</div>'}</div></div>
+                           <div><h4 style="margin:6px 0;">🎬 Generated movies (${movies.length})</h4><div class="img-grid">${movies.map(movieCard).join('') || '<div style="color:#8b949e;">No generated movies.</div>'}</div></div>
+                         </div>`;
+                    }
                 return mediaGroupHeadHtml(kind, fid, items.length + movies.length, movieBtn) +
                     (collapsed ? '' : `<div class="img-grid">${movies.map(movieCard).join('')}${items.map(fileCard).join('')}</div>`);
             }).join('');
@@ -9003,7 +9018,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" class="rc-lipsync" checked style="width:auto;"> Better lip sync (word-timed to the cloned voice)</label>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
                   <span><label>Length</label><select class="rc-length"><option value="">Keep (Veo-mapped)</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option></select></span>
-                  <span><label>Quality</label><select class="rc-quality"><option value="">Keep</option><option value="standard">Standard 720p</option><option value="hd">HD 1080p</option><option value="ultra">Ultra 4K</option></select></span>
+                  <span><label>Quality</label><select class="rc-quality"><option value="">Keep</option><option value="low">Low 360p</option><option value="standard">Standard 720p</option><option value="hd">HD 1080p</option><option value="ultra">Ultra 4K</option></select></span>
                   <span><label>View</label><select class="rc-view"><option value="">Keep (Veo-mapped)</option><option value="landscape">Landscape 16:9</option><option value="portrait">Portrait 9:16</option></select></span>
                   <span><label>Camera angle</label><select class="rc-camera-angle"><option value="">Keep</option><option value="eye-level">Eye-level</option><option value="low-angle">Low angle</option><option value="high-angle">High angle</option><option value="overhead">Overhead / top-down</option><option value="dutch">Dutch tilt</option><option value="over-shoulder">Over-shoulder</option><option value="pov">POV (first-person)</option><option value="aerial">Aerial / drone</option></select></span>
                   <span><label>Camera view</label><select class="rc-camera-view"><option value="">Keep</option><option value="wide">Wide shot</option><option value="full">Full shot</option><option value="medium">Medium shot</option><option value="medium-close-up">Medium close-up</option><option value="close-up">Close-up</option><option value="extreme-close-up">Extreme close-up</option></select></span>
@@ -11136,6 +11151,12 @@ function tw12IsPipInstall(command) {
   return /(^|[\s;&|])(\S*\/)?python3?\s+-m\s+pip\s+install\b|(^|[\s;&|])pip3?\s+install\b/i
     .test(command || '');
 }
+async function tw12IdeClearPythonCache() {
+  try {
+    const data = await tw12OwnerJson('/api/ide/clear-python-cache', tw12JsonOpts('POST', { scope: tw12Ide.scope }));
+    tw12TermPrint('Python cache cleared for ' + tw12Ide.scope + ': ' + (data.removed ?? 0) + ' __pycache__ folder(s) removed.');
+  } catch (e) { tw12TermPrint('Clear Python cache failed: ' + e.message); }
+}
 async function tw12IdeResetPackages() {
   if (!confirm('Reset the Python packages for scope "' + tw12Ide.scope + '"?')) return;
   try {
@@ -11202,7 +11223,9 @@ async function tw12TermRun(command, autoResumed) {
   tw12Term.historyIdx = -1;
   tw12TermPrint(tw12TermPromptText() + ' ' + command);
   const picker = parseInt((tw12El('tw12TermTimeout') || {}).value || '600', 10);
-  const timeout = tw12IsLongCommand(command) ? Math.max(picker, 900) : picker;
+  const isServerCmd = /(^|[\s;&|])(\S*\/)?python3?\s+(\S*\/)?(main|app)\.py\b|uvicorn|flask\s+run|streamlit\s+run|npm\s+(start|run\s+dev)/i.test(command);
+  const timeout = isServerCmd ? 14400 : (tw12IsLongCommand(command) ? Math.max(picker, 900) : picker);
+  if (isServerCmd) tw12TermPrint('Server command — Timeout picker ignored; runs until Cancel (4h safety cap).');
   tw12ShowJob('running', command);
   try {
     /* Install/setup commands return as background jobs almost immediately;

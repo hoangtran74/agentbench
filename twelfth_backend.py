@@ -74,6 +74,10 @@ MAX_JOB_OUTPUT = 512 * 1024
 DEFAULT_TIMEOUT = 600
 INSTALL_TIMEOUT = 900
 MAX_TIMEOUT = 900
+SERVER_TIMEOUT = 4 * 3600  # server commands run until Cancel (4h cap)
+SERVER_RE = re.compile(
+    r"(?:^|[\s;&|])(?:\S*/)?python3?\s+(?:\S*/)?(?:main|app)\.py\b"
+    r"|uvicorn|flask\s+run|streamlit\s+run|npm\s+(?:start|run\s+dev)", re.I)
 INSTALL_RE = re.compile(
     r"(pip3?\s+install|setup\.py|playwright\s+install|npm\s+(install|ci)|"
     r"yarn\s+install|pnpm\s+install|git\s+clone|apt(-get)?\s+install|"
@@ -585,6 +589,7 @@ def register_twelfth(app, ctx):
     sessions = {}        # (session_id, shell, scope) -> {"cwd": abs path}
     backends = ctx.setdefault("BACKEND_STATES", {})  # app name -> state, shared with /api/apps
     backends_lock = threading.Lock()
+    backend_start_locks = {}  # per-app lifecycle lock (no concurrent-start port race)
     audio = {}           # app name -> {"speaker": bytearray, "speaker_seq": int,
     #                                     "mic": bytearray, "mic_seq": int, ...}
     audio_lock = threading.Lock()
@@ -2350,9 +2355,12 @@ def register_twelfth(app, ctx):
     def start_job(kind, scope_id, cwd, argv=None, fn=None, shell=None,
                   command=None, timeout=None, env_extra=None):
         resumable_pip = _is_resumable_pip(kind, command, argv)
-        if timeout is None:
+        if command and SERVER_RE.search(command):
+            # Server command: ignore Timeout picker, run until Cancel.
+            timeout = SERVER_TIMEOUT
+        elif timeout is None:
             timeout = INSTALL_TIMEOUT if command and INSTALL_RE.search(command) else DEFAULT_TIMEOUT
-        timeout = max(1, min(int(timeout), MAX_TIMEOUT))
+        timeout = max(1, min(int(timeout), SERVER_TIMEOUT))
         job = {"id": uuid.uuid4().hex[:16], "kind": kind, "scope": scope_id,
                "shell": shell, "command": command, "cwd": cwd,
                "status": "running", "exit_code": None, "started": _now(),
@@ -3167,6 +3175,25 @@ def register_twelfth(app, ctx):
         log_console("IDE", f"Reset Python environment for {scope_id}")
         return {"ok": True, "scope": scope_id, "reset": True}
 
+    @app.post("/api/twelfth/ide/clear-python-cache")
+    def clear_python_cache(request: Request, req: PipReq):
+        if (r := gate(request)) is not None:
+            return r
+        try:
+            root, scope_id = scope_root(req.scope)
+        except ValueError as e:
+            return _err(400, str(e))
+        removed = 0
+        for dirpath, dirnames, _files in os.walk(root):
+            if "__pycache__" in dirnames:
+                shutil.rmtree(os.path.join(dirpath, "__pycache__"),
+                              ignore_errors=True)
+                dirnames.remove("__pycache__")
+                removed += 1
+            dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules")]
+        log_console("IDE", f"Cleared Python cache for {scope_id}: {removed} __pycache__")
+        return {"ok": True, "scope": scope_id, "removed": removed}
+
     @app.get("/api/twelfth/ide/pip/status")
     def pip_status(request: Request, scope: str = "workspace"):
         if (r := gate(request)) is not None:
@@ -3824,6 +3851,12 @@ def register_twelfth(app, ctx):
         return 1
 
     def start_backend(name, install=True):
+        with backends_lock:
+            _lock = backend_start_locks.setdefault(name, threading.Lock())
+        with _lock:
+            return _start_backend_locked(name, install=install)
+
+    def _start_backend_locked(name, install=True):
         folder, exact = app_folder(name)
         if not os.path.isdir(folder):
             return _err(404, f"apps/{exact}/ does not exist.")
@@ -3843,7 +3876,18 @@ def register_twelfth(app, ctx):
                     "setup_initialized_from_env":
                         setup["setup_initialized_from_env"]}
         used = {i.get("port") for i in running_apps.values() if i.get("port")}
-        port = next((p for p in app_ports
+        # Declared port first (e.g. youtube_ai_console main.py defaults
+        # PORT to 8000): honour it when free, else next free assigned.
+        declared = None
+        try:
+            _main = Path(folder, "main.py").read_text(encoding="utf-8", errors="ignore")
+            _m = re.search(r"""environ\.get\(\s*['"]PORT['"]\s*,\s*['"]?(\d{4,5})""", _main)
+            if _m:
+                declared = int(_m.group(1))
+        except Exception:
+            pass
+        candidates = ([declared] if declared else []) + list(app_ports)
+        port = next((p for p in candidates
                      if p not in used and not port_accepts(p) and port_bindable(p)), None)
         if port is None:
             return _err(409, f"No free port in {app_ports[0]}-{app_ports[-1]}; "
