@@ -7732,10 +7732,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 bubble.innerHTML = m.content ? (m.role === 'assistant'
                     ? renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content) + directorLoopCardsHtml(m.content)
                     : renderMarkdown(m.content)) : '';
-                if (m.image_options && Object.keys(m.image_options).length) {
+                if (m.media_mode === 'image' && m.image_options && Object.keys(m.image_options).length) {
                     bubble.innerHTML += `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(imageOptionsLabel(m.image_options))}</span></div>`;
                 }
-                if (m.video_options && Object.keys(m.video_options).length) {
+                // Badge only on a real video request: older general-chat
+                // messages were stored with video_options and showed as
+                // video requests ("today date" with a Short 4s badge).
+                if (m.media_mode === 'video' && m.video_options && Object.keys(m.video_options).length) {
                     bubble.innerHTML += `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(videoOptionsLabel(m.video_options))}</span></div>`;
                 }
                 if (m.role === 'assistant') {

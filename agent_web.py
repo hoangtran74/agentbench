@@ -7009,7 +7009,7 @@ def api_chat(req: ChatReq, request: _Request):
                 "character_sheets": _sheets,
                 "dialogue_attribution": _sheet_dialogue,
                 "video_voice": _video_voice,
-                "video_options": video_opts or {},
+                "video_options": (video_opts or {}) if req.media_mode == "video" else {},
                 "image_options": image_opts if req.media_mode == "image" else {},
                 "lip_sync": bool(req.lip_sync)}
     append_session_message(session_id, user_msg)
@@ -7101,7 +7101,7 @@ def api_chat(req: ChatReq, request: _Request):
                 "dialogue_attribution": _sheet_dialogue,
                 "video_voice": _video_voice,
                 "video_length": req.video_length, "video_quality": req.video_quality,
-                "video_view": req.video_view, "video_options": video_opts or {},
+                "video_view": req.video_view, "video_options": (video_opts or {}) if req.media_mode == "video" else {},
                 "image_options": image_opts if req.media_mode == "image" else {},
                 "lip_sync": bool(req.lip_sync)})
             CHAT_HISTORY.append({"role": "assistant", "content": text})
