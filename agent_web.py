@@ -5022,10 +5022,18 @@ def tool_search_news(query: str) -> str:
         results = DDGS().news(query, max_results=5)
         if not results:
             return "No recent news articles found for that query."
-        return "\n".join(
-            f"- {r.get('title')} ({r.get('source')}, {r.get('date')}): {r.get('body')} [{r.get('url')}]"
-            for r in results
-        )
+        # Bullet format with the source as a short Markdown link; the full
+        # article URL is the link target only, never printed.
+        lines = []
+        for r in results:
+            src = str(r.get("source") or "Source").replace("[", "").replace("]", "")
+            url = str(r.get("url") or "").strip()
+            cite = f"[{src}]({url})" if url.startswith(("http://", "https://")) and " " not in url and ")" not in url else src
+            date = f", {r.get('date')}" if r.get("date") else ""
+            lines.append(f"- **{r.get('title')}** — {cite}{date}")
+            if r.get("body"):
+                lines.append(f"  {r.get('body')}")
+        return "\n".join(lines)
     except Exception as e:
         log_console("NEWS", f"Search error: {e}")
         return f"News search failed: {e}"
@@ -6808,14 +6816,21 @@ def api_chat(req: ChatReq, request: _Request):
                 f"- {att.name or att.path} ({os.path.getsize(full)} bytes, stored in the workspace)")
     # Live news (fifth batch): headline requests are answered from live RSS
     # feeds at send time. With no engine key configured the answer is the
-    # fetched headlines themselves, with sources and links -- never invented.
+    # fetched headlines themselves, bulletized with linked source names
+    # (full URLs never printed) -- never invented.
     live_news_text = ""
     if req.media_mode != "general" and HEADLINE_RE.search(message or ""):
         news = fetch_live_news(limit=10)
         if news["items"]:
-            lines = ["Here are today's confirmed top headlines, from live news feeds:\n"]
-            for i, it in enumerate(news["items"], 1):
-                lines.append(f"{i}. {it['title']} ({it['source']}) — {it['link']}")
+            # Professional bullet format: bold headline + short linked
+            # source name. The full article URL stays in the link target
+            # only -- never printed in the chat.
+            lines = ["**📰 Breaking News — Top Headlines**\n"]
+            for it in news["items"]:
+                src = (it.get("source") or "Source").replace("[", "").replace("]", "")
+                link = (it.get("link") or "").strip()
+                cite = f"[{src}]({link})" if link.startswith(("http://", "https://")) and " " not in link and ")" not in link else src
+                lines.append(f"- **{it['title']}** — {cite}")
             live_news_text = "\n".join(lines)
             _provider, _m, _t, _u, _key = resolve_engine(get_agent("reporter"))
             if not _key and _provider != "ollama":
@@ -6827,8 +6842,11 @@ def api_chat(req: ChatReq, request: _Request):
                                                   "X-Routed-Agent-Name": get_agent("reporter")["name"],
                                                   "X-Route-Reason": "Live headlines from RSS feeds.",
                                                   "X-Chat-Session": session_id})
-            live_news_text = ("Live headlines fetched just now (use ONLY these, with their sources/links; "
-                              "do not invent any headline):\n" + live_news_text)
+            live_news_text = ("Live headlines fetched just now (use ONLY these; do not invent any "
+                              "headline). Present them professionally as a bullet list under a bold "
+                              "heading: each bullet is the bold headline followed by the source name "
+                              "as a Markdown link, exactly as given. Never print a full source URL "
+                              "in the reply:\n" + live_news_text)
         elif news["errors"]:
             live_news_text = ("The live news fetch failed just now (" + "; ".join(news["errors"]) +
                               "). Say so honestly and do not invent headlines.")

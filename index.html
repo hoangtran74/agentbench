@@ -2320,6 +2320,22 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
             text = text.replace(/\*([^*]+)\*/g, '<em>$1</em>');
             text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+            // Never show a full source URL in chat (breaking news): any bare
+            // URL left in a reply becomes a short link labelled with its
+            // host. Existing anchors and code blocks are protected first.
+            const _protected = [];
+            text = text.replace(/<a [\s\S]*?<\/a>|<div class="code-wrap">[\s\S]*?<\/div>|<code[^>]*>[\s\S]*?<\/code>/g, m => {
+                _protected.push(m);
+                return '\u0001' + (_protected.length - 1) + '\u0002';
+            });
+            text = text.replace(/https?:\/\/[^\s<]+/g, m => {
+                let url = m, trail = '';
+                while (/[.,;:!?]$/.test(url)) { trail = url.slice(-1) + trail; url = url.slice(0, -1); }
+                if (url.endsWith(')') && !url.includes('(')) { trail = ')' + trail; url = url.slice(0, -1); }
+                const host = url.replace(/^https?:\/\//, '').split(/[\/?#]/)[0].replace(/^www\./, '');
+                return '<a href="' + url + '" target="_blank" rel="noopener">' + host + '</a>' + trail;
+            });
+            text = text.replace(/\u0001(\d+)\u0002/g, (_, i) => _protected[Number(i)]);
             text = text.replace(/^\s*-\s+(.*)$/gm, '<li>$1</li>');
             text = text.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
             text = text.replace(/\n/g, '<br>');
