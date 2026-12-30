@@ -656,8 +656,8 @@
 /* Chat output respond box: tall by default (72dvh like preview,
    560px floor); option panels scroll, output no longer a slit. */
 #chat.panel.active{height:auto;min-height:calc(100dvh - 108px)}
-#chat #chatOutputWrap{flex:1 1 auto;min-height:min(560px,72dvh)}
-#chat #chatBox{min-height:min(560px,72dvh)}
+#chat #chatOutputWrap{flex:1 1 auto;min-height:max(560px,72dvh)}
+#chat #chatBox{min-height:max(560px,72dvh)}
 @media(max-height:700px){#chat #audioPanel{min-height:44dvh}}
 /* Media Studio matches preview: Agent flow diagram + Console log
    rail on the right (resizable divider kept); only the animated
