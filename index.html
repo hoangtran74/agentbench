@@ -816,6 +816,10 @@ nav button{border-radius:8px;padding:7px 13px}
 .yt-prompt-error{display:none;color:#f85149;font-size:13px;padding:0 16px 8px}
 .yt-prompt-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:12px 16px 16px;border-top:1px solid #21262d}
 .yt-prompt-actions .yt-prompt-submit{background:#238636;border-color:#238636;color:#fff;font-weight:700}
+.yt-template-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 16px 0}
+.yt-template-bar label{font-size:13px;font-weight:600}
+.yt-template-bar select,.yt-template-bar input{background:#0d1117;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:7px 9px;font:inherit;font-size:13px}
+.yt-template-note{font-size:12px;color:#8b949e;padding:6px 16px 0}
 .yt-upload-video{width:100%;max-height:320px;background:#000;border-radius:8px}
 .yt-upload-field label{display:block;font-size:13px;font-weight:600;margin-bottom:5px;color:#e6edf3}
 .yt-upload-field input,.yt-upload-field textarea,.yt-upload-field select{width:100%;box-sizing:border-box;background:#0d1117;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:8px 10px;font:inherit;font-size:13px}
@@ -1799,17 +1803,32 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-head">
                     <div>
                         <h3 id="ytPromptTitle">🎬 Generate YouTube prompt</h3>
-                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit: you are redirected to a fresh Video chat (nothing is posted in the main Chat), Portrait 9:16, 10s and 360p are preselected, and the draft post there creates its own new Video session. The headline you clicked is passed through as the Topic.</div>
+                        <div class="yt-prompt-sub" id="ytPromptSub">The actual prompt is created from the selected prompt template (saved under data/prompt_template) with the clicked headline as the Topic — edit any line item, then submit: fresh Video chat, nothing posted in the main Chat, Portrait 9:16, 10s and 360p preselected.</div>
                     </div>
                     <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubePromptForm()" aria-label="Close YouTube prompt form">✕</button>
                 </div>
+                <div class="yt-template-bar">
+                    <label for="ytPromptTemplateSelect">Prompt template</label>
+                    <select id="ytPromptTemplateSelect" onchange="selectYoutubePromptTemplate(this.value)"></select>
+                    <button type="button" class="secondary" id="ytPromptModifyBtn" onclick="modifyYoutubePromptTemplate()">✏️ Modify template</button>
+                    <button type="button" class="secondary" id="ytPromptRestoreBtn" style="display:none" onclick="restoreYoutubePromptTemplate()">↺ Restore Prompt Template #1</button>
+                </div>
+                <div class="yt-template-bar" id="ytPromptModifyBar" style="display:none">
+                    <label for="ytPromptTemplateName">Template name</label>
+                    <input id="ytPromptTemplateName" type="text" maxlength="80">
+                    <button type="button" class="secondary" onclick="updateYoutubePromptTemplate()">💾 Update template</button>
+                    <button type="button" class="secondary" onclick="saveAsNewYoutubePromptTemplate()">＋ Save as new template</button>
+                    <button type="button" class="danger" onclick="deleteYoutubePromptTemplate()">🗑 Delete template</button>
+                    <button type="button" class="secondary" onclick="cancelModifyYoutubePromptTemplate()">Cancel modify</button>
+                </div>
+                <div class="yt-template-note" id="ytPromptTemplateNote"></div>
                 <div class="yt-prompt-fields" id="ytPromptFields"></div>
                 <p class="yt-prompt-error" id="ytPromptError" role="alert"></p>
                 <div class="yt-prompt-actions">
                     <button type="button" class="secondary" onclick="resetYoutubePromptForm()">↺ Reset defaults</button>
                     <button type="button" class="secondary" id="ytPromptCopyBtn" onclick="copyYoutubePromptForm(this)">📋 Copy prompt</button>
                     <button type="button" class="secondary" onclick="closeYoutubePromptForm()">Cancel</button>
-                    <button type="button" class="yt-prompt-submit" onclick="submitYoutubePromptForm()">🎬 Submit — generate draft video</button>
+                    <button type="button" class="yt-prompt-submit" id="ytPromptSubmitBtn" onclick="submitYoutubePromptForm()">🎬 Submit — generate draft video</button>
                 </div>
             </div>
         </div>
@@ -2700,31 +2719,234 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                  value: "Wording rules for that check: say 'alleged', 'reportedly' or 'according to <outlet>' for anything not established. Never state or imply that a named person or organisation committed a crime unless a court or tribunal has convicted them or found them liable. Use only facts in the headline given; when unsure, hedge instead of guessing."},
                 {key: 'keyword', label: 'Keyword rule', rows: 2,
                  value: 'Pick the main searchable topic keyword (1 to 3 words). Use it in the first sentence of the script, and in the title.'},
-                {key: 'title_suffix', label: 'Title suffix', rows: 1,
-                 value: 'Add the word "Avatars Debate" in the title at the end.'},
-                {key: 'hashtags', label: 'Hashtags rule', rows: 1,
-                 value: 'Add proper hashtags relate to the video in the description.'},
             ];
         }
-        function youtubePromptFromFields(values) {
+        function youtubePromptFromFields(values, fields) {
+            // Assemble the actual prompt from the selected
+            // template's instruction fields, in template order:
+            // Topic carries the clicked headline (Source folded
+            // in for the 'according to <outlet>' rule).
             const v = k => String((values || {})[k] || '').trim();
-            const topic = v('topic') +
-                (v('source') ? ' (according to ' + v('source') + ')' : '');
-            const lines = [
-                v('target_format'), 'Topic: ' + topic, v('angle'),
-                v('length'), v('stakes'), v('format'), v('scene_prompt'),
-                v('title_rule'), v('hook'), v('ending'), v('who_benefits'),
-                v('accountability'), v('wording'), v('keyword'),
-                v('title_suffix'), v('hashtags'),
-            ].filter(Boolean);
+            const order = (fields && fields.length ? fields
+                : youtubePromptFields('', '')).map(f => f.key);
+            const lines = [];
+            for (const key of order) {
+                if (key === 'intro' || key === 'source') continue;
+                if (key === 'topic') {
+                    const topic = v('topic') + (v('source')
+                        ? ' (according to ' + v('source') + ')' : '');
+                    if (topic) lines.push('Topic: ' + topic);
+                } else if (v(key)) lines.push(v(key));
+            }
             return [v('intro'), ...lines.map(l => '- ' + l)]
                 .filter(Boolean).join('\n\n');
         }
         function youtubePromptForHeadline(headline, source) {
+            const fields = youtubeTemplateFieldsFor(headline, source);
             const values = {};
-            for (const f of youtubePromptFields(headline, source))
-                values[f.key] = f.value;
-            return youtubePromptFromFields(values);
+            for (const f of fields) values[f.key] = f.value;
+            return youtubePromptFromFields(values, fields);
+        }
+        /* ---- Prompt templates (data/prompt_template) ----
+           The form above is Prompt Template #1, saved server-side
+           under workspace/data/prompt_template/. Selecting a
+           template rebuilds the actual prompt from its instruction
+           with Topic = clicked headline. Modify edits the template
+           instruction itself (Topic/Source stay placeholders);
+           Update saves it, Delete removes it (confirm first),
+           Save as new keeps the original. Writes are owner-gated. */
+        let ytTemplates = null;        // [{id,name,fields}]
+        let ytTemplateSelectedId = '';
+        let ytPromptHeadline = '', ytPromptSource = '';
+        let ytPromptModifying = false;
+        function youtubeSelectedTemplate() {
+            return (ytTemplates || []).find(
+                t => t.id === ytTemplateSelectedId) || null;
+        }
+        function youtubeTemplateFieldsFor(headline, source) {
+            const t = youtubeSelectedTemplate();
+            if (!t) return youtubePromptFields(headline, source);
+            return t.fields.map(f => ({...f,
+                value: f.key === 'topic' ? (headline || '')
+                     : f.key === 'source' ? (source || '')
+                     : f.value}));
+        }
+        function youtubeTemplateHeaders() {
+            const headers = {'Content-Type': 'application/json'};
+            try { const t = (typeof tw12OwnerToken === 'function')
+                    ? tw12OwnerToken() : '';
+                  if (t) headers['X-AgentBench-Owner-Token'] = t;
+            } catch (e) {}
+            return headers;
+        }
+        async function youtubeTemplateApi(path, options) {
+            const res = await fetch(path, options || {});
+            let data = {};
+            try { data = await res.json(); } catch (e) {}
+            if (!res.ok) throw new Error(data.error ||
+                ('request failed (HTTP ' + res.status + ')'));
+            return data;
+        }
+        function ytPromptShowError(message) {
+            const err = document.getElementById('ytPromptError');
+            if (!err) return;
+            err.textContent = message || '';
+            err.style.display = message ? 'block' : 'none';
+        }
+        function renderYoutubeTemplateBar() {
+            const sel = document.getElementById('ytPromptTemplateSelect');
+            const note = document.getElementById('ytPromptTemplateNote');
+            const restore = document.getElementById('ytPromptRestoreBtn');
+            const modify = document.getElementById('ytPromptModifyBtn');
+            const submit = document.getElementById('ytPromptSubmitBtn');
+            if (sel) {
+                sel.innerHTML = (ytTemplates || []).map(t =>
+                    '<option value="' + escapeHtml(t.id) + '"' +
+                    (t.id === ytTemplateSelectedId ? ' selected' : '') +
+                    '>' + escapeHtml(t.name) + '</option>').join('') ||
+                    '<option value="">(no prompt template)</option>';
+                sel.disabled = ytPromptModifying ||
+                    !(ytTemplates || []).length;
+            }
+            if (restore) restore.style.display =
+                (ytTemplates && !ytTemplates.length) ? '' : 'none';
+            if (modify) modify.style.display =
+                (!ytPromptModifying && youtubeSelectedTemplate())
+                    ? '' : 'none';
+            const bar = document.getElementById('ytPromptModifyBar');
+            if (bar) bar.style.display = ytPromptModifying ? '' : 'none';
+            if (submit) submit.disabled = ytPromptModifying ||
+                !youtubeSelectedTemplate();
+            if (note) note.textContent = ytPromptModifying
+                ? 'Modifying the template instruction saved in ' +
+                  'data/prompt_template — Topic and Source are ' +
+                  'placeholders filled from the clicked headline. ' +
+                  'Update saves, Delete removes the template.'
+                : (youtubeSelectedTemplate()
+                    ? 'Actual prompt from “' +
+                      youtubeSelectedTemplate().name +
+                      '” (data/prompt_template); Topic = clicked headline.'
+                    : 'No prompt template saved — restore Prompt ' +
+                      'Template #1 to continue.');
+        }
+        async function loadYoutubePromptTemplates() {
+            try {
+                const data = await youtubeTemplateApi(
+                    '/api/prompt-templates');
+                ytTemplates = data.templates || [];
+                ytTemplateSelectedId = data.selected_id || '';
+            } catch (e) {
+                ytTemplates = null;  // built-in fallback fields
+                ytTemplateSelectedId = '';
+            }
+            renderYoutubeTemplateBar();
+        }
+        function renderYoutubePromptFromTemplate() {
+            ytPromptDefaults = youtubeTemplateFieldsFor(
+                ytPromptHeadline, ytPromptSource);
+            renderYoutubePromptFields(ytPromptDefaults);
+            renderYoutubeTemplateBar();
+        }
+        async function selectYoutubePromptTemplate(id) {
+            ytTemplateSelectedId = id;
+            ytPromptModifying = false;
+            renderYoutubePromptFromTemplate();
+            try {
+                await youtubeTemplateApi(
+                    '/api/prompt-templates/select',
+                    {method: 'POST', headers: youtubeTemplateHeaders(),
+                     body: JSON.stringify({id})});
+            } catch (e) {
+                ytPromptShowError('Template selected for this form, ' +
+                    'but remembering it failed: ' + e.message);
+            }
+        }
+        function modifyYoutubePromptTemplate() {
+            const t = youtubeSelectedTemplate();
+            if (!t) return;
+            ytPromptModifying = true;
+            const name = document.getElementById('ytPromptTemplateName');
+            if (name) name.value = t.name;
+            renderYoutubePromptFields(t.fields.map(f => ({...f})));
+            renderYoutubeTemplateBar();
+            ytPromptShowError('');
+        }
+        function cancelModifyYoutubePromptTemplate() {
+            ytPromptModifying = false;
+            renderYoutubePromptFromTemplate();
+        }
+        function youtubeTemplatePayload() {
+            const t = youtubeSelectedTemplate();
+            const values = youtubePromptFormValues();
+            const name = (document.getElementById(
+                'ytPromptTemplateName') || {}).value || '';
+            return {name: name.trim(),
+                fields: (t ? t.fields : []).map(f => ({
+                    key: f.key, label: f.label, rows: f.rows || 2,
+                    value: f.key === 'topic' || f.key === 'source'
+                        ? '' : String(values[f.key] || '')}))};
+        }
+        async function updateYoutubePromptTemplate() {
+            const t = youtubeSelectedTemplate();
+            if (!t) return;
+            try {
+                const data = await youtubeTemplateApi(
+                    '/api/prompt-templates/' + encodeURIComponent(t.id),
+                    {method: 'PUT', headers: youtubeTemplateHeaders(),
+                     body: JSON.stringify(youtubeTemplatePayload())});
+                const i = ytTemplates.findIndex(x => x.id === t.id);
+                if (i >= 0) ytTemplates[i] = data.template;
+                ytPromptModifying = false;
+                renderYoutubePromptFromTemplate();
+            } catch (e) {
+                ytPromptShowError('Update failed: ' + e.message);
+            }
+        }
+        async function saveAsNewYoutubePromptTemplate() {
+            try {
+                const data = await youtubeTemplateApi(
+                    '/api/prompt-templates',
+                    {method: 'POST', headers: youtubeTemplateHeaders(),
+                     body: JSON.stringify(youtubeTemplatePayload())});
+                ytTemplates = [...(ytTemplates || []), data.template];
+                ytTemplateSelectedId = data.selected_id;
+                ytPromptModifying = false;
+                renderYoutubePromptFromTemplate();
+            } catch (e) {
+                ytPromptShowError('Save as new failed: ' + e.message);
+            }
+        }
+        async function deleteYoutubePromptTemplate() {
+            const t = youtubeSelectedTemplate();
+            if (!t) return;
+            if (!confirm('Delete prompt template “' + t.name +
+                    '” from data/prompt_template?')) return;
+            try {
+                const data = await youtubeTemplateApi(
+                    '/api/prompt-templates/' + encodeURIComponent(t.id),
+                    {method: 'DELETE',
+                     headers: youtubeTemplateHeaders()});
+                ytTemplates = data.templates || [];
+                ytTemplateSelectedId = data.selected_id || '';
+                ytPromptModifying = false;
+                renderYoutubePromptFromTemplate();
+            } catch (e) {
+                ytPromptShowError('Delete failed: ' + e.message);
+            }
+        }
+        async function restoreYoutubePromptTemplate() {
+            try {
+                const data = await youtubeTemplateApi(
+                    '/api/prompt-templates/restore-default',
+                    {method: 'POST', headers: youtubeTemplateHeaders(),
+                     body: '{}'});
+                ytTemplates = data.templates || [];
+                ytTemplateSelectedId = data.selected_id || '';
+                ytPromptModifying = false;
+                renderYoutubePromptFromTemplate();
+            } catch (e) {
+                ytPromptShowError('Restore failed: ' + e.message);
+            }
         }
         let ytPromptDefaults = null;
         function renderYoutubePromptFields(fields) {
@@ -2746,13 +2968,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 .forEach(t => { values[t.dataset.ytKey] = t.value; });
             return values;
         }
-        function generateYoutubePrompt(btn) {
-            ytPromptDefaults = youtubePromptFields(
-                btn.dataset.headline || '', btn.dataset.source || '');
-            renderYoutubePromptFields(ytPromptDefaults);
+        async function generateYoutubePrompt(btn) {
+            ytPromptHeadline = btn.dataset.headline || '';
+            ytPromptSource = btn.dataset.source || '';
+            ytPromptModifying = false;
             const modal = document.getElementById('ytPromptModal');
             if (!modal) return;
             modal.classList.add('open');
+            renderYoutubePromptFromTemplate();
+            await loadYoutubePromptTemplates();
+            if (!ytPromptModifying) renderYoutubePromptFromTemplate();
             const topic = document.getElementById('ytPrompt-topic');
             if (topic) topic.focus();
         }
@@ -2761,11 +2986,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (modal) modal.classList.remove('open');
         }
         function resetYoutubePromptForm() {
-            if (ytPromptDefaults) renderYoutubePromptFields(ytPromptDefaults);
+            if (ytPromptModifying) { modifyYoutubePromptTemplate(); return; }
+            renderYoutubePromptFromTemplate();
         }
         function copyYoutubePromptForm(btn) {
-            navigator.clipboard.writeText(
-                youtubePromptFromFields(youtubePromptFormValues()));
+            navigator.clipboard.writeText(youtubePromptFromFields(
+                youtubePromptFormValues(), ytPromptDefaults));
             const old = btn.innerText;
             btn.innerText = '✓ Copied';
             setTimeout(() => btn.innerText = old, 1500);
@@ -2968,6 +3194,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
         }
         async function submitYoutubePromptForm() {
+            if (ytPromptModifying) {
+                ytPromptShowError('Finish modifying the template ' +
+                    '(Update or Cancel modify) before submitting.');
+                return;
+            }
             const values = youtubePromptFormValues();
             const topicEl = document.getElementById('ytPrompt-topic');
             if (!String(values.topic || '').trim()) {
@@ -2983,7 +3214,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return;
             }
             if (topicEl) topicEl.classList.remove('yt-prompt-invalid');
-            const prompt = youtubePromptFromFields(values);
+            const prompt = youtubePromptFromFields(
+                values, ytPromptDefaults);
             const topic = String(values.topic).trim();
             const source = String(values.source || '').trim();
             closeYoutubePromptForm();
@@ -3031,7 +3263,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const up = document.getElementById('ytUploadModal');
             if (up && e.target === up) closeYoutubeUploadForm();
         });
-        function copyYoutubePrompt(btn) {
+        async function copyYoutubePrompt(btn) {
+            if (!ytTemplates) await loadYoutubePromptTemplates();
             const prompt = youtubePromptForHeadline(
                 btn.dataset.headline || '', btn.dataset.source || '');
             navigator.clipboard.writeText(prompt);

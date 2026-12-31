@@ -833,18 +833,31 @@ content type) is in the Console log; a failed fetch says so
 plainly and invents nothing. Each headline
 in a news reply carries a
 **🎬 Generate YouTube prompt** button (plus 📋 copy). Clicking it opens
-a popup form with a prefilled, editable input for every line item of
-the high-retention YouTube Shorts debate template — intro, target
-format, Topic (the clicked headline passes through, with its source as
-its own field), bold-challenge angle, ~24-word/10-second length,
-stakes rule, Speaker A (skeptical pragmatist) vs Speaker B (bold
-optimist) format, `scene_prompt` rule, viral-question `title` rule,
-hook rule, ending/loop rule, who-benefits/who-pays beat, corruption
-accountability check, alleged/reportedly wording rules, 1–3-word
-keyword rule, "Avatars Debate" title suffix, and hashtags rule
-(no reply-format line item — the structured script format is
-supplied internally by the server). Edit any line item (↺ Reset defaults restores
-them, 📋 Copy prompt copies the assembled prompt), then
+a popup form whose actual prompt is created from the selected
+**prompt template** saved under `workspace/data/prompt_template/`
+(the form as **Prompt Template #1**, seeded missing-only and never
+overwriting your edits; its last two inputs — Title suffix and
+Hashtags rule — were removed, hashtags are requested internally in
+the structured description and auto-filled at upload). The popup
+has a template selector (selection remembered), **✏️ Modify
+template** to edit the template instruction itself (Topic/Source
+are placeholders filled from the clicked headline), **💾 Update
+template**, **＋ Save as new template** and **🗑 Delete template**
+(confirm first, owner token required; deleting the last template
+offers Restore Prompt Template #1 instead of reseeding silently).
+Template line items: intro, target format, Topic (the clicked
+headline passes through, with its source as its own field),
+bold-challenge angle, 24–30-word/10-second length, stakes rule,
+Speaker A (skeptical pragmatist) vs Speaker B (bold optimist)
+format, `scene_prompt` rule, viral-question `title` rule, hook
+rule, ending/loop rule, who-benefits/who-pays beat, corruption
+accountability check, alleged/reportedly wording rules and the
+1–3-word keyword rule (no reply-format line item — the structured
+script format is supplied internally by the server). Note: editing
+Prompt Template #1 modifies its tracked seed file, so `git status`
+shows it locally — commit/stash it before a pull that touches it.
+Edit any line item for this headline (↺ Reset defaults restores
+the template values, 📋 Copy prompt copies the assembled prompt), then
 **🎬 Submit — generate draft video** preselects Portrait 9:16,
 Extra long 10s and Low 360p in the Video options and redirects you
 to a fresh Media Studio → Video chat — nothing is posted in the

@@ -167,7 +167,9 @@ async def _owner_gate_middleware(request: _Request, call_next):
     if path in ("/api/engine", "/api/engine/models", "/api/engine/credit", "/api/engine/failover") and request.method == "POST":
         gated = bool(_owner_token_value())
     elif not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
-        if path in _OWNER_GATED_EXACT:
+        if path.startswith("/api/prompt-templates"):
+            gated = True  # template create/update/delete/select writes workspace
+        elif path in _OWNER_GATED_EXACT:
             gated = True
         elif path.startswith("/api/apps/") and any(x in path for x in ("/run", "/stop", "/backend", "/gui", "/audio", "/mic", "/pairing", "/rename")):
             gated = True
@@ -10409,7 +10411,8 @@ def api_chat(req: ChatReq, request: _Request):
             "narration\", \"title\": \"viral debate question under 75 "
             "characters ending with ? (curiosity gap, no clickbait "
             "fluff)\", \"description\": \"1 to 2 sentences that "
-            "plainly say what the video is about\"}. Do not use "
+            "plainly say what the video is about, ending with "
+            "proper hashtags related to the video\"}. Do not use "
             "tools, live search, or the Director for this turn; "
             "use only the headline/topic given.\n\n") + extra_system
     # Translation direction goes LAST in the system prompt: buried
@@ -11029,6 +11032,244 @@ def api_save_last_frame(req: LastFrameReq):
             "image_message_id": frame_msg.get("id"), "last_frame_path": rel}
 
 
+
+
+# --- Prompt templates (Dec 31, Hoang) ------------------------------------
+# The "Generate YouTube prompt" form is saved as Prompt Template #1
+# under workspace/data/prompt_template/ (seeded missing-only, never
+# overwriting Hoang's edits). Its last two inputs -- Title suffix and
+# Hashtags rule -- were removed from the template; hashtags are still
+# requested internally in the structured description above and
+# auto-filled by the upload form. The Topic (and Source) items are
+# placeholders: clicking a headline's button builds the actual prompt
+# from the selected template with Topic = that headline. Templates
+# can be selected (remembered), modified, updated, saved as new and
+# deleted (owner-gated writes). Deleting the last template does not
+# reseed silently -- the form offers Restore Prompt Template #1.
+PROMPT_TEMPLATE_DIR = os.path.join(WORKSPACE_DIR, "data", "prompt_template")
+_PROMPT_TEMPLATE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_PROMPT_TEMPLATE_DEFAULT = {
+    "id": "prompt-template-1",
+    "name": "Prompt Template #1",
+    "fields": [
+        {"key": "intro", "label": "Intro", "rows": 2,
+         "value": "You write high-retention YouTube Shorts and TikTok videos that people watch to the end."},
+        {"key": "target_format", "label": "Target format", "rows": 1,
+         "value": "Target format: vertical short-form video (YouTube Shorts)."},
+        {"key": "topic", "label": "Topic (headline passed through)", "rows": 2,
+         "value": ""},
+        {"key": "source", "label": "Source (named for \u201caccording to <outlet>\u201d)", "rows": 1,
+         "value": ""},
+        {"key": "angle", "label": "Angle", "rows": 2,
+         "value": "Angle: Frame it as a bold challenge with a clear obstacle and a clear outcome."},
+        {"key": "length", "label": "Length", "rows": 2,
+         "value": "Length: about 24\u201330 words of spoken narration, breathing room (10 seconds). Use short, punchy clauses written for the ear."},
+        {"key": "stakes", "label": "Stakes rule", "rows": 2,
+         "value": "Every sentence must raise the stakes or move toward the reveal. Cut tangents, filler, and pleasantries."},
+        {"key": "format", "label": "Format \u2014 debate avatars", "rows": 3,
+         "value": "Format as a fast back-and-forth debate between two editorial political-cartoon avatars: Speaker A (skeptical pragmatist) and Speaker B (bold optimist). Alternate short turns."},
+        {"key": "scene_prompt", "label": "Scene prompt rule", "rows": 3,
+         "value": "Also write a concise 8-to-14 word visual summary of the prompt in `scene_prompt` describing a semi-realistic background scene that illustrates what they are debating."},
+        {"key": "title_rule", "label": "Title rule", "rows": 3,
+         "value": "Phrase `title` as a punchy, viral question that sparks disagreement (for example: 'Is <topic> actually helping, or making things worse?')."},
+        {"key": "hook", "label": "Hook rule", "rows": 3,
+         "value": "The first line is the hook: state the promise, contrast, or tension in under 9 words. No greetings, no intro, no 'hey guys', no channel name."},
+        {"key": "ending", "label": "Ending / loop rule", "rows": 2,
+         "value": "End on the payoff and make the final clause flow grammatically back into the opening hook."},
+        {"key": "who_benefits", "label": "Who benefits / who bears the cost", "rows": 3,
+         "value": "Include one short beat on who benefits from this and who bears the cost. Name only parties the headline names or that follow directly from the facts, and mark inference with 'appears to' or 'critics say'."},
+        {"key": "accountability", "label": "Accountability check", "rows": 5,
+         "value": "Accountability check: say plainly whether the reported conduct, if true, would fit the definition of corruption (abusing public office or entrusted power for private gain, such as bribery or embezzlement). Give the definition in everyday words and name which element the reporting does or does not establish. If the story does not involve any of these, say nothing about them and write normally; never stretch a story to fit. Name who would investigate (for example prosecutors, regulators or the International Criminal Court) when relevant."},
+        {"key": "wording", "label": "Wording rules", "rows": 4,
+         "value": "Wording rules for that check: say 'alleged', 'reportedly' or 'according to <outlet>' for anything not established. Never state or imply that a named person or organisation committed a crime unless a court or tribunal has convicted them or found them liable. Use only facts in the headline given; when unsure, hedge instead of guessing."},
+        {"key": "keyword", "label": "Keyword rule", "rows": 2,
+         "value": "Pick the main searchable topic keyword (1 to 3 words). Use it in the first sentence of the script, and in the title."},
+    ],
+}
+
+def _prompt_template_path(tid):
+    if not _PROMPT_TEMPLATE_ID_RE.match(tid or ""):
+        return None
+    return os.path.join(PROMPT_TEMPLATE_DIR, tid + ".json")
+
+def _prompt_template_write(path, data):
+    os.makedirs(PROMPT_TEMPLATE_DIR, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+def _prompt_templates_ensure_seed():
+    """Seed Prompt Template #1 missing-only. A .seeded marker stops
+    a deleted template from silently coming back."""
+    try:
+        os.makedirs(PROMPT_TEMPLATE_DIR, exist_ok=True)
+        marker = os.path.join(PROMPT_TEMPLATE_DIR, ".seeded")
+        seed = _prompt_template_path(_PROMPT_TEMPLATE_DEFAULT["id"])
+        if not os.path.exists(marker):
+            if not os.path.exists(seed):
+                _prompt_template_write(seed, _PROMPT_TEMPLATE_DEFAULT)
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write("Prompt Template #1 seeded; delete the template "
+                         "in the form, it will not be reseeded.\n")
+    except OSError as exc:
+        log_console("PROMPT-TEMPLATE", f"seed skipped: {exc}")
+
+def _clean_prompt_template(raw, tid=None):
+    """Validate/normalise a template payload; raise ValueError."""
+    if not isinstance(raw, dict):
+        raise ValueError("template must be an object")
+    name = str(raw.get("name") or "").strip()
+    if not name or len(name) > 80:
+        raise ValueError("template name is required (max 80 characters)")
+    fields_in = raw.get("fields")
+    if not isinstance(fields_in, list) or not (1 <= len(fields_in) <= 40):
+        raise ValueError("template needs 1-40 instruction fields")
+    fields, seen = [], set()
+    for f in fields_in:
+        if not isinstance(f, dict):
+            raise ValueError("each field must be an object")
+        key = str(f.get("key") or "").strip().lower()
+        if not re.match(r"^[a-z][a-z0-9_]{0,39}$", key) or key in seen:
+            raise ValueError(f"invalid or duplicate field key: {key!r}")
+        seen.add(key)
+        label = str(f.get("label") or key).strip()[:120]
+        value = str(f.get("value") or "")[:4000]
+        try:
+            rows = max(1, min(10, int(f.get("rows") or 2)))
+        except (TypeError, ValueError):
+            rows = 2
+        fields.append({"key": key, "label": label, "rows": rows,
+                       "value": value})
+    out = {"name": name, "fields": fields}
+    if tid:
+        out = {"id": tid, **out}
+    return out
+
+def _prompt_templates_list():
+    _prompt_templates_ensure_seed()
+    templates = []
+    try:
+        names = sorted(os.listdir(PROMPT_TEMPLATE_DIR))
+    except OSError:
+        names = []
+    for fn in names:
+        if not fn.endswith(".json") or fn == "selected.json":
+            continue
+        tid = fn[:-5]
+        if not _PROMPT_TEMPLATE_ID_RE.match(tid):
+            continue
+        try:
+            with open(os.path.join(PROMPT_TEMPLATE_DIR, fn),
+                      encoding="utf-8") as fh:
+                data = json.load(fh)
+            templates.append(_clean_prompt_template(data, tid))
+        except Exception as exc:
+            log_console("PROMPT-TEMPLATE",
+                        f"skipping unreadable {fn}: {exc}")
+    templates.sort(key=lambda t: (t["id"] != "prompt-template-1",
+                                  t["name"].lower()))
+    selected = ""
+    try:
+        with open(os.path.join(PROMPT_TEMPLATE_DIR, "selected.json"),
+                  encoding="utf-8") as fh:
+            selected = str(json.load(fh).get("selected_id") or "")
+    except Exception:
+        selected = ""
+    if selected not in {t["id"] for t in templates}:
+        selected = templates[0]["id"] if templates else ""
+    return templates, selected
+
+def _prompt_template_select(tid):
+    _prompt_template_write(
+        os.path.join(PROMPT_TEMPLATE_DIR, "selected.json"),
+        {"selected_id": tid})
+
+class PromptTemplateReq(BaseModel):
+    name: str = ""
+    fields: list = []
+
+class PromptTemplateSelectReq(BaseModel):
+    id: str = ""
+
+@app.get("/api/prompt-templates")
+def api_prompt_templates():
+    templates, selected = _prompt_templates_list()
+    return {"templates": templates, "selected_id": selected,
+            "dir": "data/prompt_template"}
+
+@app.post("/api/prompt-templates/select")
+def api_prompt_template_select(req: PromptTemplateSelectReq):
+    templates, _sel = _prompt_templates_list()
+    if req.id not in {t["id"] for t in templates}:
+        return JSONResponse(status_code=404, content={
+            "error": "That prompt template no longer exists."})
+    _prompt_template_select(req.id)
+    return {"ok": True, "selected_id": req.id}
+
+@app.post("/api/prompt-templates/restore-default")
+def api_prompt_template_restore():
+    seed = _prompt_template_path(_PROMPT_TEMPLATE_DEFAULT["id"])
+    if not os.path.exists(seed):
+        _prompt_template_write(seed, _PROMPT_TEMPLATE_DEFAULT)
+    _prompt_template_select(_PROMPT_TEMPLATE_DEFAULT["id"])
+    templates, selected = _prompt_templates_list()
+    return {"ok": True, "templates": templates,
+            "selected_id": selected}
+
+@app.post("/api/prompt-templates")
+def api_prompt_template_create(req: PromptTemplateReq):
+    try:
+        clean = _clean_prompt_template(
+            {"name": req.name, "fields": req.fields})
+    except ValueError as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    base = re.sub(r"[^a-z0-9]+", "-",
+                  clean["name"].lower()).strip("-")[:48] or "template"
+    if base[0].isdigit():
+        base = "template-" + base
+    tid, n = base, 2
+    while os.path.exists(_prompt_template_path(tid)):
+        tid = f"{base}-{n}"; n += 1
+    template = {"id": tid, **clean}
+    _prompt_template_write(_prompt_template_path(tid), template)
+    _prompt_template_select(tid)
+    log_console("PROMPT-TEMPLATE",
+                f"created {tid} ({clean['name']}) in data/prompt_template")
+    return {"ok": True, "template": template, "selected_id": tid}
+
+@app.put("/api/prompt-templates/{tid}")
+def api_prompt_template_update(tid: str, req: PromptTemplateReq):
+    path = _prompt_template_path(tid)
+    if not path or not os.path.exists(path):
+        return JSONResponse(status_code=404, content={
+            "error": "That prompt template no longer exists."})
+    try:
+        template = _clean_prompt_template(
+            {"name": req.name, "fields": req.fields}, tid)
+    except ValueError as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    _prompt_template_write(path, template)
+    log_console("PROMPT-TEMPLATE",
+                f"updated {tid} ({template['name']})")
+    return {"ok": True, "template": template}
+
+@app.delete("/api/prompt-templates/{tid}")
+def api_prompt_template_delete(tid: str):
+    path = _prompt_template_path(tid)
+    if not path or not os.path.exists(path):
+        return JSONResponse(status_code=404, content={
+            "error": "That prompt template no longer exists."})
+    os.unlink(path)
+    templates, selected = _prompt_templates_list()
+    if selected:
+        _prompt_template_select(selected)
+    log_console("PROMPT-TEMPLATE", f"deleted {tid}")
+    return {"ok": True, "templates": templates,
+            "selected_id": selected}
 
 # --- YouTube Shorts draft upload (Dec 31, Hoang) -------------------------
 # After a draft actual video is generated, its bubble offers

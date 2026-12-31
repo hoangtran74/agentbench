@@ -55,3 +55,8 @@ workspace/data/chat_sessions.json
 # Generated platform-filtered requirements copy (Windows-only lines
 # commented out on Linux); regenerated per install, never tracked.
 **/.agentbench-requirements.filtered.txt
+# Prompt-template runtime state (the seeded Prompt Template #1 file
+# itself is tracked; Hoang's edits to it show as a local modification)
+workspace/data/prompt_template/selected.json
+workspace/data/prompt_template/.seeded
+workspace/data/prompt_template/*.tmp
