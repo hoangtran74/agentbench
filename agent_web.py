@@ -1577,13 +1577,20 @@ def _new_chat_session(mode: str, folder_id=None) -> dict:
     return sess
 
 
-def create_chat_session(mode: str, folder_id=None) -> dict:
+def create_chat_session(mode: str, folder_id=None, force_new: bool = False,
+                        first_message: str = "") -> dict:
     """Create (or reuse) a session in one mode, optionally inside a project
     folder of that same mode. If that mode + folder already has an empty
     session (no messages, not renamed), return that one instead of
     duplicating it — there is never more than one empty new session per
     mode per folder. The new session's section (mode) is recorded at
-    creation and never changes."""
+    creation and never changes.
+
+    force_new + first_message is the YouTube-draft submit path: that
+    submit IS the new Video session's first prompt, so a brand-new
+    distinct session is created (never an empty-session reuse, never
+    the previous Video session) with the topic as its first message,
+    which lists it and auto-titles it from the topic."""
     mode = mode if mode in CHAT_SESSION_MODES else "general"  # director -> general
     if folder_id:
         folder = _get_chat_folder(folder_id)
@@ -1592,7 +1599,8 @@ def create_chat_session(mode: str, folder_id=None) -> dict:
         if folder.get("mode", "general") != mode:
             raise ValueError(f"That folder belongs to the {folder.get('mode')} category — a {mode} chat can only go in a {mode} folder.")
     with CHAT_SESSIONS_LOCK:
-        for sess in sorted(CHAT_SESSIONS.values(), key=lambda x: x.get("updated_at", ""), reverse=True):
+        for sess in ([] if force_new else
+                     sorted(CHAT_SESSIONS.values(), key=lambda x: x.get("updated_at", ""), reverse=True)):
             if (sess.get("mode") == mode and (sess.get("folder_id") or None) == (folder_id or None)
                     and not sess.get("messages") and not sess.get("title_locked")):
                 # An empty unlocked session is a blank "New chat", whatever
@@ -1604,7 +1612,13 @@ def create_chat_session(mode: str, folder_id=None) -> dict:
         sess = _new_chat_session(mode, folder_id)
         CHAT_SESSIONS[sess["id"]] = sess
         _save_chat_sessions_locked()
-        return dict(sess)
+        created = dict(sess)
+    if force_new and (first_message or "").strip():
+        append_session_message(created["id"], {
+            "role": "user", "content": first_message.strip(),
+            "media_mode": mode})
+        return get_chat_session(created["id"]) or created
+    return created
 
 
 def get_chat_session(session_id: str):
@@ -11574,8 +11588,17 @@ def api_list_chat_sessions(mode: str = ""):
 def api_create_chat_session(req: dict):
     mode = (req or {}).get("mode", "general")
     folder_id = (req or {}).get("folder_id") or None
+    force_new = bool((req or {}).get("force_new"))
+    first_message = str((req or {}).get("first_message") or "").strip()
+    if force_new and not first_message:
+        # A forced-new session still needs its first submitted prompt:
+        # empty sessions are never created/listed on open or New chat.
+        return JSONResponse(
+            {"error": "A new session needs its first prompt."},
+            status_code=400)
     try:
-        sess = create_chat_session(mode, folder_id)
+        sess = create_chat_session(mode, folder_id, force_new=force_new,
+                                   first_message=first_message[:2000])
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     return {"session": session_public(sess)}

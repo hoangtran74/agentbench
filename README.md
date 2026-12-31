@@ -839,15 +839,19 @@ accountability check, alleged/reportedly wording rules, 1–3-word
 keyword rule, "Avatars Debate" title suffix, hashtags rule, and the
 ONLY-JSON reply format. Edit any line item (↺ Reset defaults restores
 them, 📋 Copy prompt copies the assembled prompt), then
-**🎬 Submit — generate draft video** sends the assembled prompt as a
-General-chat turn (`youtube_script` bypass: Director, headlines and
-live search never see it, tools disabled) and the reply is the
-ONLY-JSON draft video script (`keyword`, `hook`, `scene_prompt`,
-`turns`, `script`, `title`, `description`). The JSON is parsed and a
-portrait 9:16, 8s, 720p draft video preview automatically starts in
-Media Studio → Video (fresh Video session) from the `scene_prompt`
-with the exact dialogue turns; a non-JSON reply shows an error in
-chat and starts no video. Headline buttons are detected
+**🎬 Submit — generate draft video** first creates a brand-new
+Video session chat (the submit is its first prompt, titled from the
+Topic, listed immediately, previous Video session untouched) and
+redirects you to Media Studio → Video with that session open. The
+assembled prompt then runs as a General-chat turn
+(`youtube_script` bypass: Director, headlines and live search never
+see it, tools disabled) and the reply is the ONLY-JSON draft video
+script (`keyword`, `hook`, `scene_prompt`, `turns`, `script`,
+`title`, `description`). The JSON is parsed and a portrait 9:16,
+8s, 720p draft video preview automatically starts in that new
+Video session from the `scene_prompt` with the exact dialogue
+turns; a non-JSON reply shows a plain error in the new Video
+session and starts no video. Headline buttons are detected
 structurally, so translated headlines keep them. With defaults
 untouched the assembled prompt is identical to the original
 one-click template. An empty Topic is refused in the form instead
