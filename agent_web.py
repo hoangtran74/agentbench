@@ -2488,39 +2488,294 @@ def live_news_request(media_mode: str, message: str):
 URL_RE = re.compile(r"https?://\S+")
 
 
-def translation_direction(req) -> str:
-    """System direction for the General-chat translation option.
+def translation_target(req):
+    """Selected translation target, or None when translation is off.
 
     Only Auto-detect/General turns translate; media modes never do.
     The locale is derived server-side from the country region
     (COUNTRY_PRIMARY_LOCALE) so a client cannot inject an arbitrary
     instruction through the locale; display names are length-capped
-    plain text. '' when translation is off or the country unknown.
+    plain text.
     """
     if not getattr(req, "translate_enabled", False):
-        return ""
+        return None
     if (getattr(req, "media_mode", "auto") or "auto").strip().lower() \
             not in ("auto", "general", ""):
-        return ""
+        return None
     region = (getattr(req, "translate_country", "") or "").strip().upper()
     locale = COUNTRY_PRIMARY_LOCALE.get(region)
     if not locale:
-        return ""
+        return None
     country = re.sub(r"[^\w \-']", "",
                      getattr(req, "translate_country_name", "") or "")[:60].strip()
     language = re.sub(r"[^\w \-']", "",
                       getattr(req, "translate_language_name", "") or "")[:60].strip()
-    target = language or locale
-    where = f" ({country}, locale {locale})" if country else f" (locale {locale})"
+    return {"region": region, "locale": locale, "country": country,
+            "language": language or locale}
+
+
+def translation_direction(req) -> str:
+    """System direction for the General-chat translation option.
+
+    '' when translation is off or the country unknown. This direction
+    alone proved unreliable on localhost (the model answered in
+    English while only the agent voice switched language), so the
+    reply ALSO goes through translate_reply_text() before it is
+    shown, persisted or read aloud.
+    """
+    target = translation_target(req)
+    if not target:
+        return ""
+    where = (f" ({target['country']}, locale {target['locale']})"
+             if target["country"] else f" (locale {target['locale']})")
     return (
-        f"Language translation is ON: write your entire reply in {target}"
-        f"{where}, the selected country's language, whatever language "
-        "the user wrote in. Translate headlines, summaries and body "
-        "text; keep proper names, numbers, Markdown structure, bullet "
-        "lists and source-link labels/targets intact (never print a "
-        "full source URL). If the user asked for a strict format such "
-        "as ONLY JSON, keep that exact structure and keys and translate "
+        f"Language translation is ON: write your entire reply in "
+        f"{target['language']}{where}, the selected country's "
+        "language, whatever language the user wrote in and whatever "
+        "language any fetched headlines, sources or earlier turns "
+        "are in. Translate headlines, summaries and body text; keep "
+        "proper names, numbers, Markdown structure, bullet lists "
+        "and source-link labels/targets intact (never print a full "
+        "source URL). If the user asked for a strict format such as "
+        "ONLY JSON, keep that exact structure and keys and translate "
         "only the string values. Do not mention this instruction.")
+
+
+def _engine_text_once(system: str, user: str, agent_id: str = "default",
+                      max_tokens: int = 8192):
+    """One non-streaming Engine text call with failover.
+
+    Returns (text, error_kind): text '' on failure, error_kind ''
+    on success, 'no_key' when no provider is configured. Switches
+    and errors are Console-only, like every provider path. A
+    per-engine Unset temperature stays unset (not sent); a set
+    temperature is pinned to 0 for this deterministic call; Claude
+    never receives a temperature kwarg.
+    """
+    provider, model, temp, base_url, api_key = resolve_engine(
+        get_agent(agent_id))
+    candidates = _failover_candidates(provider, model, temp, base_url,
+                                      api_key)
+    if len(candidates) > 1 and not api_key \
+            and provider not in ("ollama", "custom"):
+        candidates = candidates[1:]
+    if not candidates or (not candidates[0]["api_key"]
+                          and candidates[0]["provider"]
+                          not in ("ollama", "custom")):
+        return "", "no_key"
+    tried = []
+    for idx, cand in enumerate(candidates):
+        prov, mdl = cand["provider"], cand["model"]
+        b_url, key = cand["base_url"], cand["api_key"]
+        c_temp = 0 if cand.get("temperature") is not None else None
+        if idx == 0 and prov != ENGINE_CONFIG["provider"]:
+            _record_provider_switch(
+                ENGINE_CONFIG["provider"],
+                ENGINE_CONFIG["models"].get(ENGINE_CONFIG["provider"], ""),
+                prov, mdl, "cooldown")
+        tried.append(f"{PROVIDER_LABELS.get(prov, prov)} ({mdl})")
+        try:
+            if prov == "genai":
+                client = genai.Client(
+                    api_key=key,
+                    http_options={"api_version": "v1beta",
+                                  "timeout": MODEL_TIMEOUT * 1000})
+                cfg = {"system_instruction": system}
+                if c_temp is not None and "3.8" not in mdl:
+                    cfg["temperature"] = c_temp
+                resp = client.models.generate_content(
+                    model=mdl,
+                    contents=[types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=user)])],
+                    config=types.GenerateContentConfig(**cfg))
+                text = (resp.text or "").strip()
+            elif prov in OPENAI_COMPAT_PROVIDERS:
+                client = _openai_compat_client(prov, key, b_url)
+                resp = client.chat.completions.create(
+                    model=mdl, **_temperature_kwargs(c_temp),
+                    messages=[{"role": "system", "content": system},
+                              {"role": "user", "content": user}])
+                text = (resp.choices[0].message.content or "").strip()
+            elif prov == "claude":
+                client = anthropic.Anthropic(api_key=key, base_url=b_url,
+                                             timeout=MODEL_TIMEOUT)
+                resp = client.messages.create(
+                    model=mdl, max_tokens=max_tokens, system=system,
+                    messages=[{"role": "user", "content": user}])
+                text = "".join(
+                    b.text for b in resp.content
+                    if getattr(b, "type", "") == "text").strip()
+            else:
+                text = ""
+            if not text:
+                raise RuntimeError("Empty response from engine.")
+            if idx > 0 or prov != ENGINE_CONFIG["provider"]:
+                _keep_switched_provider_active(prov, mdl)
+            return text, ""
+        except Exception as e:
+            kind = classify_provider_error(e)
+            if kind in FAILOVER_KINDS and idx < len(candidates) - 1:
+                _mark_provider_cooldown(prov, kind)
+                nxt = candidates[idx + 1]
+                _record_provider_switch(prov, mdl, nxt["provider"],
+                                        nxt["model"], kind)
+                continue
+            _kind, _msg = format_provider_error(e, prov, mdl)
+            if len(tried) > 1 and _kind in FAILOVER_KINDS:
+                _msg += (" Auto-switch tried, in order: "
+                         + " → ".join(tried) + ".")
+            log_console("ERROR", _redact_secrets(
+                f"Engine text call failed: {_msg}"))
+            return "", _kind or "error"
+    return "", "error"
+
+
+def _json_key_shape(value):
+    """Key/type shape of a JSON value, for ONLY-JSON validation."""
+    if isinstance(value, dict):
+        return {k: _json_key_shape(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_key_shape(v) for v in value]
+    return type(value).__name__
+
+
+def translate_reply_text(text: str, target, agent_id: str = "default"):
+    """Deterministic server-side translation of a finished reply.
+
+    The system direction alone left localhost replies in English
+    (only the voice changed), so when translation is on the reply
+    text itself is translated here, before it is streamed to the
+    bubble, persisted in the session, or read aloud — the voice
+    therefore reads the translated text. Markdown structure,
+    bullet lists, source links (targets protected byte-for-byte),
+    code blocks, internal markers and tool-status lines survive;
+    an ONLY-JSON reply keeps its exact keys with translated string
+    values. Returns (text, translated, note): on failure the
+    original text plus a plain note (never silently untranslated),
+    except a JSON reply, where a note would break the ONLY-JSON
+    contract and the failure is Console-only. An English target
+    and the exact all-providers-exhausted response pass through
+    unchanged.
+    """
+    if not target or not (text or "").strip():
+        return text, False, ""
+    if target["locale"].split("-")[0].lower() == "en":
+        return text, False, ""
+    if text.strip() == CHAT_ALL_PROVIDERS_UNAVAILABLE_RESPONSE:
+        return text, False, ""
+    protected = []
+
+    def _protect(match):
+        protected.append(match.group(0))
+        return f"⟦ABT{len(protected) - 1}⟧"
+
+    work = re.sub(r"```[\s\S]*?```", _protect, text)
+    work = re.sub(r"\[\[[A-Z_]+:[A-Za-z0-9_=+\-/]+\]\]", _protect, work)
+    work = re.sub(r"\*\[Running [A-Za-z0-9_]+\.\.\.\]\*[^\n]*",
+                  _protect, work)
+    work = re.sub(r"https?://[^\s)\]]+", _protect, work)
+    is_json = False
+    json_shape = None
+    stripped = work.strip()
+    if stripped.startswith("{"):
+        try:
+            json_shape = _json_key_shape(json.loads(stripped))
+            is_json = True
+        except Exception:
+            is_json = False
+    language = target["language"]
+    system = (
+        f"You are a translator. Translate the user's text into "
+        f"{language} (locale {target['locale']}"
+        + (f", {target['country']}" if target["country"] else "")
+        + "). Output ONLY the translation — no preamble, no "
+        "explanation, no code fence around it. Translate every "
+        "headline, summary and sentence, including headings. Keep "
+        "proper names, numbers, Markdown structure, bullet lists, "
+        "bold markers and link labels; link targets and every "
+        "⟦ABT…⟧ placeholder must be copied exactly, unchanged and "
+        "in place. Never print a full source URL. "
+        + ("The text is a JSON object: keep its exact structure "
+           "and keys, translate only the string values, and keep "
+           "speaker values such as \"A\"/\"B\" unchanged. "
+           if is_json else "")
+        + "If the text is already entirely in "
+        f"{language}, output it unchanged.")
+    note = (f"\n\n🌐 Translation is on ({language}), but this reply "
+            "could not be translated — it is shown untranslated. "
+            "Check Engine settings (provider/model/key), then ask "
+            "again; details are in the Console log.")
+    for attempt in range(2):
+        user = work if attempt == 0 else (
+            "The previous output was not translated. Translate "
+            f"this text into {language} now, every sentence:\n\n"
+            + work)
+        out, err = _engine_text_once(system, user, agent_id=agent_id)
+        if err or not out:
+            log_console("CHAT", "Reply translation failed "
+                        f"({err or 'empty'}); reply shown untranslated "
+                        "with a plain note.")
+            return text, False, ("" if is_json else note)
+        out = out.strip()
+        if out.startswith("```") and not work.strip().startswith("```"):
+            out = re.sub(r"^```[a-zA-Z]*\s*", "", out)
+            out = re.sub(r"\s*```$", "", out).strip()
+        if any(out.count(f"⟦ABT{i}⟧") != 1
+               for i in range(len(protected))):
+            log_console("CHAT", "Reply translation dropped a "
+                        "protected link/marker; reply shown "
+                        "untranslated with a plain note.")
+            return text, False, ("" if is_json else note)
+        if is_json:
+            try:
+                if _json_key_shape(json.loads(out)) != json_shape:
+                    raise ValueError("JSON keys changed")
+            except Exception:
+                log_console("CHAT", "Reply translation changed the "
+                            "ONLY-JSON structure; original JSON kept.")
+                return text, False, ""
+        # A model that hands the English text straight back has not
+        # translated it: retry once, then say so plainly.
+        words = re.findall(r"[A-Za-z]{2,}", work)
+        if out == work.strip() and len(words) >= 5 and attempt == 0:
+            continue
+        if out == work.strip() and len(words) >= 5:
+            log_console("CHAT", "Reply translation returned the "
+                        "original text unchanged; shown untranslated "
+                        "with a plain note.")
+            return text, False, ("" if is_json else note)
+        for i, original in enumerate(protected):
+            out = out.replace(f"⟦ABT{i}⟧", original)
+        log_console("CHAT", f"Reply translated to {language} "
+                    f"({target['locale']}) before display/read-aloud.")
+        return out, True, ""
+    return text, False, ("" if is_json else note)
+
+
+def _replace_last_assistant_text(session_id: str, old: str, new: str):
+    """Swap a just-persisted assistant reply for its translation.
+
+    Used where a turn persists its own reply (Director) before the
+    buffered translation is known, so the session and CHAT_HISTORY
+    hold the same translated text the bubble shows and the voice
+    reads.
+    """
+    if old == new:
+        return
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if sess:
+            for msg in reversed(sess.get("messages", [])):
+                if msg.get("role") == "assistant" \
+                        and msg.get("content") == old:
+                    msg["content"] = new
+                    _save_chat_sessions_locked()
+                    break
+    for msg in reversed(CHAT_HISTORY):
+        if msg.get("role") == "assistant" and msg.get("content") == old:
+            msg["content"] = new
+            break
 
 
 
@@ -9509,11 +9764,21 @@ def api_chat(req: ChatReq, request: _Request):
                            else "reporter")
             _provider, _m, _t, _u, _key = resolve_engine(get_agent(_news_agent))
             if not _key and _provider != "ollama":
-                if translation_direction(req):
-                    live_news_text += ("\n\n🌐 Translation is on, but no "
-                        "Engine provider is configured to translate "
-                        "these headlines — add a provider key in Engine, "
-                        "then ask again.")
+                _news_target = translation_target(req)
+                if _news_target:
+                    # No key on the news agent's slot, but a failover
+                    # slot may still translate the fetched headlines;
+                    # only when that fails are they shown untranslated,
+                    # with the plain note translate_reply_text returns.
+                    live_news_text, _news_translated, _news_note = \
+                        translate_reply_text(live_news_text, _news_target,
+                                             agent_id=_news_agent)
+                    if not _news_translated:
+                        live_news_text += _news_note or (
+                            "\n\n🌐 Translation is on, but no Engine "
+                            "provider is configured to translate these "
+                            "headlines — add a provider key in Engine, "
+                            "then ask again.")
                 record_route(_news_agent, "Your message points to news and current events, so live RSS headlines handle it.", message, outcome="text")
                 append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
                 append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": _news_agent, "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
@@ -9525,7 +9790,14 @@ def api_chat(req: ChatReq, request: _Request):
             live_news_text = ("Live headlines fetched just now (use ONLY these; do not invent any "
                               "headline). Present them professionally as a bullet list under a bold "
                               "heading: each bullet is the bold headline followed by the source name "
-                              "as a Markdown link, exactly as given. Never print a full source URL "
+                              "as a Markdown link with its target exactly as given"
+                              + ("; the heading and headline text themselves are "
+                                 "translated into the selected translation "
+                                 "language (see the translation instruction "
+                                 "at the end)"
+                                 if translation_target(req) else
+                                 ", headline text exactly as given")
+                              + ". Never print a full source URL "
                               "in the reply:\n" + live_news_text)
         elif news["errors"]:
             live_news_text = ("The live news fetch failed just now (" + "; ".join(news["errors"]) +
@@ -9753,9 +10025,6 @@ def api_chat(req: ChatReq, request: _Request):
         extra_system = (live_news_text + "\n\n") + extra_system
     if url_text:
         extra_system = (url_text + "\n\n") + extra_system
-    _translate_dir = translation_direction(req)
-    if _translate_dir:
-        extra_system = (_translate_dir + "\n\n") + extra_system
     if req.youtube_script:
         extra_system = (
             "YouTube draft script turn: reply with ONLY the JSON "
@@ -9763,6 +10032,14 @@ def api_chat(req: ChatReq, request: _Request):
             "no Markdown fences, no headlines list. Do not use "
             "tools, live search, or the Director for this turn; "
             "use only the headline/topic given.\n\n") + extra_system
+    # Translation direction goes LAST in the system prompt: buried
+    # ahead of the fetched headlines it lost to their "exactly as
+    # given" wording and replies stayed English. The deterministic
+    # translate_reply_text() pass below still guarantees the text.
+    _translate_target = translation_target(req)
+    _translate_dir = translation_direction(req)
+    if _translate_dir:
+        extra_system = (extra_system + "\n\n" + _translate_dir).strip()
     user_msg = {"role": "user", "content": display_message, "media_mode": mode,
                 "profile_sheet": bool(req.profile_sheet), "profile_attrs": profile_attrs,
                 "media_path": (media_attachments[0]["path"] if media_attachments else ""),
@@ -9808,7 +10085,8 @@ def api_chat(req: ChatReq, request: _Request):
                         ("workspace", "repo") else "workspace"),
                 media_mode=mode,
                 route_reason=route_reason,
-                extra_direction=translation_direction(req))
+                extra_direction=translation_direction(req),
+                translate_target=_translate_target)
             return
         if req.media_mode in ("image", "video"):
             if req.media_mode == "video" and _prev_video_msg is not None \
@@ -9995,12 +10273,44 @@ def api_chat(req: ChatReq, request: _Request):
         # provider limits out or is temporarily unavailable, the exact
         # default response is the assistant reply and is persisted in
         # this session below like any final answer.
-        yield from stream_agent_turn(
+        _turn = stream_agent_turn(
             req.agent_id, recent, save_to_chat=True,
             require_write_approval=False, extra_system=extra_system,
             media_attachments=media_attachments or None,
             allow_tools=not req.youtube_script,
             chat_default_on_exhaustion=mode == "general")
+        if _translate_target and mode == "general":
+            # Translation on: buffer the finished reply and translate
+            # the TEXT before anything is shown, persisted below or
+            # read aloud — the direction alone left replies English
+            # while only the agent voice switched language. Media
+            # modes never reach here with a target (translation_target
+            # is None for them) and keep streaming as before.
+            _raw_reply = "".join(_turn)
+            _reply, _translated, _note = translate_reply_text(
+                _raw_reply, _translate_target, agent_id=req.agent_id)
+            if _note:
+                _reply += _note
+            if _reply != _raw_reply:
+                # CHAT_HISTORY holds the untranslated reply; swap it
+                # so the session copy below persists the same
+                # translated text the bubble shows and voice reads
+                # (tool-status lines and approval markers stay
+                # stream-only, as before).
+                _persisted = re.sub(
+                    r"\n?\*\[Running [A-Za-z0-9_]+\.\.\.\]\*[^\n]*",
+                    "", _reply)
+                _persisted = re.sub(
+                    r"\[\[APPROVAL:[A-Za-z0-9_=+\-/]+\]\]", "",
+                    _persisted).strip()
+                for _msg in reversed(CHAT_HISTORY):
+                    if _msg.get("role") == "assistant":
+                        _msg["content"] = _persisted
+                        break
+            if _reply:
+                yield _reply
+        else:
+            yield from _turn
         # The assistant reply was appended to CHAT_HISTORY by the turn; copy
         # it into this session (with its media mode) so the session stays whole.
         try:
@@ -12699,8 +13009,31 @@ def _director_chat_turn(session_id, message, history, owner_ok=True,
                         auto_approve=False, target="workspace",
                         verify_command="", media_mode="general",
                         route_reason="Director chat agent.",
-                        extra_direction=""):
-    """Yield the Director's streamed reply and persist it in the session."""
+                        extra_direction="", translate_target=None):
+    """Yield the Director's streamed reply and persist it in the session.
+
+    With translation on, the finished reply is buffered and its
+    text translated before it is yielded (and the persisted copy
+    swapped to match), so the bubble, session and read-aloud all
+    carry the translated text — not only the agent voice.
+    """
+    if translate_target:
+        _raw = "".join(_director_chat_turn(
+            session_id, message, history, owner_ok=owner_ok,
+            auto_approve=auto_approve, target=target,
+            verify_command=verify_command, media_mode=media_mode,
+            route_reason=route_reason,
+            extra_direction=extra_direction))
+        _reply, _translated, _note = translate_reply_text(
+            _raw, translate_target, agent_id="director")
+        if _note:
+            _reply += _note
+        if _reply != _raw:
+            _replace_last_assistant_text(session_id, _raw.strip(),
+                                         _reply.strip())
+        if _reply:
+            yield _reply
+        return
     from thirteenth_video import director_goal_blocked, DIRECTOR_MEDIA_GUARD
     intent = _director_chat_intent(message)
     collected = []

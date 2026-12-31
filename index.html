@@ -2511,12 +2511,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         /* ---- General-chat language translation (below the chat input):
-           replies are translated into the selected country's primary
-           language. Country list is the same every-country list the
-           voice picker uses (flag + country + locale); the pick and
-           on/off persist per device. Server derives the locale from
-           the region and instructs the model; media modes never send
-           it. Clicking a language (or switching translation on)
+           reply TEXT is translated into the selected country's
+           primary language. Country list is the same every-country
+           list the voice picker uses (flag + country + locale); the
+           pick and on/off persist per device. Server derives the
+           locale from the region, instructs the model, and then
+           translates the finished reply server-side before it is
+           shown/saved/read aloud (direction alone left the text
+           English while only the voice switched); media modes
+           never send it. Clicking a language (or switching translation on)
            also changes the agent voice to that language/country --
            same real server voice, gender kept, avatar follows;
            a clone profile keeps its exact sample with the country
@@ -2557,7 +2560,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             sel.disabled = !box.checked;
             const opt = sel.options[sel.selectedIndex];
             if (note) note.textContent = box.checked && opt
-                ? 'Replies translated to ' + (opt.dataset.language || '') +
+                ? 'Reply text translated to ' + (opt.dataset.language || '') +
                   ' (' + (opt.dataset.country || '') +
                   ') — agent voice follows this pick.'
                 : 'Off — replies in the chat language.';

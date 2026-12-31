@@ -807,12 +807,17 @@ says so. Provider failover/quota responses work as in Chat.
 
 Below the General chat input, **🌐 Translate replies** + a country
 picker (every country, flag + language + locale, remembered per
-device) translates General/Director replies into the selected
+device) translates General/Director reply **text** into the selected
 country's primary language — headlines included, Markdown and
 source links intact, strict formats such as ONLY JSON keeping their
-keys with translated values. Media modes never translate. With no
-Engine provider configured, breaking-news headlines are shown
-untranslated with a plain note. Clicking a language (or switching
+keys with translated values. The finished reply is translated
+server-side before it is shown, saved or read aloud (a system
+direction alone left replies in English while only the voice
+switched), so the agent voice reads the translated text; a
+translated reply therefore arrives whole instead of streaming.
+Media modes never translate. With no Engine provider configured
+(or translation otherwise failing), the reply/headlines are shown
+untranslated with a plain note, never silently. Clicking a language (or switching
 translation on) also changes the 🔊 Agent voice to that
 language/country — the same real server voice (exact, or labelled
 nearest/language-only), gender kept, avatar following; a saved
