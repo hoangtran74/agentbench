@@ -93,17 +93,62 @@ callers and app static/relay routes never receive secret configs.
 
 ## Engine provider slots and config files
 
-The Engine tab has one **slot per AI provider**, each with its own API
-key (masked, never shown again), model, and base URL. **Apply & make
+The Engine tab has **11 slots, one per AI provider**, each with its own
+API key (masked, never shown again), model, and base URL. **Apply & make
 active** on a slot saves it and makes it the provider Chat/Director use;
 **↻ Models** fetches that provider's live model list; **Clear key**
-removes its saved key. Slots: Google GenAI (Gemini), OpenAI, Anthropic
-Claude, OpenRouter, Groq, DeepSeek, xAI (Grok), Mistral AI, Together AI, Azure OpenAI, LM Studio (local)
-(model = deployment name, base URL = Azure endpoint), Ollama (local, no
-key), and Custom (any OpenAI-compatible endpoint: base URL + key +
-model). OpenRouter/Groq/DeepSeek/xAI/Mistral/Custom route through the
-OpenAI-compatible client with that slot's base URL; Azure uses the
-AzureOpenAI client; GenAI/Claude use their native SDKs.
+removes its saved key; **Capability details** on each slot expands what
+that provider can do and what Agent Bench uses it for (table below).
+Slots: Google GenAI (Gemini), OpenAI, Anthropic Claude, OpenRouter,
+DeepSeek, xAI (Grok), Mistral AI, Ollama (local, no key), Together AI,
+LM Studio (local, no key), and Custom (any OpenAI-compatible endpoint:
+base URL + optional key + model). OpenRouter/DeepSeek/xAI/Mistral/
+Together/LM Studio/Custom route through the OpenAI-compatible client
+with that slot's base URL; GenAI/Claude use their native SDKs. (Groq and
+Azure OpenAI slots were removed 2026-12-30: a saved config, `.env`
+`ENGINE_PROVIDER`/`ENGINE_FAILOVER_ORDER`, or model profile naming them
+loads safely with a plain Console note and a fallback to a remaining
+provider, and their saved keys are dropped on the next Engine save.
+Azure **Speech** country voices — `AZURE_SPEECH_KEY`/`AZURE_SPEECH_REGION`
+— are a separate speech-only `.env` integration, not an Engine provider,
+and are unaffected.)
+
+### Provider capability details
+
+Every slot also has an expandable **Capability details** section in the
+Engine UI, served from the same server-side metadata
+(`PROVIDER_CAPABILITIES` in `agent_web.py`) this table mirrors. Common to
+every slot: Chat / Director / Story / prompt-refine text with streaming
+chat replies, image attachments sent as vision input, and tool/function
+calling attempted in the provider's format (native for GenAI/Claude,
+OpenAI-format for the rest) — whether vision/tools actually work depends
+on the model in the slot. Context sizes are classes, not exact numbers:
+they vary by model. Auto-failover: quota / rate-limit /
+temporarily-unavailable errors switch to the next configured slot
+(Console-only note); auth/invalid/context errors never switch. Local
+slots (Ollama, LM Studio) join failover only when named in the failover
+order or active.
+
+| Provider | Hosting / API key / base URL | Used in Agent Bench for | Capabilities (general vs wired here) | Context | Failover |
+|---|---|---|---|---|---|
+| Google GenAI (Gemini) | Cloud; key required (`GEMINI_API_KEY`, `GOOGLE_API_KEY` also read); base URL pre-filled | Chat/Director/Story/refine; **image generation + reference editing** (`IMAGE_MODEL`, default `gemini-2.5-flash-image`); **video generation — Veo 3.1, the only video provider** (`VIDEO_MODEL`); speech fallback tier (`SPEECH_MODEL`); reference detection / sheet vision checks | Chat ✓ · vision ✓ · image gen ✓ wired · video gen ✓ wired · TTS ✓ wired (fallback) · embeddings offered, not used · tools ✓ native · streaming ✓ | Large / very large, model-dependent | Eligible |
+| OpenAI | Cloud; key required (`OPENAI_API_KEY`); base URL pre-filled | Chat/Director/Story/refine; **image generation + reference editing, fallback route** (`OPENAI_IMAGE_MODEL`, default `gpt-image-1`) | Chat ✓ · vision ✓ (capable models) · image gen ✓ wired (fallback) · video ✗ not wired (Veo only) · TTS offered, not wired · embeddings offered, not used · tools ✓ · streaming ✓ | Large, model-dependent | Eligible |
+| Anthropic Claude | Cloud; key required (`ANTHROPIC_API_KEY`); base URL pre-filled | Chat/Director/Story/refine (text + vision reasoning) | Chat ✓ · vision ✓ · image gen ✗ · video ✗ · TTS ✗ · embeddings not offered · tools ✓ native · streaming ✓ | Large / very large, model-dependent | Eligible |
+| OpenRouter | Cloud **aggregator** — one key reaches many vendors' models by `vendor/model` id; key required (`OPENROUTER_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision/tools only if the routed model supports them · image/video/TTS not wired here · embeddings not used · streaming ✓. Capabilities, context, price and limits follow the routed model | Entirely routed-model-dependent | Eligible as one slot |
+| DeepSeek | Cloud; key required (`DEEPSEEK_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ (chat + reasoning families) · vision model-dependent (preset chat model is text-focused) · image/video/TTS not wired · embeddings not used · tools model-dependent · streaming ✓ | Large, model-dependent | Eligible |
+| xAI (Grok) | Cloud; key required (`XAI_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision ✓ (capable models) · image gen offered by xAI, not wired · video/TTS not wired · embeddings not used · tools ✓ · streaming ✓. xAI live-search is not wired; Agent Bench search uses its own tools | Large, model-dependent | Eligible |
+| Mistral AI | Cloud; key required (`MISTRAL_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision ✓ (capable models) · image/video/TTS not wired · embeddings offered, not used · tools ✓ · streaming ✓ | Large, model-dependent | Eligible |
+| Ollama (Local) | **Local**, no key; `OLLAMA_BASE_URL` (default `http://host.docker.internal:11434`) | Chat/Director/Story/refine with models you pulled; live list of installed models | Chat ✓ · vision only vision models · image/video/TTS ✗ · local embeddings exist, not used · tools model-dependent · streaming ✓. Speed/quality = your hardware + model size; pull the model first | Model + runtime settings; often smaller by default | **Opt-in** (named in failover order or active) |
+| Together AI | Cloud hosted open-weight models; key required (`TOGETHER_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision only vision models · platform image/embeddings offered, not wired/used · video/TTS not wired · tools model-dependent · streaming ✓. Model ids namespaced (preset `meta-llama/Llama-3.3-70B-Instruct-Turbo`) | Model-dependent | Eligible |
+| LM Studio (Local) | **Local**, no key; `LM_STUDIO_BASE_URL` (default `http://host.docker.internal:1234/v1`) | Chat/Director/Story/refine with the loaded model; live list of loaded models | Chat ✓ · vision only vision-capable loaded models · image/video/TTS ✗ · embedding models can be served, not used · tools model-dependent · streaming ✓. Start LM Studio's server + load a model first; no preset model | Loaded model + LM Studio settings | **Opt-in** (named in failover order or active) |
+| Custom (OpenAI-compatible) | Wherever your endpoint runs; **base URL required** (`CUSTOM_AI_BASE_URL`, no default), key optional (`CUSTOM_AI_API_KEY`), model free text (`CUSTOM_AI_MODEL`) | Chat/Director/Story/refine against any OpenAI-format endpoint (gateway, vLLM, another vendor) | Everything endpoint/model-dependent: chat if it speaks OpenAI chat format; vision/tools/streaming only if endpoint + model support them; image/video/TTS not wired; embeddings not used. Unsupported features surface as plain Console provider errors | Entirely endpoint/model-dependent | Eligible once base URL + model set |
+
+Notes: the slot model is the **chat** model — GenAI image/video/speech
+use their own `IMAGE_MODEL` / `VIDEO_MODEL` / `SPEECH_MODEL`, and media
+generation needs the GenAI key (or OpenAI for images) regardless of
+which slot is active for chat. Choosing a text-only slot as active does
+not change the image/video/TTS routes.
+
 
 **Auto-switch on usage limit / unavailability:** with multiple providers configured, if
 the active provider hits its quota / usage / rate limit or is temporarily
@@ -164,7 +209,7 @@ MODEL_NAME=gemini-3.5-flash-lite
 # --- Provider auto-failover on usage limit (default on) ---
 ENGINE_FAILOVER=true
 LOCAL_MEDIA_FALLBACK=true
-# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,groq,deepseek,xai,mistral,azure,ollama,custom
+# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,deepseek,xai,mistral,ollama,together,lmstudio,custom
 # ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
 # --- Provider API keys (one slot each) ---
@@ -172,14 +217,12 @@ GEMINI_API_KEY=
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 OPENROUTER_API_KEY=
-GROQ_API_KEY=
 DEEPSEEK_API_KEY=
 XAI_API_KEY=
 MISTRAL_API_KEY=
-AZURE_OPENAI_API_KEY=
-AZURE_OPENAI_ENDPOINT=https://YOUR-RESOURCE.openai.azure.com
-# AZURE_OPENAI_API_VERSION=2024-10-21
 OLLAMA_BASE_URL=http://host.docker.internal:11434
+TOGETHER_API_KEY=
+LM_STUDIO_BASE_URL=http://host.docker.internal:1234/v1
 CUSTOM_AI_BASE_URL=https://your-endpoint.example/v1
 CUSTOM_AI_API_KEY=
 CUSTOM_AI_MODEL=your-model-name
@@ -187,10 +230,10 @@ CUSTOM_AI_MODEL=your-model-name
 # --- Optional base-URL overrides ---
 # OPENAI_BASE_URL=https://api.openai.com/v1
 # OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-# GROQ_BASE_URL=https://api.groq.com/openai/v1
 # DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 # XAI_BASE_URL=https://api.x.ai/v1
 # MISTRAL_BASE_URL=https://api.mistral.ai/v1
+# TOGETHER_BASE_URL=https://api.together.xyz/v1
 # GEMINI_BASE_URL=https://generativelanguage.googleapis.com
 # ANTHROPIC_BASE_URL=https://api.anthropic.com
 
@@ -217,12 +260,12 @@ never commit real keys):
     "openai": "gpt-4o-mini",
     "claude": "claude-sonnet-4-5",
     "openrouter": "openai/gpt-4o-mini",
-    "groq": "llama-3.3-70b-versatile",
     "deepseek": "deepseek-chat",
     "xai": "grok-4",
     "mistral": "mistral-large-latest",
-    "azure": "your-deployment-name",
     "ollama": "llama3.1",
+    "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+    "lmstudio": "your-loaded-model-id",
     "custom": "your-model-name"
   },
   "temperature": 0.3,
@@ -233,12 +276,12 @@ never commit real keys):
     "openai": "https://api.openai.com/v1",
     "claude": "https://api.anthropic.com",
     "openrouter": "https://openrouter.ai/api/v1",
-    "groq": "https://api.groq.com/openai/v1",
     "deepseek": "https://api.deepseek.com/v1",
     "xai": "https://api.x.ai/v1",
     "mistral": "https://api.mistral.ai/v1",
-    "azure": "https://YOUR-RESOURCE.openai.azure.com",
     "ollama": "http://host.docker.internal:11434",
+    "together": "https://api.together.xyz/v1",
+    "lmstudio": "http://host.docker.internal:1234/v1",
     "custom": "https://your-endpoint.example/v1"
   },
   "keys": {
@@ -480,8 +523,8 @@ configured in Engine — saved `engine_config.json` (Engine Apply) or its
 `apps/Mark-LVIII/config/api_keys.json` (0600), `gemini_api_key` from the
 Google GenAI slot (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), plus
 `openai_api_key`, `anthropic_api_key`, `openrouter_api_key`,
-`groq_api_key`, `deepseek_api_key`, `xai_api_key`, `mistral_api_key`,
-`azure_openai_api_key` and `custom_ai_api_key` when configured. No key
+`deepseek_api_key`, `xai_api_key`, `mistral_api_key`,
+`together_api_key` and `custom_ai_api_key` when configured. No key
 typing is needed. Manual entry is **GUI-first**: it happens in
 Mark-LVIII's own GUI (INITIALISATION REQUIRED overlay — click its
 GEMINI API KEY field in the streamed window, type/paste, click
@@ -712,7 +755,7 @@ Z) from the live
 catalog. The catalog is the live Edge neural voice list (unofficial,
 online, no key; cached 24h, with a bundled catalog offline). Optional
 **Azure Speech** (`AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` in `.env`,
-distinct from the Azure OpenAI slot) adds its official voices, labelled
+speech-only, not an Engine provider) adds its official voices, labelled
 Azure. Selecting a country voice in 🔊 Agent voice switches to that
 country's real server voice (keeping your current gender — every country
 has both options) and the avatar face/accent follows it; there is no

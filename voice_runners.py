@@ -6,11 +6,44 @@ that receives a request JSON file ({request_json} placeholder) and
 writes a result JSON manifest ({result_json} placeholder, also passed
 in the request). Unconfigured -> None -> plain 503, no substitute.
 """
-import json, os, shlex, subprocess, tempfile
+import importlib.util, json, os, shlex, shutil, subprocess, sys, tempfile
+
+
+def detected_local_runner(kind, workspace):
+    """Honest local detection only: a runner script the user placed at
+    a documented workspace path (speaking this module's request/result
+    JSON contract), an installed package, an executable on PATH, or a
+    non-empty local model dir. Nothing is downloaded or invented, and
+    a bare package/executable is reported, never auto-run with an
+    assumed upstream API."""
+    kind_l = kind.lower()
+    scripts = [os.path.join(workspace, "tools", f"{kind_l}_runner.py"),
+               os.path.join(workspace, "data", "models", kind_l, "runner.py"),
+               os.path.join(workspace, f"{kind_l}_runner.py")]
+    script = next((x for x in scripts if os.path.isfile(x)), None)
+    model_dir = os.path.join(workspace, "data", "models", kind_l)
+    return {
+        "runner_script": script,
+        "package_installed": importlib.util.find_spec(kind_l) is not None,
+        "executable": shutil.which(kind_l),
+        "model_dir": model_dir,
+        "model_dir_present": os.path.isdir(model_dir)
+        and bool(os.listdir(model_dir)),
+    }
 
 
 def _make(kind, clean_env, workspace, log):
     cmd_tmpl = clean_env(f"{kind}_RUNNER_CMD")
+    if not cmd_tmpl:
+        # Auto-configure ONLY a user-placed local runner script that
+        # follows the documented request/result JSON contract above.
+        script = detected_local_runner(kind, workspace)["runner_script"]
+        if script:
+            cmd_tmpl = (shlex.quote(sys.executable) + " "
+                        + shlex.quote(script) + " --request {request_json}")
+            if log:
+                log("AUDIO", f"{kind} runner auto-configured from local "
+                             f"script {script}")
     model_dir = clean_env(f"{kind}_MODEL_DIR") or os.path.join(
         workspace, "data", "models", kind.lower())
     if not cmd_tmpl:

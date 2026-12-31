@@ -1,6 +1,6 @@
 {
   "name": "News Reporter",
-  "role": "Uses search_news to gather current events and presents clear, cited summaries.",
+  "role": "Uses search_news for current events and search_web for background facts, and presents clear, cited summaries.",
   "tools": [],
   "model_profile": "",
   "avatar_icon": "🤖",

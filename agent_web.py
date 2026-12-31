@@ -60,7 +60,7 @@ from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse,
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
-from openai import OpenAI, AzureOpenAI
+from openai import OpenAI
 import anthropic
 from ddgs import DDGS
 import uvicorn
@@ -348,12 +348,17 @@ LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-# Engine provider slots. Every slot has its own API key / model / base URL
-# in Engine; one slot is the active provider. "openai_compat" slots route
-# through the OpenAI client with that slot's base URL (OpenRouter, Groq,
-# DeepSeek, xAI, Mistral and any custom OpenAI-compatible endpoint are all
-# served that way); Azure uses the AzureOpenAI client; GenAI/Claude use
-# their native SDKs; Ollama is local and needs no key.
+# Engine provider slots (11). Every slot has its own API key / model / base
+# URL in Engine; one slot is the active provider. "openai_compat" slots route
+# through the OpenAI client with that slot's base URL (OpenRouter, DeepSeek,
+# xAI, Mistral, Together, LM Studio and any custom OpenAI-compatible endpoint
+# are all served that way); GenAI/Claude use their native SDKs; Ollama and
+# LM Studio are local and need no key. Groq and Azure OpenAI were removed
+# from Engine at Hoang's request (2026-12-30): saved configs / env naming
+# them load safely with a Console note and a fallback (see
+# REMOVED_ENGINE_PROVIDERS below). Azure *Speech* country voices
+# (AZURE_SPEECH_KEY/REGION) are a separate speech-only .env integration,
+# not an Engine provider, and are unaffected.
 PROVIDER_SLOTS = {
     "genai":      {"label": "Google GenAI (Gemini)", "kind": "genai",
                    "env_key": "GEMINI_API_KEY", "env_url": "GEMINI_BASE_URL",
@@ -371,10 +376,6 @@ PROVIDER_SLOTS = {
                    "env_key": "OPENROUTER_API_KEY", "env_url": "OPENROUTER_BASE_URL",
                    "default_url": "https://openrouter.ai/api/v1",
                    "default_model": "openai/gpt-4o-mini", "key_required": True},
-    "groq":       {"label": "Groq", "kind": "openai_compat",
-                   "env_key": "GROQ_API_KEY", "env_url": "GROQ_BASE_URL",
-                   "default_url": "https://api.groq.com/openai/v1",
-                   "default_model": "llama-3.3-70b-versatile", "key_required": True},
     "deepseek":   {"label": "DeepSeek", "kind": "openai_compat",
                    "env_key": "DEEPSEEK_API_KEY", "env_url": "DEEPSEEK_BASE_URL",
                    "default_url": "https://api.deepseek.com/v1",
@@ -387,10 +388,6 @@ PROVIDER_SLOTS = {
                    "env_key": "MISTRAL_API_KEY", "env_url": "MISTRAL_BASE_URL",
                    "default_url": "https://api.mistral.ai/v1",
                    "default_model": "mistral-large-latest", "key_required": True},
-    "azure":      {"label": "Azure OpenAI", "kind": "azure",
-                   "env_key": "AZURE_OPENAI_API_KEY", "env_url": "AZURE_OPENAI_ENDPOINT",
-                   "default_url": "",
-                   "default_model": "", "key_required": True},
     "ollama":     {"label": "Ollama (Local)", "kind": "ollama",
                    "env_key": "", "env_url": "OLLAMA_BASE_URL",
                    "default_url": "http://host.docker.internal:11434",
@@ -408,6 +405,319 @@ PROVIDER_SLOTS = {
                    "default_url": "",
                    "default_model": "", "key_required": False},
 }
+
+# Detailed per-provider capability info, served to the Engine UI (expandable
+# "Capability details" per slot) and mirrored in README's Engine table.
+# One structured place so UI/README stay consistent. "used_in_agent_bench"
+# is grounded in this codebase; "capabilities" separates what the provider
+# generally offers from what is actually wired here. Context is a class,
+# not a precise number: it varies by the model chosen in the slot.
+# Common to every slot: Chat / Director / Story / prompt-refine text with
+# streaming chat replies, image attachments sent as vision input, and
+# tool/function calling attempted in the provider's format (native for
+# GenAI/Claude, OpenAI-format for the rest) -- whether vision/tools work
+# depends on the model in the slot. Failover: quota / rate-limit /
+# temporarily-unavailable errors switch to the next configured slot
+# (Console-only note); auth/invalid/context errors never switch. Local
+# slots (Ollama, LM Studio) join failover only when named in the failover
+# order or active, so a dead local server never masks a real quota error.
+_CHAT = ("Chat, Director, Story and prompt-refine text (streaming replies; "
+         "image attachments as vision input; tool/function calling)")
+PROVIDER_CAPABILITIES = {
+    "genai": {
+        "summary": "Google Gemini via its native SDK. The only slot wired "
+                   "for video generation, and the primary image/TTS route.",
+        "hosting": "Cloud (Google AI Studio / Gemini API)",
+        "api_key": "Required — GEMINI_API_KEY (GOOGLE_API_KEY also read)",
+        "base_url": "Pre-filled; GEMINI_BASE_URL override rarely needed",
+        "used_in_agent_bench": [
+            _CHAT,
+            "Image generation and reference-image editing "
+            "(IMAGE_MODEL, default gemini-2.5-flash-image)",
+            "Video generation — Veo 3.1, the only video provider "
+            "(VIDEO_MODEL, default veo-3.1-generate-preview)",
+            "Speech fallback tier (SPEECH_MODEL, default "
+            "gemini-2.5-flash-preview-tts, labelled simulated accent)",
+            "Reference-image detection and character-sheet vision checks",
+        ],
+        "capabilities": [
+            "Chat/text: yes — multimodal models (text, image, audio, "
+            "video input on capable models)",
+            "Vision/image input: yes",
+            "Image generation: yes (wired here)",
+            "Video generation: yes, Veo (wired here)",
+            "TTS/speech: yes (wired here as a fallback tier)",
+            "Embeddings: offered by Google, not used in Agent Bench",
+            "Tool/function calling: yes, native format",
+            "Streaming: yes",
+        ],
+        "context": "Large / very large class, model-dependent",
+        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "notes": "Chat, image, video and speech use separate models — "
+                 "the slot model is the chat model; media models come "
+                 "from IMAGE_MODEL / VIDEO_MODEL / SPEECH_MODEL. Media "
+                 "generation needs this key (or OpenAI for images) "
+                 "regardless of which slot is active for chat.",
+    },
+    "openai": {
+        "summary": "OpenAI via the OpenAI client. Chat plus the image "
+                   "generation fallback route.",
+        "hosting": "Cloud (OpenAI API)",
+        "api_key": "Required — OPENAI_API_KEY",
+        "base_url": "Pre-filled; OPENAI_BASE_URL override optional",
+        "used_in_agent_bench": [
+            _CHAT,
+            "Image generation and reference-image editing, fallback "
+            "route (OPENAI_IMAGE_MODEL, default gpt-image-1)",
+        ],
+        "capabilities": [
+            "Chat/text: yes",
+            "Vision/image input: yes on vision-capable models",
+            "Image generation: yes (wired here as fallback)",
+            "Video generation: not wired in Agent Bench (Veo/GenAI only)",
+            "TTS/speech: offered by OpenAI, not wired here — speech uses "
+            "Edge/Azure Speech voices, voice profiles, or GenAI",
+            "Embeddings: offered by OpenAI, not used in Agent Bench",
+            "Tool/function calling: yes",
+            "Streaming: yes",
+        ],
+        "context": "Large class, model-dependent",
+        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "notes": "Model list fetch is filtered to GPT/o-series chat "
+                 "models. Image route is used when GenAI is unavailable "
+                 "or OpenAI is the active slot.",
+    },
+    "claude": {
+        "summary": "Anthropic Claude via its native SDK. Text + vision "
+                   "reasoning slot; no media generation.",
+        "hosting": "Cloud (Anthropic API)",
+        "api_key": "Required — ANTHROPIC_API_KEY",
+        "base_url": "Pre-filled; ANTHROPIC_BASE_URL override optional",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes",
+            "Vision/image input: yes",
+            "Image generation: no (Claude does not generate images)",
+            "Video generation: no",
+            "TTS/speech: no",
+            "Embeddings: not offered by Anthropic; not used here",
+            "Tool/function calling: yes, native format",
+            "Streaming: yes",
+        ],
+        "context": "Large / very large class, model-dependent",
+        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "notes": "Strong long-document/coding slot. Choosing Claude as "
+                 "active chat provider does not change image/video/TTS "
+                 "routes, which stay GenAI/OpenAI/local.",
+    },
+    "openrouter": {
+        "summary": "Aggregator: one key and base URL reach many vendors' "
+                   "models, selected by a vendor/model id.",
+        "hosting": "Cloud aggregator (routes to third-party providers)",
+        "api_key": "Required — OPENROUTER_API_KEY",
+        "base_url": "Pre-filled; OPENROUTER_BASE_URL override optional",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes, model chosen by vendor/model id "
+            "(e.g. openai/gpt-4o-mini)",
+            "Vision/image input: only if the routed model supports it",
+            "Image generation: not wired here, even for routed models "
+            "that offer it",
+            "Video generation: not wired here",
+            "TTS/speech: not wired here",
+            "Embeddings: not used in Agent Bench",
+            "Tool/function calling: if the routed model/provider "
+            "supports it",
+            "Streaming: yes",
+        ],
+        "context": "Entirely model-dependent (set by the routed model)",
+        "failover": "Eligible as one slot (quota/rate-limit/unavailable "
+                    "switch); routing inside OpenRouter is separate",
+        "notes": "Capabilities, context, price and limits follow the "
+                 "routed model, not OpenRouter itself — check the model "
+                 "page before relying on vision/tools.",
+    },
+    "deepseek": {
+        "summary": "DeepSeek chat/reasoning models via the "
+                   "OpenAI-compatible client.",
+        "hosting": "Cloud (DeepSeek API)",
+        "api_key": "Required — DEEPSEEK_API_KEY",
+        "base_url": "Pre-filled; DEEPSEEK_BASE_URL override optional",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes (chat and reasoning model families)",
+            "Vision/image input: model-dependent; the preset chat model "
+            "is text-focused, so attachments may be ignored/refused",
+            "Image generation: not wired here",
+            "Video generation: not wired here",
+            "TTS/speech: not wired here",
+            "Embeddings: not used in Agent Bench",
+            "Tool/function calling: model-dependent",
+            "Streaming: yes",
+        ],
+        "context": "Large class, model-dependent",
+        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "notes": "Reasoning variants may not accept every chat "
+                 "parameter (e.g. temperature/tools) — errors are "
+                 "reported plainly in Console and do not switch provider.",
+    },
+    "xai": {
+        "summary": "xAI Grok models via the OpenAI-compatible client.",
+        "hosting": "Cloud (xAI API)",
+        "api_key": "Required — XAI_API_KEY",
+        "base_url": "Pre-filled; XAI_BASE_URL override optional",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes",
+            "Vision/image input: yes on vision-capable Grok models",
+            "Image generation: offered by xAI, not wired here",
+            "Video generation: not wired here",
+            "TTS/speech: not wired here",
+            "Embeddings: not used in Agent Bench",
+            "Tool/function calling: yes on capable models",
+            "Streaming: yes",
+        ],
+        "context": "Large class, model-dependent",
+        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "notes": "Live-search features of the xAI API are not wired; "
+                 "Agent Bench internet search uses its own tools.",
+    },
+    "mistral": {
+        "summary": "Mistral AI models (incl. vision-capable families) "
+                   "via the OpenAI-compatible client.",
+        "hosting": "Cloud (Mistral API)",
+        "api_key": "Required — MISTRAL_API_KEY",
+        "base_url": "Pre-filled; MISTRAL_BASE_URL override optional",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes",
+            "Vision/image input: yes on vision-capable models",
+            "Image generation: not wired here",
+            "Video generation: not wired here",
+            "TTS/speech: not wired here",
+            "Embeddings: offered by Mistral, not used in Agent Bench",
+            "Tool/function calling: yes on capable models",
+            "Streaming: yes",
+        ],
+        "context": "Large class, model-dependent",
+        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "notes": "Some Mistral models are also downloadable for local "
+                 "use via Ollama/LM Studio — this slot is the hosted API.",
+    },
+    "ollama": {
+        "summary": "Local models served by Ollama on your own machine. "
+                   "No key, no cloud, works offline once models are pulled.",
+        "hosting": "Local (your machine / LAN)",
+        "api_key": "None — local server",
+        "base_url": "OLLAMA_BASE_URL, default "
+                    "http://host.docker.internal:11434 (host from Docker)",
+        "used_in_agent_bench": [
+            _CHAT,
+            "Live model list from the local server (pulled models)",
+        ],
+        "capabilities": [
+            "Chat/text: yes, whichever model you pulled",
+            "Vision/image input: only vision models (e.g. llava-class)",
+            "Image generation: no (not a diffusion server)",
+            "Video generation: no",
+            "TTS/speech: no",
+            "Embeddings: local embedding models exist, not used here",
+            "Tool/function calling: model-dependent",
+            "Streaming: yes",
+        ],
+        "context": "Set by the model and Ollama runtime settings; "
+                   "often smaller than cloud slots by default",
+        "failover": "Opt-in only — joins when named in the failover "
+                    "order or active (a stopped local server must not "
+                    "mask a real cloud quota error)",
+        "notes": "Speed/quality depend on your hardware and model size. "
+                 "The model must be pulled first (ollama pull <model>); "
+                 "↻ Models lists what is installed.",
+    },
+    "together": {
+        "summary": "Together AI: hosted open-weight models via the "
+                   "OpenAI-compatible client.",
+        "hosting": "Cloud (Together AI API)",
+        "api_key": "Required — TOGETHER_API_KEY",
+        "base_url": "Pre-filled; TOGETHER_BASE_URL override optional",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes, many open-weight model families",
+            "Vision/image input: only vision-capable models",
+            "Image generation: offered on the platform, not wired here",
+            "Video generation: not wired here",
+            "TTS/speech: not wired here",
+            "Embeddings: offered on the platform, not used here",
+            "Tool/function calling: model-dependent",
+            "Streaming: yes",
+        ],
+        "context": "Model-dependent (open-weight model chosen)",
+        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "notes": "Model ids are namespaced (e.g. "
+                 "meta-llama/Llama-3.3-70B-Instruct-Turbo, the preset).",
+    },
+    "lmstudio": {
+        "summary": "Local models served by LM Studio's OpenAI-compatible "
+                   "server on your own machine. No key.",
+        "hosting": "Local (your machine / LAN)",
+        "api_key": "None — local server",
+        "base_url": "LM_STUDIO_BASE_URL, default "
+                    "http://host.docker.internal:1234/v1 (host from Docker)",
+        "used_in_agent_bench": [
+            _CHAT,
+            "Live model list from the local server (loaded models)",
+        ],
+        "capabilities": [
+            "Chat/text: yes, whichever model is loaded",
+            "Vision/image input: only vision-capable loaded models",
+            "Image generation: no",
+            "Video generation: no",
+            "TTS/speech: no",
+            "Embeddings: LM Studio can serve embedding models, not "
+            "used here",
+            "Tool/function calling: model-dependent",
+            "Streaming: yes",
+        ],
+        "context": "Set by the loaded model and LM Studio settings",
+        "failover": "Opt-in only — joins when named in the failover "
+                    "order or active",
+        "notes": "Start LM Studio's local server and load a model first; "
+                 "the slot model must match the loaded model id "
+                 "(↻ Models lists it). No preset model — blank until set.",
+    },
+    "custom": {
+        "summary": "Any OpenAI-compatible endpoint you point it at "
+                   "(self-hosted gateway, vLLM, another vendor, …).",
+        "hosting": "Wherever your endpoint runs (cloud or local)",
+        "api_key": "Optional — CUSTOM_AI_API_KEY if your endpoint needs one",
+        "base_url": "Required — CUSTOM_AI_BASE_URL (no default); "
+                    "CUSTOM_AI_MODEL sets the model from .env",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes if the endpoint speaks OpenAI chat format",
+            "Vision/image input: only if endpoint + model support "
+            "image_url content",
+            "Image generation: not wired here",
+            "Video generation: not wired here",
+            "TTS/speech: not wired here",
+            "Embeddings: not used in Agent Bench",
+            "Tool/function calling: only if endpoint + model support it",
+            "Streaming: attempted; endpoint must support SSE streaming",
+        ],
+        "context": "Entirely endpoint/model-dependent",
+        "failover": "Eligible once base URL + model are set "
+                    "(quota/rate-limit/unavailable switch)",
+        "notes": "Agent Bench cannot verify what a custom endpoint "
+                 "supports — unsupported vision/tools/streaming surface "
+                 "as plain provider errors in Console.",
+    },
+}
+# Providers removed from Engine: named in an old saved config, .env, or
+# model profile they are ignored with a Console note, never a crash, and
+# their saved keys are dropped on the next Engine save (never echoed).
+REMOVED_ENGINE_PROVIDERS = ("groq", "azure")
+_ENGINE_MIGRATION_NOTES = []
+
 VALID_PROVIDERS = tuple(PROVIDER_SLOTS)
 OPENAI_COMPAT_PROVIDERS = tuple(
     k for k, v in PROVIDER_SLOTS.items() if v["kind"] in ("openai_compat", "ollama"))
@@ -468,6 +778,7 @@ VIDEO_CAMERA_RANGES = {
     "extreme-long": "extreme long range from the subject",
 }
 VIDEO_CAMERA_ZOOMS = {
+    "auto": "auto zoom, chosen to suit the subject and scene",
     "none": "no zoom, camera distance stays fixed",
     "slow-in": "slow smooth zoom in",
     "slow-out": "slow smooth zoom out",
@@ -476,7 +787,7 @@ VIDEO_CAMERA_ZOOMS = {
 }
 DEFAULT_VIDEO_OPTIONS = {"length": "short", "quality": "standard", "view": "landscape",
                          "camera_angle": "auto", "camera_view": "auto",
-                         "camera_range": "medium", "camera_zoom": "none",
+                         "camera_range": "auto", "camera_zoom": "none",
                          "camera_zoom_framing": 1}
 # Image camera direction mirrors Video's angle/view/range; zoom is the
 # still-photo focal framing (a still has no slow/fast zoom motion).
@@ -489,7 +800,7 @@ IMAGE_CAMERA_ZOOMS = {
     "super-telephoto-5x": "5x super-telephoto zoom, very compressed perspective",
 }
 DEFAULT_IMAGE_OPTIONS = {"camera_angle": "auto", "camera_view": "auto",
-                         "camera_range": "medium", "camera_zoom": "1"}
+                         "camera_range": "auto", "camera_zoom": "1"}
 
 # Chat attachments: at most 5 files, 6 MB each.
 MAX_CHAT_ATTACHMENTS = 5
@@ -590,7 +901,7 @@ VIDEO_JOBS_LOCK = threading.Lock()
 
 # Video generation provider. Only "genai" (Gemini Veo image-to-video) is
 # implemented; it is key-gated on GEMINI_API_KEY and model-gated on
-# VIDEO_MODEL (default veo-3.0-generate-001). No key is ever hard-coded:
+# VIDEO_MODEL (default veo-3.1-generate-preview, Veo 3.1). No key is ever hard-coded:
 # without a configured provider/key the job fails closed with an
 # explanation instead of producing a fake video.
 # (Assigned below, after clean_env is defined.)
@@ -604,7 +915,7 @@ def clean_env(key: str, default: str = "") -> str:
 
 
 VIDEO_PROVIDER = clean_env("VIDEO_PROVIDER", "genai")
-VIDEO_MODEL = clean_env("VIDEO_MODEL", "veo-3.0-generate-001")
+VIDEO_MODEL = clean_env("VIDEO_MODEL", "veo-3.1-generate-preview")
 
 
 try:
@@ -614,7 +925,7 @@ except Exception:
 APP_PORTS = list(range(_lo, _hi + 1))
 
 ENGINE_CONFIG = {
-    "provider": clean_env("ENGINE_PROVIDER", "genai"),
+    "provider": clean_env("ENGINE_PROVIDER", "genai").lower(),
     "model": clean_env("MODEL_NAME", "gemini-3.5-flash-lite"),
     "temperature": 0.3,
     # Per-slot key / base URL / model. Env vars seed each slot and win
@@ -644,6 +955,14 @@ ENGINE_CONFIG = {
         if clean_env("ENGINE_FAILOVER_COOLDOWN_SECONDS", "300").isdigit()
         else 300,
 }
+_removed_in_order = [p.strip().lower() for p in
+                     clean_env("ENGINE_FAILOVER_ORDER").split(",")
+                     if p.strip().lower() in REMOVED_ENGINE_PROVIDERS]
+if _removed_in_order:
+    _ENGINE_MIGRATION_NOTES.append(
+        "ENGINE_FAILOVER_ORDER named removed provider(s) "
+        + ", ".join(sorted(set(_removed_in_order)))
+        + "; ignored (Groq and Azure OpenAI were removed from Engine).")
 ENGINE_CONFIG["keys"]["ollama"] = "ollama"  # local, no real key needed
 ENGINE_CONFIG["keys"]["lmstudio"] = "lm-studio"  # local, no real key needed
 if not ENGINE_CONFIG["keys"].get("genai") and clean_env("GOOGLE_API_KEY"):
@@ -653,6 +972,11 @@ if not ENGINE_CONFIG["keys"].get("custom") and clean_env("CUSTOM_API_KEY"):
 if clean_env("CUSTOM_AI_MODEL"):
     ENGINE_CONFIG["models"]["custom"] = clean_env("CUSTOM_AI_MODEL")
 if ENGINE_CONFIG["provider"] not in VALID_PROVIDERS:
+    _ENGINE_MIGRATION_NOTES.append(
+        f"ENGINE_PROVIDER={ENGINE_CONFIG['provider']} is not an Engine "
+        f"provider any more (Groq and Azure OpenAI were removed); "
+        f"falling back to genai. Set ENGINE_PROVIDER to one of: "
+        + ", ".join(VALID_PROVIDERS) + ".")
     ENGINE_CONFIG["provider"] = "genai"
 if clean_env("MODEL_NAME") or ENGINE_CONFIG["provider"] == "genai":
     ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
@@ -677,8 +1001,10 @@ def _load_saved_engine_config():
     if not isinstance(saved, dict):
         return
     # Precedence: environment variables win over this saved file.
-    if saved.get("provider") in VALID_PROVIDERS and not clean_env("ENGINE_PROVIDER"):
-        ENGINE_CONFIG["provider"] = saved["provider"]
+    saved_provider = str(saved.get("provider") or "").strip().lower()
+    removed_saved_provider = saved_provider in REMOVED_ENGINE_PROVIDERS
+    if saved_provider in VALID_PROVIDERS and not clean_env("ENGINE_PROVIDER"):
+        ENGINE_CONFIG["provider"] = saved_provider
     if isinstance(saved.get("temperature"), (int, float)):
         ENGINE_CONFIG["temperature"] = float(saved["temperature"])
     if isinstance(saved.get("failover_enabled"), bool) \
@@ -692,6 +1018,14 @@ def _load_saved_engine_config():
         ENGINE_CONFIG["failover_order"] = [
             str(p).strip().lower() for p in saved["failover_order"]
             if str(p).strip().lower() in VALID_PROVIDERS]
+        _gone = sorted({str(p).strip().lower()
+                        for p in saved["failover_order"]
+                        if str(p).strip().lower()
+                        in REMOVED_ENGINE_PROVIDERS})
+        if _gone:
+            _ENGINE_MIGRATION_NOTES.append(
+                "Saved failover order named removed provider(s) "
+                + ", ".join(_gone) + "; ignored.")
     for prov, url in (saved.get("urls") or {}).items():
         slot = PROVIDER_SLOTS.get(prov)
         if slot and url and not clean_env(slot["env_url"]):
@@ -702,12 +1036,47 @@ def _load_saved_engine_config():
     if clean_env("CUSTOM_AI_MODEL"):
         ENGINE_CONFIG["models"]["custom"] = clean_env("CUSTOM_AI_MODEL")
     # Legacy single-model files: "model" was the active provider's model.
-    if saved.get("model"):
+    # Never carry a removed provider's model onto the fallback slot.
+    if saved.get("model") and not removed_saved_provider:
         ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = str(saved["model"])
     for prov, key in (saved.get("keys") or {}).items():
         slot = PROVIDER_SLOTS.get(prov)
         if slot and slot["env_key"] and key and not clean_env(slot["env_key"]):
             ENGINE_CONFIG["keys"][prov] = str(key)
+    _gone_saved = sorted(
+        {str(p).strip().lower()
+         for section in ("keys", "models", "urls")
+         for p in (saved.get(section) or {})
+         if str(p).strip().lower() in REMOVED_ENGINE_PROVIDERS}
+        | ({saved_provider} if removed_saved_provider else set()))
+    if _gone_saved:
+        _ENGINE_MIGRATION_NOTES.append(
+            "Saved Engine settings named removed provider(s) "
+            + ", ".join(_gone_saved)
+            + " (Groq and Azure OpenAI were removed from Engine); "
+              "their saved key/model/URL are ignored and dropped on "
+              "the next Engine save. Azure Speech country voices "
+              "(AZURE_SPEECH_KEY/REGION) are separate and unaffected.")
+    if removed_saved_provider and not clean_env("ENGINE_PROVIDER"):
+        # Sensible fallback: first slot (slot order) that can actually
+        # be called, else genai (the default) with its preset model.
+        # Local slots are excluded: their preset model/URL exist whether
+        # or not the local server runs (same opt-in rule as failover).
+        for prov in VALID_PROVIDERS:
+            if prov in ("ollama", "lmstudio"):
+                continue
+            if (ENGINE_CONFIG["models"].get(prov) or "").strip() and (
+                    ENGINE_CONFIG["keys"].get(prov)
+                    or prov == "custom") and (
+                    prov != "custom" or ENGINE_CONFIG["urls"].get(prov)):
+                ENGINE_CONFIG["provider"] = prov
+                break
+        else:
+            ENGINE_CONFIG["provider"] = "genai"
+        _ENGINE_MIGRATION_NOTES.append(
+            f"Active provider was {saved_provider} (removed); now "
+            f"{ENGINE_CONFIG['provider']}. Pick another slot in Engine "
+            "and Apply to change it.")
     ENGINE_CONFIG["model"] = (clean_env("MODEL_NAME")
                               or ENGINE_CONFIG["models"].get(ENGINE_CONFIG["provider"], ""))
     ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
@@ -720,14 +1089,19 @@ def _save_engine_config_file() -> bool:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"provider": ENGINE_CONFIG["provider"],
                        "model": ENGINE_CONFIG["model"],
-                       "models": ENGINE_CONFIG["models"],
+                       "models": {k: v for k, v in
+                                  ENGINE_CONFIG["models"].items()
+                                  if k in VALID_PROVIDERS},
                        "temperature": ENGINE_CONFIG["temperature"],
                        "failover_enabled": ENGINE_CONFIG["failover_enabled"],
                        "local_fallback_enabled": ENGINE_CONFIG.get("local_fallback_enabled", True),
                        "failover_order": ENGINE_CONFIG["failover_order"],
-                       "urls": ENGINE_CONFIG["urls"],
+                       "urls": {k: v for k, v in
+                                ENGINE_CONFIG["urls"].items()
+                                if k in VALID_PROVIDERS},
                        "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
-                                if k not in ("ollama", "lmstudio") and v}}, f)
+                                if k in VALID_PROVIDERS
+                                and k not in ("ollama", "lmstudio") and v}}, f)
         os.replace(tmp, ENGINE_CONFIG_PATH)
         try:
             os.chmod(ENGINE_CONFIG_PATH, 0o600)
@@ -942,7 +1316,13 @@ def append_session_message(session_id: str, msg: dict):
         # user message exists — e.g. a session emptied and reused for a
         # new topic takes the NEW request's title, not the old topic's.
         if msg.get("role") == "user" and msg.get("content") and not sess.get("title_locked"):
-            if not any(m.get("role") == "user" for m in sess.get("messages", [])):
+            if sess.get("title_cleared"):
+                # Title was cleared back to 'New chat' + unlocked: the
+                # next request auto-titles the session again.
+                sess["title"] = _session_title_from(msg["content"])
+                sess["title_cleared"] = False
+                sess["title_from_clear"] = True
+            elif not any(m.get("role") == "user" for m in sess.get("messages", [])):
                 sess["title"] = _session_title_from(msg["content"])
         sess.setdefault("messages", []).append(msg)
         sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
@@ -1175,6 +1555,14 @@ def _session_display_title(sess: dict) -> str:
     one; an empty unlocked session shows 'New chat'."""
     if sess.get("title_locked") and (sess.get("title") or "").strip():
         return sess["title"]
+    if sess.get("title_cleared"):
+        # Clearing the title resets it to 'New chat' (unlocked) until
+        # the next request auto-titles it again.
+        return "New chat"
+    if sess.get("title_from_clear") and (sess.get("title") or "").strip():
+        # Auto title taken from the first request after a clear; the
+        # older first request must not override it.
+        return sess["title"]
     for m in sess.get("messages", []):
         if m.get("role") == "user" and (m.get("content") or "").strip():
             return _session_title_from(m["content"])
@@ -1396,6 +1784,99 @@ def ensure_image_profile_folder() -> str:
         return fid
 
 
+VOICE_PROFILE_FOLDER_ID = "voice-profile-folder"
+VOICE_PROFILE_FOLDER_NAME = "Voice Profile"  # UI prefixes the folder emoji
+
+
+def ensure_voice_profile_folder() -> str:
+    """The ONE pinned Files -> Audio folder voice profiles/styles live in.
+    Adopts an existing audio folder already named Voice Profile;
+    otherwise creates the pinned folder (never renames/deletes it)."""
+    with MEDIA_FOLDERS_LOCK:
+        for f in MEDIA_FOLDERS:
+            if f.get("id") == VOICE_PROFILE_FOLDER_ID:
+                f["kind"] = "audio"
+                f["pinned"] = True
+                return f["id"]
+        for f in MEDIA_FOLDERS:
+            if f.get("kind") == "audio" and re.fullmatch(
+                    r"(?:\U0001F4C1\s*)?voice profile",
+                    (f.get("name") or "").strip(), re.I):
+                f["pinned"] = True
+                f["is_voice_profile_folder"] = 1
+                _save_media_folders_locked()
+                return f["id"]
+        MEDIA_FOLDERS.append({"id": VOICE_PROFILE_FOLDER_ID,
+                              "name": VOICE_PROFILE_FOLDER_NAME,
+                              "kind": "audio", "pinned": True,
+                              "is_voice_profile_folder": 1})
+        _save_media_folders_locked()
+        return VOICE_PROFILE_FOLDER_ID
+
+
+def assign_voice_profile_folder(profile_id: str,
+                                only_if_unfiled: bool = False) -> str:
+    """File a voice profile/style in the pinned Voice Profile folder.
+    With only_if_unfiled, a profile the user filed in another Audio
+    folder stays exactly where they put it."""
+    fid = ensure_voice_profile_folder()
+    if not profile_id:
+        return fid
+    with MEDIA_FOLDERS_LOCK:
+        key = _media_folder_key("audio", "voice_profile", profile_id)
+        if only_if_unfiled and MEDIA_ASSIGNMENTS.get(key):
+            return MEDIA_ASSIGNMENTS[key]
+        MEDIA_ASSIGNMENTS[key] = fid
+        _save_media_folders_locked()
+    return fid
+
+
+def gather_unfiled_voice_profiles(profiles=None) -> str:
+    """Gather existing unfiled voice profiles/styles into the pinned
+    Voice Profile folder on list load; user-filed items elsewhere are
+    never moved."""
+    fid = ensure_voice_profile_folder()
+    if profiles is None:
+        profiles = load_voice_profiles()
+    with MEDIA_FOLDERS_LOCK:
+        changed = False
+        for prof in profiles:
+            pid = prof.get("id") if isinstance(prof, dict) else None
+            if pid and not MEDIA_ASSIGNMENTS.get(
+                    _media_folder_key("audio", "voice_profile", pid)):
+                MEDIA_ASSIGNMENTS[_media_folder_key(
+                    "audio", "voice_profile", pid)] = fid
+                changed = True
+        if changed:
+            _save_media_folders_locked()
+    return fid
+
+
+def unmap_voice_profile_from_sheets(profile_id: str) -> list:
+    """Deleting a voice profile/style unmaps every profile sheet using
+    it (back to None). Returns the sheet keys unmapped."""
+    mpath = safe_path("data/profile_sheet_audio.json")
+    try:
+        with open(mpath, encoding="utf-8") as f:
+            mappings = json.load(f)
+        if not isinstance(mappings, dict):
+            mappings = {}
+    except Exception:
+        return []
+    hits = [k for k, v in mappings.items() if v == profile_id]
+    if hits:
+        for k in hits:
+            mappings.pop(k, None)
+        os.makedirs(os.path.dirname(mpath), exist_ok=True)
+        tmp = mpath + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(mappings, f, indent=2)
+        os.replace(tmp, mpath)
+        log_console("AUDIO", f"Unmapped {len(hits)} profile sheet(s) from "
+                             f"deleted voice profile {profile_id}")
+    return hits
+
+
 def profile_folder_character_sheets() -> list:
     """Sheets Video may offer/use: only those filed in the profile
     folder. Moving a sheet in/out in Files -> Images curates this."""
@@ -1464,12 +1945,17 @@ def _load_movies():
 # surviving message (or a voice profile) still references.
 def _message_file_refs(msg: dict) -> set:
     refs = set()
-    for key in ("media_path", "video_path", "last_frame_path"):
+    for key in ("media_path", "video_path", "last_frame_path",
+                "narration_audio_path"):
         p = (msg.get(key) or "").strip()
         if p:
             refs.add(p)
     for r in msg.get("ref_images") or []:
         p = (r.get("path") or "").strip() if isinstance(r, dict) else ""
+        if p:
+            refs.add(p)
+    for seg in msg.get("narration_segments") or []:
+        p = (seg.get("path") or "").strip() if isinstance(seg, dict) else ""
         if p:
             refs.add(p)
     for a in msg.get("attachments") or []:
@@ -1624,7 +2110,56 @@ def fetch_url_text(url: str) -> dict:
         return {"error": f"Could not fetch that URL: {e}"}
 
 
-HEADLINE_RE = re.compile(r"\b(headlines?|top\s+\d+|breaking news|today'?s news|latest news)\b", re.I)
+HEADLINE_RE = re.compile(
+    r"\b(headlines?|top\s+\d+|today'?s news|"
+    r"(?:latest|breaking)\s+(?:[\w'-]+\s+){0,3}news)\b", re.I)
+
+
+def _news_topic_from_message(message: str) -> str:
+    """Topic a headline request asks about, '' for general top stories.
+
+    "breaking news about AI" -> "AI"; "latest news on Ukraine" ->
+    "Ukraine"; "top 10 headlines" / "today's news" -> "".
+    """
+    text = re.sub(r"\s+", " ", (message or "").strip()).strip("?.! ")
+    m = re.search(
+        r"\b(?:headlines?|breaking news|latest news|today'?s news|news)"
+        r"\s+(?:about|on|for|regarding|concerning|in)\s+(.+)$",
+        text, re.I)
+    topic = m.group(1) if m else ""
+    if not topic:
+        # Leading topic: "latest AI news", "AI breaking news",
+        # "Ukraine headlines". Filler openers are not topics.
+        m = re.match(
+            r"^(?:what(?:'s| is) the\s+)?(?:latest|breaking|top\s+\d+)\s+"
+            r"(.+?)\s+(?:headlines?|news)$", text, re.I) or re.match(
+            r"^(.+?)\s+(?:breaking news|latest news|headlines?)$", text, re.I)
+        if m and not re.search(r"\b(news|headlines?)\b", m.group(1), re.I) \
+                and not re.match(r"(show|give|tell|list|get|fetch|what|"
+                                 r"please|the|today'?s|top|latest|breaking)\b",
+                                 m.group(1), re.I):
+            topic = m.group(1)
+    topic = re.sub(r"\s+(today|now|please)$", "", topic.strip("?.! "), flags=re.I)
+    if topic.lower() in ("today", "now", "the world", "world"):
+        topic = ""
+    return topic
+
+
+def live_news_request(media_mode: str, message: str):
+    """RSS breaking-news gate for Chat.
+
+    Returns None when the turn must not fetch RSS, else the topic to
+    pass to fetch_live_news ('' = top stories). Only the Chat
+    Auto-detect / General pills qualify; image/video/audio/story and
+    director media turns never trigger a headline fetch.
+    """
+    if (media_mode or "auto").strip().lower() not in ("auto", "general", ""):
+        return None
+    if not HEADLINE_RE.search(message or ""):
+        return None
+    return _news_topic_from_message(message)
+
+
 URL_RE = re.compile(r"https?://\S+")
 
 
@@ -1637,6 +2172,8 @@ def log_console(source: str, message: str):
 
 if _WORKSPACE_SEED_NOTICE:
     log_console("WORKSPACE", _WORKSPACE_SEED_NOTICE)
+for _note in _ENGINE_MIGRATION_NOTES:
+    log_console("ENGINE", _note)
 
 
 # ---------------------------------------------------------------------------
@@ -1837,9 +2374,6 @@ def _provider_configured(prov: str) -> bool:
         return bool(ENGINE_CONFIG["urls"].get(prov))
     if prov == "custom":
         return bool(ENGINE_CONFIG["urls"].get(prov))
-    if prov == "azure":
-        return bool(ENGINE_CONFIG["keys"].get(prov)
-                    and ENGINE_CONFIG["urls"].get(prov))
     return bool(ENGINE_CONFIG["keys"].get(prov))
 
 
@@ -2030,7 +2564,7 @@ def _local_image_bytes(prompt, refs=None):
 DEFAULT_AGENTS = {
     "default": {
         "name": "General Assistant",
-        "role": "Helpful hybrid AI assistant with access to local workspace files and live web news."
+        "role": "Helpful hybrid AI assistant with access to local workspace files, live web search (search_web) and live news (search_news)."
     },
     "analyst": {
         "name": "File Analyst",
@@ -2038,7 +2572,7 @@ DEFAULT_AGENTS = {
     },
     "reporter": {
         "name": "News Reporter",
-        "role": "Uses search_news to gather current events and presents clear, cited summaries."
+        "role": "Uses search_news for current events and search_web for background facts, and presents clear, cited summaries."
     },
     "director": {
         "name": "Director",
@@ -2064,7 +2598,7 @@ DEFAULT_AGENTS = {
     },
     "internet_access_agent": {
         "name": "Internet Access Agent",
-        "role": "Uses live web access for internet requests with sources."
+        "role": "Uses live web access (search_web / search_news) for internet requests with sources."
     }
 }
 
@@ -2780,7 +3314,8 @@ def bundled_voice_records():
 
 def azure_speech_config():
     """(key, region) for optional Azure Speech; ('', '') when unset.
-    Distinct from the Azure OpenAI Engine slot. Key is never logged."""
+    Speech-only .env integration, not an Engine provider (the Azure
+    OpenAI Engine slot was removed). Key is never logged."""
     key = clean_env("AZURE_SPEECH_KEY")
     region = clean_env("AZURE_SPEECH_REGION").lower()
     if not key or not re.fullmatch(r"[a-z0-9-]{2,40}", region or ""):
@@ -3906,6 +4441,7 @@ seed_voice_profiles()
 # ---------------------------------------------------------------------------
 BUILTIN_TOOL_NAMES = {
     "list_files", "read_file", "write_file", "edit_file", "search_news",
+    "search_web",
     "create_agent", "create_model", "create_tool", "create_app",
     "run_python", "manage_app", "delegate_task",
 }
@@ -4248,6 +4784,29 @@ def _openai_image_bytes(prompt, refs):
         raise RuntimeError("no OPENAI_API_KEY configured")
     model = clean_env("OPENAI_IMAGE_MODEL") or "gpt-image-1"
     client = OpenAI(api_key=key, timeout=MODEL_TIMEOUT)
+    if refs:
+        # References must reach the model: use the image-edit endpoint
+        # with every reference, never a text-only generate that drops
+        # them silently. Only an SDK without edit() falls back, and
+        # that is named in Console.
+        edit = getattr(getattr(client, "images", None), "edit", None)
+        if edit is None:
+            log_console("ENGINE", "OpenAI SDK has no images.edit; "
+                        f"{len(refs)} reference image(s) cannot be passed "
+                        "to OpenAI image generation on this install.")
+        else:
+            images = []
+            for att in refs:
+                name = (att.get("name") or os.path.basename(att.get("path") or "")
+                        or "reference.png")
+                images.append((name, base64.b64decode(att["data_b64"]),
+                               att.get("mime_type") or "image/png"))
+            resp = edit(model=model, image=images, prompt=prompt,
+                        size="1024x1024")
+            b64 = resp.data[0].b64_json if resp.data else None
+            if not b64:
+                raise RuntimeError("OpenAI returned no image")
+            return base64.b64decode(b64), ".png", "OpenAI", model
     resp = client.images.generate(model=model, prompt=prompt, size="1024x1024")
     b64 = resp.data[0].b64_json if resp.data else None
     if not b64:
@@ -4255,15 +4814,31 @@ def _openai_image_bytes(prompt, refs):
     return base64.b64decode(b64), ".png", "OpenAI", model
 
 
+def _is_auth_error(e) -> bool:
+    raw = str(e or "").lower()
+    status = _provider_error_status(e) if not isinstance(e, str) else None
+    return status in (401, 403) or any(m in raw for m in (
+        "401", "403", "unauthorized", "invalid api key", "incorrect api key",
+        "authentication", "no gemini_api_key", "no openai_api_key",
+        "api key not valid", "permission denied"))
+
+
 def generate_image_bytes(prompt, refs=None, media_kind="image"):
-    """(bytes, ext, provider_label, model); plain RuntimeError on failure."""
+    """(bytes, ext, provider_label, model); plain RuntimeError on failure.
+
+    Failover: quota/rate-limit/unavailable switches cloud provider;
+    auth/invalid/context never switches between cloud providers. When
+    every cloud route is unavailable -- including no key configured at
+    all, or an auth failure -- the local media_studio procedural
+    fallback is the last resort (LOCAL_MEDIA_FALLBACK on), so a
+    creation still produces an image instead of nothing."""
     attempts = []
     order = ["genai", "openai"]
     active = ENGINE_CONFIG.get("provider")
     if active in order:
         order.remove(active); order.insert(0, active)
     fns = {"genai": _genai_image_bytes, "openai": _openai_image_bytes}
-    errors = []
+    errors = []  # (provider, exception, kind)
     for prov in order:
         if not ENGINE_CONFIG["keys"].get(prov):
             continue
@@ -4272,26 +4847,38 @@ def generate_image_bytes(prompt, refs=None, media_kind="image"):
             return fns[prov](prompt, refs)
         except Exception as e:
             kind = classify_provider_error(e)
-            errors.append(f"{PROVIDER_LABELS.get(prov, prov)}: {e}")
+            errors.append((prov, e, kind))
             log_console("ENGINE", _redact_secrets(
                 f"Image generation via {prov} failed ({kind}): {e}"))
             if kind not in ("quota", "rate_limit", "unavailable"):
-                break
+                break  # auth/invalid/context: no cloud switch
             if prov != order[-1]:
                 log_console("ENGINE", f"\U0001f500 Image provider switch: {prov} ({kind}) -> next available")
-    kinds = [classify_provider_error(Exception(e.split(": ", 1)[-1])) for e in errors]
-    if attempts and _local_fallback_enabled() and errors and \
-            all(k in LIMIT_KINDS for k in kinds):
-        # Switch recorded in Console by the handoff; the chat caption
-        # carries only the final result, never the switch notice.
-        _local_fallback_handoff(media_kind, {"prompt": prompt,
-            "references": [a.get("name", "") for a in (refs or [])]})
-        data, ext, label, model = _local_image_bytes(prompt, refs)
-        return data, ext, label, model
+    local_reason = None
+    if not attempts:
+        local_reason = "no image provider key configured"
+    elif errors and all(k in LIMIT_KINDS for _p, _e, k in errors):
+        local_reason = "all image providers hit their usage limit / are unavailable"
+    elif errors and any(_is_auth_error(e) and _k is None for _p, e, _k in errors):
+        local_reason = "image provider authentication failed"
+    if local_reason and _local_fallback_enabled():
+        # Switch recorded in Console; the chat caption carries only the
+        # final result, never the switch notice. A missing local app
+        # must not block the procedural image itself.
+        try:
+            _local_fallback_handoff(media_kind, {"prompt": prompt,
+                "references": [a.get("name") or a.get("path", "")
+                               for a in (refs or [])]})
+        except Exception as _he:
+            log_console("ENGINE", f"Local fallback handoff unavailable ({_he}); "
+                        "generating the local procedural image anyway.")
+        log_console("ENGINE", f"\U0001f500 Local media_studio fallback: {local_reason}.")
+        return _local_image_bytes(prompt, refs)
     if not attempts:
         raise RuntimeError("no image provider key configured -- set GEMINI_API_KEY "
                            "or OPENAI_API_KEY in .env / Engine, then recreate")
-    raise RuntimeError("; ".join(errors)[:600])
+    raise RuntimeError("; ".join(
+        f"{PROVIDER_LABELS.get(prov, prov)}: {e}" for prov, e, _k in errors)[:600])
 
 
 def video_snapshot() -> dict:
@@ -4587,6 +5174,640 @@ def detect_reference_images(message: str, ref_images: list):
     return used, detection
 
 
+def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
+    """Ask a vision-capable configured provider about numbered images.
+
+    loaded: [{name, mime_type, data, data_b64}]. Returns (text, provider)
+    or None on ANY doubt/failure (no provider/key, auth/invalid error,
+    timeout) -- callers must fail soft, never block on the check. Same
+    provider clients / failover candidates as chat vision input; no new
+    provider or key is invented."""
+    try:
+        provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
+        candidates = _failover_candidates(provider, model, temp, base_url, api_key)
+    except Exception as e:
+        log_console("MEDIA", f"Vision check unavailable ({e}).")
+        return None
+    if len(candidates) > 1 and not api_key and provider not in ("ollama", "lmstudio", "custom"):
+        candidates = candidates[1:]
+    for cand in candidates[:3]:
+        prov, mdl = cand["provider"], cand["model"]
+        key, url = cand["api_key"], cand["base_url"]
+        if not mdl or (not key and prov not in ("ollama", "lmstudio", "custom")):
+            continue
+        try:
+            if prov == "genai":
+                client = genai.Client(api_key=key, http_options={
+                    "api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+                parts = [types.Part.from_text(text=prompt)]
+                for i, x in enumerate(loaded):
+                    parts.append(types.Part.from_text(
+                        text=f"{label_prefix} {i + 1}: {x['name']}"))
+                    parts.append(types.Part.from_bytes(
+                        data=x["data"], mime_type=x["mime_type"]))
+                resp = client.models.generate_content(
+                    model=mdl,
+                    contents=[types.Content(role="user", parts=parts)],
+                    config=types.GenerateContentConfig(temperature=0))
+                text = (resp.text or "").strip()
+            elif prov in OPENAI_COMPAT_PROVIDERS:
+                client = _openai_compat_client(prov, key, url)
+                content = [{"type": "text", "text": prompt}]
+                for i, x in enumerate(loaded):
+                    content.append({"type": "text",
+                                    "text": f"{label_prefix} {i + 1}: {x['name']}"})
+                    content.append({"type": "image_url", "image_url": {
+                        "url": f"data:{x['mime_type']};base64,{x['data_b64']}"}})
+                resp = client.chat.completions.create(
+                    model=mdl, temperature=0,
+                    messages=[{"role": "user", "content": content}])
+                text = (resp.choices[0].message.content or "").strip()
+            elif prov == "claude":
+                client = anthropic.Anthropic(api_key=key, base_url=url,
+                                             timeout=MODEL_TIMEOUT)
+                content = [{"type": "text", "text": prompt}]
+                for i, x in enumerate(loaded):
+                    content.append({"type": "text",
+                                    "text": f"{label_prefix} {i + 1}: {x['name']}"})
+                    content.append({"type": "image", "source": {
+                        "type": "base64", "media_type": x["mime_type"],
+                        "data": x["data_b64"]}})
+                resp = client.messages.create(
+                    model=mdl, max_tokens=512, temperature=0,
+                    messages=[{"role": "user", "content": content}])
+                text = "".join(b.text for b in resp.content
+                               if getattr(b, "type", "") == "text").strip()
+            else:
+                continue
+        except Exception as e:
+            kind = classify_provider_error(e)
+            log_console("MEDIA", _redact_secrets(
+                f"Vision check via {prov} failed ({kind}): {e}"))
+            if kind in FAILOVER_KINDS:
+                _mark_provider_cooldown(prov, kind)
+                continue
+            return None  # auth/invalid/context: doubt -> caller decides
+        return text, prov
+    return None
+
+
+def _vision_pick_references(message: str, refs: list):
+    """Ask a vision-capable configured provider which numbered reference
+    images the prompt points to. Returns (used_indices, reason, provider)
+    or None on ANY doubt/failure (caller then uses ALL references).
+    Uses the same provider clients / failover candidates as chat vision
+    input in stream_agent_turn; no new provider or key is invented."""
+    loaded = []
+    for r in refs:
+        full = resolve_existing(r.get("path") or "")
+        if not full or not os.path.isfile(full):
+            return None
+        ext = os.path.splitext(full)[1].lower()
+        mime = {".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".gif": "image/gif",
+                ".webp": "image/webp"}.get(ext)
+        if not mime:
+            return None
+        try:
+            with open(full, "rb") as f:
+                data = f.read(MAX_ATTACHMENT_BYTES)
+        except OSError:
+            return None
+        loaded.append({"name": r.get("name") or os.path.basename(full),
+                       "mime_type": mime, "data": data,
+                       "data_b64": base64.b64encode(data).decode("ascii")})
+    listing = "\n".join(f"Reference {i + 1}: {x['name']}"
+                        for i, x in enumerate(loaded))
+    prompt = (
+        "You decide which attached reference images a creation prompt "
+        "points to. The images follow, numbered in attach order.\n"
+        f"{listing}\nCreation prompt: {message}\n"
+        "Rules: an explicit position ('image 2', 'the second image'), "
+        "file name, or a subject/look visible in only some images picks "
+        "those. 'All/both/every reference', combining/merging them, or "
+        "ANY doubt means ALL of them. Never leave out an image the "
+        "prompt might mean. Reply with ONLY JSON: "
+        '{"used": [1, 3], "reason": "short reason"} using 1-based '
+        "reference numbers.")
+    got = _vision_ask_images(prompt, loaded, label_prefix="Reference")
+    if not got:
+        return None
+    text, prov = got
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        log_console("MEDIA", "Reference vision returned no JSON; using all references.")
+        return None
+    try:
+        parsed = json.loads(m.group(0))
+        used = sorted({int(i) - 1 for i in parsed.get("used") or []})
+    except Exception:
+        log_console("MEDIA", "Reference vision reply unparsable; using all references.")
+        return None
+    if not used or any(i < 0 or i >= len(refs) for i in used):
+        return None
+    reason = str(parsed.get("reason") or "vision match").strip()[:160]
+    return used, reason, prov
+
+
+
+def detect_reference_images_vision(message: str, ref_images: list):
+    """(used, detection_or_None): vision decides the used set when the
+    prompt points to a subset; all references on doubt/failure, and no
+    detection record (so no caption) when everything is used. The
+    filename heuristic stays only as the explicit all/both shortcut
+    check -- it no longer drops references by itself."""
+    refs = list(ref_images or [])
+    if len(refs) <= 1:
+        return refs, None
+    text = (message or "").lower()
+    if re.search(r"\b(all|both|every|each)\b[^.]{0,30}\b(reference|references|image|images|photo|photos)\b", text) or \
+       re.search(r"\buse (all|both|every)\b", text):
+        return refs, None
+    pick = _vision_pick_references(message, refs)
+    if not pick:
+        return refs, None
+    picked, reason, prov = pick
+    if len(picked) >= len(refs):
+        return refs, None
+    used = [refs[i] for i in picked]
+    skipped = [refs[i] for i in range(len(refs)) if i not in picked]
+    detection = {"attached": len(refs), "method": "vision",
+                 "provider": prov,
+                 "used": [{"name": r.get("name"), "path": r.get("path")} for r in used],
+                 "skipped": [{"name": r.get("name"), "path": r.get("path")} for r in skipped],
+                 "reason": reason}
+    log_console("MEDIA", f"Reference detection (vision/{prov}): used "
+                + ", ".join(str(r.get("name")) for r in used) + "; left out "
+                + ", ".join(str(r.get("name")) for r in skipped))
+    return used, detection
+
+
+# --- Character identity checks + cloned-dialogue pipeline (Video) ----------
+# Preview pre-save check and actual-video check compare the generated
+# frame(s) against each character sheet (face + signature headwear) with
+# the configured vision provider. One correction regeneration naming the
+# fault is spent when the check finds a mismatch. Checks are gated on
+# sheets being present and a vision provider being configured; any
+# check failure/timeout fails soft (Console log, saving never blocks).
+VIDEO_RETRY_WAITS = (30, 60, 120)   # auto-retry backoff, 4 attempts total
+VIDEO_POLL_SECONDS = 20
+_OVERLOAD_MARKERS = ("overload", "model_overloaded", "busy", "unavailable",
+                     "503", "500", "429", "rate", "timeout", "timed out",
+                     "temporarily", "resource_exhausted", "high demand")
+
+
+def _is_overloaded_error(err) -> bool:
+    txt = str(err or "").lower()
+    return any(k in txt for k in _OVERLOAD_MARKERS)
+
+
+def _load_image_entry(path_or_bytes, name, mime=None):
+    """{name, mime_type, data, data_b64} for vision / generation refs,
+    or None when the file cannot be read."""
+    if isinstance(path_or_bytes, (bytes, bytearray)):
+        data = bytes(path_or_bytes)
+        mime = mime or "image/png"
+    else:
+        full = resolve_existing(path_or_bytes or "")
+        if not full or not os.path.isfile(full):
+            return None
+        ext = os.path.splitext(full)[1].lower()
+        mime = mime or {".png": "image/png", ".jpg": "image/jpeg",
+                        ".jpeg": "image/jpeg", ".gif": "image/gif",
+                        ".webp": "image/webp"}.get(ext)
+        if not mime:
+            return None
+        try:
+            with open(full, "rb") as f:
+                data = f.read(MAX_ATTACHMENT_BYTES)
+        except OSError:
+            return None
+    if not data:
+        return None
+    return {"name": name, "mime_type": mime, "data": data,
+            "data_b64": base64.b64encode(data).decode("ascii")}
+
+
+def _sheet_reference_attachments(sheets):
+    """Sheet images as generation references (identity references), in
+    sheet order. Unreadable sheets are named in Console, never silently
+    dropped from the direction text."""
+    out = []
+    for i, sh in enumerate(sheets or []):
+        path = sh.get("path") or ""
+        name = sh.get("voice_name") or sh.get("name") or f"character {i + 1}"
+        entry = _load_image_entry(path, f"character sheet {i + 1} ({name})")
+        if entry:
+            entry["path"] = path
+            out.append(entry)
+        else:
+            log_console("VIDEO", f"Character sheet image unreadable, "
+                                 f"identity reference skipped: {path}")
+    return out
+
+
+def _identity_verdict(prompt, loaded):
+    """(ok, fault): ok True/False from the vision reply, None when the
+    check could not run or could not be parsed (fail soft)."""
+    got = _vision_ask_images(prompt, loaded, label_prefix="Image")
+    if not got:
+        return None, ""
+    text, prov = got
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        log_console("VIDEO", "Identity check returned no JSON; keeping "
+                             "the generated frame as-is.")
+        return None, ""
+    try:
+        parsed = json.loads(m.group(0))
+    except Exception:
+        log_console("VIDEO", "Identity check reply unparsable; keeping "
+                             "the generated frame as-is.")
+        return None, ""
+    ok = parsed.get("matches")
+    if not isinstance(ok, bool):
+        return None, ""
+    fault = str(parsed.get("fault") or "").strip()[:300]
+    log_console("VIDEO", f"Identity check via {prov}: "
+                         f"{'match' if ok else 'MISMATCH — ' + fault}")
+    return ok, fault
+
+
+def _sheet_names(sheets):
+    return [str(sh.get("voice_name") or sh.get("name")
+                or f"character {i + 1}")
+            for i, sh in enumerate(sheets or [])]
+
+
+def check_preview_identity(data, ext, sheets):
+    """Pre-save check: generated preview (Image 1) vs each sheet
+    (Images 2..n). (ok, fault); ok None = check unavailable."""
+    if not sheets:
+        return None, ""
+    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".webp": "image/webp", ".gif": "image/gif"}.get(
+                (ext or "").lower(), "image/png")
+    loaded = [_load_image_entry(data, "generated video preview frame", mime)]
+    loaded += _sheet_reference_attachments(sheets)
+    if len(loaded) < 2 or loaded[0] is None:
+        return None, ""
+    names = _sheet_names(sheets)
+    listing = "; ".join(f"Image {i + 2} is the character sheet for "
+                        f"{n}" for i, n in enumerate(names))
+    prompt = (
+        "Image 1 is a generated video preview frame. " + listing + ". "
+        "For EACH character in Image 1, compare against their sheet: "
+        "face identity (species, head/face shape, fur/skin colour and "
+        "pattern, markings, eye colour/size/spacing, nose/muzzle, "
+        "mouth, cheeks, ears) and signature headwear (beanie/hat "
+        "design, colour, full head coverage — never shrunk to a small "
+        "patch — ears/features on the headwear, position; headwear "
+        "animal features must stay on the headwear, not merge into the "
+        "face). Headwear must not be dropped or swapped between "
+        "characters. Reply with ONLY JSON: {\"matches\": true, "
+        "\"fault\": \"\"} when every character matches, otherwise "
+        "{\"matches\": false, \"fault\": \"name the character and the "
+        "exact face/headwear fault\"}.")
+    return _identity_verdict(prompt, loaded)
+
+
+def check_video_identity(video_full, sheets, dialogue):
+    """Actual-video check: frames at dialogue timestamps vs sheets,
+    plus speaker mouth movement / other mouths closed. (ok, fault);
+    ok None = check unavailable. Bounded: at most 4 frames."""
+    if not sheets or not video_full or not os.path.isfile(video_full):
+        return None, ""
+    if not shutil.which("ffmpeg"):
+        log_console("VIDEO", "Identity check skipped: ffmpeg unavailable.")
+        return None, ""
+    duration = _ffprobe_duration(video_full) or 4
+    lines = dialogue or []
+    if lines:
+        stamps = [duration * (i + 0.5) / len(lines)
+                  for i in range(len(lines))][:4]
+    else:
+        stamps = [duration * 0.25, duration * 0.75]
+    loaded = []
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        for i, ts in enumerate(stamps):
+            frame = os.path.join(td, f"frame{i}.png")
+            r = subprocess.run(
+                ["ffmpeg", "-y", "-ss", f"{max(0.0, ts):.2f}", "-i",
+                 video_full, "-frames:v", "1", frame],
+                capture_output=True, text=True, timeout=60)
+            if r.returncode == 0 and os.path.isfile(frame):
+                entry = _load_image_entry(
+                    frame, f"actual video frame at {ts:.1f}s")
+                # _load_image_entry resolves workspace paths; read the
+                # temp frame directly when resolution fails.
+                if entry is None:
+                    with open(frame, "rb") as f:
+                        entry = _load_image_entry(
+                            f.read(), f"actual video frame at {ts:.1f}s")
+                if entry:
+                    loaded.append(entry)
+    if not loaded:
+        log_console("VIDEO", "Identity check skipped: no frames could "
+                             "be extracted from the actual video.")
+        return None, ""
+    n_frames = len(loaded)
+    loaded += _sheet_reference_attachments(sheets)
+    if len(loaded) <= n_frames:
+        return None, ""
+    names = _sheet_names(sheets)
+    listing = "; ".join(f"Image {n_frames + i + 1} is the character "
+                        f"sheet for {n}" for i, n in enumerate(names))
+    dialogue_desc = "; ".join(
+        f"{names[d['speaker_index']]} says \"{d['line']}\""
+        if d.get("speaker_index") is not None
+        and d["speaker_index"] < len(names) else f"\"{d.get('line', '')}\""
+        for d in lines) or "no dialogue"
+    prompt = (
+        f"Images 1-{n_frames} are frames from a generated video at "
+        f"dialogue moments ({dialogue_desc}). " + listing + ". "
+        "Check EACH character: face identity matches their sheet "
+        "(species, face shape, colour/pattern, markings, eyes, "
+        "nose/muzzle, ears) and signature headwear matches exactly "
+        "(design, colour, full head coverage — never shrunk to a "
+        "patch — ears/features on the headwear, position; never "
+        "dropped or swapped). Also check lip movement: at each "
+        "dialogue moment the speaker faces camera with mouth open/"
+        "moving for their own line, and every other character's mouth "
+        "is closed. Reply with ONLY JSON: {\"matches\": true, "
+        "\"fault\": \"\"} when all of that holds, otherwise "
+        "{\"matches\": false, \"fault\": \"name the character and the "
+        "exact face/headwear/mouth fault\"}.")
+    return _identity_verdict(prompt, loaded)
+
+
+def _zipvoice_runner():
+    """Configured ZipVoice runner or None (never a substitute voice)."""
+    try:
+        from voice_runners import make_voice_runners
+        return make_voice_runners(clean_env, WORKSPACE_DIR,
+                                  log_console).get("zipvoice_runner")
+    except Exception as e:
+        log_console("VIDEO", f"ZipVoice runner wiring failed: {e}")
+        return None
+
+
+def _clone_profile_line(profile, text, out_dir):
+    """Clone one dialogue line from the profile's exact original sample
+    via ZipVoice. Returns the kept take path or raises RuntimeError
+    naming why cloning is unavailable/failed. No default voice, ever."""
+    from twelfth_voice_story import score_take, verify_transcript
+    name = profile.get("name") or profile.get("id") or "profile"
+    if profile.get("kind") == "style" or \
+            profile.get("source") == "maya1-design":
+        raise RuntimeError(
+            f"'{name}' is a designed voice style (Maya1), not a clone "
+            "sample, so it cannot clone dialogue.")
+    sample = profile.get("sample_path") or profile.get("recording_path")
+    if not sample:
+        raise RuntimeError(
+            f"Profile '{name}' has no original sample to clone from.")
+    sample_full = resolve_existing(sample)
+    if not sample_full or not os.path.isfile(sample_full):
+        raise RuntimeError(
+            f"The original sample for '{name}' is missing on disk "
+            f"({sample}); cloning cannot run.")
+    runner = _zipvoice_runner()
+    if not callable(runner):
+        raise RuntimeError(
+            "ZipVoice cloning is not configured, so the cloned dialogue "
+            "could not be made and no default voice was substituted. "
+            "Set ZIPVOICE_RUNNER_CMD (local runner command receiving "
+            "{request_json}) and ZIPVOICE_MODEL_DIR (or provision the "
+            "model into workspace/data/models/zipvoice via "
+            "ZIPVOICE_MODEL_URL + ZIPVOICE_MODEL_SHA256) in .env, then "
+            "recreate the container.")
+    model_dir = clean_env("ZIPVOICE_MODEL_DIR") or os.path.join(
+        WORKSPACE_DIR, "data", "models", "zipvoice")
+    if not os.path.isdir(model_dir) or not os.listdir(model_dir):
+        raise RuntimeError(
+            "The ZipVoice model is not cached/provisioned, so the "
+            "cloned dialogue could not be made.")
+    locale = profile.get("language") or profile.get("locale") or ""
+    try:
+        takes = runner(text, sample_full, out_dir, 3,
+                       sample_text=profile.get("sample_text", ""),
+                       language=locale) or []
+    except TypeError:
+        takes = runner(text, sample_full, out_dir, 3) or []
+    scored = []
+    for t in takes:
+        if isinstance(t, dict) and t.get("path"):
+            path = t["path"]
+            if not os.path.isabs(path):
+                cand = os.path.join(out_dir, os.path.basename(path))
+                path = cand if os.path.isfile(cand) else \
+                    (resolve_existing(path) or path)
+            scored.append({**t, "path": path,
+                           "score": score_take(t, text),
+                           "transcript_exact": verify_transcript(
+                               text, t.get("transcript") or "")})
+    usable = [t for t in scored if t["score"] >= 0
+              and t["transcript_exact"] and os.path.isfile(t["path"])]
+    if not usable:
+        raise RuntimeError(
+            f"No ZipVoice take of '{name}' verified word-for-word "
+            f"against \"{text}\", so none was kept.")
+    return max(usable, key=lambda t: t["score"])["path"]
+
+
+def _dialogue_clone_plan(job):
+    """[(line_dict, profile)] for dialogue lines that have a clone
+    profile: the speaker sheet's mapped profile wins; an unattributed
+    line uses the selected clone profile. Lines without a clone
+    profile are returned in the second list (never default-voiced)."""
+    sheets = job.get("character_sheets") or []
+    dialogue = job.get("dialogue") or []
+    profiles = {str(p.get("id")): p for p in load_voice_profiles()}
+    selected = None
+    voice = job.get("video_voice") or {}
+    sel_id = str(job.get("voice_profile_id")
+                 or voice.get("profile_id") or "")
+    if sel_id and sel_id in profiles:
+        selected = profiles[sel_id]
+    plan, uncloned = [], []
+    for d in dialogue:
+        idx = d.get("speaker_index")
+        profile = None
+        if idx is not None and 0 <= idx < len(sheets):
+            mapped = sheets[idx].get("audio_profile_id")
+            if mapped and str(mapped) in profiles:
+                profile = profiles[str(mapped)]
+        if profile is None and (idx is None or len(sheets) <= 1):
+            profile = selected
+        if profile is not None and profile.get("kind") != "style":
+            plan.append((d, profile))
+        else:
+            uncloned.append(d)
+    return plan, uncloned
+
+
+def _apply_cloned_dialogue(video_bytes, job):
+    """Clone each planned line and mix over the scene audio.
+    Returns (bytes, note): on any clone/mix failure the original
+    voiceless+scene bytes come back with a plain note — a default
+    voice is never substituted."""
+    plan, uncloned = _dialogue_clone_plan(job)
+    if not plan:
+        if uncloned:
+            voice = job.get("video_voice") or {}
+            if voice and voice.get("kind") in ("server", "persona",
+                                               "style"):
+                return video_bytes, (
+                    f"Dialogue uses the selected {voice.get('label', '')} "
+                    "country/server voice in the generated audio (not a "
+                    "cloned profile — no clone profile is mapped/selected).")
+            return video_bytes, (
+                "Dialogue has no mapped/selected clone profile, so no "
+                "cloned voice was mixed in and no default voice was "
+                "substituted; the clip keeps scene sound only.")
+        return video_bytes, ""
+    import tempfile
+    from thirteenth_video import mix_voice_over_scene
+    names = _sheet_names(job.get("character_sheets") or [])
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "scene.mp4")
+            with open(src, "wb") as f:
+                f.write(video_bytes)
+            duration = _ffprobe_duration(src) or \
+                VIDEO_LENGTHS.get((job.get("options") or {}).get(
+                    "length", "short"), 4)
+            # Sequential line timings: each line starts after the
+            # previous cloned line ends (+0.3s gap), from 0.4s.
+            voice_tracks = []
+            cursor_ms = 400
+            for i, (d, profile) in enumerate(plan):
+                out_dir = os.path.join(td, f"line{i}")
+                os.makedirs(out_dir, exist_ok=True)
+                take = _clone_profile_line(profile, d["line"], out_dir)
+                voice_tracks.append((take, cursor_ms))
+                take_dur = _ffprobe_duration(take) or 1.5
+                cursor_ms += int(take_dur * 1000) + 300
+                speaker = (names[d["speaker_index"]]
+                           if d.get("speaker_index") is not None
+                           and d["speaker_index"] < len(names)
+                           else profile.get("name", "speaker"))
+                log_console("VIDEO", f"Cloned dialogue for {speaker} "
+                                     f"from '{profile.get('name')}' "
+                                     f"sample: \"{d['line']}\"")
+            if cursor_ms / 1000 > duration + 0.5:
+                log_console("VIDEO", "Cloned dialogue runs past the clip "
+                                     "length; later lines may be cut — "
+                                     "use a longer clip length.")
+            mixed = os.path.join(td, "mixed.mp4")
+            ok, reason = mix_voice_over_scene(src, voice_tracks, mixed)
+            if not ok:
+                raise RuntimeError(f"mixing cloned dialogue over the "
+                                   f"scene audio failed: {reason}")
+            with open(mixed, "rb") as f:
+                out = f.read()
+        note = ("Cloned dialogue mixed over scene sound: "
+                + "; ".join(f"{p.get('name')}: \"{d['line']}\""
+                            for d, p in plan) + ".")
+        if uncloned:
+            note += (" Some lines had no clone profile and were left "
+                     "unvoiced (no default voice substituted).")
+        return out, note
+    except Exception as e:
+        note = (f"Cloned dialogue could not be made ({e}) The clip is "
+                "saved voiceless with scene sound only — no default "
+                "voice was substituted. Tap Retry actual video / "
+                "Regenerate with audio + voice once cloning is ready.")
+        log_console("VIDEO", note)
+        return video_bytes, note
+
+
+def _stored_clip_record(preview_path):
+    """Stored clip fidelity: the session record for a preview frame —
+    its prompt, options, sheets, dialogue and voice as created, so
+    View actual / Retry / Regenerate never pick up current UI picks.
+    Returns {} when no session message owns this preview."""
+    with CHAT_SESSIONS_LOCK:
+        sessions = [dict(s) for s in CHAT_SESSIONS.values()]
+    for sess in sessions:
+        msgs = sess.get("messages", [])
+        for i, m in enumerate(msgs):
+            if preview_path not in _message_preview_paths(m):
+                continue
+            if m.get("media_mode") not in ("video", None) and \
+                    not m.get("video_options"):
+                continue
+            user = next((x for x in reversed(msgs[:i])
+                         if x.get("role") == "user"), {})
+            src = m if (m.get("video_options")
+                        or m.get("character_sheets")) else user
+            return {
+                "prompt": user.get("content") or "",
+                "options": src.get("video_options")
+                           or user.get("video_options") or {},
+                "character_sheets": src.get("character_sheets")
+                                    or user.get("character_sheets") or [],
+                "video_profile_sheet_ids":
+                    src.get("video_profile_sheet_ids")
+                    or user.get("video_profile_sheet_ids") or [],
+                "dialogue": src.get("dialogue_attribution")
+                            or user.get("dialogue_attribution") or [],
+                "video_voice": src.get("video_voice")
+                               or user.get("video_voice"),
+                "session_id": sess.get("id", ""),
+            }
+    return {}
+
+
+def _video_meta_record(video_path):
+    """Sidecar meta for a finished clip (preview_path/options/prompt/
+    sheets/dialogue/voice), or {}."""
+    full = resolve_existing(video_path or "")
+    if not full:
+        return {}
+    try:
+        with open(full + ".meta.json", encoding="utf-8") as f:
+            meta = json.load(f) or {}
+    except Exception:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _resolve_preview_frame_path(path):
+    """A clip's preview frame: the path itself when it is an image;
+    for a finished MP4 (Files → Videos refine), its stored preview
+    frame from the meta sidecar, else a first frame extracted beside
+    the previews as a sidecar. Returns '' when none can be found."""
+    path = (path or "").strip()
+    if not path:
+        return ""
+    if path.lower().endswith(IMAGE_EXTS):
+        full = resolve_existing(path)
+        return path if full and os.path.isfile(full) else ""
+    meta = _video_meta_record(path)
+    preview = meta.get("preview_path") or ""
+    if preview and preview.lower().endswith(IMAGE_EXTS):
+        full = resolve_existing(preview)
+        if full and os.path.isfile(full):
+            return preview
+    full = resolve_existing(path)
+    if not full or not os.path.isfile(full) or not shutil.which("ffmpeg"):
+        return ""
+    stem = re.sub(r"[^a-z0-9_-]", "-",
+                  os.path.splitext(os.path.basename(path))[0].lower())[:40]
+    rel = f"data/videos/previews/{stem or 'clip'}-frame.png"
+    dest = safe_path(rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    r = subprocess.run(["ffmpeg", "-y", "-i", full, "-frames:v", "1", dest],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode == 0 and os.path.isfile(dest):
+        log_console("VIDEO", f"Extracted preview frame {rel} from {path} "
+                             "for refinement (no stored preview frame).")
+        return rel
+    return ""
+
+
 def video_provider_status() -> dict:
     """Describe the configured video provider without exposing any key."""
     provider = VIDEO_PROVIDER.lower()
@@ -4625,17 +5846,103 @@ def _download_veo_video(client, generated_video) -> bytes:
     raise RuntimeError("Veo returned a video I could not download (unexpected response shape).")
 
 
-def _generate_videos_once(client, motion_prompt, image_bytes, mime, opts):
-    return client.models.generate_videos(
-        model=VIDEO_MODEL,
-        prompt=motion_prompt,
-        image=types.Image(image_bytes=image_bytes, mime_type=mime),
-        config=types.GenerateVideosConfig(
-            aspect_ratio=VIDEO_VIEWS[opts["view"]],
-            duration_seconds=VIDEO_LENGTHS[opts["length"]],
-            resolution="720p" if opts["quality"] == "low" else VIDEO_QUALITIES[opts["quality"]],
-        ),
+def _generate_videos_once(client, motion_prompt, image_bytes, mime, opts,
+                          reference_images=None):
+    """One Veo generate_videos call from the preview frame. Character
+    sheets ride along as ASSET identity reference images after the
+    starting frame when the installed SDK supports them
+    (GenerateVideosConfig.reference_images); if the provider rejects
+    reference images, fail soft to prompt-only with a Console note."""
+    config_kwargs = dict(
+        aspect_ratio=VIDEO_VIEWS[opts["view"]],
+        duration_seconds=VIDEO_LENGTHS[opts["length"]],
+        resolution="720p" if opts["quality"] == "low"
+        else VIDEO_QUALITIES[opts["quality"]],
     )
+    refs = [r for r in (reference_images or []) if r]
+    if refs:
+        try:
+            config_kwargs["reference_images"] = [
+                types.VideoGenerationReferenceImage(
+                    image=types.Image(image_bytes=r["data"],
+                                      mime_type=r["mime_type"]),
+                    reference_type=types.VideoGenerationReferenceType.ASSET)
+                for r in refs]
+        except Exception as e:
+            log_console("VIDEO", "Character-sheet identity references "
+                                 f"unsupported by this SDK ({e}); "
+                                 "generating prompt-only.")
+            config_kwargs.pop("reference_images", None)
+    try:
+        return client.models.generate_videos(
+            model=VIDEO_MODEL,
+            prompt=motion_prompt,
+            image=types.Image(image_bytes=image_bytes, mime_type=mime),
+            config=types.GenerateVideosConfig(**config_kwargs),
+        )
+    except Exception as e:
+        txt = str(e).lower()
+        if "reference_images" in config_kwargs and not _is_overloaded_error(e) \
+                and any(k in txt for k in ("reference", "unsupported",
+                                           "invalid argument",
+                                           "not supported")):
+            log_console("VIDEO", "Veo rejected character-sheet identity "
+                                 f"reference images ({e}); retrying "
+                                 "prompt-only from the same preview frame.")
+            config_kwargs.pop("reference_images", None)
+            return client.models.generate_videos(
+                model=VIDEO_MODEL,
+                prompt=motion_prompt,
+                image=types.Image(image_bytes=image_bytes, mime_type=mime),
+                config=types.GenerateVideosConfig(**config_kwargs),
+            )
+        raise
+
+
+def _veo_generate_and_download(client, motion_prompt, image_bytes, mime,
+                               opts, reference_images=None):
+    """Generate + poll + download, auto-retrying a busy/overloaded
+    generator at EVERY stage (generate call, operation error, download
+    failure): 4 attempts, 30/60/120s backoff, always from the same
+    preview frame. Non-transient errors raise at once."""
+    last_err = None
+    for attempt in range(4):
+        try:
+            operation = _generate_videos_once(
+                client, motion_prompt, image_bytes, mime, opts,
+                reference_images=reference_images)
+            deadline = time.time() + 600
+            while not getattr(operation, "done", False):
+                if time.time() > deadline:
+                    raise RuntimeError(
+                        "Video generation timed out after 10 minutes.")
+                time.sleep(VIDEO_POLL_SECONDS)
+                operation = client.operations.get(operation)
+            if getattr(operation, "error", None):
+                raise RuntimeError(
+                    f"Video generation failed: {operation.error}")
+            result = getattr(operation, "response", None) or \
+                getattr(operation, "result", None)
+            generated = getattr(result, "generated_videos", None) or []
+            if not generated:
+                raise RuntimeError(
+                    "Video generation finished without producing a video.")
+            video_bytes = _download_veo_video(client, generated[0])
+            if not video_bytes:
+                raise RuntimeError(
+                    "Video generation finished but the video was empty.")
+            return video_bytes
+        except Exception as e:
+            last_err = e
+            if not _is_overloaded_error(e) or attempt == 3:
+                raise
+            wait = VIDEO_RETRY_WAITS[attempt]
+            log_console("VIDEO", f"Video generator busy/overloaded "
+                                 f"(attempt {attempt + 1}/4) — "
+                                 f"auto-retrying from same preview frame "
+                                 f"in {wait}s: {e}")
+            time.sleep(wait)
+    raise last_err  # unreachable; keeps the contract explicit
 
 
 def _run_actual_video_job(job_id: str):
@@ -4644,6 +5951,10 @@ def _run_actual_video_job(job_id: str):
     Fail-closed: if the preview frame cannot be retrieved, or no video
     provider/key is configured, or generation fails, the job is marked
     failed with an explanation and no substitute source is used.
+    Dialogue with a mapped/selected clone profile is NOT spoken by
+    Veo: visuals are voiceless with scene sound, each speaker mouths
+    their own line, and the line is cloned locally from that
+    character's exact sample and mixed over the scene audio.
     """
     with VIDEO_JOBS_LOCK:
         job = VIDEO_JOBS.get(job_id)
@@ -4669,6 +5980,9 @@ def _run_actual_video_job(job_id: str):
                 ".webp": "image/webp", ".gif": "image/gif"}.get(
             os.path.splitext(preview_full)[1].lower(), "image/png")
         opts = job["options"]
+        sheets = job.get("character_sheets") or []
+        dialogue = job.get("dialogue") or []
+        clone_plan, _uncloned = _dialogue_clone_plan(job)
         # Motion-only prompt: the picture is the source; text only directs motion.
         motion_prompt = (job.get("prompt") or "").strip()
         if not motion_prompt:
@@ -4680,6 +5994,10 @@ def _run_actual_video_job(job_id: str):
         motion_prompt += " " + video_camera_direction(opts) + (
             " Start from this exact preview frame, then move only as "
             "that camera direction requires.")
+        if sheets:
+            from thirteenth_video import sheet_direction
+            motion_prompt += " " + sheet_direction(
+                sheets, dialogue, lip_sync=job.get("lip_sync", True))
         motion_prompt += (
             " FACE IDENTITY: every character's face must match their "
             "character sheet front view exactly — species, head/face shape, "
@@ -4702,45 +6020,89 @@ def _run_actual_video_job(job_id: str):
             "non-speakers' mouths stay closed; keep speakers large enough "
             "and camera steady enough during dialogue for mouths to read — "
             "lip-sync accuracy beats extra action/camera movement.")
-        _vv = job.get("video_voice") or {}
-        if _vv:
+        if clone_plan:
+            # Voiceless visuals + scene sound; cloned lines are mixed
+            # in locally afterwards. This overrides any instruction in
+            # the user's prompt to speak the dialogue aloud.
+            secs = VIDEO_LENGTHS[opts["length"]]
+            names = _sheet_names(sheets)
+            timings = []
+            for i, (d, profile) in enumerate(clone_plan):
+                start = secs * i / max(1, len(clone_plan))
+                end = secs * (i + 1) / max(1, len(clone_plan))
+                speaker = (names[d["speaker_index"]]
+                           if d.get("speaker_index") is not None
+                           and d["speaker_index"] < len(names)
+                           else profile.get("name", "the speaker"))
+                timings.append(
+                    f"from {start:.1f}s to {end:.1f}s only {speaker} "
+                    f"faces camera mouthing \"{d['line']}\" word by word, "
+                    "every other mouth closed")
             motion_prompt += (
-                f" Dialogue/narration voice: {_vv.get('label', '')}"
-                + (f" in locale {_vv['locale']}" if _vv.get("locale") else "")
-                + "; speak in that country language/accent, lip-sync "
-                  "only the speaker, other mouths closed.")
+                " VOICELESS VISUALS: do NOT speak any dialogue or "
+                "narration in the generated audio, whatever the prompt "
+                "above says — audible scene sound only (ambience, "
+                "footsteps, engine/road/wind). Each line is cloned "
+                "locally from that character's original voice sample "
+                "and mixed over the scene audio afterwards. Mouth "
+                "timings: " + "; ".join(timings) + ".")
+        else:
+            _vv = job.get("video_voice") or {}
+            if _vv and dialogue:
+                # Country/server voice without a clone profile: Veo
+                # speaks it; labelled honestly on the job/meta.
+                motion_prompt += (
+                    f" Dialogue/narration voice: {_vv.get('label', '')}"
+                    + (f" in locale {_vv['locale']}" if _vv.get("locale") else "")
+                    + "; speak in that country language/accent, lip-sync "
+                      "only the speaker, other mouths closed. (This is "
+                      "the selected country/server voice, not a cloned "
+                      "profile.)")
+            elif dialogue:
+                motion_prompt += (
+                    " No clone profile is mapped/selected for the "
+                    "dialogue, so generate voiceless visuals with scene "
+                    "sound only and mouth the lines; no default voice "
+                    "may be substituted.")
+        reference_images = _sheet_reference_attachments(sheets)
         client = genai.Client(api_key=ENGINE_CONFIG["keys"]["genai"],
                               http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
-        operation = None
-        for _attempt in range(4):
-            try:
-                operation = _generate_videos_once(client, motion_prompt, image_bytes, mime, opts)
-                break
-            except Exception as _ge:
-                _txt = str(_ge).lower()
-                _transient = any(k in _txt for k in ("overload", "unavailable", "503", "500", "429", "rate", "timeout", "temporarily"))
-                if not _transient or _attempt == 3:
-                    raise
-                _wait = (30, 60, 120)[_attempt]
-                log_console("VIDEO", f"Video generator busy/overloaded (attempt {_attempt + 1}/4) — auto-retrying from same preview frame in {_wait}s: {_ge}")
-                time.sleep(_wait)
-        # Poll the long-running operation (Veo typically takes a minute or two).
-        deadline = time.time() + 600
-        while not getattr(operation, "done", False):
-            if time.time() > deadline:
-                raise RuntimeError("Video generation timed out after 10 minutes.")
-            time.sleep(20)
-            operation = client.operations.get(operation)
-        if getattr(operation, "error", None):
-            raise RuntimeError(f"Video generation failed: {operation.error}")
-        result = getattr(operation, "response", None) or getattr(operation, "result", None)
-        generated = getattr(result, "generated_videos", None) or []
-        if not generated:
-            raise RuntimeError("Video generation finished without producing a video.")
-        video_bytes = _download_veo_video(client, generated[0])
-        if not video_bytes:
-            raise RuntimeError("Video generation finished but the video was empty.")
-
+        video_bytes = _veo_generate_and_download(
+            client, motion_prompt, image_bytes, mime, opts,
+            reference_images=reference_images)
+        # Actual-video identity check (sheets only): one correction
+        # regeneration naming the fault; check failure never blocks.
+        if sheets:
+            import tempfile
+            with tempfile.TemporaryDirectory() as _td:
+                _chk = os.path.join(_td, "check.mp4")
+                with open(_chk, "wb") as _f:
+                    _f.write(video_bytes)
+                _ok, _fault = check_video_identity(_chk, sheets, dialogue)
+            if _ok is False:
+                log_console("VIDEO", "Actual-video identity check failed "
+                                     f"({_fault}); one correction "
+                                     "regeneration from the same frame.")
+                try:
+                    corrected = _veo_generate_and_download(
+                        client,
+                        motion_prompt + " CORRECTION — the previous "
+                        f"generation got this wrong: {_fault}. Fix "
+                        "exactly that: face and signature headwear must "
+                        "match each character sheet exactly (design, "
+                        "colour, full coverage, ears, position), the "
+                        "speaker's mouth moves for their own line and "
+                        "every other mouth stays closed.",
+                        image_bytes, mime, opts,
+                        reference_images=reference_images)
+                    video_bytes = corrected
+                except Exception as _ce:
+                    log_console("VIDEO", "Correction regeneration failed "
+                                         f"({_ce}); keeping the first "
+                                         "generated video.")
+        # Cloned dialogue over scene sound (before any 360p downscale,
+        # so the downscale keeps the mixed audio).
+        video_bytes, clone_note = _apply_cloned_dialogue(video_bytes, job)
         if opts["quality"] == "low":
             # 360p is below Veo's minimum: downscale the real generated
             # file to 640x360 / 360x640, audio kept (preview parity).
@@ -4768,16 +6130,28 @@ def _run_actual_video_job(job_id: str):
         meta = {"preview_path": job["preview_path"], "video_path": rel,
                 "options": opts, "prompt": job.get("prompt", ""),
                 "video_voice": job.get("video_voice"),
+                "voice_profile_id": job.get("voice_profile_id", ""),
+                "character_sheets": sheets,
+                "video_profile_sheet_ids": job.get(
+                    "video_profile_sheet_ids", []),
+                "dialogue": dialogue, "clone_note": clone_note,
                 "length_label": video_options_label(opts)}
         with open(os.path.join(os.path.dirname(full), os.path.basename(full) + ".meta.json"),
                   "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2)
         with VIDEO_JOBS_LOCK:
-            job.update({"status": "ready", "video_path": rel, "error": None})
+            job.update({"status": "ready", "video_path": rel, "error": None,
+                        "note": clone_note})
         record_outcome("default", "actual_video")
         log_console("VIDEO", f"Actual video ready: {rel} (from {job['preview_path']})")
     except Exception as e:
         _kind, _msg = format_provider_error(e, "genai", VIDEO_MODEL)
+        if _is_overloaded_error(e):
+            # Plain busy/overloaded wording (the UI keeps the Retry
+            # actual video button); detail stays in Console.
+            _msg = ("The video generator is busy/overloaded right now — "
+                    "it was auto-retried 4 times from the same preview "
+                    "frame. Tap Retry actual video to try again.")
         # Usage limit on Veo -> switch to local media_studio: animate the
         # exact preview frame locally with ffmpeg (slow zoom), saved as
         # the actual video with the switch noted on the job.
@@ -4807,9 +6181,25 @@ def _run_actual_video_job(job_id: str):
                                    capture_output=True, text=True, timeout=300)
                 if r.returncode != 0 or not os.path.isfile(full):
                     raise RuntimeError(f"local ffmpeg video failed: {r.stderr[-400:]}")
+                # Cloned dialogue still mixes over the local clip.
+                with open(full, "rb") as _f:
+                    _local_bytes = _f.read()
+                _local_bytes, _clone_note = _apply_cloned_dialogue(
+                    _local_bytes, job)
+                with open(full, "wb") as _f:
+                    _f.write(_local_bytes)
+                if _clone_note:
+                    note = (note + " " + _clone_note).strip()
                 meta = {"preview_path": job["preview_path"], "video_path": rel,
                         "options": opts, "prompt": job.get("prompt", ""),
                         "local_fallback": note,
+                        "video_voice": job.get("video_voice"),
+                        "voice_profile_id": job.get("voice_profile_id", ""),
+                        "character_sheets": job.get("character_sheets") or [],
+                        "video_profile_sheet_ids": job.get(
+                            "video_profile_sheet_ids", []),
+                        "dialogue": job.get("dialogue") or [],
+                        "clone_note": _clone_note,
                         "length_label": video_options_label(opts)}
                 with open(full + ".meta.json", "w", encoding="utf-8") as f:
                     json.dump(meta, f, indent=2)
@@ -4824,22 +6214,15 @@ def _run_actual_video_job(job_id: str):
                 _msg = (_msg or str(e)) + f" Local media_studio fallback also failed: {le}"
         with VIDEO_JOBS_LOCK:
             job.update({"status": "failed",
-                        "error": _msg if _kind else _redact_secrets(str(e))})
+                        "error": _msg if _kind or _is_overloaded_error(e)
+                        else _redact_secrets(str(e))})
         log_console("VIDEO", _redact_secrets(
             f"Actual video failed for {job.get('preview_path')}: {e}"))
 
 
 def _openai_compat_client(provider, api_key, base_url):
-    """OpenAI / OpenAI-compatible / Ollama / Azure chat client for a slot."""
+    """OpenAI / OpenAI-compatible / Ollama / LM Studio chat client."""
     url = (base_url or "").rstrip("/")
-    if provider == "azure":
-        # base_url is the Azure endpoint, e.g.
-        # https://<resource>.openai.azure.com (deployment name = model).
-        return AzureOpenAI(
-            api_key=api_key or "",
-            azure_endpoint=url,
-            api_version=clean_env("AZURE_OPENAI_API_VERSION", "2024-10-21"),
-            timeout=MODEL_TIMEOUT)
     if provider == "ollama" and url and not url.endswith("/v1"):
         url = f"{url}/v1"
     return OpenAI(api_key=api_key or "ollama", base_url=url or None,
@@ -4851,7 +6234,7 @@ def _engine_slots_status():
     slots = []
     for prov, slot in PROVIDER_SLOTS.items():
         env_key = slot["env_key"]
-        if prov == "ollama":
+        if prov in ("ollama", "lmstudio"):
             has_key, source = True, "local"
         elif env_key and clean_env(env_key):
             has_key, source = True, "env"
@@ -4868,6 +6251,7 @@ def _engine_slots_status():
             "has_key": has_key, "key_source": source,
             "key_required": slot["key_required"],
             "env_key": env_key, "env_url": slot["env_url"],
+            "capabilities": PROVIDER_CAPABILITIES.get(prov, {}),
             "active": prov == ENGINE_CONFIG["provider"],
             "configured": _provider_configured(prov),
             "cooling_down": _provider_cooling_down(prov),
@@ -4930,7 +6314,7 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                     model=model, contents=[types.Content(role="user", parts=[types.Part.from_text(text=draft)])],
                     config=types.GenerateContentConfig(system_instruction=system, temperature=temp))
                 refined = (resp.text or "").strip()
-            elif provider in OPENAI_COMPAT_PROVIDERS or provider == "azure":
+            elif provider in OPENAI_COMPAT_PROVIDERS:
                 client = _openai_compat_client(provider, api_key, base_url)
                 resp = client.chat.completions.create(
                     model=model, temperature=temp,
@@ -5016,27 +6400,61 @@ def tool_read_file(path: str) -> str:
     return content
 
 
+def _linked_source(name: str, url: str) -> str:
+    """Short linked source name for a bullet; the full URL is the link
+    target only and is never printed as text."""
+    src = str(name or "Source").replace("[", "").replace("]", "").strip() or "Source"
+    url = str(url or "").strip()
+    if url.startswith(("http://", "https://")) and " " not in url and ")" not in url:
+        return f"[{src}]({url})"
+    return src
+
+
+def _search_bullets(results, url_key: str, source_of) -> str:
+    # Professional bullet format: bold title + linked source name,
+    # snippet indented under its bullet. No full URLs printed.
+    lines = []
+    for r in results:
+        title = str(r.get("title") or "").strip().replace("[", "").replace("]", "")
+        cite = _linked_source(source_of(r), r.get(url_key) or "")
+        date = f", {r.get('date')}" if r.get("date") else ""
+        lines.append(f"- **{title}** — {cite}{date}")
+        if r.get("body"):
+            lines.append(f"  {str(r.get('body')).strip()}")
+    return "\n".join(lines)
+
+
 def tool_search_news(query: str) -> str:
     log_console("NEWS", f"Searching live news for: {query}")
     try:
         results = DDGS().news(query, max_results=5)
         if not results:
             return "No recent news articles found for that query."
-        # Bullet format with the source as a short Markdown link; the full
-        # article URL is the link target only, never printed.
-        lines = []
-        for r in results:
-            src = str(r.get("source") or "Source").replace("[", "").replace("]", "")
-            url = str(r.get("url") or "").strip()
-            cite = f"[{src}]({url})" if url.startswith(("http://", "https://")) and " " not in url and ")" not in url else src
-            date = f", {r.get('date')}" if r.get("date") else ""
-            lines.append(f"- **{r.get('title')}** — {cite}{date}")
-            if r.get("body"):
-                lines.append(f"  {r.get('body')}")
-        return "\n".join(lines)
+        return _search_bullets(results, "url",
+                               lambda r: r.get("source") or "Source")
     except Exception as e:
         log_console("NEWS", f"Search error: {e}")
         return f"News search failed: {e}"
+
+
+def tool_search_web(query: str) -> str:
+    """General web search (DDGS text) for Chat: facts, docs, how-tos
+    and anything that is not specifically current news."""
+    log_console("WEB", f"Searching the web for: {query}")
+    try:
+        results = DDGS().text(query, max_results=5)
+        if not results:
+            return "No web results found for that query."
+        from urllib.parse import urlparse
+
+        def _host(r):
+            host = (urlparse(str(r.get("href") or "")).hostname or "").lower()
+            return host[4:] if host.startswith("www.") else (host or "Source")
+
+        return _search_bullets(results, "href", _host)
+    except Exception as e:
+        log_console("WEB", f"Search error: {e}")
+        return f"Web search failed: {e}"
 
 
 # ---------------------------------------------------------------------------
@@ -5963,7 +7381,14 @@ BUILTIN_TOOLS = [
         {"path": _S, "content": _S, "category": CATEGORY_ENUM}, ["path", "content"]),
     _fn("edit_file", "Modify an existing file by replacing text that occurs exactly once. Prefer this over rewriting whole files.",
         {"path": _S, "old_text": _S, "new_text": _S}, ["path", "old_text", "new_text"]),
-    _fn("search_news", "Search the web for current news headlines and recent events.",
+    _fn("search_news", "Search for current news headlines and recent events. "
+        "Results come back as professional bullets with the source name as a "
+        "Markdown link; present them that way and never print a full URL.",
+        {"query": _S}, ["query"]),
+    _fn("search_web", "Search the general web for current facts, documentation, "
+        "how-tos and other non-news information. Results come back as "
+        "professional bullets with the source name as a Markdown link; "
+        "present them that way and never print a full URL.",
         {"query": _S}, ["query"]),
     _fn("create_agent", "Create or update a sub agent (saved to agents/<id>.json, usable immediately in Chat and via delegate_task).",
         {"id": {"type": "string", "description": "slug: lowercase letters, digits, - or _"},
@@ -6022,6 +7447,8 @@ def run_tool_dispatch(fn: str, args: dict, require_write_approval: bool = False,
             return tool_read_file(args.get("path") or args.get("filename", "")), []
         if fn == "search_news":
             return tool_search_news(args.get("query", "")), []
+        if fn == "search_web":
+            return tool_search_web(args.get("query", "")), []
         if fn == "write_file":
             rel = normalize_rel(args.get("path") or args.get("filename", ""), args.get("category", ""))
             return do_write(rel, args.get("content", ""), require_write_approval)
@@ -6062,7 +7489,17 @@ def resolve_engine(agent: dict):
         try:
             with open(os.path.join(MODELS_DIR, f"{prof_name}.json"), "r", encoding="utf-8") as f:
                 prof = json.load(f)
-            provider = prof.get("provider", provider)
+            provider = str(prof.get("provider", provider)).strip().lower()
+            if provider not in VALID_PROVIDERS:
+                log_console(
+                    "ENGINE",
+                    f"Model profile '{prof_name}' names provider "
+                    f"'{provider}', which is not an Engine provider "
+                    "(Groq and Azure OpenAI were removed); using the "
+                    f"global Engine provider {ENGINE_CONFIG['provider']}.")
+                provider = ENGINE_CONFIG["provider"]
+                model = (ENGINE_CONFIG["models"].get(provider)
+                         or ENGINE_CONFIG["model"])
             model = prof.get("model", model)
             temp = float(prof.get("temperature", temp))
             base_url = prof.get("base_url") or ENGINE_CONFIG["urls"].get(provider, "")
@@ -6240,7 +7677,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 contents.append(types.Content(role="user", parts=resp_parts))
 
         # 2. OPENAI & OLLAMA (OpenAI-compatible)
-        elif provider in OPENAI_COMPAT_PROVIDERS or provider == "azure":
+        elif provider in OPENAI_COMPAT_PROVIDERS:
             client = _openai_compat_client(provider, api_key, base_url)
             msgs = [{"role": "system", "content": sys_prompt}] + [{"role": m["role"], "content": m["content"]} for m in history]
             if media_attachments and msgs:
@@ -6461,12 +7898,12 @@ class ChatReq(BaseModel):
     video_view: str = "landscape"
     video_camera_angle: str = "auto"
     video_camera_view: str = "auto"
-    video_camera_range: str = "medium"
+    video_camera_range: str = "auto"
     video_camera_zoom: str = "none"
     video_camera_zoom_framing: float = 1
     image_camera_angle: str = "auto"
     image_camera_view: str = "auto"
-    image_camera_range: str = "medium"
+    image_camera_range: str = "auto"
     image_camera_zoom: str = "1"
     session_id: str | None = ""  # null/empty = fresh: auto-assign a new session
     fresh_session: bool = False  # first submitted prompt of a fresh chat: create its session now
@@ -6514,9 +7951,18 @@ class VideoActualReq(BaseModel):
     view: str = "landscape"
     camera_angle: str = "auto"
     camera_view: str = "auto"
-    camera_range: str = "medium"
+    camera_range: str = "auto"
     camera_zoom: str = "none"
     camera_zoom_framing: float = 1
+    # Stored-clip fidelity: the clip's own sheets/dialogue/voice travel
+    # with View actual / Retry / Regenerate; empty = resolve the stored
+    # record server-side from the preview path.
+    video_profile_sheet_ids: list = []
+    dialogue: list = []
+    voice_profile_id: str = ""
+    session_id: str = ""
+    regenerate: bool = False
+    lip_sync: bool = True
 
 class FolderReq(BaseModel):
     path: str
@@ -6757,6 +8203,36 @@ def api_chat(req: ChatReq, request: _Request):
         return JSONResponse({"error": _video_voice_err}, status_code=400)
     if req.media_mode == "video" and _video_voice and not _sheet_dialogue:
         _sheet_dialogue = extract_dialogue_lines(message, [])
+    # Follow-up carry: sheets / voice / dialogue from the previous clip
+    # in this session travel into a refinement when the composer picks
+    # none (picked sheets/voice and new dialogue in the message win).
+    _prev_video_msg = None
+    if req.media_mode == "video":
+        for _m in reversed(sess.get("messages", [])):
+            if (_m.get("role") == "assistant" and _m.get("media_path")
+                    and not _m.get("media_deleted")
+                    and _m["media_path"].lower().endswith(
+                        (".png", ".jpg", ".jpeg", ".gif", ".webp"))
+                    and (_m.get("media_mode") == "video"
+                         or _m.get("video_options")
+                         or "videos/previews/" in _m["media_path"])):
+                _prev_video_msg = _m
+                break
+    if _prev_video_msg is not None:
+        if not _sheets and _prev_video_msg.get("character_sheets"):
+            _sheets = _refresh_sheet_mappings(
+                _prev_video_msg["character_sheets"])
+            _sheet_ids = list(_prev_video_msg.get(
+                "video_profile_sheet_ids") or
+                [sh.get("id") for sh in _sheets if sh.get("id")])
+            if message and not _sheet_dialogue:
+                _sheet_dialogue = extract_dialogue_lines(message, _sheets)
+        if _video_voice is None and _prev_video_msg.get("video_voice"):
+            _video_voice = _prev_video_msg["video_voice"]
+        if not _sheet_dialogue and \
+                _prev_video_msg.get("dialogue_attribution"):
+            _sheet_dialogue = list(
+                _prev_video_msg["dialogue_attribution"])
     # Multiple reference images (tenth batch): a creation stores ALL
     # attached reference images in attach order (ref_images), and the
     # generator is passed every one of them with its file name + the
@@ -6779,7 +8255,7 @@ def api_chat(req: ChatReq, request: _Request):
     ref_detection = None
     _img_refs = [r for r in ref_images if r["path"].lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp"))]
     if req.media_mode in ("image", "video") and len(_img_refs) > 1:
-        _used, ref_detection = detect_reference_images(message, _img_refs)
+        _used, ref_detection = detect_reference_images_vision(message, _img_refs)
         if ref_detection:
             _used_paths = {r["path"] for r in _used}
             ref_images = [r for r in ref_images if r["path"] in _used_paths or r not in _img_refs]
@@ -6796,7 +8272,8 @@ def api_chat(req: ChatReq, request: _Request):
                 mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                         ".gif": "image/gif", ".webp": "image/webp"}[ext]
                 media_attachments.append({
-                    "path": att.path, "mime_type": mime,
+                    "path": att.path, "name": att.name or att.path,
+                    "mime_type": mime,
                     "data_b64": base64.b64encode(data).decode("ascii")})
                 attachment_context.append(f"- {att.name or att.path} (image, {os.path.getsize(full)} bytes, attached for vision)")
             except Exception as e:
@@ -6819,27 +8296,41 @@ def api_chat(req: ChatReq, request: _Request):
     # fetched headlines themselves, bulletized with linked source names
     # (full URLs never printed) -- never invented.
     live_news_text = ""
-    if req.media_mode != "general" and HEADLINE_RE.search(message or ""):
-        news = fetch_live_news(limit=10)
+    # Chat Auto-detect / General only: media modes (image/video/audio/
+    # story) and director turns never trigger an RSS headline fetch.
+    _news_topic = live_news_request(req.media_mode, message)
+    if _news_topic is not None:
+        news = fetch_live_news(topic=_news_topic, limit=10)
         if news["items"]:
             # Professional bullet format: bold headline + short linked
             # source name. The full article URL stays in the link target
             # only -- never printed in the chat.
-            lines = ["**📰 Breaking News — Top Headlines**\n"]
+            lines = ["**📰 Breaking News — "
+                     + (_news_topic or "Top Headlines") + "**\n"]
             for it in news["items"]:
+                title = str(it.get("title") or "").strip()
                 src = (it.get("source") or "Source").replace("[", "").replace("]", "")
+                # Topic search comes from Google News, whose titles
+                # carry a " - Publisher" suffix: name the publisher
+                # as the linked source, not the aggregator.
+                if src == "Google News" and " - " in title:
+                    title, _pub = title.rsplit(" - ", 1)
+                    if _pub.strip():
+                        src = _pub.strip().replace("[", "").replace("]", "")
                 link = (it.get("link") or "").strip()
                 cite = f"[{src}]({link})" if link.startswith(("http://", "https://")) and " " not in link and ")" not in link else src
-                lines.append(f"- **{it['title']}** — {cite}")
+                lines.append(f"- **{title}** — {cite}")
             live_news_text = "\n".join(lines)
-            _provider, _m, _t, _u, _key = resolve_engine(get_agent("reporter"))
+            _news_agent = ("default" if (req.media_mode or "").strip().lower() == "general"
+                           else "reporter")
+            _provider, _m, _t, _u, _key = resolve_engine(get_agent(_news_agent))
             if not _key and _provider != "ollama":
-                record_route("reporter", "Your message points to news and current events, so the News Reporter handles it.", message, outcome="text")
+                record_route(_news_agent, "Your message points to news and current events, so live RSS headlines handle it.", message, outcome="text")
                 append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
-                append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": "reporter", "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
+                append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": _news_agent, "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
                 return StreamingResponse(iter([live_news_text]), media_type="text/event-stream",
-                                         headers={"X-Routed-Agent": "reporter",
-                                                  "X-Routed-Agent-Name": get_agent("reporter")["name"],
+                                         headers={"X-Routed-Agent": _news_agent,
+                                                  "X-Routed-Agent-Name": get_agent(_news_agent)["name"],
                                                   "X-Route-Reason": "Live headlines from RSS feeds.",
                                                   "X-Chat-Session": session_id})
             live_news_text = ("Live headlines fetched just now (use ONLY these; do not invent any "
@@ -6911,9 +8402,74 @@ def api_chat(req: ChatReq, request: _Request):
     profile_attrs = dict(req.profile_attrs or {})
     prev_media = None
     for _m in reversed(sess.get("messages", [])):
-        if _m.get("media_path"):
+        if (_m.get("role") == "assistant" and _m.get("media_path")
+                and not _m.get("media_deleted")
+                and _m["media_path"].lower().endswith(
+                    (".png", ".jpg", ".jpeg", ".gif", ".webp"))):
             prev_media = _m
             break
+    # Refinement with no new attachment: the generator must actually
+    # SEE the previous image (its bytes as the first reference), plus
+    # the previous creation's full reference set. Fail closed on a
+    # partial set: if the previous image or any of its references
+    # cannot be read, refuse instead of generating text-only / from
+    # only some references.
+    generation_attachments = media_attachments
+    if (req.media_mode in ("image", "video") and prev_media
+            and not req.attachments):
+        _want = [{"path": prev_media["media_path"],
+                  "name": prev_media.get("media_name")
+                          or os.path.basename(prev_media["media_path"])}]
+        # Original references travel through refinement chains via
+        # generation_refs (kind=reference); the previous image itself
+        # is kind=previous and is replaced by the newest result.
+        for _r in ((prev_media.get("generation_refs") or [])
+                   + (prev_media.get("ref_images") or [])):
+            if isinstance(_r, dict) and _r.get("kind") == "previous":
+                continue
+            _rp = (_r.get("path") or "") if isinstance(_r, dict) else ""
+            if _rp and _rp != prev_media["media_path"] and _rp.lower().endswith(
+                    (".png", ".jpg", ".jpeg", ".gif", ".webp")):
+                if _rp not in {w["path"] for w in _want}:
+                    _want.append({"path": _rp,
+                                  "name": _r.get("name") or os.path.basename(_rp)})
+        _loaded = []
+        for _w in _want:
+            _full = resolve_existing(_w["path"])
+            _ext = os.path.splitext(_w["path"])[1].lower()
+            _mime = {".png": "image/png", ".jpg": "image/jpeg",
+                     ".jpeg": "image/jpeg", ".gif": "image/gif",
+                     ".webp": "image/webp"}.get(_ext)
+            try:
+                if not _full or not os.path.isfile(_full) or not _mime:
+                    raise OSError("file not found")
+                with open(_full, "rb") as _f:
+                    _data = _f.read(MAX_ATTACHMENT_BYTES)
+                if not _data:
+                    raise OSError("file is empty")
+            except Exception as _e:
+                return JSONResponse(
+                    {"error": f"Could not read the previous image/reference "
+                              f"'{_w['name']}' ({_e}) — the refinement was not "
+                              "started, so it is not generated from a partial "
+                              "set of references. Re-attach the image to "
+                              "continue."},
+                    status_code=400)
+            _loaded.append({"path": _w["path"], "name": _w["name"],
+                            "mime_type": _mime,
+                            "data_b64": base64.b64encode(_data).decode("ascii")})
+        generation_attachments = _loaded
+        log_console("MEDIA", "Refinement references loaded: "
+                    + ", ".join(w["path"] for w in _want))
+    if req.media_mode == "video" and _sheets:
+        # Identity references: sheet images go into preview-frame
+        # generation after the user's own references, so face/headwear
+        # are generated from the sheet, not from text alone.
+        _have = {a.get("path") for a in generation_attachments}
+        for _entry in _sheet_reference_attachments(_sheets):
+            if _entry.get("path") not in _have:
+                generation_attachments = list(generation_attachments) + [_entry]
+                _have.add(_entry.get("path"))
     if prev_media and (req.profile_sheet or req.media_mode in ("image", "video")) and prev_media.get("profile_attrs"):
         for _k, _v in (prev_media.get("profile_attrs") or {}).items():
             profile_attrs.setdefault(_k, _v)
@@ -6939,7 +8495,8 @@ def api_chat(req: ChatReq, request: _Request):
             _prev_refs = ", ".join(f"'{r.get('name') or r.get('path')}' ({r.get('path')})"
                                    for r in (prev_media.get("ref_images") or [])
                                    if r.get("path"))
-            extra_system += (f"Refinement: regenerate from the previous image at {prev_media['media_path']} "
+            extra_system += (f"Refinement: regenerate from the previous image at {prev_media['media_path']}, "
+                             "attached as the first reference image for this generation "
                              f"(keep the same subject and composition; apply this follow-up on top of it"
                              + (f"; profile attributes carried forward: {profile_attrs}" if profile_attrs else "")
                              + (f"; the previous creation used these reference images, keep matching all of them: {_prev_refs}" if _prev_refs else "")
@@ -7022,7 +8579,7 @@ def api_chat(req: ChatReq, request: _Request):
 
     _det_caption = ""
     if ref_detection:
-        _det_caption = ("🔎 Reference detection: your prompt pointed to "
+        _det_caption = ("🔎 Reference detection (vision): your prompt pointed to "
                         + ", ".join(r["name"] for r in ref_detection["used"])
                         + " — " + ", ".join(r["name"] for r in ref_detection["skipped"])
                         + " was left out. Say 'regenerate using all my reference images' to restore it.\n\n")
@@ -7039,6 +8596,72 @@ def api_chat(req: ChatReq, request: _Request):
                 route_reason=route_reason)
             return
         if req.media_mode in ("image", "video"):
+            if req.media_mode == "video" and _prev_video_msg is not None \
+                    and not req.attachments:
+                # Chat follow-up refinement SKIPS preview generation
+                # (2026-12-30): reuse the previous clip's preview frame
+                # and start the actual-video job directly, refinement
+                # applied in video generation; sheets/voices/dialogue
+                # carried. Newly attached references (handled below)
+                # still get a preview first.
+                _preview_path = _prev_video_msg["media_path"]
+                _msgs = sess.get("messages", [])
+                _idx = _msgs.index(_prev_video_msg) \
+                    if _prev_video_msg in _msgs else len(_msgs)
+                _orig_user = next((x for x in reversed(_msgs[:_idx])
+                                   if x.get("role") == "user"), {})
+                _orig_prompt = _orig_user.get("content") or ""
+                _job_prompt = ((_orig_prompt + "\n") if _orig_prompt
+                               else "") + "Refinement: " + display_message
+                _opts = video_opts if video_opts and not video_err else \
+                    normalize_legacy_video_options(
+                        _prev_video_msg.get("video_options") or {})
+                _job_id = _start_actual_video_job(
+                    _preview_path, _job_prompt, _opts,
+                    voice=_video_voice, sheets=_sheets,
+                    sheet_ids=_sheet_ids, dialogue=_sheet_dialogue,
+                    voice_profile_id=(_video_voice or {}).get(
+                        "profile_id", ""),
+                    lip_sync=req.lip_sync)
+                log_console("VIDEO", f"Chat follow-up refinement job "
+                                     f"{_job_id} started from reused "
+                                     f"frame {_preview_path} "
+                                     "(preview skipped)")
+                _payload = {"path": _preview_path,
+                            "name": os.path.basename(_preview_path)}
+                _marker = "[[IMAGE:" + base64.urlsafe_b64encode(
+                    json.dumps(_payload).encode("utf-8")).decode(
+                        "ascii") + "]]"
+                _job_payload = {"job_id": _job_id,
+                                "preview_path": _preview_path}
+                _job_marker = "[[VIDEOJOB:" + base64.urlsafe_b64encode(
+                    json.dumps(_job_payload).encode("utf-8")).decode(
+                        "ascii") + "]]"
+                _text = ("🎬 Refining — actual video generating straight "
+                         "from the previous clip's preview frame (no new "
+                         "preview generated).\n" + _marker + "\n"
+                         + _job_marker)
+                append_session_message(session_id, {
+                    "role": "assistant", "content": _text,
+                    "agent_id": routed_agent,
+                    "route_reason": route_reason,
+                    "media_mode": mode,
+                    "media_path": _preview_path,
+                    "media_name": os.path.basename(_preview_path),
+                    "ref_images": _prev_video_msg.get("ref_images") or [],
+                    "generation_refs":
+                        _prev_video_msg.get("generation_refs") or [],
+                    "video_profile_sheet_ids": _sheet_ids,
+                    "character_sheets": _sheets,
+                    "dialogue_attribution": _sheet_dialogue,
+                    "video_voice": _video_voice,
+                    "video_options": _opts,
+                    "video_job_id": _job_id,
+                    "lip_sync": bool(req.lip_sync)})
+                CHAT_HISTORY.append({"role": "assistant",
+                                     "content": _text})
+                yield _text
+                return
             # Direct generation: save the file first, then stream the
             # marker and persist the assistant message WITH media_path,
             # so the preview stays after reload and lands in Files.
@@ -7047,7 +8670,7 @@ def api_chat(req: ChatReq, request: _Request):
             prompt = (display_message + "\n\n" + extra_system).strip()
             try:
                 data, ext, prov_label, img_model = generate_image_bytes(
-                    prompt, media_attachments or None,
+                    prompt, generation_attachments or None,
                     media_kind="video" if req.media_mode == "video" else "image")
             except Exception as e:
                 # Error recorded in Console only — not posted in chat,
@@ -7058,6 +8681,42 @@ def api_chat(req: ChatReq, request: _Request):
                     "session; fix the provider/key or try again; "
                     "nothing was saved."))
                 return
+            if req.media_mode == "video" and _sheets:
+                # Pre-save identity check vs each sheet (face/headwear);
+                # ONE correction regeneration naming the fault, then
+                # save the best. Check failure never blocks saving.
+                _ok, _fault = check_preview_identity(data, ext, _sheets)
+                if _ok is False:
+                    log_console("VIDEO", "Preview identity check failed "
+                                         f"({_fault}); one correction "
+                                         "regeneration.")
+                    try:
+                        _data2, _ext2, _prov2, _model2 = \
+                            generate_image_bytes(
+                                prompt + "\n\nCORRECTION — the previous "
+                                f"preview got this wrong: {_fault}. Fix "
+                                "exactly that: each character's face and "
+                                "signature headwear must match their "
+                                "character sheet exactly (design, "
+                                "colour, full head coverage, ears/"
+                                "features on the headwear, position), "
+                                "never shrunk, dropped or swapped.",
+                                generation_attachments or None,
+                                media_kind="video")
+                        _ok2, _fault2 = check_preview_identity(
+                            _data2, _ext2, _sheets)
+                        if _ok2 is not False:
+                            data, ext, prov_label, img_model = \
+                                _data2, _ext2, _prov2, _model2
+                        else:
+                            log_console("VIDEO", "Correction preview "
+                                                 "still mismatched "
+                                                 f"({_fault2}); saving "
+                                                 "the first preview.")
+                    except Exception as _ce:
+                        log_console("VIDEO", "Correction preview "
+                                             f"generation failed ({_ce}); "
+                                             "saving the first preview.")
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             if req.media_mode == "video":
                 rel_dir, prefix = "data/videos/previews", "preview"
@@ -7096,6 +8755,14 @@ def api_chat(req: ChatReq, request: _Request):
                 "profile_attrs": profile_attrs, "ref_detection": ref_detection,
                 "media_path": rel, "media_name": name,
                 "ref_images": ref_images,
+                "generation_refs": [
+                    {"path": a["path"], "name": a.get("name") or a["path"],
+                     "kind": ("previous" if prev_media and not req.attachments
+                              and a["path"] == prev_media["media_path"]
+                              else "character_sheet" if a["path"] in
+                              {sh.get("path") for sh in _sheets}
+                              else "reference")}
+                    for a in generation_attachments],
                 "video_profile_sheet_ids": _sheet_ids,
                 "character_sheets": _sheets,
                 "dialogue_attribution": _sheet_dialogue,
@@ -7218,6 +8885,54 @@ async def api_chat_attachments(files: list[UploadFile] = File(...)):
     return {"attachments": out}
 
 
+def _refresh_sheet_mappings(sheets):
+    """Stored sheet dicts with current audio mapping/name refreshed
+    from the merged sheet list (mapping may have changed since the
+    clip was created; the sheet identity itself is the clip's own)."""
+    try:
+        current = {}
+        for sh in merged_character_sheets():
+            for k in (sh.get("id"), sh.get("path")):
+                if k is not None:
+                    current[str(k)] = sh
+    except Exception:
+        current = {}
+    out = []
+    for sh in sheets or []:
+        if not isinstance(sh, dict):
+            continue
+        fresh = current.get(str(sh.get("id"))) or \
+            current.get(str(sh.get("path")))
+        out.append({**sh, **fresh} if fresh else dict(sh))
+    return out
+
+
+def _start_actual_video_job(preview_path, prompt, opts, voice=None,
+                            sheets=None, sheet_ids=None, dialogue=None,
+                            voice_profile_id="", lip_sync=True):
+    """Create + start an actual-video job carrying sheets/dialogue/
+    voice picks. Returns job_id."""
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "pending",
+           "preview_path": preview_path,
+           "prompt": prompt or "", "options": opts,
+           "video_path": None, "error": None,
+           "video_voice": voice,
+           "voice_profile_id": voice_profile_id or "",
+           "character_sheets": sheets or [],
+           "video_profile_sheet_ids": list(sheet_ids or []),
+           "dialogue": dialogue or [],
+           "lip_sync": bool(lip_sync),
+           "created_at": datetime.now().strftime("%H:%M:%S")}
+    with VIDEO_JOBS_LOCK:
+        VIDEO_JOBS[job_id] = job
+    log_console("VIDEO", f"Actual-video job {job_id} started from "
+                         f"{preview_path} ({video_options_label(opts)})")
+    threading.Thread(target=_run_actual_video_job, args=(job_id,),
+                     daemon=True).start()
+    return job_id
+
+
 @app.post("/api/video/actual")
 def api_video_actual(req: VideoActualReq):
     """Start generating the actual video from a preview frame only.
@@ -7225,37 +8940,71 @@ def api_video_actual(req: VideoActualReq):
     The preview starting image (preview_path) is the ONLY source: the
     background job retrieves that exact file first and fails closed if it
     cannot. Text-to-video, a new starting image and any other source are
-    not used. Poll GET /api/video/jobs/{job_id} for the result.
+    not used. Stored-clip fidelity: when the preview belongs to a stored
+    clip, that clip's own options/prompt/sheets/dialogue/voice are used
+    (older clips keep their options), never the current UI picks. A
+    finished MP4 path resolves to its stored preview frame. Poll
+    GET /api/video/jobs/{job_id} for the result.
     """
-    opts, err = validate_video_options(
-        {"length": req.length, "quality": req.quality, "view": req.view,
-         "camera_angle": req.camera_angle, "camera_view": req.camera_view,
-         "camera_range": req.camera_range, "camera_zoom": req.camera_zoom,
-         "camera_zoom_framing": req.camera_zoom_framing})
-    if err:
-        return JSONResponse({"error": err}, status_code=400)
-    preview_full = resolve_existing(req.preview_path)
-    if not preview_full or not os.path.isfile(preview_full):
+    preview_path = _resolve_preview_frame_path(req.preview_path)
+    if not preview_path:
         return JSONResponse(
             {"error": "The preview starting image could not be found, so no actual video was generated. "
                       "Ask the agent to create the video preview again."}, status_code=400)
-    if not preview_full.lower().endswith(IMAGE_EXTS):
-        return JSONResponse({"error": "The preview starting image must be an image file."}, status_code=400)
+    stored = _stored_clip_record(preview_path)
+    if not stored and req.preview_path != preview_path:
+        meta = _video_meta_record(req.preview_path)
+        if meta:
+            stored = {"prompt": meta.get("prompt") or "",
+                      "options": meta.get("options") or {},
+                      "character_sheets": meta.get("character_sheets") or [],
+                      "video_profile_sheet_ids":
+                          meta.get("video_profile_sheet_ids") or [],
+                      "dialogue": meta.get("dialogue") or [],
+                      "video_voice": meta.get("video_voice")}
+    if stored.get("options"):
+        opts = normalize_legacy_video_options(stored["options"])
+        err = None
+    else:
+        opts, err = validate_video_options(
+            {"length": req.length, "quality": req.quality, "view": req.view,
+             "camera_angle": req.camera_angle, "camera_view": req.camera_view,
+             "camera_range": req.camera_range, "camera_zoom": req.camera_zoom,
+             "camera_zoom_framing": req.camera_zoom_framing})
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    prompt = stored.get("prompt") or req.prompt or ""
+    from thirteenth_video import validate_sheet_selection, \
+        extract_dialogue_lines
+    sheet_ids = list(req.video_profile_sheet_ids or [])
+    sheets = []
+    if sheet_ids:
+        sheets, sheet_err = validate_sheet_selection(
+            sheet_ids, profile_folder_character_sheets(), "video")
+        if sheet_err:
+            return JSONResponse({"error": sheet_err}, status_code=400)
+    elif stored.get("character_sheets"):
+        sheets = _refresh_sheet_mappings(stored["character_sheets"])
+        sheet_ids = list(stored.get("video_profile_sheet_ids") or
+                         [sh.get("id") for sh in sheets if sh.get("id")])
+    dialogue = [d for d in (req.dialogue or []) if isinstance(d, dict)] \
+        or list(stored.get("dialogue") or [])
+    if not dialogue and prompt:
+        dialogue = extract_dialogue_lines(prompt, sheets)
     voice, voice_err = resolve_media_voice(req.video_voice_id)
     if voice_err:
         return JSONResponse({"error": voice_err}, status_code=400)
-    job_id = uuid.uuid4().hex[:12]
-    job = {"id": job_id, "status": "pending", "preview_path": req.preview_path,
-           "prompt": req.prompt or "", "options": opts, "video_path": None, "error": None,
-           "video_voice": voice,
-           "created_at": datetime.now().strftime("%H:%M:%S")}
-    with VIDEO_JOBS_LOCK:
-        VIDEO_JOBS[job_id] = job
-    log_console("VIDEO", f"Actual-video job {job_id} started from {req.preview_path} ({video_options_label(opts)})")
-    thread = threading.Thread(target=_run_actual_video_job, args=(job_id,), daemon=True)
-    thread.start()
+    if voice is None:
+        voice = stored.get("video_voice")
+    voice_profile_id = req.voice_profile_id or \
+        ((voice or {}).get("profile_id") or "")
+    job_id = _start_actual_video_job(
+        preview_path, prompt, opts, voice=voice, sheets=sheets,
+        sheet_ids=sheet_ids, dialogue=dialogue,
+        voice_profile_id=voice_profile_id, lip_sync=req.lip_sync)
     return {"job_id": job_id, "status": "pending", "options": opts,
-            "label": video_options_label(opts)}
+            "label": video_options_label(opts),
+            "preview_path": preview_path}
 
 
 @app.get("/api/video/jobs/{job_id}")
@@ -7388,6 +9137,12 @@ def api_videos():
                       "thumbnail_url": ("/api/videos/thumbnail?path=" + rel
                                         if os.path.isfile(p + ".thumb") else None),
                       "options": meta.get("options") or {}, "label": meta.get("length_label") or "",
+                      "prompt": meta.get("prompt") or "",
+                      "video_voice": meta.get("video_voice"),
+                      "voice_profile_id": meta.get("voice_profile_id") or "",
+                      "video_profile_sheet_ids": meta.get("video_profile_sheet_ids") or [],
+                      "dialogue": meta.get("dialogue") or [],
+                      "clone_note": meta.get("clone_note") or "",
                       "preview_path": meta.get("preview_path") or ""})
     items.sort(key=lambda i: i["v"], reverse=True)
     with MEDIA_FOLDERS_LOCK:
@@ -7459,14 +9214,33 @@ def api_delete_path(req: DeleteReq):
 @app.get("/api/voice-profiles")
 def api_voice_profiles():
     profiles = load_voice_profiles()
+    # Older unfiled profiles/styles gather into the pinned Voice
+    # Profile folder; user-filed items elsewhere stay put.
+    gather_unfiled_voice_profiles(profiles)
+    # A style already saved as a voice profile is marked in the list
+    # (proven by the profile's converted_from_style_id link only), so
+    # it can be deleted from the style list without touching the
+    # profile or its sample.
+    saved_from = {}
+    for p in profiles:
+        src = p.get("converted_from_style_id")
+        if src:
+            saved_from[src] = p
     out = []
     for p in profiles:
         d = dict(p)
         if p.get("recording_path"):
             d["recording_url"] = f"/api/preview/{p['recording_path']}"
         d["folder_id"] = _media_folder_id_for("audio", "voice_profile", p.get("id", ""))
+        conv = saved_from.get(p.get("id"))
+        d["saved_as_voice_profile_id"] = conv.get("id") if conv else None
+        d["saved_as_voice_profile_name"] = conv.get("name", "") if conv else ""
+        clip = p.get("last_clip_path") or p.get("sample_clip_path") or ""
+        d["last_clip_path"] = clip or None
+        d["has_existing_clip"] = bool(clip)
         out.append(d)
-    return {"profiles": out}
+    return {"profiles": out,
+            "voice_profile_folder_id": ensure_voice_profile_folder()}
 
 
 @app.post("/api/voice-profiles")
@@ -7477,8 +9251,9 @@ async def api_create_voice_profile(name: str = Form(""), voice_id: str = Form("d
 
     The recording is the user's own voice sample; it is stored under
     data/audio/voice-profiles/ and only its path is kept in
-    data/voice_profiles.json. The profile does NOT clone a voice: synthesis
-    speaks with the chosen speech voice (default / Aria / Helio).
+    data/voice_profiles.json. The recording is the profile's original
+    sample: creations clone this exact audio (ZipVoice), never a
+    default/preset substitute. Filed in the pinned Voice Profile folder.
     """
     name = (name or "").strip()
     if not name:
@@ -7489,8 +9264,8 @@ async def api_create_voice_profile(name: str = Form(""), voice_id: str = Form("d
     data = await recording.read()
     if not data:
         return JSONResponse({"error": "The recording was empty."}, status_code=400)
-    if len(data) > 10 * 1024 * 1024:
-        return JSONResponse({"error": "The recording is larger than 10 MB."}, status_code=400)
+    if len(data) > 6 * 1024 * 1024:
+        return JSONResponse({"error": "The recording is larger than 6 MB."}, status_code=400)
     ext = os.path.splitext(recording.filename or "")[1].lower() or ".webm"
     if ext not in (".webm", ".wav", ".mp3", ".ogg", ".m4a"):
         ext = ".webm"
@@ -7500,16 +9275,21 @@ async def api_create_voice_profile(name: str = Form(""), voice_id: str = Form("d
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     with open(dest, "wb") as f:
         f.write(data)
-    label, _gemini_voice = SPEECH_VOICES[voice_id]
-    profile = {"id": profile_id, "name": name, "voice_id": voice_id,
-               "voice_label": label, "recording_path": rel,
+    # Clone semantics: the recording IS the profile's original sample;
+    # creations clone this exact audio, never a preset/default voice.
+    profile = {"id": profile_id, "name": name, "kind": "clone",
+               "source": "recording", "recording_path": rel,
+               "sample_path": rel,
                "duration_ms": int(duration_ms or 0), "size": len(data),
                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
     profiles = load_voice_profiles()
     profiles.append(profile)
     save_voice_profiles(profiles)
+    folder_id = assign_voice_profile_folder(profile_id)
     log_console("AUDIO", f"Voice profile created: {name} ({profile_id})")
-    return {"profile": {**profile, "recording_url": f"/api/preview/{rel}"}}
+    return {"profile": {**profile, "folder_id": folder_id,
+                        "recording_url": f"/api/preview/{rel}"},
+            "auto_selected": True}
 
 
 class VoiceStyleReq(BaseModel):
@@ -7517,6 +9297,8 @@ class VoiceStyleReq(BaseModel):
     description: str
     language: str = "en-US"
     emotion_tags: list = []
+    id: str = ""        # set when editing an existing style (update, no duplicate)
+    style_id: str = ""  # alias of id
 
 
 @app.post("/api/voice-profiles/style")
@@ -7538,9 +9320,34 @@ def api_create_voice_style(req: VoiceStyleReq):
                       "'warm middle-aged male narrator, calm and clear'."},
             status_code=400)
     allowed = {"happy", "sad", "angry", "excited", "calm", "whispering",
-               "laughing", "serious", "cheerful"}
+               "laughing", "serious", "cheerful", "gentle", "dramatic"}
     tags = [str(t).strip().lower() for t in (req.emotion_tags or [])
             if str(t).strip().lower() in allowed][:8]
+    profiles = load_voice_profiles()
+    edit_id = (req.id or req.style_id or "").strip()
+    if edit_id:
+        # Edit-description Save updates the SAME style in place (id,
+        # mappings and selections follow) instead of creating a duplicate.
+        existing = next((p for p in profiles if p.get("id") == edit_id), None)
+        if not existing:
+            return JSONResponse({"error": "Voice style not found."},
+                                status_code=404)
+        if existing.get("kind") != "style":
+            return JSONResponse(
+                {"error": "That is a clone voice profile, not a voice style."},
+                status_code=400)
+        existing.update({
+            "name": name[:120], "description": description[:500],
+            "emotion_tags": tags,
+            "language": (req.language or "en-US").strip()[:16] or "en-US"})
+        profile = _normalize_voice_profile(existing)
+        profiles = [profile if p.get("id") == edit_id else p
+                    for p in profiles]
+        save_voice_profiles(profiles)
+        folder_id = assign_voice_profile_folder(edit_id, only_if_unfiled=True)
+        log_console("AUDIO", f"Voice style updated: {name} ({edit_id})")
+        return {"profile": {**profile, "folder_id": folder_id},
+                "updated": True, "auto_selected": True}
     profile = _normalize_voice_profile({
         "id": uuid.uuid4().hex[:10], "name": name[:120], "kind": "style",
         "source": "maya1-design", "description": description[:500],
@@ -7549,12 +9356,13 @@ def api_create_voice_style(req: VoiceStyleReq):
         "recording_path": None, "sample_path": None,
         "duration_ms": 0, "size": 0,
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
-    profiles = load_voice_profiles()
     profiles.append(profile)
     save_voice_profiles(profiles)
+    folder_id = assign_voice_profile_folder(profile["id"])
     log_console("AUDIO", f"Voice style created from description: {name} "
                          f"({profile['id']})")
-    return {"profile": profile}
+    return {"profile": {**profile, "folder_id": folder_id},
+            "auto_selected": True}
 
 
 @app.post("/api/voice-profiles/clone")
@@ -7577,22 +9385,48 @@ def api_clone_voice_profile(req: CloneVoiceReq):
         profile = _normalize_voice_profile(
             {**source, "id": uuid.uuid4().hex[:10], "name": name,
              "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+        # A cloned style is a new style, not the saved-as profile.
+        profile.pop("converted_from_style_id", None)
+        profile.pop("converted_from_style_name", None)
         profiles.append(profile)
         save_voice_profiles(profiles)
+        folder_id = assign_voice_profile_folder(profile["id"])
         log_console("AUDIO", f"Voice style cloned: {name} (from {source.get('name')})")
-        return {"profile": profile}
+        return {"profile": {**profile, "folder_id": folder_id},
+                "auto_selected": True}
     voice_id = (req.voice_id or "").lower() or source.get("voice_id", "default")
     if voice_id not in SPEECH_VOICES and voice_id != "clone":
         return JSONResponse({"error": f"Unknown voice '{voice_id}'."}, status_code=400)
     profile = {**source, "id": uuid.uuid4().hex[:10], "name": name,
+               "cloned_from": source.get("id"),
                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
     profiles.append(profile)
     save_voice_profiles(profiles)
+    folder_id = assign_voice_profile_folder(profile["id"])
     log_console("AUDIO", f"Voice profile cloned: {name} (from {source.get('name')})")
     out = dict(profile)
+    out["folder_id"] = folder_id
     if profile.get("recording_path"):
         out["recording_url"] = f"/api/preview/{profile['recording_path']}"
-    return {"profile": out}
+    return {"profile": out, "auto_selected": True}
+
+
+class CloneVoiceByIdReq(BaseModel):
+    name: str = ""
+    voice_id: str = ""
+
+
+@app.post("/api/voice-profiles/{profile_id}/clone")
+def api_clone_voice_profile_by_id(profile_id: str, req: CloneVoiceByIdReq):
+    """Alias the Audio UI calls: POST /api/voice-profiles/{id}/clone
+    {name}. Same clone logic as POST /api/voice-profiles/clone
+    {source_id, name} (exact sample reused, pinned folder)."""
+    profiles = load_voice_profiles()
+    source = next((p for p in profiles if p.get("id") == profile_id), None)
+    name = (req.name or "").strip() or (
+        f"{source.get('name', 'Voice')} copy" if source else "")
+    return api_clone_voice_profile(CloneVoiceReq(
+        source_id=profile_id, name=name, voice_id=req.voice_id or ""))
 
 
 @app.delete("/api/voice-profiles/{profile_id}")
@@ -7614,7 +9448,16 @@ def api_delete_voice_profile(profile_id: str):
             except Exception:
                 pass
     save_voice_profiles(kept)
-    return {"status": "deleted"}
+    # Deleting unmaps every profile sheet mapped to it (back to None)
+    # and drops its folder assignment; a converted profile from a
+    # deleted style (or vice versa) is untouched.
+    unmapped = unmap_voice_profile_from_sheets(profile_id)
+    with MEDIA_FOLDERS_LOCK:
+        MEDIA_ASSIGNMENTS.pop(
+            _media_folder_key("audio", "voice_profile", profile_id), None)
+        _save_media_folders_locked()
+    log_console("AUDIO", f"Voice profile deleted: {removed.get('name')}")
+    return {"status": "deleted", "unmapped_profile_sheets": unmapped}
 
 
 class VoiceRenameReq(BaseModel):
@@ -7622,6 +9465,7 @@ class VoiceRenameReq(BaseModel):
 
 
 @app.post("/api/voice-profiles/{profile_id}/rename")
+@app.put("/api/voice-profiles/{profile_id}")
 def api_rename_voice_profile(profile_id: str, req: VoiceRenameReq):
     """Rename a voice profile's display name (eleventh batch; preview
     renameVoiceProfile). Recording and speech voice are unchanged."""
@@ -7680,9 +9524,14 @@ def api_refine_video_clip(req: RefineClipReq):
               ("voice_id", "voice_profile_id", "dialogue", "look", "action", "scene", "style", "camera", "notes", "length", "quality", "view", "camera_angle", "camera_view", "camera_range", "camera_zoom")}
     if not any(fields.values()) and not req.lip_sync:
         return JSONResponse({"error": "Nothing to refine — change at least one thing (character voice, dialogue, look, action, scene, style, camera, notes, length/quality/view, or camera angle/view/range/zoom)."}, status_code=400)
-    full = resolve_existing(preview_path)
-    if not full or not os.path.isfile(full) or not preview_path.lower().endswith(IMAGE_EXTS):
+    # Files → Videos refine passes the finished MP4: resolve it to the
+    # clip's stored preview frame (meta sidecar), or an extracted
+    # first-frame sidecar, instead of rejecting it as a non-image.
+    _clip_meta = _video_meta_record(preview_path)
+    _resolved_preview = _resolve_preview_frame_path(preview_path)
+    if not _resolved_preview:
         return JSONResponse({"error": "That clip's preview frame could not be found, so it can't be refined from it."}, status_code=404)
+    preview_path = _resolved_preview
     voice_label = ""
     if fields["voice_profile_id"]:
         prof = next((p for p in load_voice_profiles() if p.get("id") == fields["voice_profile_id"]), None)
@@ -7701,16 +9550,37 @@ def api_refine_video_clip(req: RefineClipReq):
     session_id = sess["id"]
     # Sheets + references carry into the refinement (picked sheets win;
     # otherwise the original clip's sheets/references are kept).
-    from thirteenth_video import validate_sheet_selection, sheet_direction
+    from thirteenth_video import validate_sheet_selection, sheet_direction, \
+        extract_dialogue_lines
     _orig_for_sheets = next((m for m in reversed(sess.get("messages", []))
                              if m.get("media_path") == preview_path
                              or preview_path in (m.get("content") or "")), None)
+    _stored = _stored_clip_record(preview_path)
     _sheet_ids = list(req.video_profile_sheet_ids or []) or \
-        list((_orig_for_sheets or {}).get("video_profile_sheet_ids") or [])
-    _sheets, _sheet_err = validate_sheet_selection(
-        _sheet_ids, profile_folder_character_sheets(), "video")
-    if _sheet_err:
-        return JSONResponse({"error": _sheet_err}, status_code=400)
+        list((_orig_for_sheets or {}).get("video_profile_sheet_ids") or []) or \
+        list(_clip_meta.get("video_profile_sheet_ids") or []) or \
+        list(_stored.get("video_profile_sheet_ids") or [])
+    if req.video_profile_sheet_ids:
+        _sheets, _sheet_err = validate_sheet_selection(
+            _sheet_ids, profile_folder_character_sheets(), "video")
+        if _sheet_err:
+            return JSONResponse({"error": _sheet_err}, status_code=400)
+    elif (_orig_for_sheets or {}).get("character_sheets") or \
+            _clip_meta.get("character_sheets") or \
+            _stored.get("character_sheets"):
+        # The clip's own sheets carry over even if since moved out of
+        # the profile folder; mappings refresh from the current list.
+        _sheets = _refresh_sheet_mappings(
+            (_orig_for_sheets or {}).get("character_sheets")
+            or _clip_meta.get("character_sheets")
+            or _stored.get("character_sheets"))
+        _sheet_ids = _sheet_ids or [sh.get("id") for sh in _sheets
+                                    if sh.get("id")]
+    else:
+        _sheets, _sheet_err = validate_sheet_selection(
+            _sheet_ids, profile_folder_character_sheets(), "video")
+        if _sheet_err:
+            return JSONResponse({"error": _sheet_err}, status_code=400)
     _ref_images = list((_orig_for_sheets or {}).get("ref_images") or [])
     if not any(r.get("path") == preview_path for r in _ref_images
                if isinstance(r, dict)):
@@ -7719,7 +9589,8 @@ def api_refine_video_clip(req: RefineClipReq):
     # Original clip's stored options/description, legacy-mapped for the new clip.
     orig_msg = next((m for m in reversed(sess.get("messages", []))
                      if m.get("media_path") == preview_path or preview_path in (m.get("content") or "")), None)
-    orig_opts = (orig_msg or {}).get("video_options") or {}
+    orig_opts = (orig_msg or {}).get("video_options") or \
+        _clip_meta.get("options") or _stored.get("options") or {}
     kept = normalize_legacy_video_options(orig_opts)
     new_opts_in = {"length": fields["length"] or kept["length"],
                    "quality": fields["quality"] or kept["quality"],
@@ -7754,10 +9625,22 @@ def api_refine_video_clip(req: RefineClipReq):
               f"Video options (Veo 3.1): {VIDEO_LENGTHS[opts['length']]}s, "
               f"{VIDEO_QUALITIES[opts['quality']]}, {VIDEO_VIEWS[opts['view']]}. "
               + video_camera_direction(opts))
+    # Dialogue: the refine field (quoted or unquoted, attributed per
+    # character) wins; otherwise the original clip's dialogue carries.
+    _dialogue = extract_dialogue_lines(fields["dialogue"], _sheets) \
+        if fields["dialogue"] else []
+    if fields["dialogue"] and not _dialogue:
+        _dialogue = [{"speaker_index": 0 if _sheets else None,
+                      "line": fields["dialogue"].strip(" \"")}]
+    if not _dialogue:
+        _dialogue = list((_orig_for_sheets or {}).get(
+            "dialogue_attribution") or _clip_meta.get("dialogue")
+            or _stored.get("dialogue") or [])
     if fields["dialogue"]:
-        prompt += f' The character says: "{fields["dialogue"]}"' + (f" in the voice: {voice_label}." if voice_label else ".")
+        prompt += f' Dialogue: {fields["dialogue"]}' + (f" (voice: {voice_label})." if voice_label else ".")
     if _sheets:
-        prompt += " " + sheet_direction(_sheets, [], lip_sync=req.lip_sync)
+        prompt += " " + sheet_direction(_sheets, _dialogue,
+                                        lip_sync=req.lip_sync)
     _ref_names = ", ".join(r.get("name") or r.get("path", "")
                            for r in _ref_images if isinstance(r, dict))
     if _ref_names:
@@ -7768,19 +9651,22 @@ def api_refine_video_clip(req: RefineClipReq):
                                         "ref_images": _ref_images,
                                         "video_profile_sheet_ids": _sheet_ids,
                                         "character_sheets": _sheets,
+                                        "dialogue_attribution": _dialogue,
                                         "video_refinement": refinement, "video_options": opts})
     # Skip preview generation: start the actual-video job straight
-    # from the reused original frame with the refinement direction.
-    voice, _verr = resolve_media_voice(fields["voice_id"]) if fields["voice_id"] else (None, None)
-    job_id = uuid.uuid4().hex[:12]
-    job = {"id": job_id, "status": "pending", "preview_path": preview_path,
-           "prompt": prompt, "options": opts, "video_path": None,
-           "error": None, "video_voice": voice,
-           "created_at": datetime.now().strftime("%H:%M:%S")}
-    with VIDEO_JOBS_LOCK:
-        VIDEO_JOBS[job_id] = job
-    threading.Thread(target=_run_actual_video_job, args=(job_id,),
-                     daemon=True).start()
+    # from the reused original frame with the refinement direction,
+    # sheets/dialogue/voice carried for cloned dialogue.
+    voice, _verr = (resolve_media_voice(fields["voice_profile_id"]
+                                        or fields["voice_id"])
+                    if (fields["voice_profile_id"] or fields["voice_id"])
+                    else (None, None))
+    if voice is None:
+        voice = _clip_meta.get("video_voice") or _stored.get("video_voice")
+    job_id = _start_actual_video_job(
+        preview_path, prompt, opts, voice=voice, sheets=_sheets,
+        sheet_ids=_sheet_ids, dialogue=_dialogue,
+        voice_profile_id=fields["voice_profile_id"],
+        lip_sync=req.lip_sync)
     log_console("VIDEO", f"Refinement actual-video job {job_id} started "
                          f"from reused frame {preview_path} (preview skipped)")
     badge = f"Refined from {os.path.basename(preview_path)} — {summary}"
@@ -7793,6 +9679,8 @@ def api_refine_video_clip(req: RefineClipReq):
            "ref_images": _ref_images,
            "video_profile_sheet_ids": _sheet_ids,
            "character_sheets": _sheets,
+           "dialogue_attribution": _dialogue,
+           "video_voice": voice,
            "voice_id": fields["voice_id"], "voice_label": voice_label,
            "voice_profile_id": fields["voice_profile_id"],
            "status": "ready", "video_job_id": job_id}
@@ -8079,6 +9967,7 @@ def api_audio():
                               "created_at": ts["created_at"],
                               "folder_id": _media_folder_id_for("audio", "workspace", rel)})
     items.sort(key=lambda i: i["v"], reverse=True)
+    gather_unfiled_voice_profiles()
     with MEDIA_FOLDERS_LOCK:
         folders = [dict(f) for f in MEDIA_FOLDERS if f.get("kind") == "audio"]
     for f in folders:
@@ -8130,21 +10019,60 @@ def api_get_chat_session(session_id: str):
     return {"session": session_public(sess), "messages": sess.get("messages", [])}
 
 
+def _sync_story_store(session_id: str, title: str = None,
+                      delete: bool = False):
+    """Keep data/story_sessions.json in step with the authoritative
+    chat session: rename updates the story row's title, delete/clear
+    removes it, so /api/story/sessions never retains a deleted or
+    stale-renamed story."""
+    try:
+        full = safe_path("data/story_sessions.json")
+        if not os.path.isfile(full):
+            return
+        with open(full, encoding="utf-8") as f:
+            rows = json.load(f)
+        if not isinstance(rows, list):
+            return
+        if delete:
+            rows = [r for r in rows if r.get("id") != session_id]
+        elif title is not None:
+            for r in rows:
+                if r.get("id") == session_id:
+                    r["title"] = title
+        tmp = full + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(rows, f, indent=2)
+        os.replace(tmp, full)
+    except Exception as e:
+        log_console("STORY", f"Story store sync failed: {e}")
+
+
 @app.post("/api/chat/sessions/{session_id}/rename")
 def api_rename_chat_session(session_id: str, req: SessionRenameReq):
     title = (req.title or "").strip()
-    if not title:
-        return JSONResponse({"error": "Title required."}, status_code=400)
     with CHAT_SESSIONS_LOCK:
         sess = CHAT_SESSIONS.get(session_id)
         if not sess:
             return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
-        # A renamed title is locked: auto-titling never overwrites it and
-        # clearing the session keeps it (tenth batch).
-        sess["title"] = title[:80]
-        sess["title_locked"] = True
+        if not title:
+            # Clearing the title resets it to 'New chat' and unlocks
+            # auto-title: the next request names the session again.
+            # Applies in every mode (general/image/video/audio/story/
+            # director sessions all rename through here).
+            sess["title"] = "New chat"
+            sess["title_locked"] = False
+            sess["title_cleared"] = True
+            sess["title_from_clear"] = False
+        else:
+            # A renamed title is locked: auto-titling never overwrites
+            # it and clearing the session keeps it (tenth batch).
+            sess["title"] = title[:80]
+            sess["title_locked"] = True
+            sess["title_cleared"] = False
+            sess["title_from_clear"] = False
         sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
         _save_chat_sessions_locked()
+    _sync_story_store(session_id, title=session_public(sess)["title"])
     return {"session": session_public(sess)}
 
 
@@ -8181,6 +10109,7 @@ def api_delete_chat_session(session_id: str, save_artifacts: bool = False):
         if not sess:
             return JSONResponse({"error": "That chat session no longer exists."}, status_code=404)
         _save_chat_sessions_locked()
+    _sync_story_store(session_id, delete=True)
     msgs = sess.get("messages", [])
     artifacts = [m for m in msgs if m.get("role") == "assistant" and m.get("media_path") and not m.get("media_deleted")]
     removed = 0
@@ -8209,8 +10138,11 @@ def api_clear_chat_session(session_id: str):
         # title the user explicitly renamed (title_locked) is kept.
         if not sess.get("title_locked"):
             sess["title"] = "New chat"
+            sess["title_cleared"] = False
+            sess["title_from_clear"] = False
         sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
         _save_chat_sessions_locked()
+    _sync_story_store(session_id, delete=True)
     candidates = set()
     for m in cleared:
         candidates |= _message_file_refs(m)
@@ -8321,6 +10253,138 @@ def api_web_search(q: str = ""):
 
 
 # --- Media rename / delete (fifth batch) -------------------------------------
+def _rewrite_media_markers(content: str, old: str, new: str) -> str:
+    """Rewrite [[IMAGE:...]]/[[VIDEO:...]] marker payloads pointing at
+    old so a renamed result still renders from its stored message."""
+    def _sub(m):
+        try:
+            raw = base64.urlsafe_b64decode(m.group(2) + "=" * (-len(m.group(2)) % 4))
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return m.group(0)
+        if payload.get("path") != old:
+            return m.group(0)
+        payload["path"] = new
+        payload["name"] = os.path.basename(new)
+        b64 = base64.urlsafe_b64encode(
+            json.dumps(payload).encode("utf-8")).decode("ascii")
+        return f"[[{m.group(1)}:{b64}]]"
+    return re.sub(r"\[\[(IMAGE|VIDEO):([A-Za-z0-9_=\-]+)\]\]",
+                  _sub, content or "")
+
+
+_MEDIA_PATH_KEYS = ("path", "media_path", "video_path", "last_frame_path",
+                    "preview_path", "audio_path", "recording_path")
+
+
+def _rewrite_media_refs(obj, old: str, new: str):
+    """Recursively rewrite every stored reference to old -> new in a
+    session/message structure: path fields (media_path, ref_images,
+    attachments, character_sheets, ref_detection used/skipped, ...),
+    sibling display names, and [[IMAGE:]] markers in content."""
+    if isinstance(obj, dict):
+        renamed_here = False
+        for key in _MEDIA_PATH_KEYS:
+            if obj.get(key) == old:
+                obj[key] = new
+                renamed_here = True
+        if renamed_here:
+            for name_key in ("name", "media_name"):
+                if obj.get(name_key) == os.path.basename(old):
+                    obj[name_key] = os.path.basename(new)
+        for key, value in list(obj.items()):
+            if key == "content" and isinstance(value, str):
+                obj[key] = _rewrite_media_markers(value, old, new)
+            else:
+                _rewrite_media_refs(value, old, new)
+    elif isinstance(obj, list):
+        for item in obj:
+            _rewrite_media_refs(item, old, new)
+
+
+def _load_sheet_registry() -> list:
+    try:
+        with open(safe_path("data/character_sheets.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        rows = data.get("character_sheets") if isinstance(data, dict) else data
+        return rows if isinstance(rows, list) else []
+    except Exception:
+        return []
+
+
+def _save_sheet_registry(rows: list):
+    path = safe_path("data/character_sheets.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"character_sheets": rows}, f, indent=2)
+    os.replace(tmp, path)
+
+
+def _save_sheet_mappings(mappings: dict):
+    mpath = safe_path("data/profile_sheet_audio.json")
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    tmp = mpath + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(mappings, f, indent=2)
+    os.replace(tmp, mpath)
+
+
+def _rename_media_references(old: str, new: str):
+    """Keep every registry pointing at a renamed file: chat sessions
+    (incl. markers), media-folder assignments, the character_sheets
+    registry (id stays stable) and the profile-sheet audio mapping
+    (path key moves; id key already stable)."""
+    with CHAT_SESSIONS_LOCK:
+        for sess in CHAT_SESSIONS.values():
+            _rewrite_media_refs(sess.get("messages", []), old, new)
+        _save_chat_sessions_locked()
+    with MEDIA_FOLDERS_LOCK:
+        moved = {}
+        for key, folder_id in list(MEDIA_ASSIGNMENTS.items()):
+            if key.endswith(":" + old):
+                moved[key[: -len(old)] + new] = folder_id
+                del MEDIA_ASSIGNMENTS[key]
+        MEDIA_ASSIGNMENTS.update(moved)
+        if moved:
+            _save_media_folders_locked()
+    rows = _load_sheet_registry()
+    changed = False
+    for row in rows:
+        if isinstance(row, dict) and row.get("path") == old:
+            row["path"] = new
+            row["name"] = os.path.splitext(os.path.basename(new))[0]
+            changed = True
+    if changed:
+        _save_sheet_registry(rows)
+    mappings = _sheet_mappings()
+    if old in mappings:
+        mappings[new] = mappings.pop(old)
+        _save_sheet_mappings(mappings)
+
+
+def _delete_sheet_references(path: str):
+    """Deleting a sheet removes its registry row and every audio-mapping
+    row for it (path key, registry id key, derived sheet-<stem> key)."""
+    rows = _load_sheet_registry()
+    kept, removed_ids = [], []
+    for row in rows:
+        if isinstance(row, dict) and row.get("path") == path:
+            if row.get("id"):
+                removed_ids.append(str(row["id"]))
+        else:
+            kept.append(row)
+    if len(kept) != len(rows):
+        _save_sheet_registry(kept)
+    mappings = _sheet_mappings()
+    keys = {path, "sheet-" + os.path.splitext(os.path.basename(path))[0],
+            *removed_ids}
+    if any(k in mappings for k in keys):
+        for k in keys:
+            mappings.pop(k, None)
+        _save_sheet_mappings(mappings)
+
+
 @app.post("/api/media/rename")
 def api_media_rename(req: MediaRenameReq):
     path = (req.path or "").strip()
@@ -8343,28 +10407,27 @@ def api_media_rename(req: MediaRenameReq):
         new_full = safe_path(new_rel)
         if os.path.exists(new_full):
             return JSONResponse({"error": "A file with that name already exists."}, status_code=400)
+        # Rename keeps the file's timestamps exactly (atime/mtime ns).
+        _stamps = {}
+        for _src in [full] + [full + suf for suf in (".meta.json", ".thumb")]:
+            try:
+                _st = os.stat(_src)
+                _stamps[_src] = (_st.st_atime_ns, _st.st_mtime_ns)
+            except OSError:
+                pass
         os.rename(full, new_full)
         for suffix in (".meta.json", ".thumb"):
             if os.path.isfile(full + suffix) and not os.path.exists(new_full + suffix):
                 os.rename(full + suffix, new_full + suffix)
+        for _src, (_at, _mt) in _stamps.items():
+            _dst = new_full + _src[len(full):]
+            try:
+                os.utime(_dst, ns=(_at, _mt))
+            except OSError:
+                pass
     except ValueError:
         return JSONResponse({"error": "Invalid path."}, status_code=400)
-    with CHAT_SESSIONS_LOCK:
-        for sess in CHAT_SESSIONS.values():
-            for m in sess.get("messages", []):
-                if m.get("media_path") == path:
-                    m["media_path"] = new_rel
-                if m.get("last_frame_path") == path:
-                    m["last_frame_path"] = new_rel
-                if m.get("video_path") == path:
-                    m["video_path"] = new_rel
-                for r in (m.get("ref_images") or []):
-                    if isinstance(r, dict) and r.get("path") == path:
-                        r["path"] = new_rel
-                for a in (m.get("attachments") or []):
-                    if isinstance(a, dict) and a.get("path") == path:
-                        a["path"] = new_rel
-        _save_chat_sessions_locked()
+    _rename_media_references(path, new_rel)
     log_console("FILES", f"Renamed media {path} -> {new_rel}")
     return {"status": "renamed", "path": new_rel, "name": new_name}
 
@@ -8393,7 +10456,9 @@ def api_media_delete(req: MediaDeleteReq):
             for m in sess.get("messages", []):
                 # Deleted media: the chat item is removed entirely,
                 # no placeholder left behind.
-                if m.get("role") == "assistant" and m.get("media_path") == path:
+                if m.get("role") == "assistant" and (
+                        m.get("media_path") == path
+                        or path in _message_preview_paths(m)):
                     removed_items += 1
                     continue
                 if m.get("last_frame_path") == path:
@@ -8404,6 +10469,7 @@ def api_media_delete(req: MediaDeleteReq):
                 kept.append(m)
             sess["messages"] = kept
         _save_chat_sessions_locked()
+    _delete_sheet_references(path)
     # Drop any media-folder assignment for the deleted file.
     with MEDIA_FOLDERS_LOCK:
         kind = media_kind_for_path(path)
@@ -8429,6 +10495,7 @@ class MediaMoveReq(BaseModel):
 def _media_folder_public(folder: dict) -> dict:
     return {"id": folder["id"], "name": folder.get("name", ""),
             "kind": folder.get("kind", "image"),
+            "pinned": bool(folder.get("pinned")),
             "created_at": folder.get("created_at", ""),
             "updated_at": folder.get("updated_at", "")}
 
@@ -8436,6 +10503,8 @@ def _media_folder_public(folder: dict) -> dict:
 @app.get("/api/media/folders")
 def api_list_media_folders(kind: str = ""):
     kind = (kind or "").lower()
+    if kind in ("", "audio"):
+        gather_unfiled_voice_profiles()
     with MEDIA_FOLDERS_LOCK:
         folders = [_media_folder_public(f) for f in MEDIA_FOLDERS
                    if not kind or f.get("kind") == kind]
@@ -8464,6 +10533,11 @@ def api_create_media_folder(req: MediaFolderReq):
 
 @app.post("/api/media/folders/{folder_id}/rename")
 def api_rename_media_folder(folder_id: str, req: MediaFolderReq):
+    _folder = _get_media_folder(folder_id)
+    if folder_id == VOICE_PROFILE_FOLDER_ID or (_folder or {}).get("pinned"):
+        return JSONResponse(
+            {"error": "The pinned Voice Profile folder cannot be renamed."},
+            status_code=400)
     name = (req.name or "").strip()[:60]
     if not name:
         return JSONResponse({"error": "Give the project folder a name."}, status_code=400)
@@ -8485,6 +10559,11 @@ def api_delete_media_folder(folder_id: str):
     """Delete a Files media project folder. The files inside are NOT
     deleted — they become unfiled (assignment cleared) and stay in the
     directory under 'No folder'. Only the folder itself is removed."""
+    _folder = _get_media_folder(folder_id)
+    if folder_id == VOICE_PROFILE_FOLDER_ID or (_folder or {}).get("pinned"):
+        return JSONResponse(
+            {"error": "The pinned Voice Profile folder cannot be deleted."},
+            status_code=400)
     with MEDIA_FOLDERS_LOCK:
         folder = next((f for f in MEDIA_FOLDERS if f.get("id") == folder_id), None)
         if not folder:
@@ -9228,7 +11307,7 @@ def _director_llm_complete(system, user):
                     model=mdl, contents=[types.Content(role="user", parts=[types.Part.from_text(text=user)])],
                     config=types.GenerateContentConfig(system_instruction=system, temperature=tmp))
                 text = (resp.text or "").strip()
-            elif prov in OPENAI_COMPAT_PROVIDERS or prov == "azure":
+            elif prov in OPENAI_COMPAT_PROVIDERS:
                 client = _openai_compat_client(prov, key, url)
                 resp = client.chat.completions.create(
                     model=mdl, temperature=tmp,
@@ -9760,6 +11839,11 @@ def api_get_files():
                         with open(full + ".meta.json", encoding="utf-8") as _mf:
                             _vm = json.load(_mf) or {}
                         meta[rel]["imported"] = bool(_vm.get("imported"))
+                        # Stored clip record for Files refine / View
+                        # actual: its own preview frame + options.
+                        meta[rel]["preview_path"] = _vm.get("preview_path") or ""
+                        meta[rel]["options"] = _vm.get("options") or {}
+                        meta[rel]["prompt"] = _vm.get("prompt") or ""
                         if _vm.get("duration"):
                             meta[rel]["duration"] = _vm["duration"]
                     except Exception:
@@ -9770,6 +11854,7 @@ def api_get_files():
     for cat in CATEGORIES:  # root always lists, even if a dir is empty
         if cat not in folders:
             folders.append(cat)
+    gather_unfiled_voice_profiles()
     with MEDIA_FOLDERS_LOCK:
         media_folders = [dict(f) for f in MEDIA_FOLDERS]
         media_assignments = dict(MEDIA_ASSIGNMENTS)
@@ -10171,6 +12256,9 @@ def api_set_engine(req: EngineReq):
     if req.failover_order is not None:
         order = [x.strip().lower() for x in req.failover_order.split(",")
                  if x.strip()]
+        # Removed providers in a pasted old order are dropped, not an
+        # error; genuinely unknown ids still refuse plainly.
+        order = [x for x in order if x not in REMOVED_ENGINE_PROVIDERS]
         unknown = [x for x in order if x not in VALID_PROVIDERS]
         if unknown:
             return JSONResponse(status_code=400, content={
@@ -10184,18 +12272,19 @@ def api_set_engine(req: EngineReq):
         ENGINE_CONFIG["local_fallback_enabled"] = bool(req.local_fallback_enabled)
     if req.base_url.strip():
         ENGINE_CONFIG["urls"][p] = req.base_url.strip()
-    elif p in ("azure", "custom") and not ENGINE_CONFIG["urls"].get(p):
+    elif p == "custom" and not ENGINE_CONFIG["urls"].get(p):
         return JSONResponse(status_code=400, content={
-            "error": f"{slot['label']} needs a base URL / endpoint "
-                     f"({'AZURE_OPENAI_ENDPOINT' if p == 'azure' else 'CUSTOM_AI_BASE_URL'} "
-                     "in .env, or type it in this slot) before it can be applied."})
+            "error": f"{slot['label']} needs a base URL "
+                     "(CUSTOM_AI_BASE_URL in .env, or type it in this "
+                     "slot) before it can be applied."})
     ENGINE_CONFIG["provider"] = p
     if req.model.strip():
         ENGINE_CONFIG["models"][p] = req.model.strip()
     ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(p, "")
     ENGINE_CONFIG["temperature"] = max(0.0, min(2.0, float(req.temperature)))
     if req.clear_key:
-        ENGINE_CONFIG["keys"][p] = "ollama" if p == "ollama" else ""
+        ENGINE_CONFIG["keys"][p] = {"ollama": "ollama",
+                                    "lmstudio": "lm-studio"}.get(p, "")
     elif req.api_key.strip():
         ENGINE_CONFIG["keys"][p] = req.api_key.strip()
     persisted = _save_engine_config_file()
@@ -10260,11 +12349,11 @@ def api_list_models(req: ModelsReq):
             r.raise_for_status()
             models = [m["name"] for m in r.json().get("models", [])]
         else:
-            # OpenAI + every OpenAI-compatible slot + Azure.
+            # OpenAI + every OpenAI-compatible slot.
             if slot["key_required"] and not key:
                 return {"models": [], "error": f"Enter a {slot['label']} API key first."}
-            if p in ("azure", "custom") and not url:
-                return {"models": [], "error": f"Enter the {slot['label']} base URL / endpoint first."}
+            if p == "custom" and not url:
+                return {"models": [], "error": f"Enter the {slot['label']} base URL first."}
             client = _openai_compat_client(p, key, url)
             resp = client.models.list()
             ids = [m.id for m in resp.data]
@@ -10278,6 +12367,175 @@ def api_list_models(req: ModelsReq):
         log_console("ENGINE", _redact_secrets(f"Model fetch failed for {p}: {e}"))
         return {"models": [], "error": _msg if _kind else _redact_secrets(str(e)),
                 "error_kind": _kind}
+
+
+# --- Story hooks (Engine/failover LLM + country-voice TTS) -----------------
+def _story_llm_call(prompt: str, images: list = None) -> str:
+    """Story text via the configured Engine providers with the same
+    quota/transient failover as Chat (switch detail Console-only).
+    Reference/sheet images are vision input for genai / OpenAI-compat /
+    Claude. Raises RuntimeError('no_provider_configured: ...') when no
+    slot can be called, 'providers_unavailable: ...' when the whole
+    chain limits out (Story then falls back to structured scenes; the
+    exact all-out wording is Chat-only), else 'provider_error: ...'."""
+    provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
+    candidates = _failover_candidates(provider, model, temp, base_url, api_key)
+    keyless = ("ollama", "lmstudio", "custom")
+    if len(candidates) > 1 and not api_key and provider not in keyless:
+        candidates = candidates[1:]
+    candidates = [c for c in candidates if c["model"]
+                  and (c["api_key"] or c["provider"] in keyless)]
+    if not candidates:
+        raise RuntimeError(
+            "no_provider_configured: no Engine provider slot has a "
+            "model + key/endpoint configured")
+    loaded = []
+    for img in (images or [])[:6]:
+        full = resolve_existing(img.get("path") or "")
+        if not full or not os.path.isfile(full):
+            continue
+        mime = {".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".gif": "image/gif",
+                ".webp": "image/webp"}.get(os.path.splitext(full)[1].lower())
+        if not mime:
+            continue
+        try:
+            with open(full, "rb") as f:
+                data = f.read(MAX_ATTACHMENT_BYTES + 1)
+        except OSError:
+            continue
+        if len(data) > MAX_ATTACHMENT_BYTES:
+            continue
+        loaded.append({"name": img.get("name") or os.path.basename(full),
+                       "mime_type": mime, "data": data,
+                       "data_b64": base64.b64encode(data).decode("ascii")})
+    tried, last_kind, last_msg = [], None, ""
+    for idx, cand in enumerate(candidates):
+        prov, mdl = cand["provider"], cand["model"]
+        key, url = cand["api_key"], cand["base_url"]
+        tried.append(f"{PROVIDER_LABELS.get(prov, prov)} ({mdl})")
+        try:
+            if prov == "genai":
+                client = genai.Client(api_key=key, http_options={
+                    "api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
+                parts = [types.Part.from_text(text=prompt)]
+                for i, x in enumerate(loaded):
+                    parts.append(types.Part.from_text(
+                        text=f"Story source image {i + 1}: {x['name']}"))
+                    parts.append(types.Part.from_bytes(
+                        data=x["data"], mime_type=x["mime_type"]))
+                resp = client.models.generate_content(
+                    model=mdl,
+                    contents=[types.Content(role="user", parts=parts)],
+                    config=types.GenerateContentConfig(temperature=temp))
+                text = (resp.text or "").strip()
+            elif prov in OPENAI_COMPAT_PROVIDERS:
+                client = _openai_compat_client(prov, key, url)
+                content = [{"type": "text", "text": prompt}]
+                for i, x in enumerate(loaded):
+                    content.append({"type": "text", "text":
+                                    f"Story source image {i + 1}: {x['name']}"})
+                    content.append({"type": "image_url", "image_url": {
+                        "url": f"data:{x['mime_type']};base64,{x['data_b64']}"}})
+                resp = client.chat.completions.create(
+                    model=mdl, temperature=temp,
+                    messages=[{"role": "user", "content": content}])
+                text = (resp.choices[0].message.content or "").strip()
+            elif prov == "claude":
+                client = anthropic.Anthropic(api_key=key, base_url=url,
+                                             timeout=MODEL_TIMEOUT)
+                content = [{"type": "text", "text": prompt}]
+                for i, x in enumerate(loaded):
+                    content.append({"type": "text", "text":
+                                    f"Story source image {i + 1}: {x['name']}"})
+                    content.append({"type": "image", "source": {
+                        "type": "base64", "media_type": x["mime_type"],
+                        "data": x["data_b64"]}})
+                resp = client.messages.create(
+                    model=mdl, max_tokens=4096, temperature=temp,
+                    messages=[{"role": "user", "content": content}])
+                text = "".join(b.text for b in resp.content
+                               if getattr(b, "type", "") == "text").strip()
+            else:
+                continue
+            if not text:
+                raise RuntimeError("Empty response from engine.")
+            log_console("STORY", f"Story text via [{prov}] model={mdl}"
+                                 + (f" with {len(loaded)} vision image(s)"
+                                    if loaded else ""))
+            return text
+        except Exception as e:
+            kind = classify_provider_error(e)
+            last_kind = kind
+            _k, last_msg = format_provider_error(e, prov, mdl)
+            if kind in FAILOVER_KINDS and idx < len(candidates) - 1:
+                _mark_provider_cooldown(prov, kind)
+                nxt = candidates[idx + 1]
+                _record_provider_switch(prov, mdl, nxt["provider"],
+                                        nxt["model"], kind)
+                continue
+            break
+    detail = _redact_secrets(
+        last_msg + (" Auto-switch tried, in order: " + " → ".join(tried)
+                    if len(tried) > 1 else ""))
+    if last_kind in FAILOVER_KINDS:
+        raise RuntimeError("providers_unavailable: " + detail)
+    raise RuntimeError("provider_error: " + detail)
+
+
+def _story_server_tts(text: str, voice_id: str) -> str:
+    """Synchronous country/server-voice narration via the same speech
+    job machinery as the agent voice (exact/nearest/language-only
+    labelled, no silent substitute). Returns the audio rel path."""
+    info, problem = resolve_media_voice(voice_id)
+    if problem:
+        raise RuntimeError(problem)
+    info = info or {}
+    raw = (voice_id or "").strip()
+    server_voice, persona = "", "default"
+    if raw.startswith("server:voice:"):
+        spec = raw[len("server:voice:"):]
+        prov, sep, name = spec.partition(":")
+        if not sep or prov not in ("edge", "azure"):
+            prov, name = "", spec
+        rec = find_catalog_voice(prov, name)
+        if not rec:
+            raise RuntimeError(f"Unknown server voice '{name}'.")
+        server_voice = f"{rec['provider']}:{name}"
+    elif raw.startswith("server:nearest:"):
+        _loc, _, spec = raw[len("server:nearest:"):].partition(":")
+        prov, sep, name = spec.partition(":")
+        if not sep or prov not in ("edge", "azure"):
+            prov, name = "", spec
+        rec = find_catalog_voice(prov, name)
+        if not rec:
+            raise RuntimeError(f"Unknown server voice '{name}'.")
+        server_voice = f"{rec['provider']}:{name}"
+    elif raw.lower() in ("aria", "helio", "default",
+                         "server:aria", "server:helio", "server:default"):
+        persona = raw.lower().split(":")[-1]
+    locale = info.get("locale") or "en-US"
+    gender = info.get("gender") or ("male" if persona == "helio"
+                                    else "female")
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "pending", "text": text,
+           "profile_id": None, "profile_name": None,
+           "voice_id": persona, "voice_label": info.get("label", raw),
+           "server_voice": server_voice, "gender": gender,
+           "locale": locale, "accent_locale": locale,
+           "session_id": "", "folder_id": "", "agent_id": "tts",
+           "audio_path": None, "error": None,
+           "created_at": datetime.now().strftime("%H:%M:%S")}
+    with SPEECH_JOBS_LOCK:
+        SPEECH_JOBS[job_id] = job
+    _run_speech_job(job_id)
+    with SPEECH_JOBS_LOCK:
+        done = dict(SPEECH_JOBS.get(job_id) or {})
+    if done.get("status") != "ready" or not done.get("audio_path"):
+        raise RuntimeError(done.get("error")
+                           or "Server voice synthesis failed.")
+    return done["audio_path"]
+
 
 # --- Twelfth batch registration -------------------------------------------
 try:
@@ -10296,6 +12554,9 @@ try:
         "story_source_inventory": story_source_inventory,
         "merged_character_sheets": merged_character_sheets,
         "story_in_chat_sessions": True,
+        "llm_call": _story_llm_call,
+        "server_tts": _story_server_tts,
+        "validate_voice": resolve_media_voice,
         "owner_token": _owner_token_value(),
         "engine_keys": lambda: dict(ENGINE_CONFIG.get("keys") or {}),
         "require_owner": lambda req: (None if owner_token_ok(req)
@@ -10371,8 +12632,15 @@ except Exception as _e:  # never block startup on twelfth modules
 # --- Thirteenth batch registration ----------------------------------------
 try:
     from thirteenth_video import register_thirteenth as _register_thirteenth
+    def _regenerate_actual_video(preview_path, prompt="", regenerate=True):
+        # Regenerate with audio + voice: same stored-clip actual-video
+        # job (sheets/dialogue/cloned voices carried), same frame.
+        return api_video_actual(VideoActualReq(
+            preview_path=preview_path, prompt=prompt or "",
+            regenerate=bool(regenerate)))
     _register_thirteenth(app, {"WORKSPACE_DIR": WORKSPACE_DIR,
                                "log_console": log_console,
+                               "start_actual_video": _regenerate_actual_video,
                                "merged_character_sheets": profile_folder_character_sheets})
 except Exception as _e:
     log_console("THIRTEENTH", f"Thirteenth-batch registration failed: {_e}")
@@ -10384,10 +12652,28 @@ def api_story_sources():
     reference_images / profile_sheets / video_clips / video_projects
     (picked ids resolve to paths server-side on POST /api/story)."""
     inv = story_source_inventory()
+    stories = []
+    try:
+        with open(safe_path("data/story_sessions.json"),
+                  encoding="utf-8") as f:
+            rows = json.load(f)
+        for r in rows if isinstance(rows, list) else []:
+            if isinstance(r, dict) and r.get("id"):
+                stories.append({
+                    "id": r["id"], "title": r.get("title", "Story"),
+                    "length": r.get("length"),
+                    "narration_audio_path": r.get("narration_audio_path"),
+                    "narration_status": r.get("narration_status"),
+                    "updated_at": r.get("updated_at", "")})
+    except Exception:
+        pass
     return {**inv,
             "character_sheets": inv["profile_sheets"],
             "voice_profiles": load_voice_profiles(),
-            "note": "Story is text; no default voice is substituted for a profile."}
+            "stories": stories,
+            "note": "Story narration uses the chosen clone profile / "
+                    "voice style / country voice; no default voice is "
+                    "substituted for a profile."}
 
 
 if __name__ == "__main__":

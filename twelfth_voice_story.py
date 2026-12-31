@@ -23,7 +23,10 @@ Integration
       unauthenticated endpoint (plan: token-gated, disabled unless set).
   create_chat_session(mode, folder_id=None) / resolve_chat_session /
   append_session_message / get_chat_session  (optional delegation)
-  llm_call(prompt) -> str  (optional Story text generation hook)
+  llm_call(prompt, images=[{path, name}]) -> str  (Story text hook;
+      images are vision input when the provider supports it)
+  server_tts(text, voice_id) -> path/dict  (country/server voice TTS)
+  validate_voice(voice_id) -> (info, error)  (country catalog check)
   zipvoice_runner(text, sample_path, out_dir, takes) -> list[take dicts]
   maya1_runner(text, description, emotion_tags, out_path) -> path/dict
   MEDIA_FOLDERS / MEDIA_ASSIGNMENTS / save_media_folders() (optional,
@@ -156,10 +159,13 @@ PINNED_VOICE_FOLDER_NAME = "📁 Voice Profile"
 
 STORY_LENGTHS = {"short": 3, "medium": 5, "long": 8}  # scenes
 STORY_TEXT_ONLY_NOTICE = (
-    "Story is text-only: dialogue is attributed to the chosen voice "
-    "profile / mapped profile-sheet voices, but no audio is synthesised "
-    "here and no default voice is substituted."
+    "Story text only: no narration voice was chosen, so no audio was "
+    "synthesised and no default voice was substituted."
 )
+# Bounded narration synthesis (scenes are already capped at 12).
+STORY_NARRATION_MAX_TOTAL_CHARS = 8000
+STORY_NARRATION_MAX_SEGMENT_CHARS = 1500
+STORY_MAX_DIALOGUE_PER_SCENE = 4
 
 RESTORE_KINDS = ("audio", "image", "video", "story", "files")
 RESTORE_TTL_SECONDS = 6 * 3600
@@ -284,6 +290,12 @@ class StoryReq(BaseModel):
     fresh_session: bool = False
     voice_id: str = ""        # country/server voice pick (alternative)
     uploaded_reference_images: list = []                # alternative grouped form
+    # Explicit-state flags: the Story panel always sends the checked
+    # sources + chosen voice (including empty / None = explicit
+    # deselection). Omitted (flag false, field absent) retains the
+    # previous story's sources/voice on a follow-up.
+    sources_explicit: bool = False
+    voice_explicit: bool = False
 
 
 class SheetAudioReq(BaseModel):
@@ -341,10 +353,15 @@ class StyleToProfileReq(BaseModel):
 
 
 class RestoreReq(BaseModel):
+    # ONE restore contract: {mode, section, session_id, status,
+    # pinned_at, draft}. kind mirrors mode for older readers/callers.
     action: str = "pin"               # pin|refresh|clear
-    kind: str = ""                    # audio|image|video|story|files
-    section: str = ""
+    mode: str = ""                    # audio|image|video|story|files
+    kind: str = ""                    # legacy alias of mode
+    section: str = ""                 # media-studio|files
     session_id: str = ""
+    status: str = "generating"        # generating|done|failed
+    pinned_at: float = 0              # epoch milliseconds
     job_id: str = ""
     draft: str = ""
     detail: dict = {}
@@ -422,6 +439,23 @@ def register_voice_story(app, ctx):
     def err(message, status=400, **extra):
         return JSONResponse({"error": message, **extra}, status_code=status)
 
+    def rel_audio_path(path, fallback_rel=""):
+        """Runner-reported path -> workspace-relative (runners may
+        report absolute paths inside the workspace)."""
+        raw = str(path or "").replace("\\", "/")
+        if not raw:
+            return fallback_rel
+        if os.path.isabs(raw):
+            try:
+                rel = os.path.relpath(os.path.realpath(raw),
+                                      os.path.realpath(workspace))
+            except ValueError:
+                return fallback_rel
+            if rel.startswith(".."):
+                return fallback_rel
+            return rel.replace(os.sep, "/")
+        return raw.lstrip("/")
+
     def accent_locale(req, fallback=""):
         """Canonical selected country/language locale, '' if invalid."""
         raw = (getattr(req, "accent_locale", "")
@@ -490,7 +524,7 @@ def register_voice_story(app, ctx):
     def profile_sample(p):
         return p.get("sample_path") or p.get("recording_path") or None
 
-    def public_profile(p, folder_id=None):
+    def public_profile(p, folder_id=None, all_profiles=None):
         sample = profile_sample(p)
         exists = False
         if sample:
@@ -508,6 +542,18 @@ def register_voice_story(app, ctx):
             "emotion_tags": p.get("emotion_tags", []) if is_style else [],
             "converted_from_style_id": p.get("converted_from_style_id"),
             "converted_from_style_name": p.get("converted_from_style_name"),
+            # Style already saved as a voice profile (proven link only):
+            # marked in the list, deletable there, profile untouched.
+            "saved_as_voice_profile_id": next(
+                (q.get("id") for q in (all_profiles or [])
+                 if q.get("converted_from_style_id") == p.get("id")), None),
+            "saved_as_voice_profile_name": next(
+                (q.get("name", "") for q in (all_profiles or [])
+                 if q.get("converted_from_style_id") == p.get("id")), ""),
+            "last_clip_path": (p.get("last_clip_path")
+                               or p.get("sample_clip_path") or None),
+            "has_existing_clip": bool(p.get("last_clip_path")
+                                      or p.get("sample_clip_path")),
             "sample_text": p.get("sample_text", ""),
             "voice_id": "maya1" if is_style else "clone",
             "voice_label": ("🎭 Voice style — designed from description (Maya1)"
@@ -580,6 +626,7 @@ def register_voice_story(app, ctx):
         if isinstance(folders, list) and isinstance(assignments, dict):
             if not any(f.get("id") == PINNED_VOICE_FOLDER_ID for f in folders):
                 folders.append({**folder_store()["folder"],
+                                "name": "Voice Profile", "pinned": True,
                                 "created_at": now_iso(), "updated_at": now_iso()})
             assignments[f"audio:voice_profile:{profile_id}"] = target
             save_mf = C("save_media_folders") or C("_save_media_folders_locked")
@@ -595,16 +642,50 @@ def register_voice_story(app, ctx):
             profile_id, PINNED_VOICE_FOLDER_ID)
 
     def gather_unfiled_profiles(profiles):
-        """Older unfiled profiles are gathered into the pinned folder."""
+        """Older unfiled profiles/styles gather into the pinned Voice
+        Profile folder. A profile the user filed in another Audio
+        folder (Files media assignment wins) is never moved."""
         data = folder_store()
+        folders, assignments = C("MEDIA_FOLDERS"), C("MEDIA_ASSIGNMENTS")
+        media = assignments if isinstance(assignments, dict) else {}
         changed = False
         for p in profiles:
-            if p.get("id") and p["id"] not in data["assignments"]:
-                data["assignments"][p["id"]] = PINNED_VOICE_FOLDER_ID
+            pid = p.get("id")
+            if not pid:
+                continue
+            filed = media.get(f"audio:voice_profile:{pid}")
+            if filed:
+                if data["assignments"].get(pid) != filed:
+                    data["assignments"][pid] = filed
+                    changed = True
+            elif pid not in data["assignments"]:
+                data["assignments"][pid] = PINNED_VOICE_FOLDER_ID
                 changed = True
         if changed:
             with lock:
                 write_json(FOLDER_REL, data)
+        # Mirror into Files media folders so Files -> Audio shows them
+        # in the pinned folder (without moving user-filed items).
+        if isinstance(folders, list) and isinstance(assignments, dict):
+            if not any(f.get("id") == PINNED_VOICE_FOLDER_ID for f in folders):
+                folders.append({**folder_store()["folder"],
+                                "name": "Voice Profile", "pinned": True,
+                                "created_at": now_iso(), "updated_at": now_iso()})
+            dirty = False
+            for p in profiles:
+                pid = p.get("id")
+                key = f"audio:voice_profile:{pid}"
+                if pid and not assignments.get(key):
+                    assignments[key] = data["assignments"].get(
+                        pid, PINNED_VOICE_FOLDER_ID)
+                    dirty = True
+            if dirty:
+                save_mf = C("save_media_folders") or C("_save_media_folders_locked")
+                if callable(save_mf):
+                    try:
+                        save_mf()
+                    except Exception as e:
+                        _log("AUDIO", f"Could not mirror voice folder: {e}")
         return data["assignments"]
 
     # -- profile-sheet audio mapping (item 15) -------------------------------
@@ -680,7 +761,8 @@ def register_voice_story(app, ctx):
     @app.post("/api/voice-profiles/import")
     async def api_import_voice_profile(name: str = Form(""),
                                        language: str = Form("en-US"),
-                                       file: UploadFile = File(...)):
+                                       file: UploadFile = File(None),
+                                       sample: UploadFile = File(None)):
         """Import an audio file as a voice profile (item 18).  The file
         becomes the profile's original sample (clone source, item 24);
         no preset voice is attached.  Saved in the pinned Voice
@@ -688,7 +770,12 @@ def register_voice_story(app, ctx):
         name = (name or "").strip()
         if not name:
             return err("A profile name is required.")
-        got, problem = await read_import(file)
+        # The Audio UI sends the upload as `sample`; accept both names.
+        upload = file or sample
+        if upload is None:
+            return err("Choose an audio file to import (field `file` or "
+                       "`sample`, mp3/wav/m4a/ogg/webm/flac/aac, \u2264 6 MB).")
+        got, problem = await read_import(upload)
         if problem:
             return problem
         ext, data = got
@@ -717,7 +804,8 @@ def register_voice_story(app, ctx):
         profiles = _load_profiles()
         assignments = gather_unfiled_profiles(profiles)
         out = [public_profile(p, assignments.get(p.get("id"),
-                                                 PINNED_VOICE_FOLDER_ID))
+                                                 PINNED_VOICE_FOLDER_ID),
+                              profiles)
                for p in profiles]
         # Created profiles list first in Speak with / Story (item 19);
         # the client auto-selects the remembered/first profile.
@@ -766,15 +854,21 @@ def register_voice_story(app, ctx):
         return {"profile": public_profile(prof, profile_folder_id(profile_id))}
 
     @app.post("/api/voice-profiles/{profile_id}/update-sample")
+    @app.post("/api/voice-profiles/{profile_id}/sample")
     async def api_update_profile_sample(profile_id: str,
-                                        file: UploadFile = File(...)):
+                                        file: UploadFile = File(None),
+                                        sample: UploadFile = File(None)):
         """Replace a profile's original sample by import; id is kept,
         so every dropdown/mapping pointing at it follows (item 18)."""
         profiles = _load_profiles()
         prof = next((p for p in profiles if p.get("id") == profile_id), None)
         if not prof:
             return err("Voice profile not found.", 404)
-        got, problem = await read_import(file)
+        upload = file or sample  # UI sends `sample`; accept both
+        if upload is None:
+            return err("Choose an audio file for the new sample (field "
+                       "`file` or `sample`, \u2264 6 MB).")
+        got, problem = await read_import(upload)
         if problem:
             return problem
         ext, data = got
@@ -809,6 +903,19 @@ def register_voice_story(app, ctx):
         if not source:
             return err("That voice profile no longer exists — pick another "
                        "one to clone.", 404)
+        if source.get("kind") == "style" or \
+                source.get("source") == "maya1-design":
+            name = (req.name or "").strip() or f"{source.get('name', 'Voice')} copy"
+            profile = {**source, "id": uuid.uuid4().hex[:10],
+                       "name": name[:120], "created_at": now_iso()}
+            profile.pop("converted_from_style_id", None)
+            profile.pop("converted_from_style_name", None)
+            profiles.append(profile)
+            save_profiles_clone_semantics(profiles)
+            folder_id = assign_profile_folder(profile["id"],
+                                              PINNED_VOICE_FOLDER_ID)
+            return {"profile": public_profile(profile, folder_id, profiles),
+                    "auto_selected": True}
         if not profile_sample(source):
             return err("That profile has no original sample to clone from. "
                        "Import or record a sample first; no default voice "
@@ -872,9 +979,27 @@ def register_voice_story(app, ctx):
         runner_key = ("zipvoice_runner" if "ZipVoice" in spec["name"]
                       else "maya1_runner")
         runner_ok = callable(C(runner_key))
+        env_prefix = "ZIPVOICE" if "ZipVoice" in spec["name"] else "MAYA1"
         missing = ([] if files else ["model files in " + spec["cache_rel"]]) + \
             ([] if runner_ok else [runner_key.upper().replace("_RUNNER", "_RUNNER_CMD") + " runner command"])
+        setup_hint = (
+            f"Set {env_prefix}_RUNNER_CMD (local runner command receiving "
+            f"{{request_json}}) and {env_prefix}_MODEL_DIR (or provision "
+            f"the model into {spec['cache_rel']} via {spec['url_env']} + "
+            f"{spec['sha256_env']}) in .env beside docker-compose.yml, "
+            "then recreate the container. No substitute voice is used "
+            "until then.")
+        try:
+            from voice_runners import detected_local_runner
+            detected = detected_local_runner(env_prefix, workspace)
+        except Exception:
+            detected = {}
         return {"name": spec["name"], "cache_rel": spec["cache_rel"],
+                "detected_local": detected,
+                "setup_hint": setup_hint,
+                "env_vars": [f"{env_prefix}_RUNNER_CMD",
+                             f"{env_prefix}_MODEL_DIR", spec["url_env"],
+                             spec["sha256_env"]],
                 "cached": bool(files), "files": files,
                 "runner_configured": runner_ok,
                 "configured": bool(files and runner_ok),
@@ -1003,10 +1128,10 @@ def register_voice_story(app, ctx):
                 "Full ZipVoice cloning is unavailable: "
                 + ("model is not cached (provision it first). "
                    if not status["cached"] else "")
-                + ("no zipvoice_runner is configured in ctx. "
-                   if not callable(runner) else "")
+                + ("no runner is configured. " if not callable(runner) else "")
                 + "The profile was NOT spoken with a default/preset "
-                  "voice instead.", 503, zipvoice=status)
+                  "voice instead. " + status.get("setup_hint", ""),
+                503, zipvoice=status)
         out_rel = f"data/audio/clone/{uuid.uuid4().hex[:12]}"
         out_dir = safe_path(out_rel)
         os.makedirs(out_dir, exist_ok=True)
@@ -1027,7 +1152,8 @@ def register_voice_story(app, ctx):
         scored = []
         for t in takes:
             if isinstance(t, dict) and t.get("path"):
-                scored.append({**t, "score": score_take(t, text),
+                scored.append({**t, "path": rel_audio_path(t["path"]),
+                               "score": score_take(t, text),
                                "transcript_exact": verify_transcript(
                                    text, t.get("transcript") or "")})
         usable = [t for t in scored if t["score"] >= 0
@@ -1102,10 +1228,10 @@ def register_voice_story(app, ctx):
                 "Maya1 is unavailable: "
                 + ("model is not cached (provision the Q4 GGUF + SNAC "
                    "first; ~2.3 GB). " if not status["cached"] else "")
-                + ("no maya1_runner is configured in ctx. "
-                   if not callable(runner) else "")
+                + ("no runner is configured. " if not callable(runner) else "")
                 + "No other voice was substituted, and Maya1 cannot "
-                  "clone a profile sample.", 503, maya1=status,
+                  "clone a profile sample. " + status.get("setup_hint", ""),
+                503, maya1=status,
                 presets=MAYA1_PRESETS, emotion_tags=MAYA1_EMOTION_TAGS)
         out_rel = f"data/audio/maya1/{uuid.uuid4().hex[:12]}.wav"
         out_full = safe_path(out_rel)
@@ -1114,16 +1240,30 @@ def register_voice_story(app, ctx):
             result = runner(text, description, tags, out_full)
         except Exception as e:
             return err(f"Maya1 synthesis failed plainly: {e}.", 502)
-        path = result.get("path", out_rel) if isinstance(result, dict) \
-            else out_rel
+        path = rel_audio_path(
+            result.get("path", out_rel) if isinstance(result, dict)
+            else out_rel, out_rel)
         if not os.path.isfile(safe_path(path)):
             return err("Maya1 finished but produced no audio file.", 502)
+        if style:
+            # Remember this exact clip on the style so Turn-into-profile
+            # copies it with NO regeneration.
+            profiles = _load_profiles()
+            for q in profiles:
+                if q.get("id") == style.get("id"):
+                    q["last_clip_path"] = path
+                    q["last_clip_at"] = now_iso()
+            save_profiles_clone_semantics(profiles)
         _sid = record_audio_creation(
             req, text, path,
-            f"Voice style (Maya1){' · ' + style['name'] if style else ''}",
-            {"voice_profile_id": (style or {}).get("id")})
+            f"Voice style (Maya1){' \u00b7 ' + style['name'] if style else ''}",
+            {"voice_profile_id": (style or {}).get("id"),
+             "voice_style_id": (style or {}).get("id") or "",
+             "voice_style_name": (style or {}).get("name", "")})
         return {"status": "ready", "session_id": _sid, "text": text,
                 "profile_id": (style or {}).get("id"),
+                "voice_style_id": (style or {}).get("id") or "",
+                "voice_style_name": (style or {}).get("name", ""),
                 "profile_name": (style or {}).get("name", ""),
                 "is_voice_style": bool(style),
                 "locale": locale, "accent_locale": locale,
@@ -1194,23 +1334,70 @@ def register_voice_story(app, ctx):
                       f"profile '{name}' ({new_id}) for selection"
                       + (f" from voice style '{style.get('name')}'"
                          if style else ""))
-        return {"profile": public_profile(profile, folder_id),
+        return {"profile": public_profile(profile, folder_id, profiles),
                 "style_id": (style or {}).get("id"),
                 "kept_style": True, "auto_selected": True,
                 "folder": folder_store()["folder"]}
+
+    def existing_style_clip(style, profiles):
+        """The style's existing generated clip, if any: remembered on
+        the style, a converted profile's source clip, or the latest
+        session clip recorded with this voice_style_id. Exact file,
+        never regenerated. Returns workspace-rel path or None."""
+        candidates = [style.get("last_clip_path"),
+                      style.get("sample_clip_path"),
+                      style.get("clip_path")]
+        for q in profiles:
+            if q.get("converted_from_style_id") == style.get("id"):
+                candidates.append(q.get("source_clip_path"))
+                candidates.append(profile_sample(q))
+        for cand in candidates:
+            if cand:
+                try:
+                    full = safe_path(str(cand).replace("\\", "/"))
+                except ValueError:
+                    continue
+                if os.path.isfile(full) and os.path.getsize(full) > 0:
+                    return str(cand).replace("\\", "/")
+        # Latest reopened-session clip for this style.
+        data = read_json("data/chat_sessions.json", [])
+        sessions = data if isinstance(data, list) else \
+            list(data.values()) if isinstance(data, dict) else []
+        found = None
+        for sess in sessions:
+            if not isinstance(sess, dict):
+                continue
+            for m in sess.get("messages") or []:
+                if not isinstance(m, dict):
+                    continue
+                if (m.get("voice_style_id") == style.get("id")
+                        or m.get("voice_profile_id") == style.get("id")) \
+                        and m.get("media_path") \
+                        and not m.get("media_deleted"):
+                    found = m["media_path"]
+        if found:
+            try:
+                full = safe_path(str(found).replace("\\", "/"))
+                if os.path.isfile(full) and os.path.getsize(full) > 0:
+                    return str(found).replace("\\", "/")
+            except ValueError:
+                pass
+        return None
 
     @app.post("/api/voice-profiles/{profile_id}/to-profile")
     def api_style_to_voice_profile(profile_id: str,
                                    req: StyleToProfileReq):
         """Turn a designed voice STYLE into a clone voice PROFILE.
 
-        Maya1 speaks a sample from the style description; that audio is
-        saved as the new profile's original sample, so later creations
-        clone it with ZipVoice.  The original style is kept by default
-        (keep_style); with keep_style=false it is removed only after the
-        profile exists and sheet mappings move to the new profile.  If
-        Maya1 is unavailable this fails plainly -- no default voice is
-        substituted and no sample-less profile is created.
+        If the style already has a generated clip, that EXACT clip is
+        copied as the profile sample -- no regeneration. Only when no
+        clip exists does Maya1 generate one sample from the style
+        description (and the response says so).  The original style is
+        kept by default (keep_style); with keep_style=false it is
+        removed only after the profile exists and sheet mappings move
+        to the new profile.  If Maya1 is unavailable and no clip
+        exists this fails plainly -- no default voice is substituted
+        and no sample-less profile is created.
         """
         profiles = _load_profiles()
         style = next((p for p in profiles if p.get("id") == profile_id), None)
@@ -1228,6 +1415,58 @@ def register_voice_story(app, ctx):
                        "first.", 400)
         name = (req.name or "").strip() or \
             f"{style.get('name', 'Voice')} profile"
+        exact_clip = existing_style_clip(style, profiles)
+        if exact_clip:
+            ext = os.path.splitext(exact_clip)[1].lower() or ".wav"
+            new_id = uuid.uuid4().hex[:10]
+            rel = f"{VOICE_SAMPLES_REL}/{new_id}{ext}"
+            dest = safe_path(rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            if os.path.realpath(safe_path(exact_clip)) != os.path.realpath(dest):
+                shutil.copyfile(safe_path(exact_clip), dest)
+            profile = {
+                "id": new_id, "name": name[:120], "kind": "clone",
+                "source": "voice-style-clip",
+                "converted_from_style_id": style.get("id"),
+                "converted_from_style_name": style.get("name", ""),
+                "style_description": description,
+                "description": description,
+                "sample_text": (req.sample_text or "")[:1000],
+                "emotion_tags": style.get("emotion_tags", []),
+                "sample_path": rel, "recording_path": rel,
+                "source_clip_path": exact_clip,
+                "language": style.get("language", "en-US"),
+                "duration_ms": 0, "size": os.path.getsize(dest),
+                "created_at": now_iso(),
+            }
+            profiles.append(profile)
+            kept_style = True
+            if not req.keep_style:
+                profiles = [q for q in profiles
+                            if q.get("id") != profile_id]
+                kept_style = False
+                with lock:
+                    data = sheet_mappings()
+                    moved = [k for k, v in data.items() if v == profile_id]
+                    for k in moved:
+                        data[k] = new_id
+                    if moved:
+                        write_json(SHEET_REL, data)
+                    fdata = folder_store()
+                    fdata["assignments"].pop(profile_id, None)
+                    write_json(FOLDER_REL, fdata)
+            save_profiles_clone_semantics(profiles)
+            folder_id = assign_profile_folder(new_id, PINNED_VOICE_FOLDER_ID)
+            _log("AUDIO", f"Voice style '{style.get('name')}' turned into "
+                          f"voice profile '{name}' ({new_id}) from its "
+                          f"exact existing clip {exact_clip}; no regeneration")
+            return {"profile": public_profile(profile, folder_id, profiles),
+                    "style_id": profile_id, "kept_style": kept_style,
+                    "auto_selected": True, "exact_clip": True,
+                    "regenerated": False, "source_clip_path": exact_clip,
+                    "note": "Copied the style's existing clip exactly — "
+                            "nothing was regenerated.",
+                    "folder": folder_store()["folder"]}
         sample_text = (req.sample_text or "").strip() or (
             "Hello, this is my voice. I can speak clearly and naturally, "
             "ask a question, tell a story, and share good news with "
@@ -1247,8 +1486,8 @@ def register_voice_story(app, ctx):
                 "a profile and no default voice was substituted: "
                 + ("model is not cached (provision the Q4 GGUF + SNAC "
                    "first; ~2.3 GB). " if not status["cached"] else "")
-                + ("no maya1_runner is configured in ctx. "
-                   if not callable(runner) else ""),
+                + ("no runner is configured. " if not callable(runner) else "")
+                + status.get("setup_hint", ""),
                 503, maya1=status)
         new_id = uuid.uuid4().hex[:10]
         rel = f"{VOICE_SAMPLES_REL}/{new_id}.wav"
@@ -1304,9 +1543,12 @@ def register_voice_story(app, ctx):
         _log("AUDIO", f"Voice style '{style.get('name')}' turned into "
                       f"voice profile '{name}' ({new_id}); original "
                       f"style {'kept' if kept_style else 'removed'}")
-        return {"profile": public_profile(profile, folder_id),
+        return {"profile": public_profile(profile, folder_id, profiles),
                 "style_id": profile_id, "kept_style": kept_style,
-                "auto_selected": True,
+                "auto_selected": True, "exact_clip": False,
+                "regenerated": True,
+                "note": "No existing clip for this style, so Maya1 "
+                        "generated one sample from its description.",
                 "folder": folder_store()["folder"]}
 
     def record_audio_creation(req, text, audio_path, label, extra=None):
@@ -1336,14 +1578,23 @@ def register_voice_story(app, ctx):
         write_json(STORY_REL, rows)
 
     def norm_sources(req: StoryReq, previous=None):
-        """Merge grouped + flat source fields; on follow-up, omitted
-        sources are retained from the previous story (item 15)."""
+        """Merge grouped + flat source fields. Returns (sources,
+        unknown_project_ids). On follow-up, omitted sources are
+        retained from the previous story (item 15); an explicit
+        payload (sources_explicit, the panel's checked boxes) replaces
+        them even when every box is unchecked."""
         grouped = req.sources or {}
+        explicit = bool(getattr(req, "sources_explicit", False))
         def pick(name, flat):
-            val = flat if flat else grouped.get(name)
-            if not val and previous:
-                val = previous.get(name)
-            return val or []
+            if flat:
+                return flat
+            if name in grouped:
+                return grouped.get(name) or []
+            if explicit:
+                return []
+            if previous:
+                return previous.get(name) or []
+            return []
         sources = {
             "reference_images": pick("reference_images",
                                      req.reference_images
@@ -1389,17 +1640,22 @@ def register_voice_story(app, ctx):
             return {"path": item, "name": os.path.basename(str(item))}
         for key in ("reference_images", "video_clips", "profile_sheets"):
             sources[key] = [resolve(key, s) for s in sources[key] if s]
-        projects = []
+        projects, unknown_projects = [], []
         for item in sources["projects"]:
+            pid = item.get("id") if isinstance(item, dict) else item
+            hit = maps["projects"].get(str(pid)) if pid is not None else None
+            if callable(inv_fn) and not hit:
+                # Unknown project id: rejected by the caller, never
+                # silently accepted as an invented project.
+                unknown_projects.append(str(pid))
+                continue
             if isinstance(item, dict):
-                hit = maps["projects"].get(str(item.get("id"))) or {}
-                projects.append({**hit, **item})
+                projects.append({**(hit or {}), **item})
             else:
-                hit = maps["projects"].get(str(item))
                 projects.append(dict(hit) if hit
                                 else {"id": str(item), "name": str(item)})
         sources["projects"] = projects
-        return sources
+        return sources, unknown_projects
 
     def resolve_story_voices(sources, voice_profile_id):
         """Narration voice = chosen profile (or None); each profile
@@ -1410,10 +1666,24 @@ def register_voice_story(app, ctx):
         if voice_profile_id and (voice_profile_id.startswith("server:")
                                  or voice_profile_id in
                                  ("default", "aria", "helio", "maya1")):
-            # Country/server voice pick: narration in that country
-            # language voice (labelled, never a silent substitute).
+            # Country/server voice pick: validated against the real
+            # country voice catalog when the integrator supplies the
+            # validator; an unknown server:* voice is rejected plainly.
+            info = {}
+            validate = C("validate_voice")
+            if callable(validate):
+                info, problem = validate(voice_profile_id)
+                if problem:
+                    return None, err(str(problem), 400)
+                info = info or {}
             narration = {"profile_id": None, "voice_id": voice_profile_id,
-                         "profile_name": voice_profile_id,
+                         "profile_name": info.get("label") or voice_profile_id,
+                         "kind": info.get("kind") or
+                                 ("maya1" if voice_profile_id == "maya1"
+                                  else "server"),
+                         "locale": info.get("locale", ""),
+                         "gender": info.get("gender", ""),
+                         "tier": info.get("tier", ""),
                          "clone_source": None}
         elif voice_profile_id:
             prof = profiles.get(voice_profile_id)
@@ -1422,21 +1692,36 @@ def register_voice_story(app, ctx):
                     f"Voice profile '{voice_profile_id}' no longer exists "
                     "— pick another, or None. No default voice will be "
                     "substituted.", 404)
+            is_style = prof.get("kind") == "style" or \
+                prof.get("source") == "maya1-design"
             narration = {"profile_id": voice_profile_id,
+                         "voice_id": voice_profile_id,
                          "profile_name": prof.get("name", ""),
-                         "clone_source": profile_sample(prof)}
+                         "kind": "style" if is_style else "clone",
+                         "description": prof.get("description", ""),
+                         "emotion_tags": prof.get("emotion_tags", []),
+                         "locale": prof.get("language", ""),
+                         "clone_source": None if is_style
+                                         else profile_sample(prof)}
         characters = []
         for sheet in sources["profile_sheets"]:
             sheet_key = sheet.get("id") or sheet.get("path") or ""
             mapped = sheet.get("audio_profile_id") or \
                 mappings.get(sheet_key) or None
             prof = profiles.get(mapped) if mapped else None
+            is_style = bool(prof) and (prof.get("kind") == "style" or
+                                       prof.get("source") == "maya1-design")
             characters.append({
                 "sheet_id": sheet_key, "name": sheet.get("name", ""),
                 "path": sheet.get("path"),
                 "audio_profile_id": mapped if prof else None,
                 "audio_profile_name": prof.get("name") if prof else None,
-                "clone_source": profile_sample(prof) if prof else None,
+                "kind": ("style" if is_style else "clone") if prof else None,
+                "description": (prof or {}).get("description", ""),
+                "emotion_tags": (prof or {}).get("emotion_tags", []),
+                "locale": (prof or {}).get("language", ""),
+                "clone_source": profile_sample(prof)
+                                if prof and not is_style else None,
             })
         return {"narration": narration, "characters": characters}, None
 
@@ -1463,6 +1748,321 @@ def register_voice_story(app, ctx):
                         missing.append(path)
         return missing
 
+
+    def _synth_clone(profile_id, text):
+        """Clone the profile's exact sample via ZipVoice. (path, error);
+        never a default/preset substitute."""
+        prof = next((q for q in _load_profiles()
+                     if q.get("id") == profile_id), None)
+        if not prof:
+            return None, f"voice profile '{profile_id}' no longer exists"
+        sample = profile_sample(prof)
+        if not sample:
+            return None, (f"profile '{prof.get('name')}' has no original "
+                          "sample to clone")
+        try:
+            sample_full = safe_path(sample)
+        except ValueError:
+            return None, f"profile '{prof.get('name')}' sample path is invalid"
+        if not os.path.isfile(sample_full):
+            return None, (f"the original sample for '{prof.get('name')}' "
+                          "is missing on disk")
+        runner = C("zipvoice_runner")
+        if not model_status(ZIPVOICE)["cached"] or not callable(runner):
+            return None, ("full ZipVoice cloning is unavailable (model "
+                          "not cached or no runner configured)")
+        out_rel = f"data/audio/clone/{uuid.uuid4().hex[:12]}"
+        out_dir = safe_path(out_rel)
+        os.makedirs(out_dir, exist_ok=True)
+        try:
+            try:
+                takes = runner(text, sample_full, out_dir, 2,
+                               sample_text=prof.get("sample_text", ""),
+                               language=prof.get("language", "")) or []
+            except TypeError:
+                takes = runner(text, sample_full, out_dir, 2) or []
+        except Exception as e:
+            return None, f"ZipVoice cloning failed: {e}"
+        scored = []
+        for t in takes:
+            if isinstance(t, dict) and t.get("path"):
+                scored.append({**t, "path": rel_audio_path(t["path"]),
+                               "score": score_take(t, text)})
+        # A take with a transcript must verify word-for-word.
+        usable = [t for t in scored if t["score"] >= 0
+                  and (t.get("transcript") is None
+                       or verify_transcript(text, t.get("transcript") or ""))
+                  and os.path.isfile(safe_path(t["path"]))]
+        if not usable:
+            return None, ("no ZipVoice take verified word-for-word "
+                          "against the narration text")
+        return max(usable, key=lambda t: t["score"])["path"], None
+
+    def _synth_style(description, tags, text, locale=""):
+        """Maya1 voice DESIGN from a description. (path, error)."""
+        if not (description or "").strip():
+            return None, "the voice style has no description for Maya1"
+        desc = description.strip()
+        if locale:
+            desc = (f"{desc.rstrip(' .')}. Speak with a natural "
+                    f"{locale} accent and pronunciation.")
+        runner = C("maya1_runner")
+        if not model_status(MAYA1)["cached"] or not callable(runner):
+            return None, ("Maya1 is unavailable (model not cached or "
+                          "no runner configured)")
+        out_rel = f"data/audio/maya1/{uuid.uuid4().hex[:12]}.wav"
+        out_full = safe_path(out_rel)
+        os.makedirs(os.path.dirname(out_full), exist_ok=True)
+        try:
+            result = runner(text, desc,
+                            [t for t in (tags or [])
+                             if t in MAYA1_EMOTION_TAGS], out_full)
+        except Exception as e:
+            return None, f"Maya1 synthesis failed: {e}"
+        path = rel_audio_path(
+            result.get("path", out_rel) if isinstance(result, dict)
+            else out_rel, out_rel)
+        if not os.path.isfile(safe_path(path)):
+            return None, "Maya1 finished but produced no audio file"
+        return path, None
+
+    def _synth_segment(text, voice):
+        """One narration/dialogue segment in its chosen voice only."""
+        kind = (voice or {}).get("kind")
+        if kind == "clone" or (voice or {}).get("profile_id") and kind != "style":
+            return _synth_clone(voice["profile_id"], text)
+        if (voice or {}).get("voice_id") == "maya1" and \
+                not (voice.get("description") or "").strip():
+            kind = "maya1"
+        if kind == "style":
+            return _synth_style(voice.get("description", ""),
+                                voice.get("emotion_tags", []), text,
+                                voice.get("locale", ""))
+        if kind == "maya1":
+            preset = next(p for p in MAYA1_PRESETS
+                          if p["id"] == "storyteller")
+            return _synth_style(preset["description"], [], text,
+                                voice.get("locale", ""))
+        # Country/server/persona voice: the agent-voice server TTS path.
+        server_tts = C("server_tts")
+        if not callable(server_tts):
+            return None, "no server TTS hook is configured for the " \
+                         "chosen country voice"
+        try:
+            result = server_tts(text, voice.get("voice_id") or "")
+        except Exception as e:
+            return None, f"server voice synthesis failed: {e}"
+        path = rel_audio_path(
+            result.get("path") or result.get("audio_path")
+            if isinstance(result, dict) else result)
+        if not path or not os.path.isfile(safe_path(path)):
+            return None, "server voice synthesis produced no audio file"
+        return path, None
+
+    def _combine_segments(paths, story_id):
+        """Combine segment files into one narration track when the
+        formats allow (WAV via stdlib, otherwise ffmpeg). Returns the
+        combined rel path or None (segments stay individually playable)."""
+        if len(paths) == 1:
+            return paths[0]
+        exts = {os.path.splitext(x)[1].lower() for x in paths}
+        out_rel = f"data/audio/story/{story_id}/narration" + \
+            (".wav" if exts == {".wav"} else ".mp3")
+        out_full = safe_path(out_rel)
+        os.makedirs(os.path.dirname(out_full), exist_ok=True)
+        if exts == {".wav"}:
+            try:
+                import wave
+                frames, params = [], None
+                for rel in paths:
+                    with wave.open(safe_path(rel), "rb") as w:
+                        if params is None:
+                            params = w.getparams()
+                        elif w.getparams()[:3] != params[:3]:
+                            return None
+                        frames.append(w.readframes(w.getnframes()))
+                with wave.open(out_full, "wb") as w:
+                    w.setparams(params)
+                    for fr in frames:
+                        w.writeframes(fr)
+                return out_rel
+            except Exception as e:
+                _log("STORY", f"Narration WAV combine failed: {e}")
+                return None
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return None
+        list_rel = f"data/audio/story/{story_id}/segments.txt"
+        with open(safe_path(list_rel), "w", encoding="utf-8") as f:
+            for rel in paths:
+                f.write("file '%s'\n" % safe_path(rel).replace("'", "'\\''"))
+        r = subprocess.run(
+            [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i",
+             safe_path(list_rel), "-codec:a", "libmp3lame", out_full],
+            capture_output=True, text=True, timeout=300)
+        if r.returncode == 0 and os.path.isfile(out_full) \
+                and os.path.getsize(out_full) > 0:
+            return out_rel
+        _log("STORY", f"Narration ffmpeg combine failed: {r.stderr[-300:]}")
+        return None
+
+    def generate_story_narration(story_id, scenes, voices):
+        """Narration track for the scenes: scene narration in the
+        chosen narration voice; character dialogue lines in each
+        sheet's mapped voice (narration voice only when a character
+        has no mapped voice). Bounded; fails plainly per segment and
+        never substitutes a default voice."""
+        narration_voice = voices.get("narration")
+        by_name = {}
+        for c in voices.get("characters") or []:
+            if c.get("audio_profile_id"):
+                by_name[(c.get("name") or "").strip().lower()] = {
+                    "profile_id": c["audio_profile_id"],
+                    "voice_id": c["audio_profile_id"],
+                    "profile_name": c.get("audio_profile_name"),
+                    "kind": c.get("kind"),
+                    "description": c.get("description", ""),
+                    "emotion_tags": c.get("emotion_tags", []),
+                    "locale": c.get("locale", "")}
+        plan = []  # (scene_no, speaker, text, voice)
+        for sc in scenes:
+            text = (sc.get("narration") or sc.get("text") or "").strip()
+            if text and narration_voice:
+                plan.append((sc.get("scene"), "Narration", text,
+                             narration_voice))
+            for line in (sc.get("dialogue") or [])[:STORY_MAX_DIALOGUE_PER_SCENE]:
+                speaker = (line.get("speaker") or "").strip()
+                said = (line.get("line") or "").strip()
+                if not said:
+                    continue
+                voice = by_name.get(speaker.lower()) or narration_voice
+                if voice:
+                    plan.append((sc.get("scene"), speaker or "Character",
+                                 said, voice))
+        if not plan:
+            return {"narration_status": "none",
+                    "narration_audio_path": None,
+                    "narration_audio_url": None,
+                    "narration_segments": [],
+                    "narration_error": None,
+                    "text_only_notice": STORY_TEXT_ONLY_NOTICE}
+        segments, errors, total = [], [], 0
+        seg_dir = f"data/audio/story/{story_id}"
+        os.makedirs(safe_path(seg_dir), exist_ok=True)
+        for i, (scene_no, speaker, text, voice) in enumerate(plan):
+            if total >= STORY_NARRATION_MAX_TOTAL_CHARS:
+                errors.append("narration length cap reached; later "
+                              "scenes were not spoken")
+                break
+            text = text[:STORY_NARRATION_MAX_SEGMENT_CHARS]
+            total += len(text)
+            path, problem = _synth_segment(text, voice)
+            if problem or not path:
+                errors.append(f"{speaker}: {problem}")
+                continue
+            # File the segment under the story's audio folder (Files ->
+            # Audio lists it there); move, never copy-duplicate.
+            ext = os.path.splitext(path)[1].lower() or ".mp3"
+            dest_rel = f"{seg_dir}/segment-{i + 1:02d}{ext}"
+            if os.path.realpath(safe_path(path)) != \
+                    os.path.realpath(safe_path(dest_rel)):
+                shutil.move(safe_path(path), safe_path(dest_rel))
+            segments.append({
+                "scene": scene_no, "speaker": speaker,
+                "voice_name": voice.get("profile_name"),
+                "voice_profile_id": voice.get("profile_id"),
+                "voice_id": voice.get("voice_id"),
+                "text": text, "path": dest_rel,
+                "url": f"/api/preview/{dest_rel}"})
+        if not segments:
+            detail = "; ".join(errors) or "narration synthesis failed"
+            return {"narration_status": "failed",
+                    "narration_audio_path": None,
+                    "narration_audio_url": None,
+                    "narration_segments": [],
+                    "narration_error": detail,
+                    "text_only_notice": (
+                        "Narration audio could not be generated ("
+                        + detail + "). The story text is saved and no "
+                        "default voice was substituted.")}
+        combined = _combine_segments([s["path"] for s in segments], story_id)
+        status = "partial" if errors else "ready"
+        names = ", ".join(dict.fromkeys(
+            s["voice_name"] for s in segments if s["voice_name"]))
+        notice = (f"Narration audio generated"
+                  + (f" with {names}" if names else "")
+                  + " — play it in this bubble or in Files → Audio.")
+        if errors:
+            notice += (" Some lines could not be spoken: "
+                       + "; ".join(errors)
+                       + ". No default voice was substituted.")
+        if not combined and len(segments) > 1:
+            notice += (" Segments are listed individually (they could "
+                       "not be combined into one track).")
+        return {"narration_status": status,
+                "narration_audio_path": combined,
+                "narration_audio_url": (f"/api/preview/{combined}"
+                                        if combined else None),
+                "narration_segments": segments,
+                "narration_error": "; ".join(errors) or None,
+                "text_only_notice": notice}
+
+    def parse_llm_scenes(text, voices, count):
+        """Parse the LLM's Scene/Narration/dialogue format (legacy
+        one-line-per-scene output still parses). Dialogue lines are
+        attributed only to known character-sheet names."""
+        char_names = {(c.get("name") or "").strip().lower():
+                      (c.get("name") or "").strip()
+                      for c in voices.get("characters") or []
+                      if (c.get("name") or "").strip()}
+        raw = str(text or "").strip()
+        blocks = re.split(r"(?im)^\s*scene\s+\d+\s*[:\-—.]?\s*", raw)
+        titled = len(blocks) > 1
+        if titled:
+            blocks = [b for b in blocks[1:] if b.strip()]
+        else:
+            blocks = [ln for ln in raw.splitlines() if ln.strip()]
+        scenes = []
+        for block in blocks[:count]:
+            lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+            if not lines:
+                continue
+            title = f"Scene {len(scenes) + 1}"
+            if titled and lines and not re.match(
+                    r"(?i)^(narration|narrator)\s*:", lines[0]) and \
+                    lines[0].split(":")[0].strip().lower() not in char_names \
+                    and len(lines[0]) <= 80:
+                title = lines.pop(0).strip(" *#")
+            narration, dialogue = [], []
+            for ln in lines:
+                m = re.match(r"(?i)^(narration|narrator)\s*:\s*(.+)$", ln)
+                if m:
+                    narration.append(m.group(2).strip())
+                    continue
+                m = re.match(r"^([^:]{1,60})\s*:\s*[\"“](.+)[\"”]\s*$", ln)
+                if m and m.group(1).strip().lower() in char_names:
+                    dialogue.append({
+                        "speaker": char_names[m.group(1).strip().lower()],
+                        "line": m.group(2).strip()})
+                    continue
+                m = re.match(r"^([^:]{1,60})\s*:\s*(.+)$", ln)
+                if m and m.group(1).strip().lower() in char_names:
+                    dialogue.append({
+                        "speaker": char_names[m.group(1).strip().lower()],
+                        "line": m.group(2).strip().strip('\"“”')})
+                    continue
+                narration.append(ln)
+            scenes.append({
+                "scene": len(scenes) + 1, "title": title,
+                "narration": " ".join(narration)[:2000],
+                "dialogue": dialogue[:STORY_MAX_DIALOGUE_PER_SCENE],
+                "narration_voice": (voices["narration"] or {}).get("profile_name"),
+                "characters": [
+                    {"name": c["name"] or c["sheet_id"],
+                     "voice_profile": c["audio_profile_name"]}
+                    for c in voices["characters"]]})
+        return scenes
+
     def fallback_scenes(prompt, sources, voices, count):
         """Structured scenes without an LLM key -- plainly labelled,
         built only from the user's prompt and picked sources."""
@@ -1484,6 +2084,7 @@ def register_voice_story(app, ctx):
                 "narration": (f"{prompt} — {beats[i % len(beats)].lower()} "
                               f"(scene {i + 1} of {count})."),
                 "narration_voice": narrator,
+                "dialogue": [],
                 "characters": [
                     {"name": c["name"] or c["sheet_id"],
                      "voice_profile": c["audio_profile_name"]}
@@ -1508,10 +2109,24 @@ def register_voice_story(app, ctx):
                 # Unknown/stale id: start a new story session instead
                 # of 404ing the follow-up (unified chat sessions).
             prev_sources = (previous or {}).get("sources")
-            sources = norm_sources(req, prev_sources)
-            voice_profile_id = (req.voice_profile_id or "").strip() or \
-                (req.voice_id or "").strip() or \
-                ((previous or {}).get("voice_profile_id") or "")
+            sources, unknown_projects = norm_sources(req, prev_sources)
+            if unknown_projects:
+                return err("Unknown video project id(s): "
+                           + ", ".join(unknown_projects)
+                           + " — refresh the Story sources and pick a "
+                             "listed project.", 400,
+                           unknown_projects=unknown_projects)
+            # Voice: explicit None (panel sends voice_explicit, or the
+            # field itself as null/"") is remembered as None; only an
+            # omitted voice retains the previous story's voice.
+            fields = req.model_fields_set
+            if req.voice_explicit or "voice_profile_id" in fields \
+                    or "voice_id" in fields:
+                voice_profile_id = (req.voice_profile_id or "").strip() or \
+                    (req.voice_id or "").strip()
+            else:
+                voice_profile_id = (previous or {}).get(
+                    "voice_profile_id") or ""
             missing = check_source_paths(sources)
             if missing:
                 return err("These picked sources could not be found: "
@@ -1519,55 +2134,78 @@ def register_voice_story(app, ctx):
             voices, problem = resolve_story_voices(sources, voice_profile_id)
             if problem:
                 return problem
-            count = int(req.scenes or 0) or STORY_LENGTHS.get(
-                (req.length or "short").lower(), 3)
+            length = (req.length or "short").lower()
+            if "length" not in fields and previous:
+                length = (previous.get("length") or length).lower()
+            if length not in STORY_LENGTHS:
+                length = "short"
+            count = int(req.scenes or 0) or STORY_LENGTHS[length]
             count = max(1, min(count, 12))
 
             llm = C("llm_call")
-            has_key = any(_clean_env(k) for k in
-                          ("GEMINI_API_KEY", "OPENAI_API_KEY",
-                           "ANTHROPIC_API_KEY"))
             scenes, generated_by, notice = None, "structured_fallback", None
+            vision_note = None
             if callable(llm):
+                # Reference/sheet images travel as vision input when the
+                # provider supports it; names+paths are always in the
+                # prompt so a text-only provider still sees what was
+                # picked (and the notice says so honestly).
+                images = [{"path": x.get("path"),
+                           "name": x.get("name") or x.get("path")}
+                          for key in ("reference_images", "profile_sheets")
+                          for x in sources[key] if x.get("path")][:6]
+                def _names(key):
+                    return [x.get("name") or x.get("path") or x.get("id")
+                            for x in sources[key]]
+                char_lines = "; ".join(
+                    f"{c['name'] or c['sheet_id']}"
+                    + (f" (voice: {c['audio_profile_name']})"
+                       if c.get("audio_profile_name") else "")
+                    for c in voices["characters"]) or "none"
+                llm_prompt = (
+                    f"Write a {count}-scene story. Prompt: {prompt}\n"
+                    f"Reference images: {_names('reference_images')}\n"
+                    f"Profile sheets (characters): {char_lines}\n"
+                    f"Video clips: {_names('video_clips')}\n"
+                    f"Video projects: {_names('projects')}\n"
+                    "Format exactly:\n"
+                    "Scene 1: <short title>\n"
+                    "Narration: <scene narration>\n"
+                    '<CharacterName>: "<dialogue line>"\n'
+                    "One block per scene. Dialogue only for the listed "
+                    "characters, at most 4 lines per scene; omit dialogue "
+                    "when nobody speaks.")
                 try:
-                    text = llm(
-                        f"Write a {count}-scene story. Prompt: {prompt}\n"
-                        f"Sources: {json.dumps(sources)}\n"
-                        f"Voices: {json.dumps(voices)}\n"
-                        "One scene per line, 'Scene N: ...'.")
-                    lines = [ln.strip() for ln in str(text or "").splitlines()
-                             if ln.strip()]
-                    if lines:
-                        scenes = [{"scene": i + 1, "title": f"Scene {i + 1}",
-                                   "narration": ln,
-                                   "narration_voice": (voices["narration"]
-                                                       or {}).get("profile_name"),
-                                   "characters": [
-                                       {"name": c["name"] or c["sheet_id"],
-                                        "voice_profile": c["audio_profile_name"]}
-                                       for c in voices["characters"]]}
-                                  for i, ln in enumerate(lines[:count])]
-                        generated_by = "llm"
+                    try:
+                        text = llm(llm_prompt, images=images)
+                    except TypeError:
+                        text = llm(llm_prompt)
+                        if images:
+                            vision_note = (
+                                "Reference/sheet images were named in "
+                                "the prompt but not sent as vision input "
+                                "(this provider path is text-only).")
+                    parsed = parse_llm_scenes(text, voices, count)
+                    if parsed:
+                        scenes, generated_by = parsed, "llm"
                 except Exception as e:
-                    # Provider error -> Console log only, never chat.
-                    _fmt = C("format_provider_error")
-                    _detail = _fmt(e) if callable(_fmt) else \
-                        f"LLM story generation failed ({e})."
-                    if isinstance(_detail, tuple):
-                        _detail = _detail[1]
-                    _log("ERROR", str(_detail))
-                    notice = ("Structured fallback scenes are shown "
+                    # Provider detail -> Console only, never chat. The
+                    # exact all-providers-out wording is Chat-only;
+                    # Story falls back to structured scenes + notice.
+                    _log("ERROR", f"Story LLM failed: {e}")
+                    notice = ("The story model was unavailable, so "
+                              "structured fallback scenes built from "
+                              "your prompt and picked sources are shown "
                               "instead; details are in the Console log.")
             if scenes is None:
                 scenes = fallback_scenes(prompt, sources, voices, count)
                 if not notice:
-                    notice = ("No LLM key/callable is configured, so these "
-                              "are structured fallback scenes built from "
+                    notice = ("No story model is configured, so these are "
+                              "structured fallback scenes built from "
                               "your prompt and picked sources — not "
-                              "LLM-written prose."
-                              if not has_key else
-                              "No llm_call hook is configured in ctx, so "
-                              "structured fallback scenes are shown.")
+                              "LLM-written prose.")
+            elif vision_note:
+                notice = vision_note
             # Unified session: the story lives in a mode=story chat
             # session (created on first submit, folder pending), so it
             # appears in the Story session/folder list.
@@ -1579,19 +2217,24 @@ def register_voice_story(app, ctx):
             _session_id = (_chat_sess or {}).get("id") or \
                 (previous or {}).get("id") or \
                 f"story-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
+            # Narration audio (clone exact sample / Maya1 style /
+            # country server voice; mapped sheet voices for dialogue).
+            # Failure keeps the story text and names the problem.
+            narration = generate_story_narration(_session_id, scenes, voices)
             story = {
                 "id": _session_id,
                 "mode": "story",
-                "title": prompt[:60],
+                # A follow-up never renames the story/session.
+                "title": (previous or {}).get("title") or prompt[:60],
                 "prompt": prompt,
-                "length": req.length, "scene_count": count,
+                "length": length, "scene_count": count,
                 "sources": sources,
                 "voice_profile_id": voice_profile_id or None,
                 "voices": voices,
                 "scenes": scenes,
                 "generated_by": generated_by,
                 "notice": notice,
-                "text_only_notice": STORY_TEXT_ONLY_NOTICE,
+                **narration,
                 "created_at": (previous or {}).get("created_at", now_iso()),
                 "updated_at": now_iso(),
                 "follow_up_of": req.session_id or None,
@@ -1604,40 +2247,103 @@ def register_voice_story(app, ctx):
                 _scene_text = "\n\n".join(
                     f"Scene {i + 1}" + (f" — {sc.get('title')}" if sc.get("title") else "")
                     + f"\n{sc.get('narration') or sc.get('text') or ''}"
+                    + "".join(f"\n{d.get('speaker')}: \u201c{d.get('line')}\u201d"
+                              for d in sc.get("dialogue") or [])
                     for i, sc in enumerate(scenes))
+                if notice:
+                    _scene_text += f"\n\n{notice}"
+                _scene_text += f"\n\n{narration['text_only_notice']}"
                 _record("story", story["id"], req.folder_id or "",
                         user_text=prompt,
                         assistant_text=_scene_text or "📖 Story created.",
+                        media_path=narration.get("narration_audio_path") or "",
                         extra={"story_scenes": scenes,
+                               "story_length": length,
+                               "story_voice_profile_id":
+                                   voice_profile_id or None,
                                "voice_profile_id": voice_profile_id or None,
-                               "story_sources": sources})
+                               "story_sources": sources,
+                               "story_notice": notice,
+                               "narration_status":
+                                   narration["narration_status"],
+                               "narration_audio_path":
+                                   narration.get("narration_audio_path"),
+                               "narration_segments":
+                                   narration["narration_segments"],
+                               "narration_error":
+                                   narration.get("narration_error")})
         # Pin a server-side restore point so a reset reopens Story here.
-        pin_restore("story", "story", story["id"], "", prompt)
+        pin_restore("story", "media-studio", story["id"], "", prompt, status="done")
         _log("STORY", f"Story {story['id']}: {count} scenes "
                       f"({generated_by}), narration="
-                      f"{(voices['narration'] or {}).get('profile_name')}")
+                      f"{(voices['narration'] or {}).get('profile_name')} "
+                      f"audio={narration['narration_status']}")
         return {"story": story, "session_id": story["id"], "mode": "story",
                 "scenes": scenes, "voices": voices,
-                "notice": notice, "text_only_notice": STORY_TEXT_ONLY_NOTICE}
+                "notice": notice,
+                "narration_status": narration["narration_status"],
+                "narration_audio_path": narration.get("narration_audio_path"),
+                "narration_audio_url": narration.get("narration_audio_url"),
+                "narration_segments": narration["narration_segments"],
+                "narration_error": narration.get("narration_error"),
+                "text_only_notice": narration["text_only_notice"]}
 
     @app.get("/api/story/sessions")
     def api_story_sessions():
-        rows = sorted(story_store(), key=lambda r: r.get("updated_at", ""),
+        rows = story_store()
+        if C("story_in_chat_sessions"):
+            # Chat sessions are authoritative: a story row whose chat
+            # session was deleted/cleared is dropped, and a renamed
+            # chat title wins — the duplicate store never retains a
+            # deleted/renamed session.
+            data = read_json("data/chat_sessions.json", None)
+            chat_rows = data.get("sessions") if isinstance(data, dict) \
+                else data
+            if isinstance(chat_rows, list):
+                chat = {r.get("id"): r for r in chat_rows
+                        if isinstance(r, dict)}
+                kept = []
+                for r in rows:
+                    sess = chat.get(r.get("id"))
+                    if not sess or not sess.get("messages"):
+                        continue
+                    if sess.get("title_locked") and sess.get("title"):
+                        r = {**r, "title": sess["title"]}
+                    kept.append(r)
+                if len(kept) != len(rows):
+                    with lock:
+                        save_story_store(kept)
+                rows = kept
+        rows = sorted(rows, key=lambda r: r.get("updated_at", ""),
                       reverse=True)
         return {"sessions": [
             {"id": r["id"], "title": r.get("title", "Story"),
              "mode": "story", "voice_profile_id": r.get("voice_profile_id"),
+             "length": r.get("length"),
+             "sources": r.get("sources") or {},
+             "narration_audio_path": r.get("narration_audio_path"),
              "scene_count": r.get("scene_count"),
              "updated_at": r.get("updated_at", "")} for r in rows]}
 
     # -- generation restore, server-side (items 20-21, 23) -------------------
     RESTORE_REL = "data/generation_restore.json"
 
-    def pin_restore(kind, section, session_id, job_id, draft, detail=None):
-        point = {"kind": kind, "section": section or kind,
+    def pin_restore(kind, section, session_id, job_id, draft, detail=None,
+                    status="generating", pinned_at=None):
+        mode = (kind or "").strip().lower()
+        section = (section or "").strip().lower()
+        if section in ("", mode) or section not in ("media-studio", "files"):
+            section = "files" if mode == "files" else "media-studio"
+        if status not in ("generating", "done", "failed"):
+            status = "generating"
+        try:
+            pinned_ms = int(pinned_at) if pinned_at else int(time.time() * 1000)
+        except (TypeError, ValueError):
+            pinned_ms = int(time.time() * 1000)
+        point = {"mode": mode, "kind": mode, "section": section,
                  "session_id": session_id or "", "job_id": job_id or "",
+                 "status": status, "pinned_at": pinned_ms,
                  "draft": draft or "", "detail": detail or {},
-                 "pinned_at": now_iso(),
                  "expires_at": (datetime.now() + timedelta(
                      seconds=RESTORE_TTL_SECONDS)).isoformat(timespec="seconds")}
         with lock:
@@ -1646,7 +2352,7 @@ def register_voice_story(app, ctx):
 
     def current_restore():
         point = read_json(RESTORE_REL, None)
-        if not isinstance(point, dict) or not point.get("kind"):
+        if not isinstance(point, dict) or not (point.get("mode") or point.get("kind")):
             return None
         try:
             if datetime.fromisoformat(point["expires_at"]) < datetime.now():
@@ -1655,7 +2361,23 @@ def register_voice_story(app, ctx):
                 return None
         except Exception:
             pass
-        return point
+        # Normalise legacy points ({kind, section=<mode>, pinned_at=ISO})
+        # into the one contract on read.
+        mode = str(point.get("mode") or point.get("kind") or "").lower()
+        pinned = point.get("pinned_at")
+        if isinstance(pinned, str):
+            try:
+                pinned = int(datetime.fromisoformat(pinned).timestamp() * 1000)
+            except Exception:
+                pinned = int(time.time() * 1000)
+        section = str(point.get("section") or "").lower()
+        if section not in ("media-studio", "files"):
+            section = "files" if mode == "files" else "media-studio"
+        return {**point, "mode": mode, "kind": mode, "section": section,
+                "session_id": point.get("session_id") or "",
+                "status": point.get("status") or "generating",
+                "pinned_at": int(pinned or time.time() * 1000),
+                "draft": point.get("draft") or ""}
 
     @app.post("/api/generation-restore")
     def api_generation_restore_post(req: RestoreReq):
@@ -1664,25 +2386,27 @@ def register_voice_story(app, ctx):
             with lock:
                 write_json(RESTORE_REL, {})
             return {"restore": None, "status": "cleared"}
-        kind = (req.kind or "").lower()
+        kind = (req.mode or req.kind or "").lower()
         if kind not in RESTORE_KINDS:
-            return err(f"kind must be one of: {', '.join(RESTORE_KINDS)}.")
+            return err(f"mode must be one of: {', '.join(RESTORE_KINDS)}.")
         if action == "refresh":
             point = current_restore()
             if not point:
                 return err("No generation restore point to refresh.", 404)
-            point = pin_restore(point["kind"], req.section or point["section"],
+            point = pin_restore(point["mode"], req.section or point["section"],
                                 req.session_id or point["session_id"],
-                                req.job_id or point["job_id"],
+                                req.job_id or point.get("job_id", ""),
                                 req.draft or point["draft"],
-                                req.detail or point["detail"])
+                                req.detail or point.get("detail", {}),
+                                status=req.status or point["status"])
             return {"restore": point, "status": "refreshed"}
         if action != "pin":
             return err("action must be pin, refresh, or clear.")
         point = pin_restore(kind, req.section, req.session_id, req.job_id,
-                            req.draft, req.detail)
+                            req.draft, req.detail, status=req.status,
+                            pinned_at=req.pinned_at or None)
         _log("CHAT", f"Generation restore pinned: {kind} "
-                     f"session={req.session_id or '-'}")
+                     f"session={req.session_id or '-'} status={point['status']}")
         return {"restore": point, "status": "pinned"}
 
     @app.get("/api/generation-restore")
@@ -1699,46 +2423,18 @@ def register_voice_story(app, ctx):
 
     @app.post("/api/chat/auto-session")
     def api_auto_session(req: AutoSessionReq):
-        """First message / opening a section auto-assigns a session for
-        that category without clicking New chat.  Story uses the story
-        store until CHAT_SESSION_MODES gains 'story' (see module note);
-        other modes delegate to ctx create_chat_session when given
-        (which reuses the mode's empty session instead of duplicating)."""
+        """First-submit-only rule: opening a section / New chat creates
+        NO session. This endpoint is kept for older callers but never
+        creates (or reuses) an empty session — the session is created
+        server-side when the first prompt is submitted."""
         mode = validate_session_mode(req.mode)
         if not mode:
             return err(f"Unknown chat mode '{req.mode}'. Modes: "
                        f"{', '.join(TWELFTH_SESSION_MODES)}.")
-        if mode == "story" and not C("story_in_chat_sessions"):
-            with lock:
-                rows = story_store()
-                empty = next((r for r in rows if not r.get("scenes")), None)
-                if empty:
-                    return {"session": {"id": empty["id"], "mode": "story",
-                                        "title": "New chat"},
-                            "auto_assigned": True, "reused_empty": True}
-                row = {"id": f"story-{int(time.time() * 1000)}-"
-                             f"{uuid.uuid4().hex[:6]}",
-                       "mode": "story", "title": "New chat", "scenes": [],
-                       "sources": {}, "voice_profile_id": None,
-                       "created_at": now_iso(), "updated_at": now_iso()}
-                rows.append(row)
-                save_story_store(rows)
-            return {"session": {"id": row["id"], "mode": "story",
-                                "title": "New chat"},
-                    "auto_assigned": True, "reused_empty": False}
-        create = C("create_chat_session")
-        if callable(create):
-            try:
-                sess = create(mode, req.folder_id or None)
-            except TypeError:
-                sess = create(mode)
-            except ValueError as e:
-                return err(str(e))
-            return {"session": sess, "auto_assigned": True}
-        return err("No create_chat_session callable in ctx, so a "
-                   f"{mode} session cannot be auto-assigned here. Story "
-                   "auto-assignment works standalone; other modes need "
-                   "the integrator's session functions.", 503)
+        return {"session": None, "auto_assigned": False,
+                "mode": mode,
+                "note": "No session is created until the first prompt "
+                        "is submitted."}
 
     # -- git_deployer_agent (item 13) -----------------------------------------
     DEPLOY_REL = "data/git_deployer_deployments.json"

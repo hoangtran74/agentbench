@@ -1126,11 +1126,9 @@ def register_twelfth(app, ctx):
         "openai": ("openai_api_key", ("OPENAI_API_KEY",)),
         "claude": ("anthropic_api_key", ("ANTHROPIC_API_KEY",)),
         "openrouter": ("openrouter_api_key", ("OPENROUTER_API_KEY",)),
-        "groq": ("groq_api_key", ("GROQ_API_KEY",)),
         "deepseek": ("deepseek_api_key", ("DEEPSEEK_API_KEY",)),
         "xai": ("xai_api_key", ("XAI_API_KEY",)),
         "mistral": ("mistral_api_key", ("MISTRAL_API_KEY",)),
-        "azure": ("azure_openai_api_key", ("AZURE_OPENAI_API_KEY",)),
         "together": ("together_api_key", ("TOGETHER_API_KEY",)),
         "custom": ("custom_ai_api_key", ("CUSTOM_AI_API_KEY", "CUSTOM_API_KEY")),
     }

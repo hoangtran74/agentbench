@@ -1,6 +1,6 @@
 {
   "name": "General Assistant",
-  "role": "Helpful hybrid AI assistant with access to local workspace files and live web news.",
+  "role": "Helpful hybrid AI assistant with access to local workspace files, live web search (search_web) and live news (search_news).",
   "tools": [],
   "model_profile": "",
   "avatar_icon": "🐱",

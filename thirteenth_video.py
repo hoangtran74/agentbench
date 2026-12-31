@@ -165,15 +165,102 @@ def attribute_dialogue(text, characters):
     return results
 
 
+def _unquoted_dialogue(text, characters):
+    """Unquoted dialogue attributed per known character name.
+
+    Handles 'Dudu: line. Bubu: line.', 'Dudu says ..., Bubu replies ...',
+    'Dudu says: ...' and 'Dudu asks Bubu ...'. A cue whose line starts
+    with a quote is left to the quoted parser. Returns dicts with a
+    private _pos (cue offset) for merging with quoted lines.
+    """
+    if not text or not characters:
+        return []
+    variants = _name_variants(characters)
+    # 'character N' variants are labels too, but bare 'character' cues in
+    # narration would misfire; keep them (they only match with :/verb).
+    var_to_idx = {}
+    for var, idx in variants:
+        var_to_idx.setdefault(var, idx)
+    names = "|".join(re.escape(v) for v in var_to_idx)
+    if not names:
+        return []
+    cue_re = re.compile(
+        rf"(?<![\w-])(?P<name>{names})\s*"
+        rf"(?:(?P<label>:)\s*|(?P<verb>{_SPEECH_VERBS})\b\s*"
+        rf"(?:to\s+(?:{names})\s*)?[:,\-]?\s*)",
+        re.I)
+    quote_spans = [(q.start(), q.end()) for q in _QUOTE_RE.finditer(text)]
+    cues = []
+    for m in cue_re.finditer(text):
+        if any(s <= m.start() < e for s, e in quote_spans):
+            continue  # cue inside a quoted line is spoken text, not a cue
+        # A label cue is only dialogue when the name starts a clause
+        # (start / after sentence punctuation, comma, newline, '('),
+        # so 'the sign near Dudu: ...' style narration does not fire
+        # mid-phrase. Verb cues ('Dudu says ...') may follow a comma
+        # or conjunction, so they are accepted anywhere.
+        if m.group("label"):
+            before = text[:m.start()].rstrip()
+            if before and before[-1] not in ".!?\n(,;—-:\"“":
+                continue
+        line_start = m.end()
+        if line_start < len(text) and text[line_start] in "\"“":
+            continue  # quoted line; attribute_dialogue owns it
+        cues.append((m.start(), line_start,
+                     var_to_idx[m.group("name").lower()],
+                     (m.group("verb") or "").lower()))
+    out = []
+    for i, (pos, start, idx, verb) in enumerate(cues):
+        end = cues[i + 1][0] if i + 1 < len(cues) else len(text)
+        raw = text[start:end]
+        # Cut trailing narration blocks: blank line, or a bracketed
+        # stage direction, ends the spoken line.
+        raw = re.split(r"\n\s*\n|\s+\[[^\]]{0,80}\]\s*$", raw)[0]
+        line = re.sub(r"\s+", " ", raw).strip(" \t\r\n,;—-")
+        # 'Dudu asks Bubu how are you?' — the addressee after an
+        # ask/tell verb is not part of the spoken line.
+        if verb in ("asks", "asked", "asking", "tells", "told"):
+            for var, vidx in variants:
+                if vidx != idx and line.lower().startswith(var + " "):
+                    line = line[len(var):].strip(" ,;—-")
+                    break
+        # 'Dudu says hello to Bubu.' keeps the addressee; a trailing
+        # 'to <Name>' after a verb cue with no other content is not a
+        # line. Drop empty / quote-only fragments.
+        if not line or line in ('"', "“", "”"):
+            continue
+        if line[-1] not in ".!?…":
+            line += "."
+        out.append({"speaker_index": idx, "line": line, "_pos": pos})
+    return out
+
+
 def extract_dialogue_lines(prompt, characters):
-    """Dialogue incl. speech-bubble/caption phrasing without quotes."""
-    lines = attribute_dialogue(prompt or "", characters)
-    if lines:
-        return lines
+    """Dialogue incl. unquoted 'Name: line' / 'Name says ...' lines and
+    speech-bubble/caption phrasing without quotes. Quoted and unquoted
+    lines merge in prompt order, each attributed to its speaker so
+    cloned voices are not lost."""
+    text = prompt or ""
+    quoted = attribute_dialogue(text, characters)
+    unquoted = _unquoted_dialogue(text, characters) if characters else []
+    if quoted and unquoted:
+        qpos = [m.start() for m in _QUOTE_RE.finditer(text)]
+        merged = [(qpos[i] if i < len(qpos) else 0, d)
+                  for i, d in enumerate(quoted)]
+        merged += [(d.pop("_pos"), d) for d in unquoted]
+        return [d for _p, d in sorted(merged, key=lambda x: x[0])]
+    if quoted:
+        return quoted
+    if unquoted:
+        for d in unquoted:
+            d.pop("_pos", None)
+        return unquoted
     m = re.search(r"(?:speech bubble|caption|dialogue|says?|saying)\s*[:\-]?\s*"
-                  r"([A-Za-z0-9 ,.!?']{2,120})", prompt or "", re.I)
-    if m and characters:
-        return [{"speaker_index": 0, "line": m.group(1).strip(" .") + "."}]
+                  r"([A-Za-z0-9 ,.!?']{2,120})", text, re.I)
+    if m:
+        # No sheets: unattributed line for the selected clone profile.
+        return [{"speaker_index": 0 if characters else None,
+                 "line": m.group(1).strip(" .") + "."}]
     return []
 
 
@@ -299,21 +386,62 @@ def probe_max_volume_db(path):
         return None
 
 
+def _has_audio_stream(path):
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a",
+             "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=60)
+        return "audio" in (r.stdout or "")
+    except Exception:
+        return False
+
+
 def mix_voice_over_scene(video_path, voice_paths, out_path):
     """Mix cloned voice track(s) over the video's scene audio (ambient
-    ducked under voice). No voice tracks -> silent track only when the
-    clip truly has no dialogue (caller decides). Returns (ok, reason);
-    final file is verified audible before success."""
+    ducked under voice). Each voice item is a path, a (path, delay_ms)
+    tuple, or {'path':..., 'delay_ms':...} so each character's line
+    lands at its dialogue timing instead of all lines at t=0. A clip
+    with no audio stream gets a silent scene bed under the voices.
+    No voice tracks -> silent track only when the clip truly has no
+    dialogue (caller decides). Returns (ok, reason); final file is
+    verified audible before success."""
+    voices = []
+    for v in voice_paths or []:
+        if isinstance(v, dict):
+            voices.append((v.get("path") or "",
+                           int(v.get("delay_ms") or v.get("start_ms") or 0)))
+        elif isinstance(v, (list, tuple)):
+            voices.append((v[0], int(v[1]) if len(v) > 1 else 0))
+        else:
+            voices.append((v, 0))
+    voices = [(p, max(0, d)) for p, d in voices if p]
     inputs = ["-i", video_path]
-    for v in voice_paths:
-        inputs += ["-i", v]
-    if voice_paths:
-        n = len(voice_paths)
-        voice_mix = "".join(f"[{i + 1}:a]" for i in range(n))
-        filt = (f"[0:a]volume=0.35[scene];"
-                f"{voice_mix}amix=inputs={n}:duration=longest[voice];"
-                f"[scene][voice]amix=inputs=2:duration=first:dropout_transition=0[a]")
-        cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", filt,
+    scene_idx = 0
+    if voices and not _has_audio_stream(video_path):
+        inputs += ["-f", "lavfi", "-i",
+                   "anullsrc=channel_layout=stereo:sample_rate=44100"]
+        scene_idx = 1
+    voice_base = scene_idx + 1
+    for p, _d in voices:
+        inputs += ["-i", p]
+    if voices:
+        n = len(voices)
+        parts = [f"[{scene_idx}:a]aresample=44100,volume=0.35[scene]"]
+        labels = []
+        for i, (_p, delay) in enumerate(voices):
+            parts.append(
+                f"[{voice_base + i}:a]aresample=44100,"
+                f"adelay={delay}|{delay}[v{i}]")
+            labels.append(f"[v{i}]")
+        if n == 1:
+            parts.append("[v0]anull[voice]")
+        else:
+            parts.append("".join(labels)
+                         + f"amix=inputs={n}:duration=longest[voice]")
+        parts.append("[scene][voice]amix=inputs=2:duration=first:"
+                     "dropout_transition=0[a]")
+        cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(parts),
                "-map", "0:v", "-map", "[a]", "-c:v", "copy",
                "-c:a", "aac", "-shortest", out_path]
     else:
