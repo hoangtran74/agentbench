@@ -1,2 +1,0 @@
-# Model profiles live here: one <name>.json per profile (provider, model,
-# temperature, base_url). Empty for now — agents fall back to the Engine tab.
