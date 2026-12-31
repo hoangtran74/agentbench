@@ -416,13 +416,15 @@ MODEL_PRESETS = {
                    "google/gemma-4-26b-a4b-it:free",
                    "prime-intellect/intellect-4:free"],
     "ollama": ["qwen3.5:4b", "gemma4:e4b", "qwen3.5:9b",
-               "gemma4:12b", "gpt-oss:20b", "llama3.1"],
+               "gemma4:12b", "gpt-oss:20b"],
     "custom": [],
 }
 
-# Deprecated model id -> current replacement (vendor-checked 2026-12-30).
-# Saved/env selections naming a deprecated id are migrated with a
-# Console note instead of silently calling a routed/shut-down model.
+# Removed deprecated model id -> current replacement (vendor-checked
+# 2026-12-30). Deprecated ids are never offered in presets, dropdowns
+# or live model lists; this map exists only so a saved/env/profile
+# selection naming one is migrated with a Console note instead of
+# silently calling a routed/shut-down model.
 DEPRECATED_MODEL_REPLACEMENTS = {
     "gemini-2.5-flash": "gemini-3.5-flash-lite",
     "gemini-2.5-pro": "gemini-3.8-flash",
@@ -437,6 +439,63 @@ DEPRECATED_MODEL_REPLACEMENTS = {
     "gemini-omni-1.1-flash": "gemini-omni-1.2-flash",
     "gemini-omni-flash-preview": "gemini-omni-1.2-flash",
 }
+
+
+def deprecated_model_replacement(provider, model):
+    """Current replacement for a removed deprecated model, else "".
+
+    Covers the exact vendor-checked ids above plus their shut-down
+    families (Gemini 1.x/2.x and Veo preview ids, with or without a
+    vendor prefix such as ``google/`` or a ``:free`` suffix), so a
+    live provider list cannot reintroduce a deprecated model into
+    the dropdown. Ollama is exempt: a locally pulled model is the
+    user's own install, not a vendor offering. OpenRouter ids map
+    to its free router, since a bare Gemini id is not an OpenRouter
+    model id.
+    """
+    prov = (provider or "").strip().lower()
+    raw = (model or "").strip().lower()
+    if not raw or prov == "ollama":
+        return ""
+    base = raw.rsplit("/", 1)[-1]
+    if base.endswith(":free"):
+        base = base[:-5]
+    repl = DEPRECATED_MODEL_REPLACEMENTS.get(base, "")
+    if not repl:
+        if base.startswith("veo-"):
+            repl = "gemini-omni-1.2-flash"
+        elif base.startswith(("gemini-1.", "gemini-2.")):
+            if "-image" in base:
+                repl = "gemini-3.1-flash-lite-image"
+            elif "tts" in base:
+                repl = ("gemini-3.8-flash-tts" if "-pro" in base
+                        else "gemini-3.8-flash-lite-tts")
+            elif "-pro" in base:
+                repl = "gemini-3.8-flash"
+            else:
+                repl = "gemini-3.5-flash-lite"
+    if repl and prov == "openrouter":
+        return "openrouter/free"
+    return repl
+
+
+def current_model(provider, model, fallback=""):
+    """The model to actually use: deprecated ids are removed and
+    replaced; anything else passes through unchanged."""
+    m = (model or "").strip()
+    return deprecated_model_replacement(provider, m) or m or fallback
+
+
+def without_deprecated_models(provider, models):
+    """(kept, removed_count) with deprecated ids filtered out."""
+    kept, removed = [], 0
+    for m in models or []:
+        if deprecated_model_replacement(provider, m):
+            removed += 1
+        elif m and m not in kept:
+            kept.append(m)
+    return kept, removed
+
 
 # Published paid prices (USD per 1M tokens in/out unless noted), vendor
 # pages checked 2026-12-30; free-tier models cost $0 within quota.
@@ -637,6 +696,13 @@ def model_cost_info(provider, model):
     if not m:
         return {"icon": "❓", "tier": "unknown", "label": "No model selected",
                 "detail": "Pick or type a model to see its cost / free-tier info."}
+    _repl = deprecated_model_replacement(p, m)
+    if _repl:
+        return {"icon": "⚠️", "tier": "deprecated",
+                "label": "Removed — deprecated model",
+                "detail": f"{m} is deprecated/shut down and has been "
+                          f"removed; {_repl} is used instead. "
+                          + MODEL_PRICE_NOTES.get(_repl, "")}
     if p == "ollama":
         return {"icon": "🏠", "tier": "local_free",
                 "label": "Local — free",
@@ -647,12 +713,6 @@ def model_cost_info(provider, model):
                 "label": "Cost depends on your endpoint",
                 "detail": "Agent Bench cannot know this endpoint's pricing "
                           "or free tier — check its provider dashboard."}
-    if low in DEPRECATED_MODEL_REPLACEMENTS:
-        repl = DEPRECATED_MODEL_REPLACEMENTS[low]
-        return {"icon": "⚠️", "tier": "deprecated",
-                "label": "Deprecated model",
-                "detail": f"{m} is deprecated/shut down; use {repl}. "
-                          + MODEL_PRICE_NOTES.get(repl, "")}
     if p == "openrouter":
         if low.endswith(":free") or low in ("openrouter/free", "free"):
             return {"icon": "🆓", "tier": "free",
@@ -902,9 +962,8 @@ def clean_env(key: str, default: str = "") -> str:
 
 
 VIDEO_PROVIDER = clean_env("VIDEO_PROVIDER", "genai")
-VIDEO_MODEL = DEPRECATED_MODEL_REPLACEMENTS.get(
-    clean_env("VIDEO_MODEL", "gemini-omni-1.2-flash").lower(),
-    clean_env("VIDEO_MODEL", "gemini-omni-1.2-flash"))
+VIDEO_MODEL = current_model(
+    "genai", clean_env("VIDEO_MODEL", "gemini-omni-1.2-flash"))
 
 
 try:
@@ -1103,11 +1162,12 @@ def _save_engine_config_file() -> bool:
 _load_saved_engine_config()
 for _prov in list(ENGINE_CONFIG["models"]):
     _mdl = str(ENGINE_CONFIG["models"].get(_prov) or "")
-    _repl = DEPRECATED_MODEL_REPLACEMENTS.get(_mdl.strip().lower())
+    _repl = deprecated_model_replacement(_prov, _mdl)
     if _repl:
         _ENGINE_MIGRATION_NOTES.append(
-            f"Deprecated model {_mdl} in the {_prov} slot was replaced "
-            f"with {_repl} (vendor deprecation, checked 2026-12-30).")
+            f"Deprecated model {_mdl} in the {_prov} slot was removed "
+            f"and replaced with {_repl} "
+            f"(vendor deprecation, checked 2026-12-30).")
         ENGINE_CONFIG["models"][_prov] = _repl
 ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(
     ENGINE_CONFIG["provider"], ENGINE_CONFIG["model"])
@@ -2404,7 +2464,8 @@ def _failover_candidates(primary_provider, primary_model, primary_temp,
     """Ordered call candidates: primary first, then configured slots.
     Providers in cooldown move to the end (last resort, never a loop:
     each candidate is tried at most once per request)."""
-    primary = {"provider": primary_provider, "model": primary_model,
+    primary = {"provider": primary_provider,
+               "model": current_model(primary_provider, primary_model),
                "temperature": primary_temp, "base_url": primary_url,
                "api_key": primary_key}
     if not ENGINE_CONFIG.get("failover_enabled", True):
@@ -2415,7 +2476,8 @@ def _failover_candidates(primary_provider, primary_model, primary_temp,
             continue
         candidates.append({
             "provider": prov,
-            "model": ENGINE_CONFIG["models"].get(prov, ""),
+            "model": current_model(
+                prov, ENGINE_CONFIG["models"].get(prov, "")),
             "temperature": primary_temp,
             "base_url": ENGINE_CONFIG["urls"].get(prov, ""),
             "api_key": ENGINE_CONFIG["keys"].get(prov, "")})
@@ -4388,8 +4450,9 @@ def _run_speech_job(job_id: str):
                     api_key=ENGINE_CONFIG["keys"]["genai"],
                     http_options={"api_version": "v1beta",
                                   "timeout": MODEL_TIMEOUT * 1000})
-                model = clean_env("SPEECH_MODEL",
-                                  "gemini-3.8-flash-lite-tts")
+                model = current_model(
+                    "genai", clean_env("SPEECH_MODEL",
+                                       "gemini-3.8-flash-lite-tts"))
                 resp = client.models.generate_content(
                     model=model,
                     contents=[f"Read the following text aloud exactly, "
@@ -4544,7 +4607,8 @@ def _run_speech_job(job_id: str):
     except Exception as e:
         _kind, _msg = format_provider_error(
             e, "genai",
-            clean_env("SPEECH_MODEL", "gemini-3.8-flash-lite-tts"))
+            current_model("genai", clean_env(
+                "SPEECH_MODEL", "gemini-3.8-flash-lite-tts")))
         with SPEECH_JOBS_LOCK:
             job.update({"status": "failed",
                         "error": _msg if _kind
@@ -5051,9 +5115,8 @@ def _genai_image_bytes(prompt, refs):
     key = ENGINE_CONFIG["keys"].get("genai", "")
     if not key:
         raise RuntimeError("no GEMINI_API_KEY configured")
-    model = DEPRECATED_MODEL_REPLACEMENTS.get(
-        (clean_env("IMAGE_MODEL") or "gemini-3.1-flash-lite-image").lower(),
-        clean_env("IMAGE_MODEL") or "gemini-3.1-flash-lite-image")
+    model = current_model(
+        "genai", clean_env("IMAGE_MODEL") or "gemini-3.1-flash-lite-image")
     client = genai.Client(api_key=key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
     parts = [types.Part.from_text(text=prompt)]
     for att in refs or []:
@@ -6556,13 +6619,15 @@ def _engine_slots_status():
             "id": prov, "label": slot["label"], "kind": slot["kind"],
             "base_url": ENGINE_CONFIG["urls"].get(prov, ""),
             "default_url": slot["default_url"],
-            "model": ENGINE_CONFIG["models"].get(prov, ""),
+            "model": current_model(
+                prov, ENGINE_CONFIG["models"].get(prov, "")),
             "model_cost": model_cost_info(
                 prov, ENGINE_CONFIG["models"].get(prov, "")
                 or slot["default_model"]),
             "default_model": slot["default_model"],
             "model_presets": [{"id": m, "cost": model_cost_info(prov, m)}
-                              for m in MODEL_PRESETS.get(prov, [])],
+                              for m in without_deprecated_models(
+                                  prov, MODEL_PRESETS.get(prov, []))[0]],
             "has_key": has_key, "key_source": source,
             "key_required": slot["key_required"],
             "env_key": env_key, "env_url": slot["env_url"],
@@ -6789,7 +6854,8 @@ def tool_create_model(args: dict, require_approval: bool):
     data = {
         "description": args.get("description", ""),
         "provider": args.get("provider", ""),
-        "model": args.get("model", ""),
+        "model": current_model(str(args.get("provider", "")).strip().lower(),
+                               str(args.get("model", "") or "")),
         "temperature": float(args.get("temperature", 0.3) if args.get("temperature") is not None else 0.3),
     }
     if args.get("base_url"):
@@ -8075,12 +8141,21 @@ def resolve_engine(agent: dict):
             if _profile_provider_valid:
                 # A removed provider's model/base URL must never be
                 # carried onto the fallback slot.
-                model = prof.get("model", model)
+                _prof_model = str(prof.get("model", model) or "")
+                _repl = deprecated_model_replacement(provider, _prof_model)
+                if _repl:
+                    log_console(
+                        "ENGINE",
+                        f"Model profile '{prof_name}' named deprecated "
+                        f"model {_prof_model}; removed and replaced "
+                        f"with {_repl}.")
+                model = _repl or _prof_model
                 base_url = prof.get("base_url") or ENGINE_CONFIG["urls"].get(provider, "")
             temp = float(prof.get("temperature", temp))
         except Exception as e:
             log_console("ENGINE", f"Model profile '{prof_name}' unavailable ({e}); using global engine")
-    return provider, model, temp, base_url, ENGINE_CONFIG["keys"].get(provider, "")
+    return (provider, current_model(provider, model), temp, base_url,
+            ENGINE_CONFIG["keys"].get(provider, ""))
 
 
 WORKSPACE_GUIDE = (
@@ -12306,7 +12381,10 @@ def api_model_profiles():
             with open(p, "r", encoding="utf-8") as f:
                 d = json.load(f)
             out.append({"name": name, "provider": d.get("provider"),
-                        "model": d.get("model"), "project": pid,
+                        "model": current_model(
+                            str(d.get("provider") or "").strip().lower(),
+                            str(d.get("model") or "")),
+                        "project": pid,
                         "path": os.path.relpath(p, WORKSPACE_DIR).replace(os.sep, "/")})
         except Exception:
             continue
@@ -12824,8 +12902,15 @@ def api_set_engine(req: EngineReq):
                      "(CUSTOM_AI_BASE_URL in .env, or type it in this "
                      "slot) before it can be applied."})
     ENGINE_CONFIG["provider"] = p
+    deprecated_warning = None
     if req.model.strip():
-        ENGINE_CONFIG["models"][p] = req.model.strip()
+        _repl = deprecated_model_replacement(p, req.model.strip())
+        if _repl:
+            deprecated_warning = (
+                f"Deprecated model {req.model.strip()} was removed; "
+                f"{_repl} was applied instead.")
+            log_console("ENGINE", deprecated_warning)
+        ENGINE_CONFIG["models"][p] = _repl or req.model.strip()
     ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(p, "")
     ENGINE_CONFIG["temperature"] = max(0.0, min(2.0, float(req.temperature)))
     if req.clear_key:
@@ -12834,7 +12919,7 @@ def api_set_engine(req: EngineReq):
         ENGINE_CONFIG["keys"][p] = req.api_key.strip()
     persisted = _save_engine_config_file()
     has_key = bool(ENGINE_CONFIG["keys"].get(p))
-    warning = None
+    warning = deprecated_warning
     if slot["key_required"] and not has_key:
         warning = (f"Settings applied, but no API key is set for {slot['label']} yet — "
                    "paste a key in its slot and Apply again.")
@@ -12845,6 +12930,8 @@ def api_set_engine(req: EngineReq):
         warning = ("Settings applied for this server run, but could not be "
                    "saved to disk; they will reset on restart. Set "
                    "AGENTBENCH_ENGINE_CONFIG to a writable path to persist.")
+    if deprecated_warning and warning and deprecated_warning not in warning:
+        warning = deprecated_warning + " " + warning
     log_console("ENGINE", f"Applied provider={p}, model={ENGINE_CONFIG['model']}, "
                           f"has_key={has_key}, persisted={persisted}")
     return {"status": "updated", "provider": p, "model": ENGINE_CONFIG["model"],
@@ -12871,7 +12958,9 @@ def api_list_models(req: ModelsReq):
     try:
         if slot["kind"] == "genai":
             if not key:
-                return {"models": [], "model_presets": MODEL_PRESETS.get(p, []),
+                return {"models": [],
+                        "model_presets": without_deprecated_models(
+                            p, MODEL_PRESETS.get(p, []))[0],
                         "error": "Enter a Gemini API key first."}
             client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
             for m in client.models.list():
@@ -12905,8 +12994,14 @@ def api_list_models(req: ModelsReq):
                     else 1, i))
             else:
                 models = sorted(ids)
-        log_console("ENGINE", f"Fetched {len(models)} model(s) for {p}")
+        models, removed_deprecated = without_deprecated_models(p, models)
+        log_console(
+            "ENGINE",
+            f"Fetched {len(models)} model(s) for {p}"
+            + (f"; removed {removed_deprecated} deprecated model(s)"
+               if removed_deprecated else ""))
         return {"models": models,
+                "removed_deprecated": removed_deprecated,
                 "model_details": [{"id": m, "cost": model_cost_info(p, m)}
                                   for m in models]}
     except Exception as e:

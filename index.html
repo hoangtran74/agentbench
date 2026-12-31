@@ -8322,10 +8322,32 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // Engine slot updates the icon live; fetched lists also carry
         // the server copy per model. Classification only -- no invented
         // per-token prices.
+        // Removed deprecated models: never offered in the dropdown or
+        // live list (server filters too); typing one shows its current
+        // replacement, which Apply substitutes. Mirrors the server's
+        // deprecated_model_replacement().
+        function deprecatedModelReplacement(provider, model) {
+            const low = (model || '').trim().toLowerCase();
+            if (!low || provider === 'ollama') return '';
+            let base = low.split('/').pop();
+            if (base.endsWith(':free')) base = base.slice(0, -5);
+            const MAP = {'gemini-2.5-flash':'gemini-3.5-flash-lite','gemini-2.5-pro':'gemini-3.8-flash','gemini-2.0-flash':'gemini-3.5-flash-lite','gemini-2.0-flash-lite':'gemini-3.5-flash-lite','gemini-2.5-flash-image':'gemini-3.1-flash-lite-image','gemini-2.5-flash-preview-tts':'gemini-3.8-flash-lite-tts','gemini-2.5-pro-preview-tts':'gemini-3.8-flash-tts','veo-3.1-generate-preview':'gemini-omni-1.2-flash','veo-3.1-lite-generate-preview':'gemini-omni-1.2-flash','veo-3.0-generate-preview':'gemini-omni-1.2-flash','gemini-omni-1.1-flash':'gemini-omni-1.2-flash','gemini-omni-flash-preview':'gemini-omni-1.2-flash'};
+            let repl = MAP[base] || '';
+            if (!repl && base.startsWith('veo-')) repl = 'gemini-omni-1.2-flash';
+            if (!repl && (base.startsWith('gemini-1.') || base.startsWith('gemini-2.')))
+                repl = base.includes('-image') ? 'gemini-3.1-flash-lite-image'
+                    : base.includes('tts') ? (base.includes('-pro') ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts')
+                    : base.includes('-pro') ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
+            if (repl && provider === 'openrouter') return 'openrouter/free';
+            return repl;
+        }
         function engineModelCost(provider, model) {
             const m = (model || '').trim(), low = m.toLowerCase();
             if (!m) return {icon:'❓', label:'No model selected',
                 detail:'Pick or type a model to see its cost / free-tier info.'};
+            const repl = deprecatedModelReplacement(provider, m);
+            if (repl) return {icon:'⚠️', label:'Removed — deprecated model',
+                detail:m + ' is deprecated/shut down and has been removed; ' + repl + ' is used instead (vendor-checked 2026-12-30).'};
             if (provider === 'ollama') return {icon:'🏠', label:'Local — free',
                 detail:'Runs on your own machine: no account, credits or usage metering (your hardware/electricity only).'};
             if (provider === 'custom') return {icon:'❓', label:'Cost depends on your endpoint',
@@ -8337,9 +8359,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return {icon:'💲', label:'Paid — prepaid credits',
                     detail:'Draws on OpenRouter prepaid credits (1 credit = $1); price follows the routed model.'};
             }
-            const DEPRECATED = {'gemini-2.5-flash':'gemini-3.5-flash-lite','gemini-2.5-pro':'gemini-3.8-flash','gemini-2.0-flash':'gemini-3.5-flash-lite','gemini-2.0-flash-lite':'gemini-3.5-flash-lite','gemini-2.5-flash-image':'gemini-3.1-flash-lite-image','gemini-2.5-flash-preview-tts':'gemini-3.8-flash-lite-tts','veo-3.1-generate-preview':'gemini-omni-1.2-flash','gemini-omni-1.1-flash':'gemini-omni-1.2-flash'};
-            if (DEPRECATED[low]) return {icon:'⚠️', label:'Deprecated model',
-                detail:m + ' is deprecated/shut down; use ' + DEPRECATED[low] + ' (vendor-checked 2026-12-30).'};
             const PRICES = {'gemini-3.5-flash-lite':'Free tier; paid $0.30/$2.50 per 1M tokens.','gemini-3.8-flash':'Free tier; paid $0.75/$3.75 per 1M through 2026-12-31, then $1.50/$7.50.','gemini-3.6-flash':'Free tier; paid $0.75/$3.75 per 1M through 2026-12-31, then $1.50/$7.50.','gemini-3.1-flash-lite':'Free tier; paid $0.25/$1.50 per 1M.','gemini-4-hydrogen':'Free tier; paid $1.50/$7.50 per 1M.','gemini-helium':'Free tier; paid $1.50/$7.50 per 1M.','gemini-3.1-flash-lite-image':'Paid only: about $0.0336 per 1K image.','gemini-3.8-flash-lite-tts':'Free tier; paid $0.50/$6 per 1M through 2026-12-31, then $1/$12.','gemini-omni-1.2-flash':'Paid only: about $0.07/s at 720p ($0.023/s 360p, $0.104/s 1080p, $0.209/s 4K).'};
             if (provider === 'genai' && PRICES[low]) {
                 const paidOnly = low.startsWith('gemini-omni') || low.includes('-image');
@@ -8376,13 +8395,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // Model selection dropdown list: preset models for the slot are
         // shown immediately (server MODEL_PRESETS, with cost icons),
         // the current/saved model is included even if it is not a
-        // preset, and ↻ Models merges the live list in. A failed fetch
-        // never wipes the list back to empty.
+        // preset, and ↻ Models merges the live list in. Deprecated
+        // models are removed from every list. A failed fetch never
+        // wipes the list back to empty.
         function engineModelOptionsHtml(slot, liveModels, liveDetails) {
             const current = slot.model || '';
             const seen = new Set(), items = [];
             const add = (id, cost) => {
                 if (!id || seen.has(id)) return;
+                if (deprecatedModelReplacement(slot.id, id)) return;
                 seen.add(id); items.push({id, cost: cost || engineModelCost(slot.id, id)});
             };
             (slot.model_presets || []).forEach(p => add(p.id, p.cost));
@@ -8513,7 +8534,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 {...slot, model: document.getElementById('engModel-' + provider).value},
                 data.models, details);
             if (status) status.innerText = data.models.length +
-                ' live model(s) loaded (free models first where applicable); presets kept at the top.';
+                ' live model(s) loaded (free models first where applicable); presets kept at the top.' +
+                (data.removed_deprecated
+                    ? ' Removed ' + data.removed_deprecated + ' deprecated model(s).' : '');
             updateEngineModelCost(provider);
         }
 
@@ -9441,9 +9464,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <label>Notes</label><input class="rc-notes" placeholder="Anything else">
                 <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" class="rc-lipsync" checked style="width:auto;"> Better lip sync (word-timed to the cloned voice)</label>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <span><label>Length</label><select class="rc-length"><option value="">Keep (Veo-mapped)</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option></select></span>
+                  <span><label>Length</label><select class="rc-length"><option value="">Keep current</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option></select></span>
                   <span><label>Quality</label><select class="rc-quality"><option value="">Keep</option><option value="low">Low 360p</option><option value="standard">Standard 720p</option><option value="hd">HD 1080p</option><option value="ultra">Ultra 4K</option></select></span>
-                  <span><label>View</label><select class="rc-view"><option value="">Keep (Veo-mapped)</option><option value="landscape">Landscape 16:9</option><option value="portrait">Portrait 9:16</option></select></span>
+                  <span><label>View</label><select class="rc-view"><option value="">Keep current</option><option value="landscape">Landscape 16:9</option><option value="portrait">Portrait 9:16</option></select></span>
                   <span><label>Camera angle</label><select class="rc-camera-angle"><option value="">Keep</option><option value="auto">Auto</option><option value="eye-level">Eye-level</option><option value="low-angle">Low angle</option><option value="high-angle">High angle</option><option value="overhead">Overhead / top-down</option><option value="dutch">Dutch tilt</option><option value="over-shoulder">Over-shoulder</option><option value="pov">POV (first-person)</option><option value="aerial">Aerial / drone</option></select></span>
                   <span><label>Camera view</label><select class="rc-camera-view"><option value="">Keep</option><option value="auto">Auto</option><option value="wide">Wide shot</option><option value="full">Full shot</option><option value="medium">Medium shot</option><option value="medium-close-up">Medium close-up</option><option value="close-up">Close-up</option><option value="extreme-close-up">Extreme close-up</option></select></span>
                   <span><label>Range</label><select class="rc-camera-range"><option value="">Keep</option><option value="auto">Auto</option><option value="close">Close range</option><option value="medium">Medium range</option><option value="long">Long range</option><option value="extreme-long">Extreme long range</option></select></span>

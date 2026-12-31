@@ -248,10 +248,14 @@ pricing stays on the provider's pricing page.
 
 ### Latest models and cost (vendor-checked 2026-12-30)
 
-Deprecated selections are migrated with a Console note. Gemini 2.5
-Flash/Pro were deprecated 2026-12-01 (routed to 3.5 Flash-Lite /
-3.8 Flash), Veo preview endpoints shut down 2026-10-22, and 2.5 TTS
-preview shut down 2026-12-18.
+Deprecated models are removed: they never appear in presets, the
+model-selection dropdown, or the ↻ Models live list (the fetch reports
+how many were removed). A saved/.env/profile selection naming one is
+migrated to its current replacement with a Console note, and typing
+one in Engine and Applying substitutes the replacement with a warning.
+Gemini 2.5 Flash/Pro were deprecated 2026-12-01 (routed to 3.5
+Flash-Lite / 3.8 Flash), Veo preview endpoints shut down 2026-10-22,
+and 2.5 TTS preview shut down 2026-12-18.
 
 | Slot / use | Current model(s) | Cost |
 |---|---|---|

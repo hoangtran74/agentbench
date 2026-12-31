@@ -49,7 +49,7 @@ the next run (saved toast + last-saved line in each app):
 - `apps/media_studio/data/app-data.json` — form state + request history.
   Generate does **not** generate in the app: it opens Chat → Image/Video
   with prompt/style/size prefilled for review, and Chat's generator makes
-  the media. Video options are Veo-aligned (4/6/8s, 16:9 or 9:16,
+  the media. Video options are Omni-aligned (4/6/8s, 16:9 or 9:16,
   720p/1080p/4K).
 - `apps/voice_studio/data/app-data.json` — voice profile metadata + form state.
   Record (mic permitting) or import an audio file
