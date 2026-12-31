@@ -794,6 +794,12 @@ nav button{border-radius:8px;padding:7px 13px}
 .composer-mode[data-composer="auto"]{border:1px solid #30363d;border-radius:12px;background:#0d1117;padding:12px;margin-top:12px}
 .composer-label{font-weight:700;font-size:14px;margin-bottom:10px}
 .composer-mode[data-composer="auto"] .composer-wrap textarea{border-radius:10px;background:#10161f}
+.translate-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:13px;color:#c9d1d9}
+.translate-row label{display:flex;gap:6px;align-items:center;margin:0;cursor:pointer}
+.translate-row select{max-width:min(320px,100%)}
+.translate-note{color:#8b949e;font-size:12px}
+.headline-yt{display:inline-flex;gap:6px;margin-left:8px;vertical-align:middle}
+.headline-yt button{padding:2px 8px;font-size:12px;border-radius:999px}
 .send-request{border-radius:10px!important;padding:11px 20px;font-weight:700;background:#238636}
 .voice-avatar{position:relative;text-align:left;padding:12px;background:#10161f;border-radius:14px}
 .voice-avatar svg{width:100%;max-width:none;height:230px;border-radius:12px;background:linear-gradient(160deg,#1d5f6e,#123a44 72%)}
@@ -1220,6 +1226,11 @@ input,select,textarea{max-width:100%}
                         </div>
                         <button type="button" class="mic-btn" id="chatMicBtn-auto" title="Speak message" onclick="toggleMic('chatInput-auto', 'chatMicBtn-auto', true)">🎤</button>
                         <button type="button" class="primary send-request" onclick="sendChat()">Send request</button>
+                    </div>
+                    <div class="translate-row" id="translateRow">
+                        <label><input type="checkbox" id="translateEnabled" style="width:auto;margin:0;" onchange="onTranslateChange()"> 🌐 Translate replies</label>
+                        <select id="translateCountry" aria-label="Translation country" onchange="onTranslateChange()" disabled></select>
+                        <span class="translate-note" id="translateNote">Off — replies in the chat language.</span>
                     </div>
                 </div>
                 <div class="composer-mode" data-composer="image">
@@ -2420,6 +2431,33 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             text = text.replace(/\u0001(\d+)\u0002/g, (_, i) => _protected[Number(i)]);
             text = text.replace(/^\s*-\s+(.*)$/gm, '<li>$1</li>');
             text = text.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
+            // Each new headline gets a YouTube prompt button: a bold
+            // headline bullet with a linked source inside a Breaking
+            // News / Top Headlines reply. The headline + source travel
+            // in data attributes; generateYoutubePrompt() sends the
+            // exact Shorts debate template with that headline as Topic.
+            if (/Breaking News|Top Headlines/.test(raw || '')) {
+                text = text.replace(/<li><strong>([\s\S]*?)<\/strong>([\s\S]*?)<\/li>/g,
+                    (m, headline, rest) => {
+                        const src = (rest.match(/<a [^>]*>([\s\S]*?)<\/a>/) || [])[1] || '';
+                        const plain = h => h.replace(/<[^>]+>/g, '')
+                            .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+                            .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+                            .replace(/&amp;/g, '&').trim();
+                        return '<li><strong>' + headline + '</strong>' + rest +
+                            '<span class="headline-yt">' +
+                            '<button type="button" class="secondary" data-headline="' +
+                            escapeHtml(plain(headline)) + '" data-source="' +
+                            escapeHtml(plain(src)) +
+                            '" onclick="generateYoutubePrompt(this)" ' +
+                            'title="Generate a YouTube Shorts debate prompt from this headline">🎬 Generate YouTube prompt</button>' +
+                            '<button type="button" class="secondary" data-headline="' +
+                            escapeHtml(plain(headline)) + '" data-source="' +
+                            escapeHtml(plain(src)) +
+                            '" onclick="copyYoutubePrompt(this)" ' +
+                            'title="Copy the YouTube prompt for this headline">📋</button></span></li>';
+                    });
+            }
             text = text.replace(/\n/g, '<br>');
             return text;
         }
@@ -2429,6 +2467,133 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             navigator.clipboard.writeText(code);
             btn.innerText = 'Copied!';
             setTimeout(() => btn.innerText = 'Copy', 1500);
+        }
+
+        /* ---- General-chat language translation (below the chat input):
+           replies are translated into the selected country's primary
+           language. Country list is the same every-country list the
+           voice picker uses (flag + country + locale); the pick and
+           on/off persist per device. Server derives the locale from
+           the region and instructs the model; media modes never send
+           it. ---- */
+        function translateState() {
+            let saved = {};
+            try { saved = JSON.parse(localStorage.getItem('agent-bench-translate') || '{}'); } catch (e) {}
+            return { enabled: !!saved.enabled, country: saved.country || 'VN' };
+        }
+        function populateTranslateCountries() {
+            const sel = document.getElementById('translateCountry');
+            if (!sel || typeof vaAllCountries !== 'function') return;
+            const st = translateState();
+            sel.innerHTML = vaAllCountries().map(c => {
+                let lang = c.locale;
+                try { lang = new Intl.DisplayNames(['en'], {type: 'language'})
+                    .of(c.locale.split('-')[0]) || c.locale; } catch (e) {}
+                return '<option value="' + escapeHtml(c.region) +
+                    '" data-locale="' + escapeHtml(c.locale) +
+                    '" data-country="' + escapeHtml(c.country) +
+                    '" data-language="' + escapeHtml(lang) + '">' +
+                    escapeHtml(c.flag + ' ' + c.country + ' — ' + lang +
+                        ' (' + c.locale + ')') + '</option>';
+            }).join('');
+            if ([...sel.options].some(o => o.value === st.country))
+                sel.value = st.country;
+            const box = document.getElementById('translateEnabled');
+            if (box) box.checked = st.enabled;
+            onTranslateChange(true);
+        }
+        function onTranslateChange(skipSave) {
+            const box = document.getElementById('translateEnabled');
+            const sel = document.getElementById('translateCountry');
+            const note = document.getElementById('translateNote');
+            if (!box || !sel) return;
+            sel.disabled = !box.checked;
+            const opt = sel.options[sel.selectedIndex];
+            if (note) note.textContent = box.checked && opt
+                ? 'Replies translated to ' + (opt.dataset.language || '') +
+                  ' (' + (opt.dataset.country || '') + ').'
+                : 'Off — replies in the chat language.';
+            if (!skipSave) {
+                try { localStorage.setItem('agent-bench-translate',
+                    JSON.stringify({enabled: box.checked, country: sel.value})); } catch (e) {}
+            }
+        }
+        function translatePayload(mode) {
+            if (!['auto', 'general'].includes(mode))
+                return {translate_enabled: false, translate_country: '',
+                        translate_country_name: '', translate_language_name: ''};
+            const box = document.getElementById('translateEnabled');
+            const sel = document.getElementById('translateCountry');
+            const opt = sel && sel.options[sel.selectedIndex];
+            return {
+                translate_enabled: !!(box && box.checked && sel && sel.value),
+                translate_country: (sel && sel.value) || '',
+                translate_country_name: (opt && opt.dataset.country) || '',
+                translate_language_name: (opt && opt.dataset.language) || ''
+            };
+        }
+        document.addEventListener('DOMContentLoaded', populateTranslateCountries);
+
+        /* ---- Per-headline YouTube Shorts prompt: the exact template
+           Hoang specified, with the clicked headline as Topic (and
+           its source named for the 'according to <outlet>' rule).
+           Generate sends it as a General-chat turn so the reply is
+           the ONLY-JSON debate script; 📋 copies the prompt instead
+           (e.g. for the YouTube console). ---- */
+        function youtubePromptForHeadline(headline, source) {
+            const topic = headline + (source ? ' (according to ' + source + ')' : '');
+            return `You write high-retention YouTube Shorts and TikTok videos that people watch to the end.
+
+- Target format: vertical short-form video (YouTube Shorts).
+
+- Topic: ${topic}
+
+- Angle: Frame it as a bold challenge with a clear obstacle and a clear outcome.
+
+- Length: about 24 words of spoken narration (10 seconds). Use short, punchy clauses written for the ear.
+
+- Every sentence must raise the stakes or move toward the reveal. Cut tangents, filler, and pleasantries.
+
+- Format as a fast back-and-forth debate between two editorial political-cartoon avatars: Speaker A (skeptical pragmatist) and Speaker B (bold optimist). Alternate short turns.
+
+- Also write a concise 8-to-14 word visual summary of the prompt in \`scene_prompt\` describing a semi-realistic background scene that illustrates what they are debating.
+
+- Phrase \`title\` as a punchy, viral question that sparks disagreement (for example: 'Is <topic> actually helping, or making things worse?').
+
+- The first line is the hook: state the promise, contrast, or tension in under 9 words. No greetings, no intro, no 'hey guys', no channel name.
+
+- End on the payoff and make the final clause flow grammatically back into the opening hook.
+
+- Include one short beat on who benefits from this and who bears the cost. Name only parties the headline names or that follow directly from the facts, and mark inference with 'appears to' or 'critics say'.
+
+- Accountability check: say plainly whether the reported conduct, if true, would fit the definition of corruption (abusing public office or entrusted power for private gain, such as bribery or embezzlement). Give the definition in everyday words and name which element the reporting does or does not establish. If the story does not involve any of these, say nothing about them and write normally; never stretch a story to fit. Name who would investigate (for example prosecutors, regulators or the International Criminal Court) when relevant.
+
+- Wording rules for that check: say 'alleged', 'reportedly' or 'according to <outlet>' for anything not established. Never state or imply that a named person or organisation committed a crime unless a court or tribunal has convicted them or found them liable. Use only facts in the headline given; when unsure, hedge instead of guessing.
+
+- Pick the main searchable topic keyword (1 to 3 words). Use it in the first sentence of the script, and in the title.
+
+- Add the word "Avatars Debate" in the title at the end.
+
+- Add proper hashtags relate to the video in the description.
+
+Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_prompt": "semi-realistic background summarizing the debate prompt", "turns": [{"speaker": "A", "text": "..."}, {"speaker": "B", "text": "..."}], "script": "full narration", "title": "viral debate question under 75 characters ending with ? (curiosity gap, no clickbait fluff)", "description": "1 to 2 sentences that plainly say what the video is about"}`;
+        }
+        function generateYoutubePrompt(btn) {
+            const prompt = youtubePromptForHeadline(
+                btn.dataset.headline || '', btn.dataset.source || '');
+            if (!['auto', 'general'].includes(chatMediaMode))
+                setMediaMode('auto');
+            const input = document.getElementById('chatInput-auto');
+            if (!input) return;
+            input.value = prompt;
+            sendChat();
+        }
+        function copyYoutubePrompt(btn) {
+            const prompt = youtubePromptForHeadline(
+                btn.dataset.headline || '', btn.dataset.source || '');
+            navigator.clipboard.writeText(prompt);
+            btn.innerText = '✓';
+            setTimeout(() => btn.innerText = '📋', 1500);
         }
 
         /* ---- Agent voice: speak / read replies aloud ----
@@ -5669,7 +5834,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 video_voice_id: mode === 'video' && typeof videoVoicePick === 'function' ? videoVoicePick() : '',
                 lip_sync: true,
                 director_target: (document.getElementById('dirChatTarget') || {}).value || 'workspace',
-                director_auto_approve: !!((document.getElementById('dirChatAutoApprove') || {}).checked)
+                director_auto_approve: !!((document.getElementById('dirChatAutoApprove') || {}).checked),
+                ...translatePayload(mode)
             }, agentBubble, () => {
                 if (mode === 'video' || mode === 'image') {
                     const badge = document.createElement('div');

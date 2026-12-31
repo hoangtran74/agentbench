@@ -805,6 +805,27 @@ search/running and applying fixes are owner-gated; without the owner
 token the Director still answers plain questions with tools disabled and
 says so. Provider failover/quota responses work as in Chat.
 
+Below the General chat input, **🌐 Translate replies** + a country
+picker (every country, flag + language + locale, remembered per
+device) translates General/Director replies into the selected
+country's primary language — headlines included, Markdown and
+source links intact, strict formats such as ONLY JSON keeping their
+keys with translated values. Media modes never translate. With no
+Engine provider configured, breaking-news headlines are shown
+untranslated with a plain note.
+
+Each headline in a Breaking News reply carries a
+**🎬 Generate YouTube prompt** button (plus 📋 copy): it sends the
+high-retention YouTube Shorts debate template — bold-challenge angle,
+~24-word/10-second narration, Speaker A (skeptical pragmatist) vs
+Speaker B (bold optimist), `scene_prompt`, viral-question `title`
+ending in "Avatars Debate", hook/payoff loop, who-benefits/who-pays
+beat, corruption accountability check with alleged/reportedly wording,
+1–3-word keyword, hashtags in the description — with that headline
+(and its source) as Topic, and the reply is ONLY JSON
+(`keyword`, `hook`, `scene_prompt`, `turns`, `script`, `title`,
+`description`).
+
 ## Director research / troubleshoot / fix loop
 
 Chat → 🎯 Director tools (collapsible) → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or

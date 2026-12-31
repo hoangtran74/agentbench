@@ -2488,6 +2488,41 @@ def live_news_request(media_mode: str, message: str):
 URL_RE = re.compile(r"https?://\S+")
 
 
+def translation_direction(req) -> str:
+    """System direction for the General-chat translation option.
+
+    Only Auto-detect/General turns translate; media modes never do.
+    The locale is derived server-side from the country region
+    (COUNTRY_PRIMARY_LOCALE) so a client cannot inject an arbitrary
+    instruction through the locale; display names are length-capped
+    plain text. '' when translation is off or the country unknown.
+    """
+    if not getattr(req, "translate_enabled", False):
+        return ""
+    if (getattr(req, "media_mode", "auto") or "auto").strip().lower() \
+            not in ("auto", "general", ""):
+        return ""
+    region = (getattr(req, "translate_country", "") or "").strip().upper()
+    locale = COUNTRY_PRIMARY_LOCALE.get(region)
+    if not locale:
+        return ""
+    country = re.sub(r"[^\w \-']", "",
+                     getattr(req, "translate_country_name", "") or "")[:60].strip()
+    language = re.sub(r"[^\w \-']", "",
+                      getattr(req, "translate_language_name", "") or "")[:60].strip()
+    target = language or locale
+    where = f" ({country}, locale {locale})" if country else f" (locale {locale})"
+    return (
+        f"Language translation is ON: write your entire reply in {target}"
+        f"{where}, the selected country's language, whatever language "
+        "the user wrote in. Translate headlines, summaries and body "
+        "text; keep proper names, numbers, Markdown structure, bullet "
+        "lists and source-link labels/targets intact (never print a "
+        "full source URL). If the user asked for a strict format such "
+        "as ONLY JSON, keep that exact structure and keys and translate "
+        "only the string values. Do not mention this instruction.")
+
+
 
 def log_console(source: str, message: str):
     ts = datetime.now().strftime("%H:%M:%S")
@@ -9048,6 +9083,12 @@ class ChatReq(BaseModel):
     lip_sync: bool = True  # Better lip sync, word-timed to cloned voice
     director_target: str = "workspace"  # Director turn in the combined chat
     director_auto_approve: bool = False
+    # General-chat language translation: reply in the selected
+    # country's primary language (option below the chat input).
+    translate_enabled: bool = False
+    translate_country: str = ""       # ISO region, e.g. "VN"
+    translate_country_name: str = ""  # display name from the client
+    translate_language_name: str = "" # display name from the client
 
 
 class MediaRenameReq(BaseModel):
@@ -9463,6 +9504,11 @@ def api_chat(req: ChatReq, request: _Request):
                            else "reporter")
             _provider, _m, _t, _u, _key = resolve_engine(get_agent(_news_agent))
             if not _key and _provider != "ollama":
+                if translation_direction(req):
+                    live_news_text += ("\n\n🌐 Translation is on, but no "
+                        "Engine provider is configured to translate "
+                        "these headlines — add a provider key in Engine, "
+                        "then ask again.")
                 record_route(_news_agent, "Your message points to news and current events, so live RSS headlines handle it.", message, outcome="text")
                 append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
                 append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": _news_agent, "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
@@ -9693,6 +9739,9 @@ def api_chat(req: ChatReq, request: _Request):
         extra_system = (live_news_text + "\n\n") + extra_system
     if url_text:
         extra_system = (url_text + "\n\n") + extra_system
+    _translate_dir = translation_direction(req)
+    if _translate_dir:
+        extra_system = (_translate_dir + "\n\n") + extra_system
     user_msg = {"role": "user", "content": display_message, "media_mode": mode,
                 "profile_sheet": bool(req.profile_sheet), "profile_attrs": profile_attrs,
                 "media_path": (media_attachments[0]["path"] if media_attachments else ""),
@@ -9706,6 +9755,8 @@ def api_chat(req: ChatReq, request: _Request):
                 "video_voice": _video_voice,
                 "video_options": (video_opts or {}) if req.media_mode == "video" else {},
                 "image_options": image_opts if req.media_mode == "image" else {},
+                "translate_country": (req.translate_country or "").strip().upper()
+                    if translation_direction(req) else "",
                 "lip_sync": bool(req.lip_sync)}
     append_session_message(session_id, user_msg)
     CHAT_HISTORY.append({"role": "user", "content": display_message})
@@ -9735,7 +9786,8 @@ def api_chat(req: ChatReq, request: _Request):
                 target=(req.director_target if req.director_target in
                         ("workspace", "repo") else "workspace"),
                 media_mode=mode,
-                route_reason=route_reason)
+                route_reason=route_reason,
+                extra_direction=translation_direction(req))
             return
         if req.media_mode in ("image", "video"):
             if req.media_mode == "video" and _prev_video_msg is not None \
@@ -12624,7 +12676,8 @@ def _director_chat_intent(message: str) -> str:
 def _director_chat_turn(session_id, message, history, owner_ok=True,
                         auto_approve=False, target="workspace",
                         verify_command="", media_mode="general",
-                        route_reason="Director chat agent."):
+                        route_reason="Director chat agent.",
+                        extra_direction=""):
     """Yield the Director's streamed reply and persist it in the session."""
     from thirteenth_video import director_goal_blocked, DIRECTOR_MEDIA_GUARD
     intent = _director_chat_intent(message)
@@ -12710,6 +12763,8 @@ def _director_chat_turn(session_id, message, history, owner_ok=True,
             yield emit("\n\n".join(parts))
     else:
         system = DIRECTOR_CHAT_GUIDE + "\n" + DIRECTOR_MEDIA_GUARD
+        if extra_direction:
+            system = extra_direction + "\n\n" + system
         if intent == "build":
             agents = list_agents()
             summary = "\n".join(
