@@ -61,6 +61,7 @@ from pydantic import BaseModel
 from google import genai
 from google.genai import types
 from openai import OpenAI
+import anthropic
 from ddgs import DDGS
 import uvicorn
 
@@ -355,29 +356,28 @@ LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-# Engine provider slots (4) -- free-tier only (Hoang, 2026-12-30:
-# "remove any engine that does not provide free tier"). Kept: Google
-# GenAI (free tier for selected models), OpenRouter (free models),
-# Ollama (local, free) and Custom (kept because it can point at a
-# free/local OpenAI-compatible endpoint; its pricing is
-# endpoint-dependent and labelled as such -- a paid-only custom
-# endpoint is the user's choice, not a free tier). Removed for having
-# no free tier: OpenAI, Anthropic Claude, DeepSeek and Mistral AI
-# (earlier the same day: Groq, Azure OpenAI, Together AI, xAI (Grok)
-# and LM Studio). Saved configs / env / model profiles naming a
-# removed provider load safely with a Console note and a fallback
-# (see REMOVED_ENGINE_PROVIDERS below), and their saved keys are
-# dropped on the next Engine save. "openai_compat" slots route
-# through the OpenAI-compatible client with that slot's base URL;
-# GenAI uses its native SDK; Ollama is local and needs no key. Azure
-# *Speech* country voices (AZURE_SPEECH_KEY/REGION) are a separate
-# speech-only .env integration, not an Engine provider, and are
-# unaffected.
+# Engine provider slots (5). Hoang 2026-12-30 first removed engines
+# with no free tier, then asked to bring Anthropic Claude back as the
+# one paid exception. Kept: Google GenAI (free tier selected models),
+# Anthropic Claude (paid/prepaid, no free tier -- labelled as such),
+# OpenRouter (free models), Ollama (local, free) and Custom (can point
+# at a free/local OpenAI-compatible endpoint; pricing endpoint-dependent).
+# Still removed: OpenAI, DeepSeek, Mistral AI, Groq, Azure OpenAI,
+# Together AI, xAI (Grok) and LM Studio. Saved configs / env / model
+# profiles naming a removed provider load safely with a Console note
+# and a fallback (see REMOVED_ENGINE_PROVIDERS), saved keys dropped on
+# next Engine save. GenAI/Claude use native SDKs; OpenRouter/Custom/
+# Ollama route through the OpenAI-compatible client. Azure *Speech*
+# country voices are speech-only .env, not an Engine provider.
 PROVIDER_SLOTS = {
     "genai":      {"label": "Google GenAI (Gemini)", "kind": "genai",
                    "env_key": "GEMINI_API_KEY", "env_url": "GEMINI_BASE_URL",
                    "default_url": "https://generativelanguage.googleapis.com",
                    "default_model": "gemini-3.5-flash-lite", "key_required": True},
+    "claude":     {"label": "Anthropic Claude", "kind": "claude",
+                   "env_key": "ANTHROPIC_API_KEY", "env_url": "ANTHROPIC_BASE_URL",
+                   "default_url": "https://api.anthropic.com",
+                   "default_model": "claude-sonnet-5-6", "key_required": True},
     "openrouter": {"label": "OpenRouter", "kind": "openai_compat",
                    "env_key": "OPENROUTER_API_KEY", "env_url": "OPENROUTER_BASE_URL",
                    "default_url": "https://openrouter.ai/api/v1",
@@ -409,6 +409,9 @@ MODEL_PRESETS = {
     "genai": ["gemini-3.5-flash-lite", "gemini-3.8-flash",
               "gemini-3.6-flash", "gemini-3.1-flash-lite",
               "gemini-4-hydrogen", "gemini-helium"],
+    "claude": ["claude-sonnet-5-6", "claude-opus-5-6",
+               "claude-haiku-5-5", "claude-fable-5-2",
+               "claude-sonnet-5-5", "claude-opus-5-5"],
     "openrouter": ["openrouter/free", "z-ai/glm-5.3:free",
                    "nvidia/nemotron-3.5-super-vl:free",
                    "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -438,6 +441,11 @@ DEPRECATED_MODEL_REPLACEMENTS = {
     "veo-3.0-generate-preview": "gemini-omni-1.2-flash",
     "gemini-omni-1.1-flash": "gemini-omni-1.2-flash",
     "gemini-omni-flash-preview": "gemini-omni-1.2-flash",
+    "claude-opus-4-5": "claude-opus-5-6",
+    "claude-sonnet-4-5": "claude-sonnet-5-6",
+    "claude-3-opus": "claude-opus-5-6",
+    "claude-3-sonnet": "claude-sonnet-5-6",
+    "claude-3-haiku": "claude-haiku-5-5",
 }
 
 
@@ -511,6 +519,12 @@ MODEL_PRICE_NOTES = {
     "gemini-3.8-flash-lite-tts": "Free tier; paid $0.50 text in / $6 audio out per 1M through 2026-12-31, then $1/$12 (about $0.009/min, then $0.018/min).",
     "gemini-3.8-flash-tts": "Free tier; paid $0.50 text in / $9 audio out per 1M through 2026-12-31, then $1/$18 (about $0.0135/min, then $0.027/min).",
     "gemini-omni-1.2-flash": "Paid only, no free tier: about $0.023/s at 360p, $0.07/s at 720p, $0.104/s at 1080p, $0.209/s at 4K + $1.50/1M input tokens.",
+    "claude-sonnet-5-6": "Paid only, no free tier: $2 in / $10 out per 1M tokens.",
+    "claude-sonnet-5-5": "Paid only, no free tier: $2 in / $10 out per 1M tokens.",
+    "claude-opus-5-6": "Paid only, no free tier: $4 in / $20 out per 1M tokens.",
+    "claude-opus-5-5": "Paid only, no free tier: $4 in / $20 out per 1M tokens.",
+    "claude-haiku-5-5": "Paid only, no free tier: $0.10/$0.50 per 1M for prompts up to 100K tokens, then $0.50/$2.50.",
+    "claude-fable-5-2": "Paid only, no free tier: $8 in / $40 out per 1M tokens.",
 }
 
 # Detailed per-provider capability info, served to the Engine UI (expandable
@@ -525,7 +539,7 @@ MODEL_PRICE_NOTES = {
 # GenAI, OpenAI-format for the rest) -- whether vision/tools work
 # depends on the model in the slot. Failover: quota / rate-limit /
 # temporarily-unavailable errors switch to the next configured slot
-# (Console-only note); auth/invalid/context errors never switch. Local
+# (Console-only note); bad-key/invalid/context errors never switch. Local
 # slot (Ollama) joins failover only when named in the failover
 # order or active, so a dead local server never masks a real quota error.
 _CHAT = ("Chat, Director, Story and prompt-refine text (streaming replies; "
@@ -569,12 +583,42 @@ PROVIDER_CAPABILITIES = {
             "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
         },
         "context": "Large / very large class, model-dependent",
-        "failover": "Eligible (quota/rate-limit/unavailable switch)",
+        "failover": "Eligible (quota/rate-limit/failure/unavailable/blocked switch)",
         "notes": "Chat, image, video and speech use separate models — "
                  "the slot model is the chat model; media models come "
                  "from IMAGE_MODEL / VIDEO_MODEL / SPEECH_MODEL. Media "
                  "generation needs this key "
                  "regardless of which slot is active for chat.",
+    },
+    "claude": {
+        "summary": "Anthropic Claude via its native SDK (brought back "
+                   "2026-12-30 as the paid exception). Text + vision + "
+                   "native tool use; no image/video/TTS generation.",
+        "hosting": "Cloud (Anthropic API)",
+        "api_key": "Required — ANTHROPIC_API_KEY",
+        "base_url": "Pre-filled; ANTHROPIC_BASE_URL override optional",
+        "used_in_agent_bench": [_CHAT],
+        "capabilities": [
+            "Chat/text: yes — strong coding/long-document models",
+            "Vision/image input: yes",
+            "Image generation: no (Claude does not generate images)",
+            "Video generation: no",
+            "TTS/speech: no",
+            "Embeddings: not offered by Anthropic; not used here",
+            "Tool/function calling: yes, native format",
+            "Streaming: yes",
+        ],
+        "credit": {
+            "free_tier": "No free tier, self-serve trial, or signup credit — Claude is the one paid exception in Engine (brought back at Hoang's request).",
+            "credit_available": "Prepaid usage credits, minimum $5 purchase in the Claude Console. Latest models (vendor-checked 2026-12-30): Sonnet 5.6 $2/$10, Opus 5.6 $4/$20, Haiku 5.5 $0.10/$0.50 (prompts up to 100K tokens), Fable 5.2 $8/$40 per 1M in/out tokens.",
+            "usage": "Balance is not readable with a normal API key — see the Claude Console Billing/Usage pages.",
+            "live_check": False,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
+        "context": "Large / very large class, model-dependent",
+        "failover": "Eligible (quota/rate-limit/unavailable/blocked switch)",
+        "notes": "Choosing Claude as active does not change image/video/"
+                 "speech routes — those still need the GenAI key.",
     },
     "openrouter": {
         "summary": "Aggregator: one key and base URL reach many vendors' "
@@ -604,7 +648,7 @@ PROVIDER_CAPABILITIES = {
             "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
         },
         "context": "Entirely model-dependent (set by the routed model)",
-        "failover": "Eligible as one slot (quota/rate-limit/unavailable "
+        "failover": "Eligible as one slot (quota/rate-limit/failure/unavailable/blocked "
                     "switch); routing inside OpenRouter is separate",
         "notes": "Capabilities, context, price and limits follow the "
                  "routed model, not OpenRouter itself — check the model "
@@ -675,7 +719,7 @@ PROVIDER_CAPABILITIES = {
         },
         "context": "Entirely endpoint/model-dependent",
         "failover": "Eligible once base URL + model are set "
-                    "(quota/rate-limit/unavailable switch)",
+                    "(quota/rate-limit/failure/unavailable/blocked switch)",
         "notes": "Agent Bench cannot verify what a custom endpoint "
                  "supports — unsupported vision/tools/streaming surface "
                  "as plain provider errors in Console.",
@@ -724,6 +768,13 @@ def model_cost_info(provider, model):
                 "label": "Paid — prepaid credits",
                 "detail": "Draws on OpenRouter prepaid credits (1 credit = "
                           "$1); price follows the routed model."}
+    if p == "claude":
+        return {"icon": "💲", "tier": "paid",
+                "label": "Paid — no free tier",
+                "detail": MODEL_PRICE_NOTES.get(
+                    low, "Anthropic Claude is prepaid/pay-as-you-go "
+                         "(minimum $5 credits); price follows the model.")
+                + " (vendor-checked 2026-12-30)"}
     if p == "genai":
         if low in MODEL_PRICE_NOTES:
             paid_only = low.startswith("gemini-omni") or "-image" in low
@@ -760,8 +811,7 @@ def model_cost_info(provider, model):
 # model profile they are ignored with a Console note, never a crash, and
 # their saved keys are dropped on the next Engine save (never echoed).
 REMOVED_ENGINE_PROVIDERS = ("groq", "azure", "together", "xai",
-                            "lmstudio", "openai", "claude",
-                            "deepseek", "mistral")
+                            "lmstudio", "openai", "deepseek", "mistral")
 _ENGINE_MIGRATION_NOTES = []
 
 VALID_PROVIDERS = tuple(PROVIDER_SLOTS)
@@ -2278,7 +2328,7 @@ def _provider_error_status(e) -> int:
             v = getattr(obj, attr, None)
             if isinstance(v, int) and 100 <= v <= 599:
                 return v
-    m = re.search(r"\b(429|529|502|503|504|400|401|403)\b", str(e or ""))
+    m = re.search(r"\b(429|529|500|502|503|504|408|400|401|402|403|404)\b", str(e or ""))
     return int(m.group(1)) if m else 0
 
 
@@ -2306,7 +2356,7 @@ def _provider_retry_after(e, text: str) -> str:
 
 
 def classify_provider_error(e):
-    """Return 'quota' | 'rate_limit' | 'unavailable' | 'context' | None
+    """Return 'quota'|'rate_limit'|'unavailable'|'blocked'|'context'|None
     exception, from its status/code/message. Quota wins over a bare 429
     (providers return 429 for both); context wins over generic token
     wording when the prompt/input itself is too long."""
@@ -2344,20 +2394,40 @@ def classify_provider_error(e):
     )
     if status == 402 or any(m in blob for m in quota_markers):
         return "quota"
-    if status in (400, 401, 403, 404):
+    # Blocked (Hoang 2026-12-30: auto-switch when the primary is
+    # blocked): 403 permission/forbidden, safety/content block, or a
+    # region/model-access block switches to the next configured
+    # provider instead of dead-ending. A plain 401 bad key and
+    # 400/404 invalid request/model still never switch.
+    blocked_markers = (
+        "permission_denied", "permission denied", "forbidden",
+        "access denied", "blocked", "safety", "content_filter",
+        "content filter", "not available in your region",
+        "region", "not authorized for this model",
+        "model access", "organization has been disabled",
+        "account has been disabled", "suspended",
+    )
+    if status == 403 or any(m in blob for m in blocked_markers):
+        return "blocked"
+    if status in (400, 401, 404):
         return None  # auth / invalid model / bad request: never switch
     unavailable_markers = (
-        "unavailable", "high demand", "overloaded", "service unavailable",
-        "temporarily unavailable", "server busy", "capacity",
-        "try again later", "bad gateway", "gateway timeout",
+        "unavailable", "high demand", "overloaded", "overloaded_error",
+        "service unavailable", "temporarily unavailable", "server busy",
+        "capacity", "try again later", "bad gateway", "gateway timeout",
+        "internal server error", "internal error", "api_error",
+        "timed out", "timeout", "connection error", "connecterror",
+        "connection reset", "network error", "eof occurred",
+        "server disconnected", "remote protocol error",
     )
-    if status in (502, 503, 504) or any(m in blob for m in unavailable_markers):
+    if status in (408, 500, 502, 503, 504, 529) or any(
+            m in blob for m in unavailable_markers):
         return "unavailable"
     rate_markers = (
         "rate_limit", "rate limit", "rate-limit", "too many requests",
         "requests per minute", "tokens per minute",
     )
-    if status in (429, 529) or any(m in blob for m in rate_markers):
+    if status == 429 or any(m in blob for m in rate_markers):
         return "rate_limit"
     return None
 
@@ -2385,6 +2455,10 @@ def format_provider_error(e, provider: str = "", model: str = ""):
         msg = (f"⚠️ {where} is temporarily unavailable (high demand/overloaded): {detail} "
                + (retry + " Or switch model/provider in Engine." if retry
                   else "Wait a moment, then retry, or switch model/provider in Engine."))
+    elif kind == "blocked":
+        msg = (f"⚠️ {where} was blocked (permission/safety/region): {detail} "
+               f"Auto-switch tries the next configured provider; check "
+               f"this provider's access in Engine/its console.")
     elif kind == "context":
         msg = (f"⚠️ Token/context limit exceeded for {where}: {detail} "
                f"Shorten the message, history, or attachments, or switch to a "
@@ -2401,7 +2475,8 @@ def format_provider_error(e, provider: str = "", model: str = ""):
 # When the active provider hits its usage/quota/rate limit, the same
 # request is retried on the next configured slot (active first, then the
 # user's failover order, default slot order), continuing until one
-# succeeds or all are exhausted. Only quota/rate-limit errors switch —
+# succeeds or all are exhausted. Quota/rate-limit, failure/
+# unavailable (5xx/timeout/overload) and blocked (403) errors switch —
 # auth, invalid-model and context-too-long errors are logged plainly.
 # Every switch is logged to the Console only (never posted in chat, so
 # the avatar reads only the final answer) and shown as the last switch
@@ -2416,7 +2491,7 @@ def format_provider_error(e, provider: str = "", model: str = ""):
 # Auth/invalid-model/context errors do not get this default.
 _PROVIDER_COOLDOWN_UNTIL = {}
 _LAST_PROVIDER_SWITCH = None
-FAILOVER_KINDS = ("quota", "rate_limit", "unavailable")
+FAILOVER_KINDS = ("quota", "rate_limit", "unavailable", "blocked")
 CHAT_ALL_PROVIDERS_UNAVAILABLE_RESPONSE = (
     "All selected providers' usage limits reached or temporary "
     "unavailable.  Try again later.")
@@ -2500,7 +2575,8 @@ def _record_provider_switch(from_prov, from_model, to_prov, to_model, kind):
     not post this in chat."""
     global _LAST_PROVIDER_SWITCH
     reason = {"quota": "usage/quota limit", "rate_limit": "rate limit",
-              "unavailable": "temporary unavailability (503/high demand)",
+              "unavailable": "failure/temporary unavailability (5xx/timeout/high demand)",
+              "blocked": "block (403 permission/safety/region)",
               "cooldown": "still cooling down after its usage limit"}.get(
                   kind, kind or "limit")
     from_label = PROVIDER_LABELS.get(from_prov, from_prov)
@@ -5151,7 +5227,7 @@ def _is_auth_error(e) -> bool:
 def generate_image_bytes(prompt, refs=None, media_kind="image"):
     """(bytes, ext, provider_label, model); plain RuntimeError on failure.
 
-    Failover: quota/rate-limit/unavailable switches cloud provider;
+    Failover: quota/rate-limit/failure/unavailable/blocked switches cloud provider;
     auth/invalid/context never switches between cloud providers. When
     every cloud route is unavailable -- including no key configured at
     all, or an auth failure -- the local media_studio procedural
@@ -5547,6 +5623,21 @@ def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
                     model=mdl, temperature=0,
                     messages=[{"role": "user", "content": content}])
                 text = (resp.choices[0].message.content or "").strip()
+            elif prov == "claude":
+                client = anthropic.Anthropic(api_key=key, base_url=url,
+                                             timeout=MODEL_TIMEOUT)
+                content = [{"type": "text", "text": prompt}]
+                for i, x in enumerate(loaded):
+                    content.append({"type": "text",
+                                    "text": f"{label_prefix} {i + 1}: {x['name']}"})
+                    content.append({"type": "image", "source": {
+                        "type": "base64", "media_type": x["mime_type"],
+                        "data": x["data_b64"]}})
+                resp = client.messages.create(
+                    model=mdl, max_tokens=512, temperature=0,
+                    messages=[{"role": "user", "content": content}])
+                text = "".join(b.text for b in resp.content
+                               if getattr(b, "type", "") == "text").strip()
             else:
                 continue
         except Exception as e:
@@ -6658,9 +6749,10 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
     provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
     # A primary with no key cannot succeed; start on a configured slot.
-    if len(candidates) > 1 and not api_key and provider != "ollama":
+    if len(candidates) > 1 and not api_key and provider not in ("ollama", "custom"):
         candidates = candidates[1:]
-    if not candidates or not candidates[0]["api_key"]:
+    if not candidates or (not candidates[0]["api_key"]
+                          and candidates[0]["provider"] not in ("ollama", "custom")):
         return {"refined": fallback, "style": style_id, "label": label,
                 "category": category, "mode": mode, "hint": hint, "used_llm": False,
                 "note": "No LLM key is configured, so a style template was used."}
@@ -6700,6 +6792,11 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                     model=model, temperature=temp,
                     messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
                 refined = (resp.choices[0].message.content or "").strip()
+            elif provider == "claude":
+                client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
+                resp = client.messages.create(model=model, max_tokens=2048, system=system,
+                                              messages=[{"role": "user", "content": draft}], temperature=temp)
+                refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 refined = ""
             if not refined:
@@ -8178,7 +8275,7 @@ def approval_marker(ap: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
-# STREAMING GENERATOR ACROSS ALL 4 ENGINES
+# STREAMING GENERATOR ACROSS ALL 5 ENGINES
 # ---------------------------------------------------------------------------
 def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                       require_write_approval: bool = False, extra_system: str = "",
@@ -8198,6 +8295,11 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
     agent = get_agent(agent_id)
     provider, model, temp, base_url, api_key = resolve_engine(agent)
     openai_tools = build_tool_schemas(agent, depth) if allow_tools else []
+    claude_tools = [
+        {"name": t["function"]["name"], "description": t["function"]["description"],
+         "input_schema": t["function"]["parameters"]}
+        for t in openai_tools
+    ]
 
     sys_prompt = f"You are {agent['name']}. {agent['role']}\n\n{WORKSPACE_GUIDE}"
     if extra_system:
@@ -8393,6 +8495,44 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                     msgs.append({"role": "tool", "tool_call_id": t["id"], "content": res})
                 yield "\n\n"
 
+        # 3. ANTHROPIC CLAUDE (native SDK, streaming + tool use + vision)
+        elif provider == "claude":
+            client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
+            msgs = [{"role": m["role"], "content": m["content"]} for m in history]
+            if media_attachments and msgs:
+                last = msgs[-1]
+                if last["role"] == "user":
+                    content = [{"type": "text", "text": last["content"]}]
+                    for att in media_attachments:
+                        content.append({"type": "image", "source": {
+                            "type": "base64", "media_type": att["mime_type"], "data": att["data_b64"]}})
+                    last["content"] = content
+            for _round in range(MAX_TOOL_ROUNDS):
+                with client.messages.stream(
+                    model=model, max_tokens=8192, system=sys_prompt,
+                    messages=msgs, tools=claude_tools or None,
+                    temperature=temp
+                ) as stream:
+                    for text in stream.text_stream:
+                        full_reply += text
+                        yield text
+                    final_msg = stream.get_final_message()
+                tool_uses = [b for b in final_msg.content if b.type == "tool_use"]
+                if not tool_uses:
+                    hit_limit = False
+                    break
+                msgs.append({"role": "assistant", "content": final_msg.content})
+                tool_results = []
+                for tu in tool_uses:
+                    fn = tu.name
+                    args = tu.input or {}
+                    log_console("AGENT", f"{indent}Tool call -> {fn}({str(args)[:300]})")
+                    yield f"\n*[Running {fn}...]*"
+                    res, suffix = run_one(fn, args)
+                    yield suffix
+                    tool_results.append({"type": "tool_result", "tool_use_id": tu.id, "content": res})
+                yield "\n\n"
+                msgs.append({"role": "user", "content": tool_results})
 
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
     tried = []
@@ -11918,6 +12058,12 @@ def _director_llm_complete(system, user):
                     messages=[{"role": "system", "content": system},
                               {"role": "user", "content": user}])
                 text = (resp.choices[0].message.content or "").strip()
+            elif prov == "claude":
+                client = anthropic.Anthropic(api_key=key, base_url=url, timeout=MODEL_TIMEOUT)
+                resp = client.messages.create(model=mdl, max_tokens=4096, system=system,
+                                              messages=[{"role": "user", "content": user}],
+                                              temperature=tmp)
+                text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 text = ""
             if not text:
@@ -12970,6 +13116,15 @@ def api_list_models(req: ModelsReq):
                 actions = getattr(m, "supported_actions", []) or []
                 if not actions or "generateContent" in actions:
                     models.append(name)
+        elif slot["kind"] == "claude":
+            if not key:
+                return {"models": [],
+                        "model_presets": without_deprecated_models(
+                            p, MODEL_PRESETS.get(p, []))[0],
+                        "error": "Enter an Anthropic API key first."}
+            client = anthropic.Anthropic(api_key=key, base_url=url or "https://api.anthropic.com")
+            resp = client.models.list()
+            models = [m.id for m in resp.data]
         elif p == "ollama":
             target = (url or "http://host.docker.internal:11434").rstrip("/")
             if target.endswith("/v1"):
@@ -13168,6 +13323,21 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                     model=mdl, temperature=temp,
                     messages=[{"role": "user", "content": content}])
                 text = (resp.choices[0].message.content or "").strip()
+            elif prov == "claude":
+                client = anthropic.Anthropic(api_key=key, base_url=url,
+                                             timeout=MODEL_TIMEOUT)
+                content = [{"type": "text", "text": prompt}]
+                for i, x in enumerate(loaded):
+                    content.append({"type": "text",
+                                    "text": f"Story source image {i + 1}: {x['name']}"})
+                    content.append({"type": "image", "source": {
+                        "type": "base64", "media_type": x["mime_type"],
+                        "data": x["data_b64"]}})
+                resp = client.messages.create(
+                    model=mdl, max_tokens=4096, temperature=temp,
+                    messages=[{"role": "user", "content": content}])
+                text = "".join(b.text for b in resp.content
+                               if getattr(b, "type", "") == "text").strip()
             else:
                 continue
             if not text:

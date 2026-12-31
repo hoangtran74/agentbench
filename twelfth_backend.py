@@ -1123,6 +1123,7 @@ def register_twelfth(app, ctx):
     # config mirrors every provider configured in Engine settings.
     _PROVIDER_KEY_FIELDS = {
         "genai": ("gemini_api_key", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
+        "claude": ("anthropic_api_key", ("ANTHROPIC_API_KEY",)),
         "openrouter": ("openrouter_api_key", ("OPENROUTER_API_KEY",)),
         "custom": ("custom_ai_api_key", ("CUSTOM_AI_API_KEY", "CUSTOM_API_KEY")),
     }

@@ -142,7 +142,7 @@ apps/<project>/
 
 ## Engine provider slots and config files
 
-The Engine tab has **4 free-tier slots**, each with its own
+The Engine tab has **5 slots**, each with its own
 API key (masked, never shown again), model, and base URL. **Apply & make
 active** on a slot saves it and makes it the provider Chat/Director use;
 each slot's **Model selection** dropdown lists preset models immediately
@@ -152,14 +152,16 @@ the preset list and names the problem beside it); **Clear key**
 removes its saved key; **Capability details** on each slot expands what
 that provider can do and what Agent Bench uses it for (table below).
 Slots: Google GenAI (Gemini — free tier for selected models),
+Anthropic Claude (paid/prepaid, **no free tier** — brought back
+2026-12-30 as the one paid exception; default `claude-sonnet-5-6`),
 OpenRouter (free models; default model `openrouter/free`), Ollama
 (local, no key), and Custom (any OpenAI-compatible endpoint: base URL +
 optional key + model — kept because it can point at a free/local
 endpoint; its pricing is endpoint-dependent and labelled ❓, so a
 paid-only custom endpoint has no free tier).
 OpenRouter/Custom route through the OpenAI-compatible
-client with that slot's base URL; GenAI uses its native SDK.
-(Engines with no free tier — OpenAI, Anthropic Claude, DeepSeek and
+client with that slot's base URL; GenAI and Claude use native SDKs.
+(Other engines with no free tier — OpenAI, DeepSeek and
 Mistral AI, and earlier Groq, Azure OpenAI, Together AI, xAI (Grok)
 and LM Studio — were removed 2026-12-30: a saved config, `.env`
 `ENGINE_PROVIDER`/`ENGINE_FAILOVER_ORDER`, or model profile naming them
@@ -176,18 +178,21 @@ Engine UI, served from the same server-side metadata
 (`PROVIDER_CAPABILITIES` in `agent_web.py`) this table mirrors. Common to
 every slot: Chat / Director / Story / prompt-refine text with streaming
 chat replies, image attachments sent as vision input, and tool/function
-calling attempted in the provider's format (native for GenAI,
+calling attempted in the provider's format (native for GenAI/Claude,
 OpenAI-format for the rest) — whether vision/tools actually work depends
 on the model in the slot. Context sizes are classes, not exact numbers:
-they vary by model. Auto-failover: quota / rate-limit /
-temporarily-unavailable errors switch to the next configured slot
-(Console-only note); auth/invalid/context errors never switch. Local
+they vary by model. Auto-failover: quota / rate-limit, failure /
+temporarily-unavailable (5xx/timeout/overload), and blocked (403
+permission/safety/region) errors switch to the next configured slot
+(Console-only note); a bad key (401), invalid model/request, and
+context-too-long errors never switch. Local
 slot (Ollama) joins failover only when named in the failover order or
 active.
 
 | Provider | Hosting / API key / base URL | Used in Agent Bench for | Capabilities (general vs wired here) | Context | Failover |
 |---|---|---|---|---|---|
 | Google GenAI (Gemini) | Cloud; key required (`GEMINI_API_KEY`, `GOOGLE_API_KEY` also read); base URL pre-filled | Chat/Director/Story/refine; **image generation + reference editing** (`IMAGE_MODEL`, default `gemini-3.1-flash-lite-image`, about $0.0336/1K image, paid only); **video generation — Gemini Omni 1.2 Flash via Interactions API, the only video provider** (`VIDEO_MODEL`, default `gemini-omni-1.2-flash`, paid only about $0.07/s at 720p; Veo preview endpoints shut down 2026-10-22); speech fallback tier (`SPEECH_MODEL`); reference detection / sheet vision checks | Chat ✓ · vision ✓ · image gen ✓ wired · video gen ✓ wired · TTS ✓ wired (fallback) · embeddings offered, not used · tools ✓ native · streaming ✓ | Large / very large, model-dependent | Eligible |
+| Anthropic Claude | Cloud; key required (`ANTHROPIC_API_KEY`); base URL pre-filled | Chat/Director/Story/refine (native streaming + tool use + vision) | Chat ✓ · vision ✓ · image/video/TTS ✗ · embeddings not offered · tools ✓ native · streaming ✓. **Paid only, no free tier** | Large / very large, model-dependent | Eligible |
 | OpenRouter | Cloud **aggregator** — one key reaches many vendors' models by `vendor/model` id; key required (`OPENROUTER_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision/tools only if the routed model supports them · image/video/TTS not wired here · embeddings not used · streaming ✓. Capabilities, context, price and limits follow the routed model | Entirely routed-model-dependent | Eligible as one slot |
 | Ollama (Local) | **Local**, no key; `OLLAMA_BASE_URL` (default `http://host.docker.internal:11434`) | Chat/Director/Story/refine with models you pulled; live list of installed models | Chat ✓ · vision only vision models · image/video/TTS ✗ · local embeddings exist, not used · tools model-dependent · streaming ✓. Speed/quality = your hardware + model size; pull the model first | Model + runtime settings; often smaller by default | **Opt-in** (named in failover order or active) |
 | Custom (OpenAI-compatible) | Wherever your endpoint runs; **base URL required** (`CUSTOM_AI_BASE_URL`, no default), key optional (`CUSTOM_AI_API_KEY`), model free text (`CUSTOM_AI_MODEL`) | Chat/Director/Story/refine against any OpenAI-format endpoint (gateway, vLLM, another vendor) | Everything endpoint/model-dependent: chat if it speaks OpenAI chat format; vision/tools/streaming only if endpoint + model support them; image/video/TTS not wired; embeddings not used. Unsupported features surface as plain Console provider errors | Entirely endpoint/model-dependent | Eligible once base URL + model set |
@@ -215,7 +220,7 @@ under its Model field, updating live as you type or pick, and every
 fetched model in the ↻ Models list carries the same icon:
 🆓 free model (OpenRouter `:free`), 🆓💲 free tier available
 (selected Gemini Flash/Gemma models, within AI Studio quotas),
-💲 paid/prepaid (paid OpenRouter models, Gemini
+💲 paid/prepaid (Claude, paid OpenRouter models, Gemini
 Pro/image/video/speech),
 🏠 local free (Ollama), ❓ endpoint-dependent (Custom). It is a
 classification from the terms below, not a per-token price — exact
@@ -228,6 +233,14 @@ pricing stays on the provider's pricing page.
   dollar credit on Free; paid is prepay/pay-as-you-go (Google AI
   Pro/Ultra subscribers can claim monthly API credits). No
   balance/usage API with a Gemini key — AI Studio Usage/Rate limits.
+
+
+- **Anthropic Claude** — No free tier/trial/signup credit; prepaid
+  usage credits (minimum $5) in the Claude Console; balance is
+  dashboard-only with a normal key. Latest models vendor-checked
+  2026-12-30: Sonnet 5.6 $2/$10, Opus 5.6 $4/$20, Haiku 5.5
+  $0.10/$0.50 (prompts up to 100K tokens, then $0.50/$2.50), Fable
+  5.2 $8/$40 per 1M in/out tokens.
 
 
 - **OpenRouter** — Free models (`:free` ids / `openrouter/free`): 20
@@ -265,21 +278,23 @@ and 2.5 TTS preview shut down 2026-12-18.
 | GenAI image | `gemini-3.1-flash-lite-image` | Paid only, about $0.0336 per 1K image |
 | GenAI video | `gemini-omni-1.2-flash` | Paid only, about $0.023/s 360p, $0.07/s 720p, $0.104/s 1080p, $0.209/s 4K + $1.50/1M input |
 | GenAI speech | `gemini-3.8-flash-lite-tts` | Free tier; paid $0.50/$6 per 1M through 2026-12-31, then $1/$12 (about $0.009/min, then $0.018/min) |
+| Claude chat (default) | `claude-sonnet-5-6` (presets: Opus 5.6, Haiku 5.5, Fable 5.2, Sonnet/Opus 5.5) | Paid only, no free tier: Sonnet $2/$10, Opus $4/$20, Haiku $0.10/$0.50, Fable $8/$40 per 1M in/out |
 | OpenRouter | `openrouter/free` + current `:free` models in the dropdown (list turns over; ↻ Models live fetch wins) | $0; 20/min, 50/day (1,000/day after $10 lifetime credits) |
 | Ollama | `qwen3.5:4b` default; `gemma4:e4b`, `qwen3.5:9b`, `gemma4:12b`, `gpt-oss:20b` presets (pull first) | Local, free |
 | Custom | Endpoint-defined | Endpoint-dependent |
 
-**Auto-switch on usage limit / unavailability:** with multiple providers configured, if
-the active provider hits its quota / usage / rate limit or is temporarily
-unavailable (503 UNAVAILABLE / high demand / overloaded), the same chat
+**Auto-switch on limit / failure / unavailability / block:** with multiple providers configured, if
+the active provider hits its quota / usage / rate limit, fails or is
+temporarily unavailable (5xx / timeout / high demand / overloaded), or
+is blocked (403 permission/safety/region), the same chat
 (or prompt-refine) request automatically retries on the next configured
 provider — active first, then your failover order (Engine tab, default
 slot order) — until one succeeds. Each switch is logged in the Console
 log section only (`🔀 Switched provider: … hit its usage/quota limit →
 …`) and shown as the last switch in Engine; it is never posted in chat,
 so the avatar reads only the final answer. The exhausted provider cools
-down (default 300s) so the next request starts past it. Auth,
-invalid-model, and context-too-long errors do not switch. Toggle or
+down (default 300s) so the next request starts past it. A bad key
+(401), invalid-model/request, and context-too-long errors do not switch. Toggle or
 reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER` in
 `.env`. Provider error detail — including every configured provider
 being at its limit, with the providers tried listed in order — is
@@ -328,7 +343,7 @@ MODEL_NAME=gemini-3.5-flash-lite
 # --- Provider auto-failover on usage limit (default on) ---
 ENGINE_FAILOVER=true
 LOCAL_MEDIA_FALLBACK=true
-# ENGINE_FAILOVER_ORDER=genai,openrouter,ollama,custom
+# ENGINE_FAILOVER_ORDER=genai,claude,openrouter,ollama,custom
 # ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
 # --- Provider API keys (one slot each) ---
