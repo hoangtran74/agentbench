@@ -2022,7 +2022,7 @@ input,select,textarea{max-width:100%}
                     <span id="keyStatusBadge" class="badge-warn">Checking key...</span>
                 </div>
                 <p style="margin:0 0 12px; font-size:13px; opacity:.85;">
-                    8 slots, one per AI provider, each with its own API key, model and base URL.
+                    4 free-tier slots (Google GenAI, OpenRouter, Ollama local, Custom endpoint), each with its own API key, model and base URL. Engines with no free tier were removed.
                     Expand <b>Capability details</b> on any slot for what it can do, what
                     Agent Bench uses it for, and its <b>credit / free tier / usage</b>
                     (live balance check where the provider API allows it with your key).
@@ -2053,7 +2053,7 @@ input,select,textarea{max-width:100%}
                         Auth or context errors do not switch.
                     </p>
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
-                    <input id="engFailoverOrder" placeholder="genai, openai, claude, openrouter, deepseek, mistral, ollama, custom">
+                    <input id="engFailoverOrder" placeholder="genai, openrouter, ollama, custom">
                     <p id="engFailoverStatus" style="margin:8px 0 0; font-size:13px;"></p>
                     <label style="display:flex; gap:8px; align-items:center; cursor:pointer; margin-top:12px;">
                         <input id="engLocalFallback" type="checkbox" checked style="width:auto;">
@@ -2092,28 +2092,20 @@ MODEL_NAME=gemini-3.5-flash-lite
 # --- Provider auto-failover on usage limit (default on) ---
 ENGINE_FAILOVER=true
 LOCAL_MEDIA_FALLBACK=true
-# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,deepseek,mistral,ollama,custom
+# ENGINE_FAILOVER_ORDER=genai,openrouter,ollama,custom
 # ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
 # --- Provider API keys (one slot each; leave unused ones blank) ---
 GEMINI_API_KEY=
-OPENAI_API_KEY=
-ANTHROPIC_API_KEY=
 OPENROUTER_API_KEY=
-DEEPSEEK_API_KEY=
-MISTRAL_API_KEY=
 OLLAMA_BASE_URL=http://host.docker.internal:11434
 CUSTOM_AI_BASE_URL=https://your-endpoint.example/v1
 CUSTOM_AI_API_KEY=
 CUSTOM_AI_MODEL=your-model-name
 
 # --- Optional base-URL overrides ---
-# OPENAI_BASE_URL=https://api.openai.com/v1
 # OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-# DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
-# MISTRAL_BASE_URL=https://api.mistral.ai/v1
 # GEMINI_BASE_URL=https://generativelanguage.googleapis.com
-# ANTHROPIC_BASE_URL=https://api.anthropic.com
 
 # --- Owner token gate for code-running features (32+ random chars) ---
 AGENTBENCH_OWNER_TOKEN=</pre>
@@ -2123,24 +2115,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
   "model": "gemini-3.5-flash-lite",
   "models": {
     "genai": "gemini-3.5-flash-lite",
-    "openai": "gpt-4o-mini",
-    "claude": "claude-sonnet-4-5",
-    "openrouter": "openai/gpt-4o-mini",
-    "deepseek": "deepseek-chat",
-    "mistral": "mistral-large-latest",
+    "openrouter": "openrouter/free",
     "ollama": "llama3.1",
     "custom": "your-model-name"
   },
   "temperature": 0.3,
   "failover_enabled": true,
-  "failover_order": ["genai", "openai", "claude"],
+  "failover_order": ["genai", "openrouter"],
   "urls": {
     "genai": "https://generativelanguage.googleapis.com",
-    "openai": "https://api.openai.com/v1",
-    "claude": "https://api.anthropic.com",
     "openrouter": "https://openrouter.ai/api/v1",
-    "deepseek": "https://api.deepseek.com/v1",
-    "mistral": "https://api.mistral.ai/v1",
     "ollama": "http://host.docker.internal:11434",
     "custom": "https://your-endpoint.example/v1"
   },
@@ -2250,11 +2234,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
 
         const DEFAULT_URLS = {
             genai: 'https://generativelanguage.googleapis.com',
-            openai: 'https://api.openai.com/v1',
-            claude: 'https://api.anthropic.com',
             openrouter: 'https://openrouter.ai/api/v1',
-            deepseek: 'https://api.deepseek.com/v1',
-            mistral: 'https://api.mistral.ai/v1',
             ollama: 'http://host.docker.internal:11434',
             custom: ''
         };
@@ -8368,12 +8348,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return {icon:'🆓💲', label:'Free tier for selected models',
                     detail:'Some Gemini models have a free tier, others are paid-only — check this model in Google AI Studio rate limits.'};
             }
-            const paid = {
-                openai: 'No free tier or signup credit; prepaid credits from the first call.',
-                claude: 'No free tier, trial or signup credit; prepaid usage credits.',
-                deepseek: 'No published free tier or signup grant; prepaid per token (any granted balance is spent first).',
-                mistral: 'No free API tier since Nov 2026; prepaid credits or a plan with included API usage.'};
-            if (paid[provider]) return {icon:'💲', label:'Paid — prepaid, no free tier', detail: paid[provider]};
             return {icon:'❓', label:'Cost unknown', detail:"Check the provider's pricing page for this model."};
         }
         function engineModelCostHtml(provider, model, serverCost) {
@@ -8385,6 +8359,31 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const el = document.getElementById('engModelCost-' + provider);
             const input = document.getElementById('engModel-' + provider);
             if (el && input) el.innerHTML = engineModelCostHtml(provider, input.value);
+            const sel = document.getElementById('engModelSelect-' + provider);
+            if (sel && input && [...sel.options].some(o => o.value === input.value))
+                sel.value = input.value;
+        }
+
+        // Model selection dropdown list: preset models for the slot are
+        // shown immediately (server MODEL_PRESETS, with cost icons),
+        // the current/saved model is included even if it is not a
+        // preset, and ↻ Models merges the live list in. A failed fetch
+        // never wipes the list back to empty.
+        function engineModelOptionsHtml(slot, liveModels, liveDetails) {
+            const current = slot.model || '';
+            const seen = new Set(), items = [];
+            const add = (id, cost) => {
+                if (!id || seen.has(id)) return;
+                seen.add(id); items.push({id, cost: cost || engineModelCost(slot.id, id)});
+            };
+            (slot.model_presets || []).forEach(p => add(p.id, p.cost));
+            (liveModels || []).forEach(m => add(m, (liveDetails || {})[m]));
+            add(current);
+            if (!items.length)
+                return '<option value="">-- Type a model above, or fetch from the endpoint --</option>';
+            return '<option value="">-- Select a model --</option>' + items.map(x =>
+                `<option value="${escapeHtml(x.id)}"${x.id === current ? ' selected' : ''} title="${escapeHtml(x.cost.label + ' — ' + (x.cost.detail || ''))}">${escapeHtml(x.cost.icon)} ${escapeHtml(x.id)} — ${escapeHtml(x.cost.label)}</option>`
+            ).join('');
         }
 
         function renderEngineSlots() {
@@ -8405,10 +8404,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                            placeholder="${escapeHtml(slot.default_model || 'model name')}"
                            oninput="updateEngineModelCost('${slot.id}')">
                     <div id="engModelCost-${slot.id}" style="font-size:12px; margin-top:4px;">${engineModelCostHtml(slot.id, slot.model || slot.default_model, slot.model_cost)}</div>
+                    <label>Model selection</label>
                     <select id="engModelSelect-${slot.id}" style="margin-top:6px;"
-                            onchange="document.getElementById('engModel-${slot.id}').value = this.value; updateEngineModelCost('${slot.id}')">
-                        <option value="">-- Fetch live models or type above --</option>
+                            onchange="if (this.value) { document.getElementById('engModel-${slot.id}').value = this.value; updateEngineModelCost('${slot.id}'); }">
+                        ${engineModelOptionsHtml(slot)}
                     </select>
+                    <div id="engModelListStatus-${slot.id}" style="font-size:12px; margin-top:4px; opacity:.85;"></div>
                     <label>API Base URL</label>
                     <input id="engUrl-${slot.id}" value="${escapeHtml(slot.base_url || '')}"
                            placeholder="${escapeHtml(slot.default_url || 'https://your-endpoint.example/v1')}">
@@ -8466,35 +8467,44 @@ AGENTBENCH_OWNER_TOKEN=</pre>
 
         async function fetchEngineModels(provider) {
             const sel = document.getElementById('engModelSelect-' + provider);
+            const status = document.getElementById('engModelListStatus-' + provider);
             const keyEl = document.getElementById('engKey-' + provider);
-            sel.innerHTML = '<option value="">Loading models...</option>';
-            const res = await ownerFetch('/api/engine/models', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    provider,
-                    base_url: document.getElementById('engUrl-' + provider).value,
-                    api_key: keyEl ? keyEl.value : ''
-                })
-            });
-            const data = await res.json();
-            if (data.error) {
-                sel.innerHTML = `<option value="">Error: ${escapeHtml(data.error)}</option>`;
-                return;
+            const slot = (engineState.providers || []).find(x => x.id === provider) ||
+                {id: provider, model: document.getElementById('engModel-' + provider).value,
+                 model_presets: []};
+            if (status) status.innerText = 'Loading live models...';
+            let data = {};
+            try {
+                const res = await ownerFetch('/api/engine/models', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        provider,
+                        base_url: document.getElementById('engUrl-' + provider).value,
+                        api_key: keyEl ? keyEl.value : ''
+                    })
+                });
+                data = await res.json();
+            } catch (e) {
+                data = {error: e.message};
             }
-            if (!data.models || !data.models.length) {
-                sel.innerHTML = '<option value="">No models found</option>';
+            if (data.error || !data.models || !data.models.length) {
+                // Keep the preset/current dropdown list; name the problem
+                // beside it instead of replacing the list with an error.
+                sel.innerHTML = engineModelOptionsHtml(
+                    {...slot, model: document.getElementById('engModel-' + provider).value});
+                if (status) status.innerText = data.error
+                    ? ('Live list unavailable: ' + data.error + ' Preset models above still work.')
+                    : 'No live models found; preset models above still work.';
                 return;
             }
             const details = {};
             (data.model_details || []).forEach(d => { details[d.id] = d.cost; });
-            sel.innerHTML = '<option value="">-- Select an available model --</option>' +
-                data.models.map(m => {
-                    const c = details[m] || engineModelCost(provider, m);
-                    return `<option value="${escapeHtml(m)}" title="${escapeHtml(c.label + ' — ' + (c.detail || ''))}">${escapeHtml(c.icon)} ${escapeHtml(m)} — ${escapeHtml(c.label)}</option>`;
-                }).join('');
-            const current = document.getElementById('engModel-' + provider).value;
-            if (current && data.models.includes(current)) sel.value = current;
+            sel.innerHTML = engineModelOptionsHtml(
+                {...slot, model: document.getElementById('engModel-' + provider).value},
+                data.models, details);
+            if (status) status.innerText = data.models.length +
+                ' live model(s) loaded (free models first where applicable); presets kept at the top.';
             updateEngineModelCost(provider);
         }
 

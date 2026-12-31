@@ -7,7 +7,6 @@ services:
       # Server apps built/run by Agent Bench (apps/<name>/main.py)
       - "8100-8110:8100-8110"
     # Optional: create .env beside this file with GEMINI_API_KEY=...,
-    # OPENAI_API_KEY=..., ANTHROPIC_API_KEY=..., AGENTBENCH_OWNER_TOKEN=...
     # The app also starts without it; keys can be applied in Engine instead.
     env_file:
       - path: .env

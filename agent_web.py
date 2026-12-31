@@ -61,7 +61,6 @@ from pydantic import BaseModel
 from google import genai
 from google.genai import types
 from openai import OpenAI
-import anthropic
 from ddgs import DDGS
 import uvicorn
 
@@ -350,42 +349,33 @@ LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-# Engine provider slots (8). Every slot has its own API key / model / base
-# URL in Engine; one slot is the active provider. "openai_compat" slots route
-# through the OpenAI client with that slot's base URL (OpenRouter, DeepSeek,
-# Mistral and any custom OpenAI-compatible endpoint are all served that
-# way); GenAI/Claude use their native SDKs; Ollama is local and needs no
-# key. Groq, Azure OpenAI, Together AI, xAI (Grok) and LM Studio were
-# removed from Engine at Hoang's request (2026-12-30): saved configs / env naming
-# them load safely with a Console note and a fallback (see
-# REMOVED_ENGINE_PROVIDERS below). Azure *Speech* country voices
-# (AZURE_SPEECH_KEY/REGION) are a separate speech-only .env integration,
-# not an Engine provider, and are unaffected.
+# Engine provider slots (4) -- free-tier only (Hoang, 2026-12-30:
+# "remove any engine that does not provide free tier"). Kept: Google
+# GenAI (free tier for selected models), OpenRouter (free models),
+# Ollama (local, free) and Custom (kept because it can point at a
+# free/local OpenAI-compatible endpoint; its pricing is
+# endpoint-dependent and labelled as such -- a paid-only custom
+# endpoint is the user's choice, not a free tier). Removed for having
+# no free tier: OpenAI, Anthropic Claude, DeepSeek and Mistral AI
+# (earlier the same day: Groq, Azure OpenAI, Together AI, xAI (Grok)
+# and LM Studio). Saved configs / env / model profiles naming a
+# removed provider load safely with a Console note and a fallback
+# (see REMOVED_ENGINE_PROVIDERS below), and their saved keys are
+# dropped on the next Engine save. "openai_compat" slots route
+# through the OpenAI-compatible client with that slot's base URL;
+# GenAI uses its native SDK; Ollama is local and needs no key. Azure
+# *Speech* country voices (AZURE_SPEECH_KEY/REGION) are a separate
+# speech-only .env integration, not an Engine provider, and are
+# unaffected.
 PROVIDER_SLOTS = {
     "genai":      {"label": "Google GenAI (Gemini)", "kind": "genai",
                    "env_key": "GEMINI_API_KEY", "env_url": "GEMINI_BASE_URL",
                    "default_url": "https://generativelanguage.googleapis.com",
                    "default_model": "gemini-3.5-flash-lite", "key_required": True},
-    "openai":     {"label": "OpenAI", "kind": "openai_compat",
-                   "env_key": "OPENAI_API_KEY", "env_url": "OPENAI_BASE_URL",
-                   "default_url": "https://api.openai.com/v1",
-                   "default_model": "gpt-4o-mini", "key_required": True},
-    "claude":     {"label": "Anthropic Claude", "kind": "claude",
-                   "env_key": "ANTHROPIC_API_KEY", "env_url": "ANTHROPIC_BASE_URL",
-                   "default_url": "https://api.anthropic.com",
-                   "default_model": "claude-sonnet-4-5", "key_required": True},
     "openrouter": {"label": "OpenRouter", "kind": "openai_compat",
                    "env_key": "OPENROUTER_API_KEY", "env_url": "OPENROUTER_BASE_URL",
                    "default_url": "https://openrouter.ai/api/v1",
-                   "default_model": "openai/gpt-4o-mini", "key_required": True},
-    "deepseek":   {"label": "DeepSeek", "kind": "openai_compat",
-                   "env_key": "DEEPSEEK_API_KEY", "env_url": "DEEPSEEK_BASE_URL",
-                   "default_url": "https://api.deepseek.com/v1",
-                   "default_model": "deepseek-chat", "key_required": True},
-    "mistral":    {"label": "Mistral AI", "kind": "openai_compat",
-                   "env_key": "MISTRAL_API_KEY", "env_url": "MISTRAL_BASE_URL",
-                   "default_url": "https://api.mistral.ai/v1",
-                   "default_model": "mistral-large-latest", "key_required": True},
+                   "default_model": "openrouter/free", "key_required": True},
     "ollama":     {"label": "Ollama (Local)", "kind": "ollama",
                    "env_key": "", "env_url": "OLLAMA_BASE_URL",
                    "default_url": "http://host.docker.internal:11434",
@@ -394,6 +384,22 @@ PROVIDER_SLOTS = {
                    "env_key": "CUSTOM_AI_API_KEY", "env_url": "CUSTOM_AI_BASE_URL",
                    "default_url": "",
                    "default_model": "", "key_required": False},
+}
+
+# Preset model-selection dropdown list per slot, shown immediately in
+# Engine (no key / no fetch needed) so the dropdown is never empty;
+# the current/saved model is added when it is not a preset, and
+# "↻ Models" merges the provider's live list in (live list wins on
+# availability -- presets are starting points, and for Ollama the
+# model must be pulled first). Custom has no presets: its models are
+# whatever the user's endpoint serves.
+MODEL_PRESETS = {
+    "genai": ["gemini-3.5-flash-lite", "gemini-2.5-flash",
+              "gemini-2.5-flash-lite", "gemini-2.0-flash",
+              "gemini-2.0-flash-lite"],
+    "openrouter": ["openrouter/free"],
+    "ollama": ["llama3.1", "llama3.2", "qwen2.5", "gemma3", "phi3"],
+    "custom": [],
 }
 
 # Detailed per-provider capability info, served to the Engine UI (expandable
@@ -405,7 +411,7 @@ PROVIDER_SLOTS = {
 # Common to every slot: Chat / Director / Story / prompt-refine text with
 # streaming chat replies, image attachments sent as vision input, and
 # tool/function calling attempted in the provider's format (native for
-# GenAI/Claude, OpenAI-format for the rest) -- whether vision/tools work
+# GenAI, OpenAI-format for the rest) -- whether vision/tools work
 # depends on the model in the slot. Failover: quota / rate-limit /
 # temporarily-unavailable errors switch to the next configured slot
 # (Console-only note); auth/invalid/context errors never switch. Local
@@ -453,73 +459,8 @@ PROVIDER_CAPABILITIES = {
         "notes": "Chat, image, video and speech use separate models — "
                  "the slot model is the chat model; media models come "
                  "from IMAGE_MODEL / VIDEO_MODEL / SPEECH_MODEL. Media "
-                 "generation needs this key (or OpenAI for images) "
+                 "generation needs this key "
                  "regardless of which slot is active for chat.",
-    },
-    "openai": {
-        "summary": "OpenAI via the OpenAI client. Chat plus the image "
-                   "generation fallback route.",
-        "hosting": "Cloud (OpenAI API)",
-        "api_key": "Required — OPENAI_API_KEY",
-        "base_url": "Pre-filled; OPENAI_BASE_URL override optional",
-        "used_in_agent_bench": [
-            _CHAT,
-            "Image generation and reference-image editing, fallback "
-            "route (OPENAI_IMAGE_MODEL, default gpt-image-1)",
-        ],
-        "capabilities": [
-            "Chat/text: yes",
-            "Vision/image input: yes on vision-capable models",
-            "Image generation: yes (wired here as fallback)",
-            "Video generation: not wired in Agent Bench (Veo/GenAI only)",
-            "TTS/speech: offered by OpenAI, not wired here — speech uses "
-            "Edge/Azure Speech voices, voice profiles, or GenAI",
-            "Embeddings: offered by OpenAI, not used in Agent Bench",
-            "Tool/function calling: yes",
-            "Streaming: yes",
-        ],
-        "credit": {
-            "free_tier": "No free tier and no signup credit: new API accounts are prepaid from the first call (minimum $5 credit purchase). The 'Free' usage tier is only a rate/spend ceiling, not money in the account.",
-            "credit_available": "Prepaid credit balance, bought in the OpenAI platform Billing page (credits expire after 1 year). Exception: a linked ChatGPT Pro/Business subscription can claim monthly API credits for an API org you own.",
-            "usage": "Balance/usage is not readable with a normal project API key — see platform.openai.com Billing/Usage (the Usage/Admin APIs need an Admin key, which Agent Bench does not ask for).",
-            "live_check": False,
-            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
-        },
-        "context": "Large class, model-dependent",
-        "failover": "Eligible (quota/rate-limit/unavailable switch)",
-        "notes": "Model list fetch is filtered to GPT/o-series chat "
-                 "models. Image route is used when GenAI is unavailable "
-                 "or OpenAI is the active slot.",
-    },
-    "claude": {
-        "summary": "Anthropic Claude via its native SDK. Text + vision "
-                   "reasoning slot; no media generation.",
-        "hosting": "Cloud (Anthropic API)",
-        "api_key": "Required — ANTHROPIC_API_KEY",
-        "base_url": "Pre-filled; ANTHROPIC_BASE_URL override optional",
-        "used_in_agent_bench": [_CHAT],
-        "capabilities": [
-            "Chat/text: yes",
-            "Vision/image input: yes",
-            "Image generation: no (Claude does not generate images)",
-            "Video generation: no",
-            "TTS/speech: no",
-            "Embeddings: not offered by Anthropic; not used here",
-            "Tool/function calling: yes, native format",
-            "Streaming: yes",
-        ],
-        "credit": {
-            "free_tier": "No free tier, self-serve trial, or signup credit (Anthropic pricing FAQ).",
-            "credit_available": "Prepaid usage credits, minimum $5 purchase in the Claude Console (expire after 1 year). Exception: Claude Max/Ultra/Team plans include claimable monthly API credits.",
-            "usage": "Balance is not readable with a normal API key — see the Claude Console Billing/Usage pages (usage/cost Admin APIs need an Admin key, which Agent Bench does not ask for).",
-            "live_check": False,
-            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
-        },
-        "context": "Large / very large class, model-dependent",
-        "failover": "Eligible (quota/rate-limit/unavailable switch)",
-        "notes": "Strong long-document/coding slot. Choosing Claude as "
-                 "active chat provider does not change image/video/TTS "
-                 "routes, which stay GenAI/OpenAI/local.",
     },
     "openrouter": {
         "summary": "Aggregator: one key and base URL reach many vendors' "
@@ -530,7 +471,7 @@ PROVIDER_CAPABILITIES = {
         "used_in_agent_bench": [_CHAT],
         "capabilities": [
             "Chat/text: yes, model chosen by vendor/model id "
-            "(e.g. openai/gpt-4o-mini)",
+            "(e.g. openrouter/free for a free model)",
             "Vision/image input: only if the routed model supports it",
             "Image generation: not wired here, even for routed models "
             "that offer it",
@@ -554,66 +495,6 @@ PROVIDER_CAPABILITIES = {
         "notes": "Capabilities, context, price and limits follow the "
                  "routed model, not OpenRouter itself — check the model "
                  "page before relying on vision/tools.",
-    },
-    "deepseek": {
-        "summary": "DeepSeek chat/reasoning models via the "
-                   "OpenAI-compatible client.",
-        "hosting": "Cloud (DeepSeek API)",
-        "api_key": "Required — DEEPSEEK_API_KEY",
-        "base_url": "Pre-filled; DEEPSEEK_BASE_URL override optional",
-        "used_in_agent_bench": [_CHAT],
-        "capabilities": [
-            "Chat/text: yes (chat and reasoning model families)",
-            "Vision/image input: model-dependent; the preset chat model "
-            "is text-focused, so attachments may be ignored/refused",
-            "Image generation: not wired here",
-            "Video generation: not wired here",
-            "TTS/speech: not wired here",
-            "Embeddings: not used in Agent Bench",
-            "Tool/function calling: model-dependent",
-            "Streaming: yes",
-        ],
-        "credit": {
-            "free_tier": "No published free tier or signup grant — the API is prepaid per token. Any promotional 'granted balance' on your account is spent before topped-up money.",
-            "credit_available": "Live check available with your key: granted (free) balance, topped-up balance and total balance, per currency.",
-            "usage": "Use 'Check credit / usage' below, or the DeepSeek platform Billing/Usage pages.",
-            "live_check": True,
-            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
-        },
-        "context": "Large class, model-dependent",
-        "failover": "Eligible (quota/rate-limit/unavailable switch)",
-        "notes": "Reasoning variants may not accept every chat "
-                 "parameter (e.g. temperature/tools) — errors are "
-                 "reported plainly in Console and do not switch provider.",
-    },
-    "mistral": {
-        "summary": "Mistral AI models (incl. vision-capable families) "
-                   "via the OpenAI-compatible client.",
-        "hosting": "Cloud (Mistral API)",
-        "api_key": "Required — MISTRAL_API_KEY",
-        "base_url": "Pre-filled; MISTRAL_BASE_URL override optional",
-        "used_in_agent_bench": [_CHAT],
-        "capabilities": [
-            "Chat/text: yes",
-            "Vision/image input: yes on vision-capable models",
-            "Image generation: not wired here",
-            "Video generation: not wired here",
-            "TTS/speech: not wired here",
-            "Embeddings: offered by Mistral, not used in Agent Bench",
-            "Tool/function calling: yes on capable models",
-            "Streaming: yes",
-        ],
-        "credit": {
-            "free_tier": "No free API tier any more (since Nov 2026): Free mode covers browser Vibe/Studio allowance only and API calls fail (402) until pay-as-you-go prepaid credits are enabled or a Pro/Max/Team plan with included API usage is active. The old Experiment free tier is gone.",
-            "credit_available": "Prepaid credits, or included monthly API usage on Pro/Max/Team plans (spent before prepaid credits).",
-            "usage": "No balance API readable with a normal API key — see Mistral Admin Panel > API > Usage / Rate limits and Billing.",
-            "live_check": False,
-            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
-        },
-        "context": "Large class, model-dependent",
-        "failover": "Eligible (quota/rate-limit/unavailable switch)",
-        "notes": "Some Mistral models are also downloadable for local "
-                 "use via Ollama — this slot is the hosted API.",
     },
     "ollama": {
         "summary": "Local models served by Ollama on your own machine. "
@@ -672,7 +553,7 @@ PROVIDER_CAPABILITIES = {
             "Streaming: attempted; endpoint must support SSE streaming",
         ],
         "credit": {
-            "free_tier": "Depends entirely on the endpoint you point it at — Agent Bench cannot know its free tier.",
+            "free_tier": "Depends entirely on the endpoint you point it at — kept in Engine because it can be a free/local endpoint, but Agent Bench cannot verify its pricing. If your endpoint is paid-only it has no free tier; use GenAI, OpenRouter free models, or Ollama for a guaranteed free route.",
             "credit_available": "No standard credit/balance API for OpenAI-compatible endpoints.",
             "usage": "Check the endpoint provider's own dashboard/billing page.",
             "live_check": False,
@@ -742,20 +623,6 @@ def model_cost_info(provider, model):
                 "detail": "Some Gemini models have a free tier, others "
                           "are paid-only — check this model in Google AI "
                           "Studio rate limits."}
-    paid_notes = {
-        "openai": "No free tier or signup credit; prepaid credits from "
-                  "the first call.",
-        "claude": "No free tier, trial or signup credit; prepaid usage "
-                  "credits.",
-        "deepseek": "No published free tier or signup grant; prepaid "
-                    "per token (any granted balance is spent first).",
-        "mistral": "No free API tier since Nov 2026; prepaid credits or "
-                   "a plan with included API usage.",
-    }
-    if p in paid_notes:
-        return {"icon": "💲", "tier": "paid",
-                "label": "Paid — prepaid, no free tier",
-                "detail": paid_notes[p]}
     return {"icon": "❓", "tier": "unknown",
             "label": "Cost unknown",
             "detail": "Check the provider's pricing page for this model."}
@@ -764,7 +631,9 @@ def model_cost_info(provider, model):
 # Providers removed from Engine: named in an old saved config, .env, or
 # model profile they are ignored with a Console note, never a crash, and
 # their saved keys are dropped on the next Engine save (never echoed).
-REMOVED_ENGINE_PROVIDERS = ("groq", "azure", "together", "xai", "lmstudio")
+REMOVED_ENGINE_PROVIDERS = ("groq", "azure", "together", "xai",
+                            "lmstudio", "openai", "claude",
+                            "deepseek", "mistral")
 _ENGINE_MIGRATION_NOTES = []
 
 VALID_PROVIDERS = tuple(PROVIDER_SLOTS)
@@ -2302,7 +2171,7 @@ def classify_provider_error(e):
     wording when the prompt/input itself is too long."""
     raw = str(e or "")
     low = raw.lower()
-    # Error code/type attributes (OpenAI/Anthropic SDKs) and body dicts.
+    # Error code/type attributes (provider SDKs) and body dicts.
     codes = []
     for obj in (e, getattr(e, "error", None), getattr(e, "body", None)):
         if isinstance(obj, dict):
@@ -4926,7 +4795,7 @@ def image_markers(before: dict, after: dict) -> str:
 # Image mode used to rely on the chat model calling the text_to_image
 # dynamic tool; that tool was pruned 2026-12-18 (tombstone only), so the
 # call crashed in dyn_tool and nothing was saved. Generate server-side
-# instead: GenAI image model first (or OpenAI), failover on
+# instead: GenAI image model, failover on
 # quota/rate-limit/unavailable, file saved + session message persisted.
 def _genai_image_bytes(prompt, refs):
     key = ENGINE_CONFIG["keys"].get("genai", "")
@@ -4954,48 +4823,13 @@ def _genai_image_bytes(prompt, refs):
     raise RuntimeError("GenAI returned no image (the model may have refused the prompt)")
 
 
-def _openai_image_bytes(prompt, refs):
-    key = ENGINE_CONFIG["keys"].get("openai", "")
-    if not key:
-        raise RuntimeError("no OPENAI_API_KEY configured")
-    model = clean_env("OPENAI_IMAGE_MODEL") or "gpt-image-1"
-    client = OpenAI(api_key=key, timeout=MODEL_TIMEOUT)
-    if refs:
-        # References must reach the model: use the image-edit endpoint
-        # with every reference, never a text-only generate that drops
-        # them silently. Only an SDK without edit() falls back, and
-        # that is named in Console.
-        edit = getattr(getattr(client, "images", None), "edit", None)
-        if edit is None:
-            log_console("ENGINE", "OpenAI SDK has no images.edit; "
-                        f"{len(refs)} reference image(s) cannot be passed "
-                        "to OpenAI image generation on this install.")
-        else:
-            images = []
-            for att in refs:
-                name = (att.get("name") or os.path.basename(att.get("path") or "")
-                        or "reference.png")
-                images.append((name, base64.b64decode(att["data_b64"]),
-                               att.get("mime_type") or "image/png"))
-            resp = edit(model=model, image=images, prompt=prompt,
-                        size="1024x1024")
-            b64 = resp.data[0].b64_json if resp.data else None
-            if not b64:
-                raise RuntimeError("OpenAI returned no image")
-            return base64.b64decode(b64), ".png", "OpenAI", model
-    resp = client.images.generate(model=model, prompt=prompt, size="1024x1024")
-    b64 = resp.data[0].b64_json if resp.data else None
-    if not b64:
-        raise RuntimeError("OpenAI returned no image")
-    return base64.b64decode(b64), ".png", "OpenAI", model
-
 
 def _is_auth_error(e) -> bool:
     raw = str(e or "").lower()
     status = _provider_error_status(e) if not isinstance(e, str) else None
     return status in (401, 403) or any(m in raw for m in (
         "401", "403", "unauthorized", "invalid api key", "incorrect api key",
-        "authentication", "no gemini_api_key", "no openai_api_key",
+        "authentication", "no gemini_api_key",
         "api key not valid", "permission denied"))
 
 
@@ -5009,11 +4843,11 @@ def generate_image_bytes(prompt, refs=None, media_kind="image"):
     fallback is the last resort (LOCAL_MEDIA_FALLBACK on), so a
     creation still produces an image instead of nothing."""
     attempts = []
-    order = ["genai", "openai"]
+    order = ["genai"]
     active = ENGINE_CONFIG.get("provider")
     if active in order:
         order.remove(active); order.insert(0, active)
-    fns = {"genai": _genai_image_bytes, "openai": _openai_image_bytes}
+    fns = {"genai": _genai_image_bytes}
     errors = []  # (provider, exception, kind)
     for prov in order:
         if not ENGINE_CONFIG["keys"].get(prov):
@@ -5052,7 +4886,7 @@ def generate_image_bytes(prompt, refs=None, media_kind="image"):
         return _local_image_bytes(prompt, refs)
     if not attempts:
         raise RuntimeError("no image provider key configured -- set GEMINI_API_KEY "
-                           "or OPENAI_API_KEY in .env / Engine, then recreate")
+                           "in .env / Engine, then recreate")
     raise RuntimeError("; ".join(
         f"{PROVIDER_LABELS.get(prov, prov)}: {e}" for prov, e, _k in errors)[:600])
 
@@ -5398,21 +5232,6 @@ def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
                     model=mdl, temperature=0,
                     messages=[{"role": "user", "content": content}])
                 text = (resp.choices[0].message.content or "").strip()
-            elif prov == "claude":
-                client = anthropic.Anthropic(api_key=key, base_url=url,
-                                             timeout=MODEL_TIMEOUT)
-                content = [{"type": "text", "text": prompt}]
-                for i, x in enumerate(loaded):
-                    content.append({"type": "text",
-                                    "text": f"{label_prefix} {i + 1}: {x['name']}"})
-                    content.append({"type": "image", "source": {
-                        "type": "base64", "media_type": x["mime_type"],
-                        "data": x["data_b64"]}})
-                resp = client.messages.create(
-                    model=mdl, max_tokens=512, temperature=0,
-                    messages=[{"role": "user", "content": content}])
-                text = "".join(b.text for b in resp.content
-                               if getattr(b, "type", "") == "text").strip()
             else:
                 continue
         except Exception as e:
@@ -6397,11 +6216,11 @@ def _run_actual_video_job(job_id: str):
 
 
 def _openai_compat_client(provider, api_key, base_url):
-    """OpenAI / OpenAI-compatible / Ollama chat client."""
+    """OpenAI-compatible chat client (OpenRouter / Custom / Ollama)."""
     url = (base_url or "").rstrip("/")
     if provider == "ollama" and url and not url.endswith("/v1"):
         url = f"{url}/v1"
-    return OpenAI(api_key=api_key or "ollama", base_url=url or None,
+    return OpenAI(api_key=api_key or "not-needed", base_url=url or None,
                   timeout=MODEL_TIMEOUT)
 
 
@@ -6427,6 +6246,8 @@ def _engine_slots_status():
                 prov, ENGINE_CONFIG["models"].get(prov, "")
                 or slot["default_model"]),
             "default_model": slot["default_model"],
+            "model_presets": [{"id": m, "cost": model_cost_info(prov, m)}
+                              for m in MODEL_PRESETS.get(prov, [])],
             "has_key": has_key, "key_source": source,
             "key_required": slot["key_required"],
             "env_key": env_key, "env_url": slot["env_url"],
@@ -6499,11 +6320,6 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                     model=model, temperature=temp,
                     messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
                 refined = (resp.choices[0].message.content or "").strip()
-            elif provider == "claude":
-                client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
-                resp = client.messages.create(model=model, max_tokens=2048, system=system,
-                                              messages=[{"role": "user", "content": draft}], temperature=temp)
-                refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 refined = ""
             if not refined:
@@ -7701,7 +7517,8 @@ def resolve_engine(agent: dict):
             with open(os.path.join(MODELS_DIR, f"{prof_name}.json"), "r", encoding="utf-8") as f:
                 prof = json.load(f)
             provider = str(prof.get("provider", provider)).strip().lower()
-            if provider not in VALID_PROVIDERS:
+            _profile_provider_valid = provider in VALID_PROVIDERS
+            if not _profile_provider_valid:
                 log_console(
                     "ENGINE",
                     f"Model profile '{prof_name}' names provider "
@@ -7711,9 +7528,12 @@ def resolve_engine(agent: dict):
                 provider = ENGINE_CONFIG["provider"]
                 model = (ENGINE_CONFIG["models"].get(provider)
                          or ENGINE_CONFIG["model"])
-            model = prof.get("model", model)
+            if _profile_provider_valid:
+                # A removed provider's model/base URL must never be
+                # carried onto the fallback slot.
+                model = prof.get("model", model)
+                base_url = prof.get("base_url") or ENGINE_CONFIG["urls"].get(provider, "")
             temp = float(prof.get("temperature", temp))
-            base_url = prof.get("base_url") or ENGINE_CONFIG["urls"].get(provider, "")
         except Exception as e:
             log_console("ENGINE", f"Model profile '{prof_name}' unavailable ({e}); using global engine")
     return provider, model, temp, base_url, ENGINE_CONFIG["keys"].get(provider, "")
@@ -7757,11 +7577,6 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
     agent = get_agent(agent_id)
     provider, model, temp, base_url, api_key = resolve_engine(agent)
     openai_tools = build_tool_schemas(agent, depth) if allow_tools else []
-    claude_tools = [
-        {"name": t["function"]["name"], "description": t["function"]["description"],
-         "input_schema": t["function"]["parameters"]}
-        for t in openai_tools
-    ]
 
     sys_prompt = f"You are {agent['name']}. {agent['role']}\n\n{WORKSPACE_GUIDE}"
     if extra_system:
@@ -7887,7 +7702,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 yield "\n\n"
                 contents.append(types.Content(role="user", parts=resp_parts))
 
-        # 2. OPENAI & OLLAMA (OpenAI-compatible)
+        # 2. OPENROUTER / CUSTOM / OLLAMA (OpenAI-compatible)
         elif provider in OPENAI_COMPAT_PROVIDERS:
             client = _openai_compat_client(provider, api_key, base_url)
             msgs = [{"role": "system", "content": sys_prompt}] + [{"role": m["role"], "content": m["content"]} for m in history]
@@ -7957,49 +7772,6 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                     msgs.append({"role": "tool", "tool_call_id": t["id"], "content": res})
                 yield "\n\n"
 
-        # 3. ANTHROPIC CLAUDE
-        elif provider == "claude":
-            client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
-            msgs = [{"role": m["role"], "content": m["content"]} for m in history]
-            if media_attachments and msgs:
-                last = msgs[-1]
-                if last["role"] == "user":
-                    content = [{"type": "text", "text": last["content"]}]
-                    for att in media_attachments:
-                        content.append({"type": "image", "source": {
-                            "type": "base64", "media_type": att["mime_type"], "data": att["data_b64"]}})
-                    last["content"] = content
-
-            for _round in range(MAX_TOOL_ROUNDS):
-                with client.messages.stream(
-                    model=model,
-                    max_tokens=8192,
-                    system=sys_prompt,
-                    messages=msgs,
-                    tools=claude_tools or None,
-                    temperature=temp
-                ) as stream:
-                    for text in stream.text_stream:
-                        full_reply += text
-                        yield text
-                    final_msg = stream.get_final_message()
-
-                tool_uses = [b for b in final_msg.content if b.type == "tool_use"]
-                if not tool_uses:
-                    hit_limit = False
-                    break
-                msgs.append({"role": "assistant", "content": final_msg.content})
-                tool_results = []
-                for tu in tool_uses:
-                    fn = tu.name
-                    args = tu.input or {}
-                    log_console("AGENT", f"{indent}Tool call -> {fn}({str(args)[:300]})")
-                    yield f"\n*[Running {fn}...]*"
-                    res, suffix = run_one(fn, args)
-                    yield suffix
-                    tool_results.append({"type": "tool_result", "tool_use_id": tu.id, "content": res})
-                yield "\n\n"
-                msgs.append({"role": "user", "content": tool_results})
 
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
     tried = []
@@ -11525,12 +11297,6 @@ def _director_llm_complete(system, user):
                     messages=[{"role": "system", "content": system},
                               {"role": "user", "content": user}])
                 text = (resp.choices[0].message.content or "").strip()
-            elif prov == "claude":
-                client = anthropic.Anthropic(api_key=key, base_url=url, timeout=MODEL_TIMEOUT)
-                resp = client.messages.create(model=mdl, max_tokens=4096, system=system,
-                                              messages=[{"role": "user", "content": user}],
-                                              temperature=tmp)
-                text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 text = ""
             if not text:
@@ -12552,7 +12318,8 @@ def api_list_models(req: ModelsReq):
     try:
         if slot["kind"] == "genai":
             if not key:
-                return {"models": [], "error": "Enter a Gemini API key first."}
+                return {"models": [], "model_presets": MODEL_PRESETS.get(p, []),
+                        "error": "Enter a Gemini API key first."}
             client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
             for m in client.models.list():
                 name = getattr(m, "name", "")
@@ -12561,12 +12328,6 @@ def api_list_models(req: ModelsReq):
                 actions = getattr(m, "supported_actions", []) or []
                 if not actions or "generateContent" in actions:
                     models.append(name)
-        elif slot["kind"] == "claude":
-            if not key:
-                return {"models": [], "error": "Enter an Anthropic API key first."}
-            client = anthropic.Anthropic(api_key=key, base_url=url or "https://api.anthropic.com")
-            resp = client.models.list()
-            models = [m.id for m in resp.data]
         elif p == "ollama":
             target = (url or "http://host.docker.internal:11434").rstrip("/")
             if target.endswith("/v1"):
@@ -12575,17 +12336,22 @@ def api_list_models(req: ModelsReq):
             r.raise_for_status()
             models = [m["name"] for m in r.json().get("models", [])]
         else:
-            # OpenAI + every OpenAI-compatible slot.
-            if slot["key_required"] and not key:
+            # OpenAI-compatible slots. OpenRouter's model catalog is
+            # public, so its live list works before a key is pasted.
+            if slot["key_required"] and not key and p != "openrouter":
                 return {"models": [], "error": f"Enter a {slot['label']} API key first."}
             if p == "custom" and not url:
                 return {"models": [], "error": f"Enter the {slot['label']} base URL first."}
             client = _openai_compat_client(p, key, url)
             resp = client.models.list()
             ids = [m.id for m in resp.data]
-            if p == "openai":
-                ids = [i for i in ids if any(x in i for x in ("gpt", "o1", "o3", "o4"))]
-            models = sorted(ids)
+            if p == "openrouter":
+                # Free models first (free-tier Engine), then the rest.
+                models = sorted(ids, key=lambda i: (
+                    0 if (i.endswith(":free") or i == "openrouter/free")
+                    else 1, i))
+            else:
+                models = sorted(ids)
         log_console("ENGINE", f"Fetched {len(models)} model(s) for {p}")
         return {"models": models,
                 "model_details": [{"id": m, "cost": model_cost_info(p, m)}
@@ -12599,8 +12365,8 @@ def api_list_models(req: ModelsReq):
 
 
 # --- Engine credit / free-tier / usage check ------------------------------
-# Static published terms live in PROVIDER_CAPABILITIES[*]["credit"]. Only
-# OpenRouter and DeepSeek expose a balance/usage read with the normal API
+# Static published terms live in PROVIDER_CAPABILITIES[*]["credit"].
+# Only OpenRouter exposes a balance/usage read with the normal API
 # key; the rest honestly report dashboard-only (never invent a balance).
 def _fmt_usd(v):
     try:
@@ -12672,23 +12438,6 @@ def api_engine_credit(req: ModelsReq):
             except Exception:
                 lines.append("Account credit balance: check failed — see "
                              "openrouter.ai Credits.")
-        elif p == "deepseek":
-            root_url = url[:-3] if url.endswith("/v1") else url
-            r = httpx.get(f"{root_url}/user/balance", headers=headers,
-                          timeout=10.0)
-            r.raise_for_status()
-            body = r.json() or {}
-            lines.append("API available: "
-                         + ("yes" if body.get("is_available") else
-                            "no (balance exhausted or unavailable)"))
-            for info in body.get("balance_infos") or []:
-                cur = info.get("currency") or ""
-                lines.append(
-                    f"Balance ({cur}): total {info.get('total_balance')} · "
-                    f"granted/free {info.get('granted_balance')} · "
-                    f"topped-up {info.get('topped_up_balance')}")
-            if not (body.get("balance_infos")):
-                lines.append("No balance records returned for this account.")
     except Exception as e:
         _kind, _msg = format_provider_error(e, p, "")
         log_console("ENGINE", _redact_secrets(
@@ -12703,8 +12452,8 @@ def api_engine_credit(req: ModelsReq):
 def _story_llm_call(prompt: str, images: list = None) -> str:
     """Story text via the configured Engine providers with the same
     quota/transient failover as Chat (switch detail Console-only).
-    Reference/sheet images are vision input for genai / OpenAI-compat /
-    Claude. Raises RuntimeError('no_provider_configured: ...') when no
+    Reference/sheet images are vision input for genai / OpenAI-compat
+    slots. Raises RuntimeError('no_provider_configured: ...') when no
     slot can be called, 'providers_unavailable: ...' when the whole
     chain limits out (Story then falls back to structured scenes; the
     exact all-out wording is Chat-only), else 'provider_error: ...'."""
@@ -12771,21 +12520,6 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                     model=mdl, temperature=temp,
                     messages=[{"role": "user", "content": content}])
                 text = (resp.choices[0].message.content or "").strip()
-            elif prov == "claude":
-                client = anthropic.Anthropic(api_key=key, base_url=url,
-                                             timeout=MODEL_TIMEOUT)
-                content = [{"type": "text", "text": prompt}]
-                for i, x in enumerate(loaded):
-                    content.append({"type": "text", "text":
-                                    f"Story source image {i + 1}: {x['name']}"})
-                    content.append({"type": "image", "source": {
-                        "type": "base64", "media_type": x["mime_type"],
-                        "data": x["data_b64"]}})
-                resp = client.messages.create(
-                    model=mdl, max_tokens=4096, temperature=temp,
-                    messages=[{"role": "user", "content": content}])
-                text = "".join(b.text for b in resp.content
-                               if getattr(b, "type", "") == "text").strip()
             else:
                 continue
             if not text:

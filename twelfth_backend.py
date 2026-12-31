@@ -1123,11 +1123,7 @@ def register_twelfth(app, ctx):
     # config mirrors every provider configured in Engine settings.
     _PROVIDER_KEY_FIELDS = {
         "genai": ("gemini_api_key", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
-        "openai": ("openai_api_key", ("OPENAI_API_KEY",)),
-        "claude": ("anthropic_api_key", ("ANTHROPIC_API_KEY",)),
         "openrouter": ("openrouter_api_key", ("OPENROUTER_API_KEY",)),
-        "deepseek": ("deepseek_api_key", ("DEEPSEEK_API_KEY",)),
-        "mistral": ("mistral_api_key", ("MISTRAL_API_KEY",)),
         "custom": ("custom_ai_api_key", ("CUSTOM_AI_API_KEY", "CUSTOM_API_KEY")),
     }
 
@@ -1425,7 +1421,7 @@ def register_twelfth(app, ctx):
         # Only a Gemini/os_system/local_only change can unblock or
         # reconfigure the running Qt app. Rewriting another provider
         # field (e.g. an older Mark whole-file config save erasing
-        # openai_api_key, re-synced here on every gui/status poll)
+        # another provider field, re-synced here on every gui/status poll)
         # must NEVER restart Mark -- that was a restart loop:
         # poll -> rewrite field -> setup_restart_needed -> restart ->
         # Mark rewrites config -> poll -> restart, so INITIALISING
