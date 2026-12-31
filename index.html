@@ -2008,9 +2008,10 @@ input,select,textarea{max-width:100%}
                     <span id="keyStatusBadge" class="badge-warn">Checking key...</span>
                 </div>
                 <p style="margin:0 0 12px; font-size:13px; opacity:.85;">
-                    11 slots, one per AI provider, each with its own API key, model and base URL.
-                    Expand <b>Capability details</b> on any slot for what it can do and what
-                    Agent Bench uses it for. (Azure Speech country voices are a separate
+                    8 slots, one per AI provider, each with its own API key, model and base URL.
+                    Expand <b>Capability details</b> on any slot for what it can do, what
+                    Agent Bench uses it for, and its <b>credit / free tier / usage</b>
+                    (live balance check where the provider API allows it with your key). (Azure Speech country voices are a separate
                     speech-only <code>.env</code> setting — <code>AZURE_SPEECH_KEY</code> /
                     <code>AZURE_SPEECH_REGION</code> — not an Engine provider.)
                     <b>Apply &amp; make active</b> on a slot saves it and makes it the provider
@@ -2034,7 +2035,7 @@ input,select,textarea{max-width:100%}
                         Auth or context errors do not switch.
                     </p>
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
-                    <input id="engFailoverOrder" placeholder="genai, openai, claude, openrouter, deepseek, xai, mistral, ollama, together, lmstudio, custom">
+                    <input id="engFailoverOrder" placeholder="genai, openai, claude, openrouter, deepseek, mistral, ollama, custom">
                     <p id="engFailoverStatus" style="margin:8px 0 0; font-size:13px;"></p>
                     <label style="display:flex; gap:8px; align-items:center; cursor:pointer; margin-top:12px;">
                         <input id="engLocalFallback" type="checkbox" checked style="width:auto;">
@@ -2073,7 +2074,7 @@ MODEL_NAME=gemini-3.5-flash-lite
 # --- Provider auto-failover on usage limit (default on) ---
 ENGINE_FAILOVER=true
 LOCAL_MEDIA_FALLBACK=true
-# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,deepseek,xai,mistral,ollama,together,lmstudio,custom
+# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,deepseek,mistral,ollama,custom
 # ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
 # --- Provider API keys (one slot each; leave unused ones blank) ---
@@ -2082,11 +2083,8 @@ OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 OPENROUTER_API_KEY=
 DEEPSEEK_API_KEY=
-XAI_API_KEY=
 MISTRAL_API_KEY=
 OLLAMA_BASE_URL=http://host.docker.internal:11434
-TOGETHER_API_KEY=
-LM_STUDIO_BASE_URL=http://host.docker.internal:1234/v1
 CUSTOM_AI_BASE_URL=https://your-endpoint.example/v1
 CUSTOM_AI_API_KEY=
 CUSTOM_AI_MODEL=your-model-name
@@ -2095,9 +2093,7 @@ CUSTOM_AI_MODEL=your-model-name
 # OPENAI_BASE_URL=https://api.openai.com/v1
 # OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 # DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
-# XAI_BASE_URL=https://api.x.ai/v1
 # MISTRAL_BASE_URL=https://api.mistral.ai/v1
-# TOGETHER_BASE_URL=https://api.together.xyz/v1
 # GEMINI_BASE_URL=https://generativelanguage.googleapis.com
 # ANTHROPIC_BASE_URL=https://api.anthropic.com
 
@@ -2113,11 +2109,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
     "claude": "claude-sonnet-4-5",
     "openrouter": "openai/gpt-4o-mini",
     "deepseek": "deepseek-chat",
-    "xai": "grok-4",
     "mistral": "mistral-large-latest",
     "ollama": "llama3.1",
-    "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-    "lmstudio": "your-loaded-model-id",
     "custom": "your-model-name"
   },
   "temperature": 0.3,
@@ -2129,11 +2122,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
     "claude": "https://api.anthropic.com",
     "openrouter": "https://openrouter.ai/api/v1",
     "deepseek": "https://api.deepseek.com/v1",
-    "xai": "https://api.x.ai/v1",
     "mistral": "https://api.mistral.ai/v1",
     "ollama": "http://host.docker.internal:11434",
-    "together": "https://api.together.xyz/v1",
-    "lmstudio": "http://host.docker.internal:1234/v1",
     "custom": "https://your-endpoint.example/v1"
   },
   "keys": {
@@ -2246,11 +2236,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             claude: 'https://api.anthropic.com',
             openrouter: 'https://openrouter.ai/api/v1',
             deepseek: 'https://api.deepseek.com/v1',
-            xai: 'https://api.x.ai/v1',
             mistral: 'https://api.mistral.ai/v1',
             ollama: 'http://host.docker.internal:11434',
-            together: 'https://api.together.xyz/v1',
-            lmstudio: 'http://host.docker.internal:1234/v1',
             custom: ''
         };
 
@@ -8283,7 +8270,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
 
 
         function engineSlotBadge(slot) {
-            if (slot.id === 'ollama' || slot.id === 'lmstudio')
+            if (slot.id === 'ollama')
                 return '<span class="badge-ok">✓ Local (no key)</span>';
             if (slot.has_key) return '<span class="badge-ok">✓ Key active (' +
                 (slot.key_source === 'env' ? '.env' : 'saved') + ')</span>';
@@ -8315,6 +8302,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                             ${row('Context size', c.context)}
                             ${row('Auto-failover', c.failover)}
                             ${row('Notes / limits', c.notes)}
+                            ${c.credit ? `<div style="margin-top:8px;"><b>💳 Credit / free tier / usage:</b></div>
+                            ${row('Free tier', c.credit.free_tier)}
+                            ${row('Credit available', c.credit.credit_available)}
+                            ${row('Usage', c.credit.usage)}
+                            ${row('', c.credit.checked)}
+                            ${c.credit.live_check ? `<button type="button" class="secondary" style="margin-top:6px;" onclick="checkEngineCredit('${slot.id}')">💳 Check credit / usage</button>
+                            <div id="engCredit-${slot.id}" style="margin-top:6px;"></div>` : ''}` : ''}
                         </div>
                     </details>`;
         }
@@ -8342,14 +8336,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     <label>API Base URL</label>
                     <input id="engUrl-${slot.id}" value="${escapeHtml(slot.base_url || '')}"
                            placeholder="${escapeHtml(slot.default_url || 'https://your-endpoint.example/v1')}">
-                    ${(slot.id === 'ollama' || slot.id === 'lmstudio') ? '' : `
+                    ${slot.id === 'ollama' ? '' : `
                     <label>API Key (leave blank to keep saved/.env key)</label>
                     <input id="engKey-${slot.id}" type="password" autocomplete="off"
                            placeholder="${slot.has_key ? '•••••••• (key set — paste to replace)' : 'Paste API key...'}">`}
                     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
                         <button type="button" class="primary" onclick="saveEngineSlot('${slot.id}')">Apply &amp; make active</button>
                         <button type="button" class="secondary" onclick="fetchEngineModels('${slot.id}')">↻ Models</button>
-                        ${(slot.id === 'ollama' || slot.id === 'lmstudio') ? '' :
+                        ${slot.id === 'ollama' ? '' :
                         `<button type="button" class="secondary" onclick="saveEngineSlot('${slot.id}', true)">Clear key</button>`}
                     </div>
                     ${engineCapabilityDetails(slot)}
@@ -8420,6 +8414,30 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
             const current = document.getElementById('engModel-' + provider).value;
             if (current && data.models.includes(current)) sel.value = current;
+        }
+
+        async function checkEngineCredit(provider) {
+            const out = document.getElementById('engCredit-' + provider);
+            const keyEl = document.getElementById('engKey-' + provider);
+            if (out) out.innerText = 'Checking credit / usage...';
+            try {
+                const res = await ownerFetch('/api/engine/credit', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        provider,
+                        base_url: document.getElementById('engUrl-' + provider).value,
+                        api_key: keyEl ? keyEl.value : ''
+                    })
+                });
+                const data = await res.json();
+                if (!out) return;
+                if (data.error) { out.innerHTML = '<span style="color:#f85149;">' + escapeHtml(data.error) + '</span>'; return; }
+                const lines = (data.lines && data.lines.length) ? data.lines : [data.note || 'No live figure returned.'];
+                out.innerHTML = lines.map(x => '<div>' + escapeHtml(x) + '</div>').join('');
+            } catch (e) {
+                if (out) out.innerHTML = '<span style="color:#f85149;">Credit check failed: ' + escapeHtml(e.message) + '</span>';
+            }
         }
 
         async function saveEngineSlot(provider, clearKey) {

@@ -93,19 +93,19 @@ callers and app static/relay routes never receive secret configs.
 
 ## Engine provider slots and config files
 
-The Engine tab has **11 slots, one per AI provider**, each with its own
+The Engine tab has **8 slots, one per AI provider**, each with its own
 API key (masked, never shown again), model, and base URL. **Apply & make
 active** on a slot saves it and makes it the provider Chat/Director use;
 **↻ Models** fetches that provider's live model list; **Clear key**
 removes its saved key; **Capability details** on each slot expands what
 that provider can do and what Agent Bench uses it for (table below).
 Slots: Google GenAI (Gemini), OpenAI, Anthropic Claude, OpenRouter,
-DeepSeek, xAI (Grok), Mistral AI, Ollama (local, no key), Together AI,
-LM Studio (local, no key), and Custom (any OpenAI-compatible endpoint:
-base URL + optional key + model). OpenRouter/DeepSeek/xAI/Mistral/
-Together/LM Studio/Custom route through the OpenAI-compatible client
-with that slot's base URL; GenAI/Claude use their native SDKs. (Groq and
-Azure OpenAI slots were removed 2026-12-30: a saved config, `.env`
+DeepSeek, Mistral AI, Ollama (local, no key), and Custom (any
+OpenAI-compatible endpoint: base URL + optional key + model).
+OpenRouter/DeepSeek/Mistral/Custom route through the OpenAI-compatible
+client with that slot's base URL; GenAI/Claude use their native SDKs.
+(Groq, Azure OpenAI, Together AI, xAI (Grok) and LM Studio slots were
+removed 2026-12-30: a saved config, `.env`
 `ENGINE_PROVIDER`/`ENGINE_FAILOVER_ORDER`, or model profile naming them
 loads safely with a plain Console note and a fallback to a remaining
 provider, and their saved keys are dropped on the next Engine save.
@@ -126,8 +126,8 @@ on the model in the slot. Context sizes are classes, not exact numbers:
 they vary by model. Auto-failover: quota / rate-limit /
 temporarily-unavailable errors switch to the next configured slot
 (Console-only note); auth/invalid/context errors never switch. Local
-slots (Ollama, LM Studio) join failover only when named in the failover
-order or active.
+slot (Ollama) joins failover only when named in the failover order or
+active.
 
 | Provider | Hosting / API key / base URL | Used in Agent Bench for | Capabilities (general vs wired here) | Context | Failover |
 |---|---|---|---|---|---|
@@ -136,11 +136,8 @@ order or active.
 | Anthropic Claude | Cloud; key required (`ANTHROPIC_API_KEY`); base URL pre-filled | Chat/Director/Story/refine (text + vision reasoning) | Chat ✓ · vision ✓ · image gen ✗ · video ✗ · TTS ✗ · embeddings not offered · tools ✓ native · streaming ✓ | Large / very large, model-dependent | Eligible |
 | OpenRouter | Cloud **aggregator** — one key reaches many vendors' models by `vendor/model` id; key required (`OPENROUTER_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision/tools only if the routed model supports them · image/video/TTS not wired here · embeddings not used · streaming ✓. Capabilities, context, price and limits follow the routed model | Entirely routed-model-dependent | Eligible as one slot |
 | DeepSeek | Cloud; key required (`DEEPSEEK_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ (chat + reasoning families) · vision model-dependent (preset chat model is text-focused) · image/video/TTS not wired · embeddings not used · tools model-dependent · streaming ✓ | Large, model-dependent | Eligible |
-| xAI (Grok) | Cloud; key required (`XAI_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision ✓ (capable models) · image gen offered by xAI, not wired · video/TTS not wired · embeddings not used · tools ✓ · streaming ✓. xAI live-search is not wired; Agent Bench search uses its own tools | Large, model-dependent | Eligible |
 | Mistral AI | Cloud; key required (`MISTRAL_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision ✓ (capable models) · image/video/TTS not wired · embeddings offered, not used · tools ✓ · streaming ✓ | Large, model-dependent | Eligible |
 | Ollama (Local) | **Local**, no key; `OLLAMA_BASE_URL` (default `http://host.docker.internal:11434`) | Chat/Director/Story/refine with models you pulled; live list of installed models | Chat ✓ · vision only vision models · image/video/TTS ✗ · local embeddings exist, not used · tools model-dependent · streaming ✓. Speed/quality = your hardware + model size; pull the model first | Model + runtime settings; often smaller by default | **Opt-in** (named in failover order or active) |
-| Together AI | Cloud hosted open-weight models; key required (`TOGETHER_API_KEY`); base URL pre-filled | Chat/Director/Story/refine | Chat ✓ · vision only vision models · platform image/embeddings offered, not wired/used · video/TTS not wired · tools model-dependent · streaming ✓. Model ids namespaced (preset `meta-llama/Llama-3.3-70B-Instruct-Turbo`) | Model-dependent | Eligible |
-| LM Studio (Local) | **Local**, no key; `LM_STUDIO_BASE_URL` (default `http://host.docker.internal:1234/v1`) | Chat/Director/Story/refine with the loaded model; live list of loaded models | Chat ✓ · vision only vision-capable loaded models · image/video/TTS ✗ · embedding models can be served, not used · tools model-dependent · streaming ✓. Start LM Studio's server + load a model first; no preset model | Loaded model + LM Studio settings | **Opt-in** (named in failover order or active) |
 | Custom (OpenAI-compatible) | Wherever your endpoint runs; **base URL required** (`CUSTOM_AI_BASE_URL`, no default), key optional (`CUSTOM_AI_API_KEY`), model free text (`CUSTOM_AI_MODEL`) | Chat/Director/Story/refine against any OpenAI-format endpoint (gateway, vLLM, another vendor) | Everything endpoint/model-dependent: chat if it speaks OpenAI chat format; vision/tools/streaming only if endpoint + model support them; image/video/TTS not wired; embeddings not used. Unsupported features surface as plain Console provider errors | Entirely endpoint/model-dependent | Eligible once base URL + model set |
 
 Notes: the slot model is the **chat** model — GenAI image/video/speech
@@ -149,6 +146,56 @@ generation needs the GenAI key (or OpenAI for images) regardless of
 which slot is active for chat. Choosing a text-only slot as active does
 not change the image/video/TTS routes.
 
+
+### Credit available, free tier and usage (per provider)
+
+Each slot's **Capability details** also lists its credit / free tier /
+usage terms (published terms checked Dec 2026; provider terms can
+change — the provider console is the source of truth). Where the
+provider exposes a balance/usage read with the normal API key, a
+**💳 Check credit / usage** button fetches the live figure with the
+slot's configured key (key never shown/logged); elsewhere the note says
+plainly that the balance is dashboard-only — Agent Bench never invents
+a balance.
+
+- **Google GenAI (Gemini)** — Free tier: selected Gemini models free of
+  charge, no credit card; per-project requests/min, tokens/min and
+  requests/day limits (exact numbers per model in Google AI Studio;
+  daily quota resets midnight Pacific); some models paid-only. No
+  dollar credit on Free; paid is prepay/pay-as-you-go (Google AI
+  Pro/Ultra subscribers can claim monthly API credits). No
+  balance/usage API with a Gemini key — AI Studio Usage/Rate limits.
+- **OpenAI** — No free tier, no signup credit; prepaid from the first
+  call, minimum $5 purchase (the "Free" usage tier is a rate/spend
+  ceiling, not money). Balance not readable with a normal project key
+  — platform Billing/Usage (Usage/Admin APIs need an Admin key).
+  Linked ChatGPT Pro/Business subscriptions can claim monthly API
+  credits for an owned API org.
+- **Anthropic Claude** — No free tier/trial/signup credit; prepaid
+  credits, minimum $5, in the Claude Console. Balance not readable
+  with a normal API key — Console Billing/Usage (Admin APIs need an
+  Admin key). Claude Max/Ultra/Team include claimable monthly API
+  credits.
+- **OpenRouter** — Free models (`:free` ids / `openrouter/free`): 20
+  requests/min, 50/day, rising to 1,000/day after buying 10+ credits
+  lifetime; paid models draw prepaid credits (1 credit = $1). **Live
+  check** (`GET /api/v1/key`): key usage today/week/month/total,
+  per-key limit + remaining, free-tier flag; account total
+  credits/usage too when the key is a management/admin key
+  (`GET /api/v1/credits`), otherwise that line says so.
+- **DeepSeek** — No published free tier/signup grant; prepaid per
+  token, any promotional granted balance spent first. **Live check**
+  (`GET /user/balance`): granted (free), topped-up and total balance
+  per currency, plus whether the API is currently available.
+- **Mistral AI** — No free API tier any more (since Nov 2026): Free
+  mode is browser Vibe/Studio allowance only and API calls fail (402)
+  until pay-as-you-go prepaid credits or a Pro/Max/Team plan with
+  included API usage. No balance API with a normal key — Admin Panel
+  API Usage/Rate limits and Billing.
+- **Ollama (Local)** — Free and local: no account, credits or usage
+  metering; cost is your hardware/electricity/disk.
+- **Custom** — Depends on your endpoint; no standard balance API —
+  check that provider's dashboard.
 
 **Auto-switch on usage limit / unavailability:** with multiple providers configured, if
 the active provider hits its quota / usage / rate limit or is temporarily
@@ -209,7 +256,7 @@ MODEL_NAME=gemini-3.5-flash-lite
 # --- Provider auto-failover on usage limit (default on) ---
 ENGINE_FAILOVER=true
 LOCAL_MEDIA_FALLBACK=true
-# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,deepseek,xai,mistral,ollama,together,lmstudio,custom
+# ENGINE_FAILOVER_ORDER=genai,openai,claude,openrouter,deepseek,mistral,ollama,custom
 # ENGINE_FAILOVER_COOLDOWN_SECONDS=300
 
 # --- Provider API keys (one slot each) ---
@@ -218,11 +265,8 @@ OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 OPENROUTER_API_KEY=
 DEEPSEEK_API_KEY=
-XAI_API_KEY=
 MISTRAL_API_KEY=
 OLLAMA_BASE_URL=http://host.docker.internal:11434
-TOGETHER_API_KEY=
-LM_STUDIO_BASE_URL=http://host.docker.internal:1234/v1
 CUSTOM_AI_BASE_URL=https://your-endpoint.example/v1
 CUSTOM_AI_API_KEY=
 CUSTOM_AI_MODEL=your-model-name
@@ -231,9 +275,7 @@ CUSTOM_AI_MODEL=your-model-name
 # OPENAI_BASE_URL=https://api.openai.com/v1
 # OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 # DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
-# XAI_BASE_URL=https://api.x.ai/v1
 # MISTRAL_BASE_URL=https://api.mistral.ai/v1
-# TOGETHER_BASE_URL=https://api.together.xyz/v1
 # GEMINI_BASE_URL=https://generativelanguage.googleapis.com
 # ANTHROPIC_BASE_URL=https://api.anthropic.com
 
@@ -261,11 +303,8 @@ never commit real keys):
     "claude": "claude-sonnet-4-5",
     "openrouter": "openai/gpt-4o-mini",
     "deepseek": "deepseek-chat",
-    "xai": "grok-4",
     "mistral": "mistral-large-latest",
     "ollama": "llama3.1",
-    "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-    "lmstudio": "your-loaded-model-id",
     "custom": "your-model-name"
   },
   "temperature": 0.3,
@@ -277,11 +316,8 @@ never commit real keys):
     "claude": "https://api.anthropic.com",
     "openrouter": "https://openrouter.ai/api/v1",
     "deepseek": "https://api.deepseek.com/v1",
-    "xai": "https://api.x.ai/v1",
     "mistral": "https://api.mistral.ai/v1",
     "ollama": "http://host.docker.internal:11434",
-    "together": "https://api.together.xyz/v1",
-    "lmstudio": "http://host.docker.internal:1234/v1",
     "custom": "https://your-endpoint.example/v1"
   },
   "keys": {
@@ -523,8 +559,8 @@ configured in Engine — saved `engine_config.json` (Engine Apply) or its
 `apps/Mark-LVIII/config/api_keys.json` (0600), `gemini_api_key` from the
 Google GenAI slot (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), plus
 `openai_api_key`, `anthropic_api_key`, `openrouter_api_key`,
-`deepseek_api_key`, `xai_api_key`, `mistral_api_key`,
-`together_api_key` and `custom_ai_api_key` when configured. No key
+`deepseek_api_key`, `mistral_api_key` and `custom_ai_api_key` when
+configured. No key
 typing is needed. Manual entry is **GUI-first**: it happens in
 Mark-LVIII's own GUI (INITIALISATION REQUIRED overlay — click its
 GEMINI API KEY field in the streamed window, type/paste, click

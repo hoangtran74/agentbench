@@ -159,7 +159,7 @@ async def _owner_gate_middleware(request: _Request, call_next):
     # set, changing provider/base-url/key requires that token. Previously
     # POST /api/engine was unconditionally gated while the UI sent no token
     # and ignored the 403, so Apply silently did nothing.
-    if path in ("/api/engine", "/api/engine/models") and request.method == "POST":
+    if path in ("/api/engine", "/api/engine/models", "/api/engine/credit") and request.method == "POST":
         gated = bool(_owner_token_value())
     elif not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
         if path in _OWNER_GATED_EXACT:
@@ -348,13 +348,13 @@ LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-# Engine provider slots (11). Every slot has its own API key / model / base
+# Engine provider slots (8). Every slot has its own API key / model / base
 # URL in Engine; one slot is the active provider. "openai_compat" slots route
 # through the OpenAI client with that slot's base URL (OpenRouter, DeepSeek,
-# xAI, Mistral, Together, LM Studio and any custom OpenAI-compatible endpoint
-# are all served that way); GenAI/Claude use their native SDKs; Ollama and
-# LM Studio are local and need no key. Groq and Azure OpenAI were removed
-# from Engine at Hoang's request (2026-12-30): saved configs / env naming
+# Mistral and any custom OpenAI-compatible endpoint are all served that
+# way); GenAI/Claude use their native SDKs; Ollama is local and needs no
+# key. Groq, Azure OpenAI, Together AI, xAI (Grok) and LM Studio were
+# removed from Engine at Hoang's request (2026-12-30): saved configs / env naming
 # them load safely with a Console note and a fallback (see
 # REMOVED_ENGINE_PROVIDERS below). Azure *Speech* country voices
 # (AZURE_SPEECH_KEY/REGION) are a separate speech-only .env integration,
@@ -380,10 +380,6 @@ PROVIDER_SLOTS = {
                    "env_key": "DEEPSEEK_API_KEY", "env_url": "DEEPSEEK_BASE_URL",
                    "default_url": "https://api.deepseek.com/v1",
                    "default_model": "deepseek-chat", "key_required": True},
-    "xai":        {"label": "xAI (Grok)", "kind": "openai_compat",
-                   "env_key": "XAI_API_KEY", "env_url": "XAI_BASE_URL",
-                   "default_url": "https://api.x.ai/v1",
-                   "default_model": "grok-4", "key_required": True},
     "mistral":    {"label": "Mistral AI", "kind": "openai_compat",
                    "env_key": "MISTRAL_API_KEY", "env_url": "MISTRAL_BASE_URL",
                    "default_url": "https://api.mistral.ai/v1",
@@ -392,14 +388,6 @@ PROVIDER_SLOTS = {
                    "env_key": "", "env_url": "OLLAMA_BASE_URL",
                    "default_url": "http://host.docker.internal:11434",
                    "default_model": "llama3.1", "key_required": False},
-    "together":   {"label": "Together AI", "kind": "openai_compat",
-                   "env_key": "TOGETHER_API_KEY", "env_url": "TOGETHER_BASE_URL",
-                   "default_url": "https://api.together.xyz/v1",
-                   "default_model": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "key_required": True},
-    "lmstudio":   {"label": "LM Studio (Local)", "kind": "openai_compat",
-                   "env_key": "", "env_url": "LM_STUDIO_BASE_URL",
-                   "default_url": "http://host.docker.internal:1234/v1",
-                   "default_model": "", "key_required": False},
     "custom":     {"label": "Custom (OpenAI-compatible)", "kind": "openai_compat",
                    "env_key": "CUSTOM_AI_API_KEY", "env_url": "CUSTOM_AI_BASE_URL",
                    "default_url": "",
@@ -419,7 +407,7 @@ PROVIDER_SLOTS = {
 # depends on the model in the slot. Failover: quota / rate-limit /
 # temporarily-unavailable errors switch to the next configured slot
 # (Console-only note); auth/invalid/context errors never switch. Local
-# slots (Ollama, LM Studio) join failover only when named in the failover
+# slot (Ollama) joins failover only when named in the failover
 # order or active, so a dead local server never masks a real quota error.
 _CHAT = ("Chat, Director, Story and prompt-refine text (streaming replies; "
          "image attachments as vision input; tool/function calling)")
@@ -451,6 +439,13 @@ PROVIDER_CAPABILITIES = {
             "Tool/function calling: yes, native format",
             "Streaming: yes",
         ],
+        "credit": {
+            "free_tier": "Free tier: selected Gemini models free of charge, no credit card; per-project requests/min, tokens/min and requests/day limits (exact numbers per model in Google AI Studio; daily quota resets midnight Pacific). Some models (Pro/image/video tiers) are paid-only.",
+            "credit_available": "No dollar credit on the Free tier. Paid use is prepay / pay-as-you-go on a linked Cloud Billing account (Google AI Pro/Ultra subscribers can claim monthly API credits in AI Studio).",
+            "usage": "No balance/usage API readable with a Gemini API key — check quota and spend in Google AI Studio (Usage / Rate limits) for the key's project.",
+            "live_check": False,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Large / very large class, model-dependent",
         "failover": "Eligible (quota/rate-limit/unavailable switch)",
         "notes": "Chat, image, video and speech use separate models — "
@@ -481,6 +476,13 @@ PROVIDER_CAPABILITIES = {
             "Tool/function calling: yes",
             "Streaming: yes",
         ],
+        "credit": {
+            "free_tier": "No free tier and no signup credit: new API accounts are prepaid from the first call (minimum $5 credit purchase). The 'Free' usage tier is only a rate/spend ceiling, not money in the account.",
+            "credit_available": "Prepaid credit balance, bought in the OpenAI platform Billing page (credits expire after 1 year). Exception: a linked ChatGPT Pro/Business subscription can claim monthly API credits for an API org you own.",
+            "usage": "Balance/usage is not readable with a normal project API key — see platform.openai.com Billing/Usage (the Usage/Admin APIs need an Admin key, which Agent Bench does not ask for).",
+            "live_check": False,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Large class, model-dependent",
         "failover": "Eligible (quota/rate-limit/unavailable switch)",
         "notes": "Model list fetch is filtered to GPT/o-series chat "
@@ -504,6 +506,13 @@ PROVIDER_CAPABILITIES = {
             "Tool/function calling: yes, native format",
             "Streaming: yes",
         ],
+        "credit": {
+            "free_tier": "No free tier, self-serve trial, or signup credit (Anthropic pricing FAQ).",
+            "credit_available": "Prepaid usage credits, minimum $5 purchase in the Claude Console (expire after 1 year). Exception: Claude Max/Ultra/Team plans include claimable monthly API credits.",
+            "usage": "Balance is not readable with a normal API key — see the Claude Console Billing/Usage pages (usage/cost Admin APIs need an Admin key, which Agent Bench does not ask for).",
+            "live_check": False,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Large / very large class, model-dependent",
         "failover": "Eligible (quota/rate-limit/unavailable switch)",
         "notes": "Strong long-document/coding slot. Choosing Claude as "
@@ -530,6 +539,13 @@ PROVIDER_CAPABILITIES = {
             "supports it",
             "Streaming: yes",
         ],
+        "credit": {
+            "free_tier": "Free models (ids ending :free, or openrouter/free): 20 requests/min and 50 requests/day; buying 10+ credits lifetime raises the free-model cap to 1,000/day. Paid models draw on prepaid credits (1 credit = $1).",
+            "credit_available": "Live check available with your key: key usage (today/week/month), per-key limit and remaining, free-tier flag; account total credits/usage when the key is a management/admin key.",
+            "usage": "Use 'Check credit / usage' below, or openrouter.ai Credits/Keys pages.",
+            "live_check": True,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Entirely model-dependent (set by the routed model)",
         "failover": "Eligible as one slot (quota/rate-limit/unavailable "
                     "switch); routing inside OpenRouter is separate",
@@ -555,32 +571,18 @@ PROVIDER_CAPABILITIES = {
             "Tool/function calling: model-dependent",
             "Streaming: yes",
         ],
+        "credit": {
+            "free_tier": "No published free tier or signup grant — the API is prepaid per token. Any promotional 'granted balance' on your account is spent before topped-up money.",
+            "credit_available": "Live check available with your key: granted (free) balance, topped-up balance and total balance, per currency.",
+            "usage": "Use 'Check credit / usage' below, or the DeepSeek platform Billing/Usage pages.",
+            "live_check": True,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Large class, model-dependent",
         "failover": "Eligible (quota/rate-limit/unavailable switch)",
         "notes": "Reasoning variants may not accept every chat "
                  "parameter (e.g. temperature/tools) — errors are "
                  "reported plainly in Console and do not switch provider.",
-    },
-    "xai": {
-        "summary": "xAI Grok models via the OpenAI-compatible client.",
-        "hosting": "Cloud (xAI API)",
-        "api_key": "Required — XAI_API_KEY",
-        "base_url": "Pre-filled; XAI_BASE_URL override optional",
-        "used_in_agent_bench": [_CHAT],
-        "capabilities": [
-            "Chat/text: yes",
-            "Vision/image input: yes on vision-capable Grok models",
-            "Image generation: offered by xAI, not wired here",
-            "Video generation: not wired here",
-            "TTS/speech: not wired here",
-            "Embeddings: not used in Agent Bench",
-            "Tool/function calling: yes on capable models",
-            "Streaming: yes",
-        ],
-        "context": "Large class, model-dependent",
-        "failover": "Eligible (quota/rate-limit/unavailable switch)",
-        "notes": "Live-search features of the xAI API are not wired; "
-                 "Agent Bench internet search uses its own tools.",
     },
     "mistral": {
         "summary": "Mistral AI models (incl. vision-capable families) "
@@ -599,10 +601,17 @@ PROVIDER_CAPABILITIES = {
             "Tool/function calling: yes on capable models",
             "Streaming: yes",
         ],
+        "credit": {
+            "free_tier": "No free API tier any more (since Nov 2026): Free mode covers browser Vibe/Studio allowance only and API calls fail (402) until pay-as-you-go prepaid credits are enabled or a Pro/Max/Team plan with included API usage is active. The old Experiment free tier is gone.",
+            "credit_available": "Prepaid credits, or included monthly API usage on Pro/Max/Team plans (spent before prepaid credits).",
+            "usage": "No balance API readable with a normal API key — see Mistral Admin Panel > API > Usage / Rate limits and Billing.",
+            "live_check": False,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Large class, model-dependent",
         "failover": "Eligible (quota/rate-limit/unavailable switch)",
         "notes": "Some Mistral models are also downloadable for local "
-                 "use via Ollama/LM Studio — this slot is the hosted API.",
+                 "use via Ollama — this slot is the hosted API.",
     },
     "ollama": {
         "summary": "Local models served by Ollama on your own machine. "
@@ -625,6 +634,13 @@ PROVIDER_CAPABILITIES = {
             "Tool/function calling: model-dependent",
             "Streaming: yes",
         ],
+        "credit": {
+            "free_tier": "Free and local: no account, no credits, no usage metering. Cost is your own hardware/electricity and disk for pulled models.",
+            "credit_available": "No credit balance exists to check.",
+            "usage": "No usage billing; watch your own machine's CPU/GPU/RAM while it runs.",
+            "live_check": False,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Set by the model and Ollama runtime settings; "
                    "often smaller than cloud slots by default",
         "failover": "Opt-in only — joins when named in the failover "
@@ -633,57 +649,6 @@ PROVIDER_CAPABILITIES = {
         "notes": "Speed/quality depend on your hardware and model size. "
                  "The model must be pulled first (ollama pull <model>); "
                  "↻ Models lists what is installed.",
-    },
-    "together": {
-        "summary": "Together AI: hosted open-weight models via the "
-                   "OpenAI-compatible client.",
-        "hosting": "Cloud (Together AI API)",
-        "api_key": "Required — TOGETHER_API_KEY",
-        "base_url": "Pre-filled; TOGETHER_BASE_URL override optional",
-        "used_in_agent_bench": [_CHAT],
-        "capabilities": [
-            "Chat/text: yes, many open-weight model families",
-            "Vision/image input: only vision-capable models",
-            "Image generation: offered on the platform, not wired here",
-            "Video generation: not wired here",
-            "TTS/speech: not wired here",
-            "Embeddings: offered on the platform, not used here",
-            "Tool/function calling: model-dependent",
-            "Streaming: yes",
-        ],
-        "context": "Model-dependent (open-weight model chosen)",
-        "failover": "Eligible (quota/rate-limit/unavailable switch)",
-        "notes": "Model ids are namespaced (e.g. "
-                 "meta-llama/Llama-3.3-70B-Instruct-Turbo, the preset).",
-    },
-    "lmstudio": {
-        "summary": "Local models served by LM Studio's OpenAI-compatible "
-                   "server on your own machine. No key.",
-        "hosting": "Local (your machine / LAN)",
-        "api_key": "None — local server",
-        "base_url": "LM_STUDIO_BASE_URL, default "
-                    "http://host.docker.internal:1234/v1 (host from Docker)",
-        "used_in_agent_bench": [
-            _CHAT,
-            "Live model list from the local server (loaded models)",
-        ],
-        "capabilities": [
-            "Chat/text: yes, whichever model is loaded",
-            "Vision/image input: only vision-capable loaded models",
-            "Image generation: no",
-            "Video generation: no",
-            "TTS/speech: no",
-            "Embeddings: LM Studio can serve embedding models, not "
-            "used here",
-            "Tool/function calling: model-dependent",
-            "Streaming: yes",
-        ],
-        "context": "Set by the loaded model and LM Studio settings",
-        "failover": "Opt-in only — joins when named in the failover "
-                    "order or active",
-        "notes": "Start LM Studio's local server and load a model first; "
-                 "the slot model must match the loaded model id "
-                 "(↻ Models lists it). No preset model — blank until set.",
     },
     "custom": {
         "summary": "Any OpenAI-compatible endpoint you point it at "
@@ -704,6 +669,13 @@ PROVIDER_CAPABILITIES = {
             "Tool/function calling: only if endpoint + model support it",
             "Streaming: attempted; endpoint must support SSE streaming",
         ],
+        "credit": {
+            "free_tier": "Depends entirely on the endpoint you point it at — Agent Bench cannot know its free tier.",
+            "credit_available": "No standard credit/balance API for OpenAI-compatible endpoints.",
+            "usage": "Check the endpoint provider's own dashboard/billing page.",
+            "live_check": False,
+            "checked": "Published terms checked Dec 2026; provider terms can change — the provider console is the source of truth.",
+        },
         "context": "Entirely endpoint/model-dependent",
         "failover": "Eligible once base URL + model are set "
                     "(quota/rate-limit/unavailable switch)",
@@ -715,7 +687,7 @@ PROVIDER_CAPABILITIES = {
 # Providers removed from Engine: named in an old saved config, .env, or
 # model profile they are ignored with a Console note, never a crash, and
 # their saved keys are dropped on the next Engine save (never echoed).
-REMOVED_ENGINE_PROVIDERS = ("groq", "azure")
+REMOVED_ENGINE_PROVIDERS = ("groq", "azure", "together", "xai", "lmstudio")
 _ENGINE_MIGRATION_NOTES = []
 
 VALID_PROVIDERS = tuple(PROVIDER_SLOTS)
@@ -962,9 +934,8 @@ if _removed_in_order:
     _ENGINE_MIGRATION_NOTES.append(
         "ENGINE_FAILOVER_ORDER named removed provider(s) "
         + ", ".join(sorted(set(_removed_in_order)))
-        + "; ignored (Groq and Azure OpenAI were removed from Engine).")
+        + "; ignored (removed from Engine).")
 ENGINE_CONFIG["keys"]["ollama"] = "ollama"  # local, no real key needed
-ENGINE_CONFIG["keys"]["lmstudio"] = "lm-studio"  # local, no real key needed
 if not ENGINE_CONFIG["keys"].get("genai") and clean_env("GOOGLE_API_KEY"):
     ENGINE_CONFIG["keys"]["genai"] = clean_env("GOOGLE_API_KEY")
 if not ENGINE_CONFIG["keys"].get("custom") and clean_env("CUSTOM_API_KEY"):
@@ -974,7 +945,7 @@ if clean_env("CUSTOM_AI_MODEL"):
 if ENGINE_CONFIG["provider"] not in VALID_PROVIDERS:
     _ENGINE_MIGRATION_NOTES.append(
         f"ENGINE_PROVIDER={ENGINE_CONFIG['provider']} is not an Engine "
-        f"provider any more (Groq and Azure OpenAI were removed); "
+        f"provider any more (it was removed from Engine); "
         f"falling back to genai. Set ENGINE_PROVIDER to one of: "
         + ", ".join(VALID_PROVIDERS) + ".")
     ENGINE_CONFIG["provider"] = "genai"
@@ -1053,7 +1024,7 @@ def _load_saved_engine_config():
         _ENGINE_MIGRATION_NOTES.append(
             "Saved Engine settings named removed provider(s) "
             + ", ".join(_gone_saved)
-            + " (Groq and Azure OpenAI were removed from Engine); "
+            + " (removed from Engine); "
               "their saved key/model/URL are ignored and dropped on "
               "the next Engine save. Azure Speech country voices "
               "(AZURE_SPEECH_KEY/REGION) are separate and unaffected.")
@@ -1063,7 +1034,7 @@ def _load_saved_engine_config():
         # Local slots are excluded: their preset model/URL exist whether
         # or not the local server runs (same opt-in rule as failover).
         for prov in VALID_PROVIDERS:
-            if prov in ("ollama", "lmstudio"):
+            if prov == "ollama":
                 continue
             if (ENGINE_CONFIG["models"].get(prov) or "").strip() and (
                     ENGINE_CONFIG["keys"].get(prov)
@@ -1101,7 +1072,7 @@ def _save_engine_config_file() -> bool:
                                 if k in VALID_PROVIDERS},
                        "keys": {k: v for k, v in ENGINE_CONFIG["keys"].items()
                                 if k in VALID_PROVIDERS
-                                and k not in ("ollama", "lmstudio") and v}}, f)
+                                and k != "ollama" and v}}, f)
         os.replace(tmp, ENGINE_CONFIG_PATH)
         try:
             os.chmod(ENGINE_CONFIG_PATH, 0o600)
@@ -2370,7 +2341,7 @@ def _provider_configured(prov: str) -> bool:
     slot = PROVIDER_SLOTS.get(prov)
     if not slot or not (ENGINE_CONFIG["models"].get(prov) or "").strip():
         return False
-    if prov in ("ollama", "lmstudio"):
+    if prov == "ollama":
         return bool(ENGINE_CONFIG["urls"].get(prov))
     if prov == "custom":
         return bool(ENGINE_CONFIG["urls"].get(prov))
@@ -2384,7 +2355,7 @@ def _failover_configured(prov: str) -> bool:
     local server would mask the real quota error."""
     if not _provider_configured(prov):
         return False
-    if prov in ("ollama", "lmstudio"):
+    if prov == "ollama":
         return (prov in ENGINE_CONFIG.get("failover_order", [])
                 or prov == ENGINE_CONFIG.get("provider"))
     return True
@@ -5188,12 +5159,12 @@ def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
     except Exception as e:
         log_console("MEDIA", f"Vision check unavailable ({e}).")
         return None
-    if len(candidates) > 1 and not api_key and provider not in ("ollama", "lmstudio", "custom"):
+    if len(candidates) > 1 and not api_key and provider not in ("ollama", "custom"):
         candidates = candidates[1:]
     for cand in candidates[:3]:
         prov, mdl = cand["provider"], cand["model"]
         key, url = cand["api_key"], cand["base_url"]
-        if not mdl or (not key and prov not in ("ollama", "lmstudio", "custom")):
+        if not mdl or (not key and prov not in ("ollama", "custom")):
             continue
         try:
             if prov == "genai":
@@ -6221,7 +6192,7 @@ def _run_actual_video_job(job_id: str):
 
 
 def _openai_compat_client(provider, api_key, base_url):
-    """OpenAI / OpenAI-compatible / Ollama / LM Studio chat client."""
+    """OpenAI / OpenAI-compatible / Ollama chat client."""
     url = (base_url or "").rstrip("/")
     if provider == "ollama" and url and not url.endswith("/v1"):
         url = f"{url}/v1"
@@ -6234,7 +6205,7 @@ def _engine_slots_status():
     slots = []
     for prov, slot in PROVIDER_SLOTS.items():
         env_key = slot["env_key"]
-        if prov in ("ollama", "lmstudio"):
+        if prov == "ollama":
             has_key, source = True, "local"
         elif env_key and clean_env(env_key):
             has_key, source = True, "env"
@@ -7495,7 +7466,7 @@ def resolve_engine(agent: dict):
                     "ENGINE",
                     f"Model profile '{prof_name}' names provider "
                     f"'{provider}', which is not an Engine provider "
-                    "(Groq and Azure OpenAI were removed); using the "
+                    "(removed from Engine); using the "
                     f"global Engine provider {ENGINE_CONFIG['provider']}.")
                 provider = ENGINE_CONFIG["provider"]
                 model = (ENGINE_CONFIG["models"].get(provider)
@@ -12283,8 +12254,7 @@ def api_set_engine(req: EngineReq):
     ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(p, "")
     ENGINE_CONFIG["temperature"] = max(0.0, min(2.0, float(req.temperature)))
     if req.clear_key:
-        ENGINE_CONFIG["keys"][p] = {"ollama": "ollama",
-                                    "lmstudio": "lm-studio"}.get(p, "")
+        ENGINE_CONFIG["keys"][p] = "ollama" if p == "ollama" else ""
     elif req.api_key.strip():
         ENGINE_CONFIG["keys"][p] = req.api_key.strip()
     persisted = _save_engine_config_file()
@@ -12369,6 +12339,108 @@ def api_list_models(req: ModelsReq):
                 "error_kind": _kind}
 
 
+
+# --- Engine credit / free-tier / usage check ------------------------------
+# Static published terms live in PROVIDER_CAPABILITIES[*]["credit"]. Only
+# OpenRouter and DeepSeek expose a balance/usage read with the normal API
+# key; the rest honestly report dashboard-only (never invent a balance).
+def _fmt_usd(v):
+    try:
+        return f"${float(v):,.4f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return str(v)
+
+
+@app.post("/api/engine/credit")
+def api_engine_credit(req: ModelsReq):
+    p = req.provider.strip().lower()
+    if p not in VALID_PROVIDERS:
+        return JSONResponse(status_code=400, content={
+            "error": f"Unknown provider '{req.provider}'. Choose one of: "
+                     + ", ".join(VALID_PROVIDERS) + "."})
+    credit = PROVIDER_CAPABILITIES.get(p, {}).get("credit", {})
+    base = {"provider": p, "credit": credit, "live": False, "lines": []}
+    if not credit.get("live_check"):
+        base["note"] = ("No live balance check with a normal API key for "
+                        "this provider — see the free-tier / credit / "
+                        "usage notes in Capability details.")
+        return base
+    key = req.api_key.strip() or ENGINE_CONFIG["keys"].get(p, "")
+    if not key:
+        return {**base, "error": f"Enter/save a {PROVIDER_LABELS.get(p, p)} "
+                                 "API key first, then check credit."}
+    url = (req.base_url.strip() or ENGINE_CONFIG["urls"].get(p, "")
+           or PROVIDER_SLOTS[p]["default_url"]).rstrip("/")
+    if not url.startswith(("https://", "http://")):
+        return {**base, "error": "Base URL must start with https:// "
+                                 "(or http:// for a local endpoint)."}
+    headers = {"Authorization": f"Bearer {key}"}
+    lines = []
+    try:
+        if p == "openrouter":
+            r = httpx.get(f"{url}/key", headers=headers, timeout=10.0)
+            r.raise_for_status()
+            d = (r.json() or {}).get("data") or {}
+            lines.append(f"Key usage: {_fmt_usd(d.get('usage', 0))} total · "
+                         f"{_fmt_usd(d.get('usage_daily', 0))} today · "
+                         f"{_fmt_usd(d.get('usage_weekly', 0))} this week · "
+                         f"{_fmt_usd(d.get('usage_monthly', 0))} this month")
+            if d.get("limit") is not None:
+                lines.append(f"Per-key credit limit: {_fmt_usd(d['limit'])}"
+                             f" · remaining: {_fmt_usd(d.get('limit_remaining'))}")
+            else:
+                lines.append("Per-key credit limit: none set on this key")
+            lines.append("Free tier account: "
+                         + ("yes" if d.get("is_free_tier") else "no"))
+            fm = d.get("free_model_daily_requests")
+            if isinstance(fm, dict) and fm:
+                lines.append("Free-model requests today: "
+                             + ", ".join(f"{k}={v}" for k, v in fm.items()))
+            # Account balance needs a management/admin key; a 403 here is
+            # expected for a normal key and is reported, not hidden.
+            try:
+                rc = httpx.get(f"{url}/credits", headers=headers, timeout=10.0)
+                if rc.status_code == 200:
+                    cd = (rc.json() or {}).get("data") or {}
+                    total = float(cd.get("total_credits") or 0)
+                    used = float(cd.get("total_usage") or 0)
+                    lines.append(f"Account credits: {_fmt_usd(total - used)} "
+                                 f"available ({_fmt_usd(total)} bought, "
+                                 f"{_fmt_usd(used)} used)")
+                else:
+                    lines.append("Account credit balance: not readable with "
+                                 "this key (needs an OpenRouter management/"
+                                 "admin key) — see openrouter.ai Credits.")
+            except Exception:
+                lines.append("Account credit balance: check failed — see "
+                             "openrouter.ai Credits.")
+        elif p == "deepseek":
+            root_url = url[:-3] if url.endswith("/v1") else url
+            r = httpx.get(f"{root_url}/user/balance", headers=headers,
+                          timeout=10.0)
+            r.raise_for_status()
+            body = r.json() or {}
+            lines.append("API available: "
+                         + ("yes" if body.get("is_available") else
+                            "no (balance exhausted or unavailable)"))
+            for info in body.get("balance_infos") or []:
+                cur = info.get("currency") or ""
+                lines.append(
+                    f"Balance ({cur}): total {info.get('total_balance')} · "
+                    f"granted/free {info.get('granted_balance')} · "
+                    f"topped-up {info.get('topped_up_balance')}")
+            if not (body.get("balance_infos")):
+                lines.append("No balance records returned for this account.")
+    except Exception as e:
+        _kind, _msg = format_provider_error(e, p, "")
+        log_console("ENGINE", _redact_secrets(
+            f"Credit check failed for {p}: {e}"))
+        return {**base, "error": _msg if _kind else
+                _redact_secrets(f"Credit check failed: {e}")}
+    log_console("ENGINE", f"Credit/usage checked for {p} (live)")
+    return {**base, "live": True, "lines": lines}
+
+
 # --- Story hooks (Engine/failover LLM + country-voice TTS) -----------------
 def _story_llm_call(prompt: str, images: list = None) -> str:
     """Story text via the configured Engine providers with the same
@@ -12380,7 +12452,7 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
     exact all-out wording is Chat-only), else 'provider_error: ...'."""
     provider, model, temp, base_url, api_key = resolve_engine(get_agent("default"))
     candidates = _failover_candidates(provider, model, temp, base_url, api_key)
-    keyless = ("ollama", "lmstudio", "custom")
+    keyless = ("ollama", "custom")
     if len(candidates) > 1 and not api_key and provider not in keyless:
         candidates = candidates[1:]
     candidates = [c for c in candidates if c["model"]
