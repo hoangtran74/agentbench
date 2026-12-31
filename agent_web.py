@@ -725,6 +725,163 @@ PROVIDER_CAPABILITIES = {
                  "as plain provider errors in Console.",
     },
 }
+
+# Preview-parity Engine card layout metadata: summary chips (kind / cost /
+# speed + credit chip), the Capability-details grid (best for / API style /
+# context / speed / cost / privacy), Chat/Reasoning/Coding/Vision/Tool-use
+# ratings, the per-model cost guide (relative tier + terms + one-tap
+# example model id) and the vendor source link -- the same layout/style
+# the hosted preview Engine cards show. Ratings are honest classes, not
+# benchmarks: aggregator/local/custom providers are model-dependent.
+PROVIDER_CAPABILITY_LAYOUT = {
+    "genai": {
+        "chips": ["☁️ Cloud", "🎁 Free tier", "⚡ Fast"],
+        "credit_chip": "🎁 Free tier available",
+        "best_for": "All-round chat plus the only wired image, video "
+                    "(Omni) and speech-fallback routes",
+        "api_style": "Native Google GenAI SDK",
+        "speed": "Fast (Flash/Lite models fastest)",
+        "cost": "Free tier for selected models; paid per-token beyond it",
+        "privacy": "Cloud — prompts leave your machine to Google",
+        "ratings": {"Chat": "Strong", "Reasoning": "Strong",
+                    "Coding": "Strong", "Vision": "Strong",
+                    "Tool use": "Strong"},
+        "source_label": "Google AI Studio — pricing & rate limits",
+        "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+        "model_guide": [
+            {"icon": "🎁", "tier": "Free tier",
+             "family": "Flash / Flash-Lite chat models",
+             "terms": "Free within per-project quotas; paid $0.25–$1.50 "
+                      "in / $1.50–$7.50 out per 1M tokens by model.",
+             "example": "gemini-3.5-flash-lite"},
+            {"icon": "🎁", "tier": "Free tier",
+             "family": "Speech (TTS) models",
+             "terms": "Free tier; paid from $0.50/$6 per 1M tokens "
+                      "(about $0.009/min).",
+             "example": "gemini-3.8-flash-lite-tts"},
+            {"icon": "$", "tier": "Paid only",
+             "family": "Image generation models",
+             "terms": "About $0.0336 per 1K image; no free tier.",
+             "example": "gemini-3.1-flash-lite-image"},
+            {"icon": "$$$", "tier": "Paid only",
+             "family": "Video — Gemini Omni 1.2 Flash",
+             "terms": "About $0.023/s 360p, $0.07/s 720p, $0.104/s "
+                      "1080p, $0.209/s 4K; no free tier.",
+             "example": "gemini-omni-1.2-flash"},
+        ],
+    },
+    "claude": {
+        "chips": ["☁️ Cloud", "💲 Paid — no free tier", "⚡ Fast"],
+        "credit_chip": "💲 No free API usage",
+        "best_for": "Coding, long documents and careful reasoning",
+        "api_style": "Native Anthropic SDK",
+        "speed": "Fast (Haiku fastest, Fable slowest)",
+        "cost": "Paid only — prepaid credits, minimum $5",
+        "privacy": "Cloud — prompts leave your machine to Anthropic",
+        "ratings": {"Chat": "Strong", "Reasoning": "Strong",
+                    "Coding": "Strong", "Vision": "Strong",
+                    "Tool use": "Strong"},
+        "source_label": "Anthropic — Claude pricing",
+        "source_url": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+        "model_guide": [
+            {"icon": "$", "tier": "Paid",
+             "family": "Haiku — fastest/cheapest",
+             "terms": "$0.10/$0.50 per 1M tokens up to 100K-token "
+                      "prompts, then $0.50/$2.50.",
+             "example": "claude-haiku-5-5"},
+            {"icon": "$$", "tier": "Paid",
+             "family": "Sonnet — balanced default",
+             "terms": "$2 in / $10 out per 1M tokens.",
+             "example": "claude-sonnet-5-6"},
+            {"icon": "$$$", "tier": "Paid",
+             "family": "Opus — hardest tasks",
+             "terms": "$4 in / $20 out per 1M tokens.",
+             "example": "claude-opus-5-6"},
+            {"icon": "$$$", "tier": "Paid",
+             "family": "Fable — premium",
+             "terms": "$8 in / $40 out per 1M tokens.",
+             "example": "claude-fable-5-2"},
+        ],
+    },
+    "openrouter": {
+        "chips": ["☁️ Cloud aggregator", "🆓 Free models",
+                  "⚡ Varies by model"],
+        "credit_chip": "🆓 Free models · live balance check",
+        "best_for": "One key reaching many vendors' models, incl. free ones",
+        "api_style": "OpenAI-compatible (vendor/model ids)",
+        "speed": "Varies by routed model/provider",
+        "cost": ":free models $0 within caps; paid models draw credits",
+        "privacy": "Cloud — routed to the model's third-party provider",
+        "ratings": {"Chat": "Model-dependent",
+                    "Reasoning": "Model-dependent",
+                    "Coding": "Model-dependent",
+                    "Vision": "Model-dependent",
+                    "Tool use": "Model-dependent"},
+        "source_label": "OpenRouter — model catalogue & pricing",
+        "source_url": "https://openrouter.ai/models",
+        "model_guide": [
+            {"icon": "🆓", "tier": "Free",
+             "family": ":free models / openrouter/free router",
+             "terms": "$0 — 20 requests/min, 50/day (1,000/day after "
+                      "buying 10+ credits lifetime).",
+             "example": "openrouter/free"},
+            {"icon": "💲", "tier": "Varies",
+             "family": "Paid routed models",
+             "terms": "Prepaid credits (1 credit = $1); price follows "
+                      "the routed model — check its model page.",
+             "example": ""},
+        ],
+    },
+    "ollama": {
+        "chips": ["🏠 Local", "🆓 Free", "🖥️ Hardware-dependent"],
+        "credit_chip": "🏠 Free — no credits/metering",
+        "best_for": "Private/offline chat on your own machine, no key",
+        "api_style": "Ollama local server (OpenAI-compatible chat)",
+        "speed": "Hardware-dependent (your CPU/GPU and model size)",
+        "cost": "Free — your hardware/electricity only",
+        "privacy": "Local — prompts stay on your machine/LAN",
+        "ratings": {"Chat": "Good", "Reasoning": "Model-dependent",
+                    "Coding": "Model-dependent",
+                    "Vision": "Model-dependent",
+                    "Tool use": "Model-dependent"},
+        "source_label": "Ollama — model library",
+        "source_url": "https://ollama.com/library",
+        "model_guide": [
+            {"icon": "🏠", "tier": "Local — free",
+             "family": "Pulled local models (pull first)",
+             "terms": "No account, credits or metering; disk/RAM/VRAM "
+                      "are yours. ↻ Models lists what is installed.",
+             "example": "qwen3.5:4b"},
+        ],
+    },
+    "custom": {
+        "chips": ["🔌 Your endpoint", "❓ Cost varies",
+                  "⚡ Endpoint-dependent"],
+        "credit_chip": "❓ Endpoint-dependent",
+        "best_for": "Any OpenAI-compatible endpoint you run or rent",
+        "api_style": "OpenAI-compatible (your base URL)",
+        "speed": "Endpoint/model-dependent",
+        "cost": "Depends entirely on your endpoint",
+        "privacy": "Wherever your endpoint runs — check its operator",
+        "ratings": {"Chat": "Model-dependent",
+                    "Reasoning": "Model-dependent",
+                    "Coding": "Model-dependent",
+                    "Vision": "Model-dependent",
+                    "Tool use": "Model-dependent"},
+        "source_label": "",
+        "source_url": "",
+        "model_guide": [
+            {"icon": "💲", "tier": "Varies",
+             "family": "Endpoint-defined models",
+             "terms": "Agent Bench cannot know this endpoint's pricing "
+                      "or free tier — check its provider dashboard.",
+             "example": ""},
+        ],
+    },
+}
+for _prov, _layout in PROVIDER_CAPABILITY_LAYOUT.items():
+    PROVIDER_CAPABILITIES.setdefault(_prov, {}).update(_layout)
+
 def model_cost_info(provider, model):
     """Cost / free-tier badge for one model in one Engine slot.
 

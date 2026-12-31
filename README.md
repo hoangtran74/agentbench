@@ -145,7 +145,9 @@ apps/<project>/
 The Engine tab has **5 slots**, each with its own
 API key (masked, never shown again), model, and base URL. **Apply & make
 active** on a slot saves it and makes it the provider Chat/Director use;
-each slot's **Model selection** dropdown lists preset models immediately
+each slot card shows preview-style summary chips (kind / cost / speed +
+credit chip), its **Select a model** dropdown (above the Model field)
+lists preset models immediately
 (with cost icons, no key or fetch needed) and **↻ Models** merges that
 provider's live model list into the same dropdown (a failed fetch keeps
 the preset list and names the problem beside it); **Clear key**
@@ -173,8 +175,13 @@ and are unaffected.)
 
 ### Provider capability details
 
-Every slot also has an expandable **Capability details** section in the
-Engine UI, served from the same server-side metadata
+Every slot also has an expandable **Capability details** panel in the
+Engine UI — same layout/style as the hosted preview: rating pills
+(Chat / Reasoning / Coding / Vision / Tool use), a Best for / API style /
+Context / Speed / Cost / Privacy grid, detail bullets, the
+credit / free-tier section, a per-model **cost guide** (relative tier +
+terms + one-tap example model id) and the vendor source link — served
+from the same server-side metadata
 (`PROVIDER_CAPABILITIES` in `agent_web.py`) this table mirrors. Common to
 every slot: Chat / Director / Story / prompt-refine text with streaming
 chat replies, image attachments sent as vision input, and tool/function

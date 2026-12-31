@@ -60,6 +60,37 @@
         .badge-ok { background: #23863633; color: #3fb950; border: 1px solid #238636; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
         .badge-warn { background: #da363333; color: #f85149; border: 1px solid #da3633; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
 
+        /* Engine capability layout/style -- same as the hosted preview:
+           summary chips on the card, Capability details as a styled
+           expandable panel with a label/value grid, rating pills, a
+           credit/free-tier section and a per-model cost guide. */
+        .eng-slot { border: 1px solid #30363d; border-radius: 12px; padding: 14px; background: #0d1117; }
+        .eng-slot.active { border-color: #3fb950; }
+        .eng-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+        .eng-chip { background: #1f6feb22; color: #79c0ff; border: 1px solid #1f6feb66; padding: 2px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+        .eng-chip.credit { background: #23863622; color: #3fb950; border-color: #23863666; }
+        .eng-cost-badge { display: inline-block; background: #21262d; border: 1px solid #30363d; border-radius: 999px; padding: 3px 10px; font-size: 12px; margin-top: 2px; }
+        .eng-cap { margin-top: 12px; border: 1px solid #30363d; border-radius: 10px; background: #161b22; font-size: 13px; }
+        .eng-cap > summary { cursor: pointer; padding: 10px 12px; font-weight: 600; list-style: none; }
+        .eng-cap > summary::-webkit-details-marker { display: none; }
+        .eng-cap > summary::before { content: "▸ "; color: #8b949e; }
+        .eng-cap[open] > summary::before { content: "▾ "; }
+        .eng-cap-body { padding: 0 12px 12px; }
+        .eng-cap-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; }
+        .eng-cap-grid dt { color: #8b949e; font-weight: 600; white-space: nowrap; }
+        .eng-cap-grid dd { margin: 0; }
+        .eng-ratings { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+        .eng-rating { background: #21262d; border: 1px solid #30363d; border-radius: 999px; padding: 2px 9px; font-size: 12px; }
+        .eng-rating b { color: #79c0ff; }
+        .eng-cap h5 { margin: 12px 0 4px; font-size: 13px; }
+        .eng-cap ul { margin: 4px 0 8px; padding-left: 18px; }
+        .eng-guide-row { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid #21262d; }
+        .eng-guide-icon { min-width: 34px; text-align: center; background: #21262d; border: 1px solid #30363d; border-radius: 999px; padding: 1px 6px; font-size: 12px; white-space: nowrap; }
+        .eng-guide-pick { background: none; border: none; color: #58a6ff; cursor: pointer; padding: 0; font-size: 12px; font-family: monospace; text-align: left; }
+        .eng-guide-pick:hover { text-decoration: underline; }
+        .eng-source { font-size: 12px; color: #8b949e; margin-top: 10px; }
+        .eng-source a { color: #58a6ff; }
+
         .approval-card { background: #0d1117; border: 1px solid #d29922; border-radius: 8px; padding: 12px 14px; margin-top: 14px; }
         .approval-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
         .approval-preview { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; font-family: monospace; font-size: 12px; max-height: 150px; overflow-y: auto; white-space: pre-wrap; color: #8b949e; margin-bottom: 10px; }
@@ -2068,7 +2099,7 @@ input,select,textarea{max-width:100%}
                     <p id="engLocalFallbackStatus" style="margin:8px 0 0; font-size:13px;"></p>
                 </div>
                 <p style="margin:12px 0 0; font-size:13px; opacity:.85;">🎙️ Local voice runners (Media Studio → Audio): ZipVoice cloning needs <code>ZIPVOICE_RUNNER_CMD</code> + <code>ZIPVOICE_MODEL_DIR</code> (or <code>ZIPVOICE_MODEL_URL</code> + <code>ZIPVOICE_MODEL_SHA256</code>); Maya1 voice design needs <code>MAYA1_RUNNER_CMD</code> + <code>MAYA1_MODEL_DIR</code> (or <code>MAYA1_MODEL_URL</code> + <code>MAYA1_MODEL_SHA256</code>) in <code>.env</code> beside <code>docker-compose.yml</code>, then recreate. A user-placed <code>workspace/apps/media_studio/tools/zipvoice_runner.py</code> / <code>maya1_runner.py</code> (request/result JSON contract) is auto-configured. Unconfigured = plain 503, never a substitute voice.</p>
-                <div id="engSlots" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; margin-top:14px;"></div>
+                <div id="engSlots" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr)); gap:12px; margin-top:14px;"></div>
                 <p id="engStatus" style="min-height:1.2em; margin:10px 0 0; font-size:13px;"></p>
                 <details style="margin-top:14px;">
                     <summary style="cursor:pointer; font-size:13px;">Config files: what <code>.env</code> and <code>engine_config.json</code> look like</summary>
@@ -8290,33 +8321,78 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         // Capability details come from the server's PROVIDER_CAPABILITIES
         // metadata (one structured place; README mirrors it), so the UI
         // never hard-codes provider claims.
+        // Summary chips on the card (kind / cost / speed + credit),
+        // same as the preview Engine cards.
+        function engineCapabilityChips(slot) {
+            const c = slot.capabilities || {};
+            const chips = (c.chips || []).map(x =>
+                `<span class="eng-chip">${escapeHtml(x)}</span>`).join('');
+            const credit = c.credit_chip
+                ? `<span class="eng-chip credit">${escapeHtml(c.credit_chip)}</span>` : '';
+            return (chips || credit)
+                ? `<div class="eng-chips">${chips}${credit}</div>` : '';
+        }
+        function pickEngineModel(provider, model) {
+            const input = document.getElementById('engModel-' + provider);
+            if (!input || !model) return;
+            input.value = model;
+            updateEngineModelCost(provider);
+        }
         function engineCapabilityDetails(slot) {
             const c = slot.capabilities || {};
             if (!c.summary) return '';
-            const list = items => '<ul style="margin:4px 0 8px; padding-left:18px;">' +
+            const list = items => '<ul>' +
                 (items || []).map(x => `<li>${escapeHtml(x)}</li>`).join('') + '</ul>';
-            const row = (k, v) => v ? `<div><b>${k}:</b> ${escapeHtml(v)}</div>` : '';
-            return `<details style="margin-top:10px; font-size:13px;">
-                        <summary style="cursor:pointer;"><b>Capability details</b></summary>
-                        <div style="margin-top:8px;">
+            const gridRow = (k, v) => v
+                ? `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>` : '';
+            const ratings = c.ratings ? `<div class="eng-ratings">` +
+                Object.entries(c.ratings).map(([k, v]) =>
+                    `<span class="eng-rating">${escapeHtml(k)}: <b>${escapeHtml(v)}</b></span>`).join('') +
+                `</div>` : '';
+            const guide = (c.model_guide || []).length
+                ? `<h5>💲 Model cost guide</h5>` + c.model_guide.map(g => `
+                    <div class="eng-guide-row">
+                        <span class="eng-guide-icon">${escapeHtml(g.icon)}</span>
+                        <div><b>${escapeHtml(g.tier)}</b> — ${escapeHtml(g.family)}<br>
+                        <span style="opacity:.85;">${escapeHtml(g.terms)}</span>
+                        ${g.example ? `<br><button type="button" class="eng-guide-pick" title="Use this model" onclick="pickEngineModel('${slot.id}', '${escapeHtml(g.example)}')">${escapeHtml(g.example)}</button>` : ''}
+                        </div>
+                    </div>`).join('') : '';
+            const source = c.source_url
+                ? `<div class="eng-source">Source: <a href="${escapeHtml(c.source_url)}" target="_blank" rel="noopener">${escapeHtml(c.source_label || c.source_url)}</a> (vendor-checked 2026-12-30; terms can change)</div>` : '';
+            return `<details class="eng-cap">
+                        <summary>Capability details</summary>
+                        <div class="eng-cap-body">
                             <p style="margin:0 0 8px;">${escapeHtml(c.summary)}</p>
-                            ${row('Hosting', c.hosting)}
-                            ${row('API key', c.api_key)}
-                            ${row('Base URL', c.base_url)}
-                            <div style="margin-top:8px;"><b>Used in Agent Bench for:</b></div>
+                            ${ratings}
+                            <dl class="eng-cap-grid">
+                                ${gridRow('Best for', c.best_for)}
+                                ${gridRow('API style', c.api_style)}
+                                ${gridRow('Context', c.context)}
+                                ${gridRow('Speed', c.speed)}
+                                ${gridRow('Cost', c.cost)}
+                                ${gridRow('Privacy', c.privacy)}
+                                ${gridRow('Hosting', c.hosting)}
+                                ${gridRow('API key', c.api_key)}
+                                ${gridRow('Base URL', c.base_url)}
+                                ${gridRow('Auto-failover', c.failover)}
+                                ${gridRow('Notes / limits', c.notes)}
+                            </dl>
+                            <h5>Used in Agent Bench for</h5>
                             ${list(c.used_in_agent_bench)}
-                            <div><b>Capabilities:</b></div>
+                            <h5>Capabilities</h5>
                             ${list(c.capabilities)}
-                            ${row('Context size', c.context)}
-                            ${row('Auto-failover', c.failover)}
-                            ${row('Notes / limits', c.notes)}
-                            ${c.credit ? `<div style="margin-top:8px;"><b>💳 Credit / free tier / usage:</b></div>
-                            ${row('Free tier', c.credit.free_tier)}
-                            ${row('Credit available', c.credit.credit_available)}
-                            ${row('Usage', c.credit.usage)}
-                            ${row('', c.credit.checked)}
+                            ${c.credit ? `<h5>💳 Credit / free tier / usage</h5>
+                            <dl class="eng-cap-grid">
+                                ${gridRow('Free tier', c.credit.free_tier)}
+                                ${gridRow('Credit available', c.credit.credit_available)}
+                                ${gridRow('Usage', c.credit.usage)}
+                            </dl>
+                            <div style="opacity:.8;">${escapeHtml(c.credit.checked || '')}</div>
                             ${c.credit.live_check ? `<button type="button" class="secondary" style="margin-top:6px;" onclick="checkEngineCredit('${slot.id}')">💳 Check credit / usage</button>
                             <div id="engCredit-${slot.id}" style="margin-top:6px;"></div>` : ''}` : ''}
+                            ${guide}
+                            ${source}
                         </div>
                     </details>`;
         }
@@ -8389,7 +8465,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function engineModelCostHtml(provider, model, serverCost) {
             const c = serverCost || engineModelCost(provider, model);
-            return `<span title="${escapeHtml(c.detail || '')}">${escapeHtml(c.icon)} <b>${escapeHtml(c.label)}</b></span>` +
+            return `<span class="eng-cost-badge" title="${escapeHtml(c.detail || '')}">${escapeHtml(c.icon)} <b>${escapeHtml(c.label)}</b></span>` +
                 (c.detail ? ` <span style="opacity:.8;">— ${escapeHtml(c.detail)}</span>` : '');
         }
         function updateEngineModelCost(provider) {
@@ -8429,26 +8505,27 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const wrap = document.getElementById('engSlots');
             const slots = engineState.providers || [];
             wrap.innerHTML = slots.map(slot => `
-                <div style="border:1px solid ${slot.active ? '#3fb950' : '#30363d'}; border-radius:10px; padding:12px;">
+                <div class="eng-slot${slot.active ? ' active' : ''}">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                         <b>${escapeHtml(slot.label)}</b>
                         ${slot.active ? '<span class="badge-ok">● Active</span>' : ''}
                     </div>
+                    ${engineCapabilityChips(slot)}
                     <div style="margin:6px 0;">${engineSlotBadge(slot)}
                         ${slot.cooling_down ? '<span class="badge-warn">⏳ Cooling down (usage limit)</span>' : ''}
                         ${slot.env_key ? `<span style="font-size:12px; opacity:.75;">.env: <code>${escapeHtml(slot.env_key)}</code></span>` : ''}
                     </div>
-                    <label>Model</label>
-                    <input id="engModel-${slot.id}" value="${escapeHtml(slot.model || '')}"
-                           placeholder="${escapeHtml(slot.default_model || 'model name')}"
-                           oninput="updateEngineModelCost('${slot.id}')">
-                    <div id="engModelCost-${slot.id}" style="font-size:12px; margin-top:4px;">${engineModelCostHtml(slot.id, slot.model || slot.default_model, slot.model_cost)}</div>
-                    <label>Model selection</label>
+                    <label>Select a model</label>
                     <select id="engModelSelect-${slot.id}" style="margin-top:6px;"
                             onchange="if (this.value) { document.getElementById('engModel-${slot.id}').value = this.value; updateEngineModelCost('${slot.id}'); }">
                         ${engineModelOptionsHtml(slot)}
                     </select>
                     <div id="engModelListStatus-${slot.id}" style="font-size:12px; margin-top:4px; opacity:.85;"></div>
+                    <label>Model</label>
+                    <input id="engModel-${slot.id}" value="${escapeHtml(slot.model || '')}"
+                           placeholder="${escapeHtml(slot.default_model || 'model name')}"
+                           oninput="updateEngineModelCost('${slot.id}')">
+                    <div id="engModelCost-${slot.id}" style="font-size:12px; margin-top:4px;">${engineModelCostHtml(slot.id, slot.model || slot.default_model, slot.model_cost)}</div>
                     <label>API Base URL</label>
                     <input id="engUrl-${slot.id}" value="${escapeHtml(slot.base_url || '')}"
                            placeholder="${escapeHtml(slot.default_url || 'https://your-endpoint.example/v1')}">
