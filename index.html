@@ -2061,14 +2061,18 @@ input,select,textarea{max-width:100%}
                     the workspace in <code>engine_config.json</code> (mode 0600).
                     Environment variables from <code>.env</code> win over saved values on restart.
                 </p>
-                <label>Temperature (0.0 - 1.0, applies to the active slot)</label>
+                <div style="margin-top:14px; border:1px solid #30363d; border-radius:10px; padding:12px;">
+                <label><b>🌡️ Temperature</b> (0.0 - 1.0, applies to the active slot; also on every engine card below)</label>
                 <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                    <input id="engTemp" type="number" step="0.1" min="0" max="1" style="max-width:160px;">
+                    <input id="engTemp" type="number" step="0.1" min="0" max="1" style="max-width:160px;"
+                           placeholder="Unset — provider default" oninput="syncEngineTemp('')">
                     <label style="display:flex; gap:6px; align-items:center; cursor:pointer; font-size:13px;">
                         <input id="engTempUnset" type="checkbox" style="width:auto;"
-                               onchange="document.getElementById('engTemp').disabled = this.checked;">
-                        Unset — use provider default (no temperature sent)
+                               onchange="syncEngineTemp('')">
+                        <b>Unset temperature</b> — use provider default (no temperature sent)
                     </label>
+                    <button type="button" class="secondary" onclick="document.getElementById('engTempUnset').checked=true; syncEngineTemp('');">Unset</button>
+                </div>
                 </div>
                 <div style="margin-top:14px; border:1px solid #30363d; border-radius:10px; padding:12px;">
                     <label style="display:flex; gap:8px; align-items:center; cursor:pointer;">
@@ -8410,6 +8414,20 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                            placeholder="${escapeHtml(slot.default_model || 'model name')}"
                            oninput="updateEngineModelCost('${slot.id}')">
                     <div id="engModelCost-${slot.id}" style="font-size:12px; margin-top:4px;">${engineModelCostHtml(slot.id, slot.model || slot.default_model, slot.model_cost)}</div>
+                    <label>🌡️ Temperature</label>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <input id="engTemp-${slot.id}" type="number" step="0.1" min="0" max="1" style="max-width:140px;"
+                               placeholder="Unset — provider default"
+                               value="${engineState.temperature === null || engineState.temperature === undefined ? '' : engineState.temperature}"
+                               ${engineState.temperature === null || engineState.temperature === undefined ? 'disabled' : ''}
+                               oninput="syncEngineTemp('${slot.id}')">
+                        <label style="display:flex; gap:6px; align-items:center; cursor:pointer; font-size:13px;">
+                            <input id="engTempUnset-${slot.id}" type="checkbox" style="width:auto;"
+                                   ${engineState.temperature === null || engineState.temperature === undefined ? 'checked' : ''}
+                                   onchange="syncEngineTemp('${slot.id}')">
+                            <b>Unset</b> — provider default, not sent
+                        </label>
+                    </div>
                     <label>API Base URL</label>
                     <input id="engUrl-${slot.id}" value="${escapeHtml(slot.base_url || '')}"
                            placeholder="${escapeHtml(slot.default_url || 'https://your-endpoint.example/v1')}">
@@ -8465,6 +8483,20 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     ((fo.cooling_down || []).length ? ' Cooling down: ' + fo.cooling_down.join(', ') + '.' : '') +
                     (fo.last_switch ? ' Last switch: ' + fo.last_switch.note + '.' : ' No provider switch yet.');
             }
+        }
+
+        function syncEngineTemp(source) {
+            const unsetEl = document.getElementById(source ? 'engTempUnset-' + source : 'engTempUnset');
+            const tempEl = document.getElementById(source ? 'engTemp-' + source : 'engTemp');
+            if (!unsetEl || !tempEl) return;
+            const unset = unsetEl.checked || tempEl.value === '';
+            if (tempEl.value === '') unsetEl.checked = true;
+            const value = unset ? '' : tempEl.value;
+            const apply = (t, u) => { if (t) { t.value = value; t.disabled = unset; t.placeholder = 'Unset — provider default'; } if (u) u.checked = unset; };
+            apply(document.getElementById('engTemp'), document.getElementById('engTempUnset'));
+            (engineState.providers || []).forEach(slot => apply(
+                document.getElementById('engTemp-' + slot.id),
+                document.getElementById('engTempUnset-' + slot.id)));
         }
 
         async function loadEngine() {
@@ -8596,8 +8628,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         provider,
                         base_url: document.getElementById('engUrl-' + provider).value,
                         model: document.getElementById('engModel-' + provider).value,
-                        temperature: document.getElementById('engTempUnset').checked ? null
-                            : parseFloat(document.getElementById('engTemp').value || 0.3),
+                        temperature: (document.getElementById('engTempUnset-' + provider) || document.getElementById('engTempUnset')).checked ? null
+                            : parseFloat((document.getElementById('engTemp-' + provider) || document.getElementById('engTemp')).value || 0.3),
                         api_key: clearKey || !keyEl ? '' : keyEl.value,
                         clear_key: !!clearKey,
                         failover_enabled: document.getElementById('engFailover').checked,
