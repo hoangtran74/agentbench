@@ -159,7 +159,7 @@ async def _owner_gate_middleware(request: _Request, call_next):
     # set, changing provider/base-url/key requires that token. Previously
     # POST /api/engine was unconditionally gated while the UI sent no token
     # and ignored the 403, so Apply silently did nothing.
-    if path in ("/api/engine", "/api/engine/models", "/api/engine/credit") and request.method == "POST":
+    if path in ("/api/engine", "/api/engine/models", "/api/engine/credit", "/api/engine/failover") and request.method == "POST":
         gated = bool(_owner_token_value())
     elif not gated and request.method in ("POST", "PUT", "DELETE", "PATCH"):
         if path in _OWNER_GATED_EXACT:
@@ -539,7 +539,8 @@ MODEL_PRICE_NOTES = {
 # GenAI, OpenAI-format for the rest) -- whether vision/tools work
 # depends on the model in the slot. Failover: quota / rate-limit /
 # temporarily-unavailable errors switch to the next configured slot
-# (Console-only note); bad-key/invalid/context errors never switch. Local
+# (Console-only note, answering provider stays active); invalid-request/
+# context errors never switch. Local
 # slot (Ollama) joins failover only when named in the failover
 # order or active, so a dead local server never masks a real quota error.
 _CHAT = ("Chat, Director, Story and prompt-refine text (streaming replies; "
@@ -2551,23 +2552,29 @@ def classify_provider_error(e):
     )
     if status == 402 or any(m in blob for m in quota_markers):
         return "quota"
-    # Blocked (Hoang 2026-12-30: auto-switch when the primary is
-    # blocked): 403 permission/forbidden, safety/content block, or a
-    # region/model-access block switches to the next configured
-    # provider instead of dead-ending. A plain 401 bad key and
-    # 400/404 invalid request/model still never switch.
+    # Blocked (Hoang 2026-12-30, matching the preview): 401/403
+    # auth/permission, suspended/revoked key, safety/content block, a
+    # region/model-access block, or the model being gone
+    # (404/deprecated/not found) switches to the next configured
+    # provider instead of dead-ending. A plain 400 invalid request
+    # and context-too-long (above) still never switch.
     blocked_markers = (
         "permission_denied", "permission denied", "forbidden",
         "access denied", "blocked", "safety", "content_filter",
         "content filter", "not available in your region",
         "region", "not authorized for this model",
         "model access", "organization has been disabled",
-        "account has been disabled", "suspended",
+        "account has been disabled", "suspended", "revoked",
+        "unauthorized", "authentication", "invalid api key",
+        "api key not valid", "incorrect api key", "invalid x-api-key",
+        "model not found", "no such model", "model_not_found",
+        "does not exist", "is deprecated", "model deprecated",
+        "has been deprecated", "not_found_error",
     )
-    if status == 403 or any(m in blob for m in blocked_markers):
+    if status in (401, 403, 404) or any(m in blob for m in blocked_markers):
         return "blocked"
-    if status in (400, 401, 404):
-        return None  # auth / invalid model / bad request: never switch
+    if status == 400:
+        return None  # invalid request: never switch
     unavailable_markers = (
         "unavailable", "high demand", "overloaded", "overloaded_error",
         "service unavailable", "temporarily unavailable", "server busy",
@@ -2634,7 +2641,7 @@ def format_provider_error(e, provider: str = "", model: str = ""):
 # user's failover order, default slot order), continuing until one
 # succeeds or all are exhausted. Quota/rate-limit, failure/
 # unavailable (5xx/timeout/overload) and blocked (403) errors switch —
-# auth, invalid-model and context-too-long errors are logged plainly.
+# invalid-request and context-too-long errors are logged plainly.
 # Every switch is logged to the Console only (never posted in chat, so
 # the avatar reads only the final answer) and shown as the last switch
 # in Engine. Exhausted providers cool down so
@@ -2645,7 +2652,7 @@ def format_provider_error(e, provider: str = "", model: str = ""):
 # (the final assistant answer, persisted in the session and read aloud
 # like any final answer). The detailed provider/switch/error record
 # stays Console-only; no provider names or errors are posted in chat.
-# Auth/invalid-model/context errors do not get this default.
+# Invalid-request/context errors do not get this default.
 _PROVIDER_COOLDOWN_UNTIL = {}
 _LAST_PROVIDER_SWITCH = None
 FAILOVER_KINDS = ("quota", "rate_limit", "unavailable", "blocked")
@@ -2733,7 +2740,7 @@ def _record_provider_switch(from_prov, from_model, to_prov, to_model, kind):
     global _LAST_PROVIDER_SWITCH
     reason = {"quota": "usage/quota limit", "rate_limit": "rate limit",
               "unavailable": "failure/temporary unavailability (5xx/timeout/high demand)",
-              "blocked": "block (403 permission/safety/region)",
+              "blocked": "block (401/403 auth/permission/safety/region or model gone)",
               "cooldown": "still cooling down after its usage limit"}.get(
                   kind, kind or "limit")
     from_label = PROVIDER_LABELS.get(from_prov, from_prov)
@@ -2748,17 +2755,86 @@ def _record_provider_switch(from_prov, from_model, to_prov, to_model, kind):
     return note
 
 
+def _failover_not_configured_reason(prov: str) -> str:
+    if _failover_configured(prov):
+        return ""
+    if prov == "ollama":
+        return "opt-in — name ollama in the failover order to join"
+    if prov == "custom" and not ENGINE_CONFIG["urls"].get(prov):
+        return "needs a base URL + model"
+    if not (ENGINE_CONFIG["models"].get(prov) or "").strip():
+        return "needs a model"
+    return "needs an API key"
+
+
+def _failover_chain() -> list:
+    """Preview-style failover chain: active first, then configured
+    slots in failover order, each with position/next/cooling state;
+    unconfigured slots follow with the plain reason they are out."""
+    active = ENGINE_CONFIG.get("provider", "")
+    ordered = [active] + [p for p in _failover_order() if p != active]
+    chain, position, next_provider = [], 0, None
+    for prov in ordered:
+        if prov not in VALID_PROVIDERS:
+            continue
+        configured = _failover_configured(prov) or prov == active
+        cooling = _provider_cooling_down(prov)
+        is_next = bool(configured and prov != active and not cooling
+                       and next_provider is None
+                       and ENGINE_CONFIG.get("failover_enabled", True))
+        if is_next:
+            next_provider = prov
+        if configured:
+            position += 1
+        chain.append({
+            "provider": prov,
+            "label": PROVIDER_LABELS.get(prov, prov),
+            "model": current_model(
+                prov, ENGINE_CONFIG["models"].get(prov, "")),
+            "active": prov == active,
+            "configured": configured,
+            "position": position if configured else None,
+            "is_next": is_next,
+            "cooling_down": cooling,
+            "reason": _failover_not_configured_reason(prov),
+        })
+    return chain
+
+
 def _failover_status() -> dict:
+    chain = _failover_chain()
     return {
         "enabled": bool(ENGINE_CONFIG.get("failover_enabled", True)),
         "order": _failover_order(),
-        "configured": [p for p in _failover_order() if _failover_configured(p)],
+        "configured": [c["provider"] for c in chain if c["configured"]],
+        "active_provider": ENGINE_CONFIG.get("provider", ""),
+        "next_provider": next(
+            (c["provider"] for c in chain if c["is_next"]), None),
+        "chain": chain,
         "cooldown_seconds": int(
             ENGINE_CONFIG.get("failover_cooldown_seconds", 300) or 0),
         "cooling_down": [p for p in VALID_PROVIDERS
                          if _provider_cooling_down(p)],
         "last_switch": _LAST_PROVIDER_SWITCH,
     }
+
+
+def _keep_switched_provider_active(prov: str, model: str = ""):
+    """Preview parity: a provider that answered after an auto-switch
+    stays active for the next request (persisted; .env still wins on
+    restart). Console-only note, never chat."""
+    if not prov or prov not in VALID_PROVIDERS:
+        return
+    if ENGINE_CONFIG.get("provider") == prov:
+        return
+    ENGINE_CONFIG["provider"] = prov
+    if model:
+        ENGINE_CONFIG["models"][prov] = model
+    ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(prov, model)
+    _save_engine_config_file()
+    log_console("ENGINE", f"🔀 {PROVIDER_LABELS.get(prov, prov)} "
+                          f"({ENGINE_CONFIG['model']}) is now the active "
+                          "provider after the auto-switch.")
 
 
 # ---------------------------------------------------------------------------
@@ -5384,8 +5460,9 @@ def _is_auth_error(e) -> bool:
 def generate_image_bytes(prompt, refs=None, media_kind="image"):
     """(bytes, ext, provider_label, model); plain RuntimeError on failure.
 
-    Failover: quota/rate-limit/failure/unavailable/blocked switches cloud provider;
-    auth/invalid/context never switches between cloud providers. When
+    Failover: quota/rate-limit/failure/unavailable/blocked (incl.
+    auth/model-gone) switches cloud provider; invalid/context never
+    switches between cloud providers. When
     every cloud route is unavailable -- including no key configured at
     all, or an auth failure -- the local media_studio procedural
     fallback is the last resort (LOCAL_MEDIA_FALLBACK on), so a
@@ -5409,7 +5486,7 @@ def generate_image_bytes(prompt, refs=None, media_kind="image"):
             log_console("ENGINE", _redact_secrets(
                 f"Image generation via {prov} failed ({kind}): {e}"))
             if kind not in ("quota", "rate_limit", "unavailable"):
-                break  # auth/invalid/context: no cloud switch
+                break  # invalid/context: no cloud switch
             if prov != order[-1]:
                 log_console("ENGINE", f"\U0001f500 Image provider switch: {prov} ({kind}) -> next available")
     local_reason = None
@@ -6852,6 +6929,7 @@ def _openai_compat_client(provider, api_key, base_url):
 
 def _engine_slots_status():
     """Per-slot Engine status for the UI. Never includes key values."""
+    chain = {c["provider"]: c for c in _failover_chain()}
     slots = []
     for prov, slot in PROVIDER_SLOTS.items():
         env_key = slot["env_key"]
@@ -6882,6 +6960,10 @@ def _engine_slots_status():
             "capabilities": PROVIDER_CAPABILITIES.get(prov, {}),
             "active": prov == ENGINE_CONFIG["provider"],
             "configured": _provider_configured(prov),
+            "failover_position": chain.get(prov, {}).get("position"),
+            "is_next_provider": bool(chain.get(prov, {}).get("is_next")),
+            "in_failover_chain": bool(chain.get(prov, {}).get("configured")),
+            "failover_reason": chain.get(prov, {}).get("reason", ""),
             "cooling_down": _provider_cooling_down(prov),
             "cooldown_until": int(_PROVIDER_COOLDOWN_UNTIL.get(prov, 0))
                               if _provider_cooling_down(prov) else 0,
@@ -6960,6 +7042,8 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                 raise RuntimeError("Empty response from engine.")
             # Provider switches were recorded in Console only; the
             # result carries only the refined prompt.
+            if idx > 0 or switch_notes:
+                _keep_switched_provider_active(provider, model)
             return {"refined": refined, "style": style_id, "label": label,
                     "category": category, "mode": mode, "hint": hint, "used_llm": True,
                     "provider": provider, "model": model}
@@ -8715,6 +8799,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         try:
             yield from attempt(c_provider, c_model, cand["base_url"], cand["api_key"],
                                has_failover_alternative=idx < len(candidates) - 1)
+            if idx > 0 or c_provider != provider:
+                _keep_switched_provider_active(c_provider, c_model)
             provider, model = c_provider, c_model
             last_error = None
             break
@@ -8998,6 +9084,11 @@ class EngineReq(BaseModel):
     clear_key: bool = False
     failover_enabled: bool | None = None
     failover_order: str | None = None  # comma-separated provider ids
+    local_fallback_enabled: bool | None = None
+
+class EngineFailoverReq(BaseModel):
+    failover_enabled: bool | None = None
+    failover_order: str | None = None
     local_fallback_enabled: bool | None = None
 
 class ModelsReq(BaseModel):
@@ -12225,6 +12316,8 @@ def _director_llm_complete(system, user):
                 text = ""
             if not text:
                 raise RuntimeError("Empty response from engine.")
+            if idx > 0 or notes:
+                _keep_switched_provider_active(prov, mdl)
             return text, " ".join(notes)
         except Exception as e:
             kind = classify_provider_error(e)
@@ -13247,6 +13340,36 @@ def api_set_engine(req: EngineReq):
             "persisted": persisted, "warning": warning}
 
 
+@app.post("/api/engine/failover")
+def api_set_engine_failover(req: EngineFailoverReq):
+    """Save failover settings WITHOUT changing the active provider
+    (preview parity: toggling/reordering failover is not an Apply)."""
+    if req.failover_order is not None:
+        order = [x.strip().lower() for x in req.failover_order.split(",")
+                 if x.strip()]
+        order = [x for x in order if x not in REMOVED_ENGINE_PROVIDERS]
+        unknown = [x for x in order if x not in VALID_PROVIDERS]
+        if unknown:
+            return JSONResponse(status_code=400, content={
+                "error": "Unknown provider(s) in failover order: "
+                         + ", ".join(unknown) + ". Choose from: "
+                         + ", ".join(VALID_PROVIDERS) + "."})
+        ENGINE_CONFIG["failover_order"] = list(dict.fromkeys(order))
+    if req.failover_enabled is not None:
+        ENGINE_CONFIG["failover_enabled"] = bool(req.failover_enabled)
+    if req.local_fallback_enabled is not None:
+        ENGINE_CONFIG["local_fallback_enabled"] = bool(req.local_fallback_enabled)
+    persisted = _save_engine_config_file()
+    log_console("ENGINE", "Failover settings saved: enabled="
+                          f"{ENGINE_CONFIG['failover_enabled']}, order="
+                          f"{','.join(_failover_order())}, active unchanged "
+                          f"({ENGINE_CONFIG['provider']}).")
+    return {"status": "updated", "provider": ENGINE_CONFIG["provider"],
+            "failover": _failover_status(),
+            "local_fallback_enabled": _local_fallback_enabled(),
+            "providers": _engine_slots_status(), "persisted": persisted}
+
+
 @app.post("/api/engine/models")
 def api_list_models(req: ModelsReq):
     p = req.provider.strip().lower()
@@ -13499,6 +13622,8 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                 continue
             if not text:
                 raise RuntimeError("Empty response from engine.")
+            if idx > 0 or prov != provider:
+                _keep_switched_provider_active(prov, mdl)
             log_console("STORY", f"Story text via [{prov}] model={mdl}"
                                  + (f" with {len(loaded)} vision image(s)"
                                     if loaded else ""))

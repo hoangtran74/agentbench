@@ -66,6 +66,10 @@
            credit/free-tier section and a per-model cost guide. */
         .eng-slot { border: 1px solid #30363d; border-radius: 12px; padding: 14px; background: #0d1117; }
         .eng-slot.active { border-color: #3fb950; }
+        .badge-next { background: #1f6feb33; color: #58a6ff; border: 1px solid #1f6feb; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
+        .badge-dim { background: #30363d33; color: #8b949e; border: 1px solid #30363d; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
+        .eng-chain { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 2px; }
+        .eng-chain .arrow { opacity: .6; }
         .eng-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
         .eng-chip { background: #1f6feb22; color: #79c0ff; border: 1px solid #1f6feb66; padding: 2px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
         .eng-chip.credit { background: #23863622; color: #3fb950; border-color: #23863666; }
@@ -2077,15 +2081,23 @@ input,select,textarea{max-width:100%}
                     </label>
                     <p style="margin:6px 0; font-size:13px; opacity:.85;">
                         If the active provider hits its quota / usage / rate limit, fails or is unavailable (5xx/timeout/high demand), or is blocked (403 permission/safety/region), the same
-                        request retries on the next configured provider below, and the switch
+                        request retries on the next configured provider below, the provider that
+                        answers stays active, and the switch
                         is logged in Console only — never posted in chat, so the avatar reads only the final answer. If every
                         selected provider limits out or is temporarily unavailable, Chat replies
                         “All selected providers' usage limits reached or temporary unavailable.  Try again later.”
-                        A bad key (401), invalid model/request, or context-too-long error does not switch.
+                        A blocked/suspended/revoked key (401/403) or a model that is gone
+                        (404/deprecated) also switches; an invalid request or
+                        context-too-long error does not.
                     </p>
+                    <div id="engFailoverChain" class="eng-chain" aria-label="Failover chain"></div>
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
                     <input id="engFailoverOrder" placeholder="genai, claude, openrouter, ollama, custom">
                     <p id="engFailoverStatus" style="margin:8px 0 0; font-size:13px;"></p>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
+                        <button type="button" class="primary" onclick="saveEngineFailover()">🔀 Save failover settings</button>
+                        <span style="font-size:12px; opacity:.75; align-self:center;">Saving failover does not change the active provider.</span>
+                    </div>
                     <label style="display:flex; gap:8px; align-items:center; cursor:pointer; margin-top:12px;">
                         <input id="engLocalFallback" type="checkbox" checked style="width:auto;">
                         <b>🔀 Switch to local apps on usage limit</b>
@@ -8509,6 +8521,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                         <b>${escapeHtml(slot.label)}</b>
                         ${slot.active ? '<span class="badge-ok">● Active</span>' : ''}
+                        ${slot.is_next_provider ? '<span class="badge-next">🔀 Next on fail / limit / block</span>' : ''}
+                        ${slot.failover_position ? `<span class="badge-dim">Failover #${slot.failover_position}</span>` : ''}
+                        ${!slot.in_failover_chain && slot.failover_reason ? `<span class="badge-dim">Not in failover chain — ${escapeHtml(slot.failover_reason)}</span>` : ''}
                     </div>
                     ${engineCapabilityChips(slot)}
                     <div style="margin:6px 0;">${engineSlotBadge(slot)}
@@ -8564,11 +8579,20 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (lfStatus) lfStatus.innerText = (lf.enabled === false ? 'Local fallback OFF. ' : 'Local fallback ON. ') +
                 'media_studio ' + (lf.media_studio_present ? 'present' : 'MISSING') +
                 ', voice_studio ' + (lf.voice_studio_present ? 'present' : 'MISSING') + '.';
+            const chainEl = document.getElementById('engFailoverChain');
+            if (chainEl) {
+                const chain = fo.chain || [];
+                chainEl.innerHTML = chain.length ? chain.map((c, i) =>
+                    (i ? '<span class="arrow">→</span>' : '') +
+                    `<span class="${c.active ? 'badge-ok' : c.is_next ? 'badge-next' : c.configured ? 'badge-dim' : 'badge-dim'}" ${c.configured ? '' : 'style="opacity:.55;"'} title="${escapeHtml(c.model || '')}${c.reason ? ' — ' + escapeHtml(c.reason) : ''}">${c.active ? '● ' : c.is_next ? '🔀 ' : ''}${escapeHtml(c.label)}${c.position ? ' #' + c.position : ''}${c.cooling_down ? ' ⏳' : ''}${c.configured ? '' : ' (not configured)'}</span>`
+                ).join('') : '<span class="badge-dim">No failover chain yet — configure a second provider slot.</span>';
+            }
             const foStatus = document.getElementById('engFailoverStatus');
             if (foStatus) {
                 const configured = (fo.configured || []).join(' → ') || 'none configured yet';
                 foStatus.innerText = (fo.enabled === false ? 'Auto-switch OFF. ' : 'Auto-switch ON. ') +
                     'Configured failover chain: ' + configured + '.' +
+                    (fo.next_provider ? ' Next on fail / limit / block: ' + fo.next_provider + '.' : ' No next provider configured yet — add a key to another slot.') +
                     ((fo.cooling_down || []).length ? ' Cooling down: ' + fo.cooling_down.join(', ') + '.' : '') +
                     (fo.last_switch ? ' Last switch: ' + fo.last_switch.note + '.' : ' No provider switch yet.');
             }
@@ -8648,6 +8672,40 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             } catch (e) {
                 if (out) out.innerHTML = '<span style="color:#f85149;">Credit check failed: ' + escapeHtml(e.message) + '</span>';
             }
+        }
+
+        async function saveEngineFailover() {
+            const status = document.getElementById('engStatus');
+            status.style.color = '';
+            status.innerText = 'Saving failover settings...';
+            let res, data = {};
+            try {
+                res = await ownerFetch('/api/engine/failover', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        failover_enabled: document.getElementById('engFailover').checked,
+                        failover_order: document.getElementById('engFailoverOrder').value,
+                        local_fallback_enabled: document.getElementById('engLocalFallback').checked
+                    })
+                });
+                try { data = await res.json(); } catch (e) {}
+            } catch (e) {
+                status.style.color = '#f85149';
+                status.innerText = 'Could not reach the server: ' + e.message;
+                return;
+            }
+            if (!res.ok || data.error) {
+                status.style.color = '#f85149';
+                status.innerText = 'Failover not saved: ' + (data.error || data.detail ||
+                    ('server returned ' + res.status)) +
+                    (data.owner_gate ? ' Enter the owner token (🔑 Owner, top) and save again.' : '');
+                return;
+            }
+            await loadEngine();
+            status.style.color = '#3fb950';
+            status.innerText = '✓ Failover settings saved — active provider unchanged (' +
+                data.provider + ')' + (data.persisted ? ', saved for restart.' : '.');
         }
 
         async function saveEngineSlot(provider, clearKey) {

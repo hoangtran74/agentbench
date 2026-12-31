@@ -188,11 +188,16 @@ chat replies, image attachments sent as vision input, and tool/function
 calling attempted in the provider's format (native for GenAI/Claude,
 OpenAI-format for the rest) — whether vision/tools actually work depends
 on the model in the slot. Context sizes are classes, not exact numbers:
-they vary by model. Auto-failover: quota / rate-limit, failure /
-temporarily-unavailable (5xx/timeout/overload), and blocked (403
-permission/safety/region) errors switch to the next configured slot
-(Console-only note); a bad key (401), invalid model/request, and
-context-too-long errors never switch. Local
+they vary by model. Auto-failover (same as the preview): quota / rate-limit, failure /
+temporarily-unavailable (5xx/timeout/overload), blocked (401/403
+auth/permission, suspended/revoked key, safety/region), and
+model-gone (404/deprecated) errors switch to the next configured slot
+(Console-only note; the provider that answers stays active); an
+invalid request and context-too-long errors never switch. The Engine
+tab shows the failover chain as chips (● Active → 🔀 Next on fail /
+limit / block → …), a Failover #n / Next badge on every slot card, and
+a **Save failover settings** button that saves the toggle/order without
+changing the active provider. Local
 slot (Ollama) joins failover only when named in the failover order or
 active.
 
@@ -293,16 +298,19 @@ and 2.5 TTS preview shut down 2026-12-18.
 **Auto-switch on limit / failure / unavailability / block:** with multiple providers configured, if
 the active provider hits its quota / usage / rate limit, fails or is
 temporarily unavailable (5xx / timeout / high demand / overloaded), or
-is blocked (403 permission/safety/region), the same chat
+is blocked (401/403 auth/permission, suspended/revoked key,
+safety/region), or its model is gone (404/deprecated), the same chat
 (or prompt-refine) request automatically retries on the next configured
 provider — active first, then your failover order (Engine tab, default
-slot order) — until one succeeds. Each switch is logged in the Console
+slot order) — until one succeeds, and the provider that answers stays
+active for the next request. Each switch is logged in the Console
 log section only (`🔀 Switched provider: … hit its usage/quota limit →
 …`) and shown as the last switch in Engine; it is never posted in chat,
 so the avatar reads only the final answer. The exhausted provider cools
-down (default 300s) so the next request starts past it. A bad key
-(401), invalid-model/request, and context-too-long errors do not switch. Toggle or
-reorder in Engine, or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER` in
+down (default 300s) so the next request starts past it. An invalid
+request and context-too-long errors do not switch. Toggle or
+reorder in Engine (**Save failover settings** — saving does not change
+the active provider), or via `ENGINE_FAILOVER` / `ENGINE_FAILOVER_ORDER` in
 `.env`. Provider error detail — including every configured provider
 being at its limit, with the providers tried listed in order — is
 recorded in Console only, never posted in chat. The one chat-visible
