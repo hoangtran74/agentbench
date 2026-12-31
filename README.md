@@ -75,7 +75,7 @@ configs stay untracked/out of the image; the tracked Mark-LVIII
 `api_keys.json` is an empty template — never commit it once a real
 key is filled in. Localhost
 and preview share the same workspace structure/features
-(`agents/ models/ tools/ apps/ data/`); media and sessions stay in
+(`agents/ models/ tools/ packages/ apps/ data/`); media and sessions stay in
 the preview and are not seeded to localhost. A populated localhost
 workspace still receives missing structure/builtin-app files
 missing-only. Path spellings all resolve to the one live copy:
@@ -91,6 +91,26 @@ adopts it into the live path (duplicate left untouched, live wins).
 Owner-authenticated Files/Web IDE can edit/save/delete that live
 config (atomic save, invalid JSON refused, 0600); unauthenticated
 callers and app static/relay routes never receive secret configs.
+
+## Capability packages (`workspace/packages/`)
+
+Tools, agents and apps that belong to the same application are grouped
+logically by `workspace/packages/<id>/manifest.json` (id, name, kind,
+agent_id, tools, app, data_dir, visibility), served at `GET /api/packages`
+and shown as 📦 badges in the Agents list and Apps rows. Loaders read
+packages alongside the legacy `agents/` + `tools/` folders; on a duplicate
+id the package definition wins. Pilot physical move: **Git Deployer**
+(agent + tool inside `packages/git_deployer/`) and **Ancestry Tree**
+(agent inside `packages/ancestry_tree/`); their app pages keep serving
+from `apps/` and user data stays in `data/` (manifests point there, no
+data moved). Legacy `agents/git_deployer_agent.json`,
+`agents/ancestry_helper.json` and `tools/git_deployer.*` remain on disk
+but are shadowed — delete them in a later cleanup. **Media Studio**
+(`media_studio` + `voice_studio` pages) is the built-in capability's
+local fallback, not separate applications. **Mark-LVIII** (encapsulated;
+its internal agents/tools stay inside the app) and **YouTube AI Console**
+remain standalone apps. General/Analyst/Coder/Director/Reporter/Internet
+stay Chat agents; Internet holds the shared `web_access` tool.
 
 ## Engine provider slots and config files
 

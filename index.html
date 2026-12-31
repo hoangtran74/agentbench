@@ -5902,7 +5902,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const REMOVED_AGENTS = ['text_to_image_agent','text_to_video_agent','text_to_speech_agent','tts','voice_profile_agent','voice_recorder_agent','voice_profile'];
             list.innerHTML += '<div style="color:#8b949e; font-size:12px; padding:4px 0;">Media agents removed — Media Studio does image/video/audio/story.</div>';
             for (const [id, ag] of Object.entries(agents).filter(([id]) => !REMOVED_AGENTS.includes(id))) {
-                const extra = `tools: ${(ag.tools && ag.tools.length) ? ag.tools.join(', ') : 'all'} · model: ${ag.model_profile || 'engine default'}`;
+                const extra = `tools: ${(ag.tools && ag.tools.length) ? ag.tools.join(', ') : 'all'} · model: ${ag.model_profile || 'engine default'}` + (ag.package ? ` · 📦 package: ${ag.package.name} (${ag.package.kind})${ag.package.app ? ' · app: ' + ag.package.app : ''}${ag.package.data_dir ? ' · data: ' + ag.package.data_dir : ''}` : '');
                 const av = agentAvatarOf({ id: 'agent:' + id, agent_id: id, avatar_icon: ag.avatar_icon, avatar_color: ag.avatar_color });
                 list.innerHTML += `<div style="padding:8px 0; border-bottom:1px solid #30363d;"><span class="agent-avatar-circle" style="display:inline-flex; width:28px; height:28px; font-size:15px; vertical-align:middle; margin-right:7px; background:${av.color}33; border-color:${av.color};">${av.icon}</span><b>${escapeHtml(ag.name)}</b> <span class="badge">${escapeHtml(id)}</span> <span class="badge">${escapeHtml(ag.label || (id === 'git_deployer_agent' ? '⚙ executes for real' : 'Chat auto-routed persona'))}</span><div style="color:#8b949e; font-size:13px;">${escapeHtml(ag.role)}</div><div style="color:#6e7681; font-size:12px;">${escapeHtml(extra)}</div></div>`;
             }
@@ -5933,7 +5933,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             loadAgents(); renderFlow();
         }
 
-        const CATEGORY_ORDER = ['agents', 'models', 'tools', 'apps', 'data'];
+        const CATEGORY_ORDER = ['agents', 'models', 'tools', 'packages', 'apps', 'data'];
         let currentFilesView = 'all';
         let filesSource = 'local'; // 'local' (default) or 'gitlab' — Files source selector
         let currentFolder = '';
@@ -11168,7 +11168,7 @@ async function tw12LoadApps() {
   /* Tab switches / status polls must not reset the Apps list (scroll,
      buttons) when nothing changed: render only on a real change. */
   const sig = JSON.stringify(tw12Apps.map(a =>
-    [a.name, a.backend_status, a.port, a.placeholder, tw12ViewedApp === a.name,
+    [a.name, a.backend_status, a.port, a.placeholder, a.package ? a.package.kind : '', tw12ViewedApp === a.name,
      tw12AppOps[a.name] || '']));
   if (sig !== tw12AppsRenderSig) { tw12AppsRenderSig = sig; tw12RenderApps(); }
   else tw12SyncBackendButtons();
@@ -11189,7 +11189,7 @@ function tw12RenderApps() {
       const st = tw12AppStatus(a);
       const starting = ['starting', 'installing', 'waiting'].includes(st);
       return '<div class="tw12-app-row' + (viewed ? ' viewed' : '') + '">' +
-        '<div><b>' + tw12Esc(a.name) + '</b> ' + tw12BackendBadgeHtml(a) +
+        '<div><b>' + tw12Esc(a.name) + '</b> ' + tw12BackendBadgeHtml(a) + (a.package ? ' <span class="badge">📦 ' + tw12Esc(a.package.kind) + (a.package.agent_id ? ' · agent: ' + tw12Esc(a.package.agent_id) : '') + (a.package.tools && a.package.tools.length ? ' · tool: ' + tw12Esc(a.package.tools.join(', ')) : '') + '</span>' : '') +
         '<div class="dim">' + tw12Esc(a.description ||
           (a.hybrid ? 'hybrid · index.html + main.py' : a.type || '') + (a.file_count ? ' · ' + a.file_count + ' files' : '')) +
         (viewed ? ' · ▲ In viewer — same app' : '') + '</div></div>' +

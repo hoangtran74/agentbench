@@ -1,0 +1,12 @@
+{
+  "id": "mark-lviii",
+  "name": "Mark-LVIII",
+  "kind": "standalone-encapsulated",
+  "description": "Standalone app; its internal agents/tools stay inside apps/Mark-LVIII and are not merged into Agent Bench registries.",
+  "agent_id": "",
+  "agent": "",
+  "tools": [],
+  "app": "apps/Mark-LVIII",
+  "data_dir": "",
+  "visibility": "apps"
+}

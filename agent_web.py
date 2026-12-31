@@ -198,6 +198,7 @@ CATEGORIES = {
     "models": "Model profiles. One <name>.json per profile (provider, model, temperature, base_url).",
     "tools":  "Custom Python tools. <name>.py defines run(**kwargs) and <name>.json holds its description + parameters.",
     "apps":   "Applications. One folder per app: apps/<app>/ (main.py = server on $PORT, or index.html = static page).",
+    "packages": "Capability packages. packages/<id>/manifest.json links the agent, tools, app and data that belong to one application; package agent/tool definitions win over legacy agents/ + tools/ files.",
     "data":   "Everything else: notes, reports, datasets, uploads.",
 }
 _WORKSPACE_SEED_NOTICE = ""
@@ -344,6 +345,7 @@ AGENTS_DIR = os.path.join(WORKSPACE_DIR, "agents")
 MODELS_DIR = os.path.join(WORKSPACE_DIR, "models")
 TOOLS_DIR = os.path.join(WORKSPACE_DIR, "tools")
 APPS_DIR = os.path.join(WORKSPACE_DIR, "apps")
+PACKAGES_DIR = os.path.join(WORKSPACE_DIR, "packages")
 LOG_DIR = os.path.join(WORKSPACE_DIR, ".logs")
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -2604,6 +2606,97 @@ def _local_image_bytes(prompt, refs=None):
     return png, ".png", "local media_studio app", "local procedural"
 
 
+
+# ---------------------------------------------------------------------------
+# CAPABILITY PACKAGES (workspace/packages/<id>/manifest.json)
+# Logical grouping (Hoang, 2026-12-30): tools/agents/apps that belong to
+# the same application are linked by a manifest instead of naming
+# convention alone. Pilot physical move: Git Deployer + Ancestry keep
+# their agent (and Git Deployer's tool) inside the package; loaders read
+# packages alongside the legacy folders and the package definition wins
+# on duplicate id. App pages keep serving from apps/ (manifest "app"
+# points there) and user data stays in data/ -- no data moves. Legacy
+# agent/tool files remain on disk (snapshot route cannot delete) but are
+# shadowed for packaged ids. Mark-LVIII / YouTube stay standalone;
+# media_studio + voice_studio are Media Studio fallbacks, not separate
+# applications.
+# ---------------------------------------------------------------------------
+def _pkg_rel_ok(rel: str) -> bool:
+    rel = str(rel or "").replace("\\", "/")
+    return bool(rel) and not rel.startswith("/") and ".." not in rel.split("/")
+
+
+def load_capability_packages() -> list:
+    """Validated manifests with linked-piece existence, hot-reloaded."""
+    out = []
+    for mp in sorted(glob.glob(os.path.join(PACKAGES_DIR, "*", "manifest.json"))):
+        pkg_dir = os.path.dirname(mp)
+        try:
+            with open(mp, encoding="utf-8") as f:
+                m = json.load(f)
+        except Exception as e:
+            log_console("PACKAGES", f"Skipped invalid manifest {mp}: {e}")
+            continue
+        pid = str(m.get("id") or os.path.basename(pkg_dir))
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", pid):
+            continue
+        tools = []
+        for t in (m.get("tools") or []):
+            if isinstance(t, dict) and TOOL_NAME_RE.match(str(t.get("name") or "")):
+                tools.append({"name": str(t["name"]),
+                              "meta": str(t.get("meta") or ""),
+                              "code": str(t.get("code") or "")})
+        app_rel = str(m.get("app") or "")
+        out.append({
+            "id": pid,
+            "name": str(m.get("name") or pid),
+            "kind": str(m.get("kind") or "capability"),
+            "description": str(m.get("description") or ""),
+            "agent_id": str(m.get("agent_id") or ""),
+            "agent": str(m.get("agent") or ""),
+            "tools": tools,
+            "app": app_rel if _pkg_rel_ok(app_rel) else "",
+            "fallback_apps": [a for a in (m.get("fallback_apps") or [])
+                              if _pkg_rel_ok(str(a))],
+            "data_dir": str(m.get("data_dir") or "")
+                        if _pkg_rel_ok(str(m.get("data_dir") or "")) else "",
+            "visibility": str(m.get("visibility") or "apps"),
+            "dir": pkg_dir,
+            "manifest": f"packages/{os.path.basename(pkg_dir)}/manifest.json",
+            "agent_exists": bool(m.get("agent")) and os.path.isfile(
+                os.path.join(pkg_dir, str(m.get("agent")))),
+            "app_exists": bool(app_rel) and os.path.isdir(
+                os.path.join(WORKSPACE_DIR, app_rel)),
+            "data_exists": bool(m.get("data_dir")) and os.path.isdir(
+                os.path.join(WORKSPACE_DIR, str(m.get("data_dir")))),
+        })
+    return out
+
+
+def package_for_agent(agent_id: str):
+    return next((p for p in load_capability_packages()
+                 if p["agent_id"] == agent_id), None)
+
+
+def package_for_app(app_name: str):
+    for p in load_capability_packages():
+        rels = [p["app"]] + list(p["fallback_apps"])
+        if any(r.split("/")[-1].lower() == app_name.lower() for r in rels if r):
+            return p
+    return None
+
+
+def package_tool_path(name: str):
+    """Package tool.py wins over legacy tools/<name>.py."""
+    for p in load_capability_packages():
+        for t in p["tools"]:
+            if t["name"] == name and t["code"]:
+                path = os.path.join(p["dir"], t["code"])
+                if os.path.isfile(path):
+                    return path
+    return None
+
+
 # ---------------------------------------------------------------------------
 # AGENT REGISTRY (backed by workspace/agents/*.json, hot-reloaded every turn)
 # ---------------------------------------------------------------------------
@@ -2758,6 +2851,43 @@ def refresh_agents():
             }
         except Exception as e:
             log_console("AGENTS", f"Skipped invalid agent file {aid}.json: {e}")
+    # Canonical shared-tool assignments (assessment 2026-12-30): the
+    # Internet agent's role calls web_access, so it must actually hold
+    # it even if an older agents/*.json has tools: [].
+    for aid, need in (("internet_access_agent", "web_access"),
+                      ("git_deployer_agent", "git_deployer")):
+        if aid in found and need not in found[aid]["tools"]:
+            found[aid]["tools"] = found[aid]["tools"] + [need]
+    # Package agent definitions win over legacy agents/<id>.json.
+    for pkg in load_capability_packages():
+        aid, rel = pkg["agent_id"], pkg["agent"]
+        if not aid or not rel or not SLUG_RE.match(aid):
+            continue
+        try:
+            with open(os.path.join(pkg["dir"], rel), encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("removed"):
+                continue
+            icon, color = agent_avatar(aid, d)
+            full = agent_avatar_full(aid, d)
+            tools = [str(t) for t in (d.get("tools") or [])]
+            for t in pkg["tools"]:
+                if t["name"] not in tools:
+                    tools.append(t["name"])
+            found[aid] = {
+                "name": str(d.get("name") or aid),
+                "role": str(d.get("role") or ""),
+                "tools": tools,
+                "model_profile": str(d.get("model_profile") or ""),
+                "avatar_icon": icon, "avatar_color": color,
+                "avatar_character": full["character"],
+                "avatar_color_name": full["color_name"],
+                "avatar_accessory": full["accessory"],
+                "avatar_accessory_icon": full["accessory_icon"],
+                "package": pkg["id"],
+            }
+        except Exception as e:
+            log_console("PACKAGES", f"Skipped package agent {pkg['id']}: {e}")
     if "default" not in found:
         icon, color = agent_avatar("default")
         found["default"] = {**DEFAULT_AGENTS["default"], "tools": [], "model_profile": "",
@@ -6639,6 +6769,29 @@ def load_dynamic_tools() -> dict:
             tools[name] = {"description": meta.get("description", name), "parameters": params}
         except Exception as e:
             log_console("TOOLS", f"Skipped invalid tool {name}: {e}")
+    # Package tools win over legacy tools/<name>.json + .py.
+    for pkg in load_capability_packages():
+        for t in pkg["tools"]:
+            if t["name"] in BUILTIN_TOOL_NAMES or not t["meta"] or not t["code"]:
+                continue
+            if not (os.path.isfile(os.path.join(pkg["dir"], t["meta"]))
+                    and os.path.isfile(os.path.join(pkg["dir"], t["code"]))):
+                continue
+            try:
+                with open(os.path.join(pkg["dir"], t["meta"]),
+                          encoding="utf-8") as f:
+                    meta = json.load(f)
+                if meta.get("removed"):
+                    continue
+                params = meta.get("parameters") or {"type": "object", "properties": {}}
+                params.setdefault("type", "object")
+                params.setdefault("properties", {})
+                tools[t["name"]] = {
+                    "description": meta.get("description", t["name"]),
+                    "parameters": params, "package": pkg["id"]}
+            except Exception as e:
+                log_console("PACKAGES",
+                            f"Skipped package tool {t['name']}: {e}")
     return tools
 
 
@@ -6650,7 +6803,7 @@ def run_dynamic_tool(name: str, args: dict) -> str:
     if name in _RTN:
         return (f"Error: tool '{name}' was removed -- Media Studio "
                 "handles image/video/audio/story creation directly.")
-    path = os.path.join(TOOLS_DIR, name + ".py")
+    path = package_tool_path(name) or os.path.join(TOOLS_DIR, name + ".py")
     log_console("TOOLS", f"Running custom tool {name}({args})")
     try:
         r = subprocess.run(
@@ -7236,7 +7389,7 @@ def seed_workspace_structure():
                      "data/voice_profiles.json",
                      "data/preview_export.json"}
         copied = []
-        for cat in ("agents", "models", "tools", "data"):
+        for cat in ("agents", "models", "tools", "packages", "data"):
             src_cat = os.path.join(seed_dir, cat)
             if not os.path.isdir(src_cat):
                 continue
@@ -7344,9 +7497,18 @@ def list_apps_info() -> list:
             backend_status = "failed"
         else:
             backend_status = "stopped"
+        _pkg = package_for_app(name)
         out.append({
             "name": name,
-            "description": manifest.get("description", ""),
+            "package": ({"id": _pkg["id"], "name": _pkg["name"],
+                         "kind": _pkg["kind"],
+                         "visibility": _pkg["visibility"],
+                         "agent_id": _pkg["agent_id"],
+                         "tools": [t["name"] for t in _pkg["tools"]],
+                         "data_dir": _pkg["data_dir"],
+                         "description": _pkg["description"]}
+                        if _pkg else None),
+            "description": manifest.get("description", "") or (_pkg["description"] if _pkg else ""),
             "placeholder": bool(manifest.get("placeholder")),
             "clone_url": manifest.get("clone_url", ""),
             "type": kind,
@@ -11709,12 +11871,27 @@ def api_reject_file(approval_id: str):
     return {"status": "rejected", "filename": ap["path"]}
 
 
+@app.get("/api/packages")
+def api_packages():
+    """Capability grouping: which agent/tools/app/data form one app."""
+    seed_workspace_structure()
+    return {"packages": [{k: v for k, v in p.items() if k != "dir"}
+                         for p in load_capability_packages()]}
+
+
 @app.get("/api/agents")
 def api_get_agents():
     # Thirteenth batch pruning: Media Studio does image/video/audio/story,
     # so removed media agents never render even if stale files remain.
     from thirteenth_video import REMOVED_AGENT_IDS, agent_label
-    return {k: {**v, "label": agent_label(k)}
+    pkgs = {p["agent_id"]: p for p in load_capability_packages()
+            if p["agent_id"]}
+    return {k: {**v, "label": agent_label(k),
+                "package": ({"id": pkgs[k]["id"], "name": pkgs[k]["name"],
+                             "kind": pkgs[k]["kind"],
+                             "app": pkgs[k]["app"],
+                             "data_dir": pkgs[k]["data_dir"]}
+                            if k in pkgs else None)}
             for k, v in list_agents().items() if k not in REMOVED_AGENT_IDS}
 
 
@@ -11821,6 +11998,7 @@ def api_model_profiles():
 def api_custom_tools():
     from thirteenth_video import REMOVED_TOOL_NAMES, tool_label
     return {"tools": [{"name": k, "description": v["description"],
+                       "package": v.get("package"),
                        "label": tool_label(k)}
                       for k, v in load_dynamic_tools().items()
                       if k not in REMOVED_TOOL_NAMES]}
