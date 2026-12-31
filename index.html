@@ -2091,6 +2091,7 @@ input,select,textarea{max-width:100%}
                         context-too-long error does not.
                     </p>
                     <div id="engFailoverChain" class="eng-chain" aria-label="Failover chain"></div>
+                    <p style="margin:6px 0; font-size:13px; opacity:.85;">Assign each engine its <b>🔀 Failover priority</b> on its card below (1 = tried first after the active provider fails; picking a number another engine holds swaps them and saves at once), or type the order here:</p>
                     <label>Failover order (provider ids, comma-separated; blank = slot order)</label>
                     <input id="engFailoverOrder" placeholder="genai, claude, openrouter, ollama, custom">
                     <p id="engFailoverStatus" style="margin:8px 0 0; font-size:13px;"></p>
@@ -8513,6 +8514,32 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             ).join('');
         }
 
+        function enginePriorityOptions(slot, total) {
+            const cur = slot.failover_priority || '';
+            let html = '';
+            for (let i = 1; i <= total; i++)
+                html += `<option value="${i}"${i === cur ? ' selected' : ''}>Priority ${i}${i === 1 ? ' — tried first' : ''}</option>`;
+            return html;
+        }
+
+        async function assignFailoverPriority(provider, value) {
+            // Each engine gets its own priority: if another engine held
+            // this number, it takes this engine's old number (swap),
+            // then the whole assignment saves at once. Active provider
+            // is not changed.
+            const selects = [...document.querySelectorAll('[id^="engPriority-"]')];
+            const mine = document.getElementById('engPriority-' + provider);
+            const old = mine.dataset.current;
+            selects.forEach(sel => {
+                if (sel !== mine && sel.value === String(value)) sel.value = old;
+            });
+            const priorities = {};
+            selects.forEach(sel => {
+                priorities[sel.id.replace('engPriority-', '')] = parseInt(sel.value, 10);
+            });
+            await saveEngineFailover(priorities);
+        }
+
         function renderEngineSlots() {
             const wrap = document.getElementById('engSlots');
             const slots = engineState.providers || [];
@@ -8530,6 +8557,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         ${slot.cooling_down ? '<span class="badge-warn">⏳ Cooling down (usage limit)</span>' : ''}
                         ${slot.env_key ? `<span style="font-size:12px; opacity:.75;">.env: <code>${escapeHtml(slot.env_key)}</code></span>` : ''}
                     </div>
+                    <label>🔀 Failover priority</label>
+                    <select id="engPriority-${slot.id}" data-current="${slot.failover_priority || ''}" style="margin-top:6px; max-width:220px;"
+                            onchange="assignFailoverPriority('${slot.id}', this.value)">
+                        ${enginePriorityOptions(slot, slots.length)}
+                    </select>
                     <label>Select a model</label>
                     <select id="engModelSelect-${slot.id}" style="margin-top:6px;"
                             onchange="if (this.value) { document.getElementById('engModel-${slot.id}').value = this.value; updateEngineModelCost('${slot.id}'); }">
@@ -8674,7 +8706,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
         }
 
-        async function saveEngineFailover() {
+        async function saveEngineFailover(priorities) {
             const status = document.getElementById('engStatus');
             status.style.color = '';
             status.innerText = 'Saving failover settings...';
@@ -8686,6 +8718,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     body: JSON.stringify({
                         failover_enabled: document.getElementById('engFailover').checked,
                         failover_order: document.getElementById('engFailoverOrder').value,
+                        failover_priorities: priorities || null,
                         local_fallback_enabled: document.getElementById('engLocalFallback').checked
                     })
                 });
@@ -8696,6 +8729,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return;
             }
             if (!res.ok || data.error) {
+                await loadEngine();
                 status.style.color = '#f85149';
                 status.innerText = 'Failover not saved: ' + (data.error || data.detail ||
                     ('server returned ' + res.status)) +

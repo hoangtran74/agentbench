@@ -197,7 +197,10 @@ invalid request and context-too-long errors never switch. The Engine
 tab shows the failover chain as chips (● Active → 🔀 Next on fail /
 limit / block → …), a Failover #n / Next badge on every slot card, and
 a **Save failover settings** button that saves the toggle/order without
-changing the active provider. Local
+changing the active provider. Each engine card also has a
+**🔀 Failover priority** selector (1 = tried first after the active
+provider fails; picking a number another engine holds swaps them and
+saves the whole assignment at once, active provider unchanged). Local
 slot (Ollama) joins failover only when named in the failover order or
 active.
 

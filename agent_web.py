@@ -2772,6 +2772,7 @@ def _failover_chain() -> list:
     slots in failover order, each with position/next/cooling state;
     unconfigured slots follow with the plain reason they are out."""
     active = ENGINE_CONFIG.get("provider", "")
+    priority = {p: i + 1 for i, p in enumerate(_failover_order())}
     ordered = [active] + [p for p in _failover_order() if p != active]
     chain, position, next_provider = [], 0, None
     for prov in ordered:
@@ -2794,6 +2795,7 @@ def _failover_chain() -> list:
             "active": prov == active,
             "configured": configured,
             "position": position if configured else None,
+            "priority": priority.get(prov),
             "is_next": is_next,
             "cooling_down": cooling,
             "reason": _failover_not_configured_reason(prov),
@@ -6961,6 +6963,7 @@ def _engine_slots_status():
             "active": prov == ENGINE_CONFIG["provider"],
             "configured": _provider_configured(prov),
             "failover_position": chain.get(prov, {}).get("position"),
+            "failover_priority": chain.get(prov, {}).get("priority"),
             "is_next_provider": bool(chain.get(prov, {}).get("is_next")),
             "in_failover_chain": bool(chain.get(prov, {}).get("configured")),
             "failover_reason": chain.get(prov, {}).get("reason", ""),
@@ -9089,6 +9092,10 @@ class EngineReq(BaseModel):
 class EngineFailoverReq(BaseModel):
     failover_enabled: bool | None = None
     failover_order: str | None = None
+    # Per-engine priority assignment {provider: 1..N}; 1 = tried first
+    # after the active provider fails. Takes precedence over
+    # failover_order when both are sent.
+    failover_priorities: dict | None = None
     local_fallback_enabled: bool | None = None
 
 class ModelsReq(BaseModel):
@@ -13344,7 +13351,36 @@ def api_set_engine(req: EngineReq):
 def api_set_engine_failover(req: EngineFailoverReq):
     """Save failover settings WITHOUT changing the active provider
     (preview parity: toggling/reordering failover is not an Apply)."""
-    if req.failover_order is not None:
+    if req.failover_priorities is not None:
+        prio = {}
+        for prov, val in (req.failover_priorities or {}).items():
+            prov = str(prov).strip().lower()
+            if prov in REMOVED_ENGINE_PROVIDERS:
+                continue
+            if prov not in VALID_PROVIDERS:
+                return JSONResponse(status_code=400, content={
+                    "error": f"Unknown provider '{prov}' in failover "
+                             "priorities. Choose from: "
+                             + ", ".join(VALID_PROVIDERS) + "."})
+            try:
+                val = int(val)
+            except (TypeError, ValueError):
+                return JSONResponse(status_code=400, content={
+                    "error": f"Failover priority for {prov} must be a "
+                             f"whole number 1-{len(VALID_PROVIDERS)}."})
+            if not 1 <= val <= len(VALID_PROVIDERS):
+                return JSONResponse(status_code=400, content={
+                    "error": f"Failover priority for {prov} must be "
+                             f"1-{len(VALID_PROVIDERS)} (1 = tried first)."})
+            prio[prov] = val
+        if len(set(prio.values())) != len(prio):
+            return JSONResponse(status_code=400, content={
+                "error": "Each engine needs its own failover priority — "
+                         "two engines cannot share the same number."})
+        order = sorted(prio, key=lambda p: prio[p])
+        order += [p for p in VALID_PROVIDERS if p not in order]
+        ENGINE_CONFIG["failover_order"] = order
+    elif req.failover_order is not None:
         order = [x.strip().lower() for x in req.failover_order.split(",")
                  if x.strip()]
         order = [x for x in order if x not in REMOVED_ENGINE_PROVIDERS]
