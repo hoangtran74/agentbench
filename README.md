@@ -1,7 +1,7 @@
 # agentbench
 
 Agent Bench: FastAPI app (`agent_web.py`) serving `index.html`, with a
-workspace of agents, tools, apps, and data. Chat (General + Director mode,
+workspace of agents, tools, apps, and data. Chat (one combined General + Director chat,
 with Director tools and Agents as collapsibles in the same tab), Media
 Studio (Image/Video/Audio/Story), Files (local + GitLab source), Apps
 (import, Web IDE, running-app preview with streamed GUI), and Engine tabs.
@@ -788,18 +788,18 @@ no convert button. Owner-token gated like other workspace writes.
 
 ## Director chat agent
 
-General and Director are **one combined chat**: one session list, one
-composer, one thread. Pick **🎯 Director** in the Chat Agent selector
-(Auto-detect also routes research/troubleshoot/diagnose requests to the
-Director) and the Director answers in that same session — switching
-between Auto/General and Director never switches or resets the thread.
-Existing Director sessions merge into the Chat session list. Ask plain
-questions, or say **research …**, **troubleshoot …**, **fix …** (paste an
-error log) and the Director runs the loop below inside the conversation,
-showing the proposed diff with **Approve / Reject / Rollback** buttons;
-Target and Auto-apply options appear under the selector while Director
-is picked. The chat section carries no “General + 🎯 Director” title. **build an agent/app …** builds/orchestrates. The
-**🎯 Director tools** collapsible below the chat holds only the
+General and Director are **one combined chat** like the preview: one
+session list, one composer, one thread/output, and **no
+General/Director toggle or selector** separating them. General
+requests auto-route to the sub-agents; Director-type requests
+("Director, …", build/create an agent/tool/app, research/investigate,
+troubleshoot/fix, approvals/workspace questions, agreeing to a
+Director plan) auto-route to the Director **in the same
+conversation/session**, so mixed history stays one session. Existing
+Director sessions merge into the Chat session list. The composer
+carries the Director **Target** and **Auto-approve** checkbox for
+Director turns. The chat section carries no “General + 🎯 Director”
+title. **🎯 Director tools** collapsible below the chat holds only the
 orchestrator, output, approvals and decisions. Tools, code
 search/running and applying fixes are owner-gated; without the owner
 token the Director still answers plain questions with tools disabled and

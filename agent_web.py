@@ -3752,17 +3752,48 @@ ROUTE_FILE_RE = re.compile(
     r"analys[ei]|summarise|summarize)\b", re.I)
 
 
+# One combined chat (preview parity): no General/Director toggle or
+# selector. General requests auto-route to the sub-agents below;
+# Director-type requests auto-route to the Director in the SAME
+# session/thread, so mixed General + Director history stays one chat.
+DIRECTOR_ROUTE_RE = re.compile(
+    r"(^\s*director\b|\bask (the )?director\b|\bdirector[,!:])"
+    r"|\b(build|create|make|add)\b[^.]{0,60}\b(agent|app|tool|application)\b"
+    r"|\b(research|investigate|look up|search (the )?web|find out)\b"
+    r"|\b(troubleshoot|diagnose|root cause)\b"
+    r"|\b(fix|repair|patch|debug)\b[^.]{0,60}\b(error|bug|code|app|issue|problem|localhost|this|it)\b"
+    r"|(traceback|not working|doesn'?t work|is broken|keeps failing)"
+    r"|\b(pending approvals?|approvals? (pending|waiting)|approve (the|this|that) (fix|file|change))\b"
+    r"|\bworkspace\b[^.]{0,40}\b(question|status|files?|apps?|agents?|tools?)\b"
+    r"|\b(what|which|list|show)\b[^.]{0,40}\bworkspace\b",
+    re.I)
+DIRECTOR_AGREE_RE = re.compile(
+    r"^\s*(yes|yeah|yep|ok|okay|sure|go ahead|proceed|do it|approved?|"
+    r"sounds good|please do|go for it)\b[.! ]*$", re.I)
+
+
+def director_agreement(message: str, session_messages) -> bool:
+    """Agreeing to a Director plan routes back to the Director.
+
+    Only a short affirmation whose previous assistant turn was the
+    Director's counts -- a plain "yes" after a General reply stays
+    General.
+    """
+    if not DIRECTOR_AGREE_RE.match(message or ""):
+        return False
+    for m in reversed(session_messages or []):
+        if m.get("role") == "assistant":
+            return m.get("agent_id") == "director"
+    return False
+
+
 def route_message(message: str, has_attachments: bool, media_mode: str):
     """Pick the agent for a message. Returns (agent_id, reason)."""
     text = message or ""
-    if media_mode == "general":
-        # General pill: no auto media/agent detection at all — the
-        # General Assistant answers, whatever the wording.
-        return "default", "General mode: the General Assistant handles it (no auto-detection)."
-    if media_mode == "audio":
-        return "default", "Audio creation lives in Media Studio; General Assistant handles this."
-    if re.search(r"\b(ask (the )?director|director[,!:]|research|troubleshoot|diagnose|root cause)\b", text, re.I):
-        return "director", "You asked for research/troubleshooting, so the Director handles it as a chat agent."
+    if media_mode in ("image", "video", "audio", "story"):
+        return "default", "Media Studio mode: creation handles this."
+    if DIRECTOR_ROUTE_RE.search(text):
+        return "director", "Director-type request, so the Director handles it in this same chat."
     if has_attachments:
         return "analyst", "You attached a file, so the File Analyst handles it."
     if ROUTE_NEWS_RE.search(text):
@@ -3772,7 +3803,6 @@ def route_message(message: str, has_attachments: bool, media_mode: str):
     if ROUTE_FILE_RE.search(text):
         return "analyst", "Your message is about workspace files or data, so the File Analyst handles it."
     return "default", "No specialist match, so the General Assistant handles it."
-
 
 FLOW_OUTCOME_LABELS = {
     "text": "Text replies",
@@ -9737,6 +9767,8 @@ def api_chat(req: ChatReq, request: _Request):
     # Chat Auto-detect / General only: media modes (image/video/audio/
     # story) and director turns never trigger an RSS headline fetch.
     _news_topic = (None if req.youtube_script
+                   or route_message(message, bool(req.attachments),
+                                    req.media_mode)[0] == "director"
                    else live_news_request(req.media_mode, message))
     if _news_topic is not None:
         news = fetch_live_news(topic=_news_topic, limit=10)
@@ -9812,12 +9844,22 @@ def api_chat(req: ChatReq, request: _Request):
         else:
             url_text = (f"The user pasted this URL: {fetched['url']}\nTitle: {fetched.get('title') or '(no title)'}\n"
                         f"Page text (truncated):\n{fetched['text']}")
-    # Auto-routing: Director & Chat has no manual agent picker. The agent is
-    # chosen server-side from the message (and attachments / mode), and the
-    # decision + reason are recorded for the flow dashboard and the bubble.
+    # Auto-routing in the ONE combined chat: no General/Director
+    # toggle or selector. The agent is chosen server-side from the
+    # message (and attachments / mode); Director-type requests and
+    # agreeing to a Director plan route to the Director in this same
+    # session, general requests to the sub-agents. The decision +
+    # reason are recorded for the flow dashboard and the bubble.
     known_agents = list_agents()
     requested = (req.agent_id or "auto").strip().lower()
-    if req.youtube_script:
+    if (not req.youtube_script and mode == "general"
+            and requested in ("auto", "", "director")
+            and director_agreement(message, sess.get("messages", []))):
+        routed_agent, route_reason = (
+            "director",
+            "You agreed to the Director's plan, so the Director "
+            "continues in this same chat.")
+    elif req.youtube_script:
         # YouTube draft script: never Director, never the news/
         # internet agents, whatever words the template contains
         # (research, headlines, corruption, ...). The General

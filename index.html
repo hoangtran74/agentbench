@@ -511,7 +511,6 @@
         #chat[data-section="chat"] .mode-btn[data-mode="audio"],
         #chat[data-section="chat"] .mode-btn[data-mode="story"],
         #chat[data-section="media-studio"] .mode-btn[data-mode="auto"],
-        #chat[data-section="media-studio"] .mode-btn[data-mode="general"],
         #chat[data-section="media-studio"] #openMediaStudioPointer,
         #chat[data-section="media-studio"] .chat-agent-voice-panel { display:none !important; }
         .chat-card{padding:14px}
@@ -961,10 +960,6 @@ input,select,textarea{max-width:100%}
             <div class="card chat-card">
                 <div class="chat-topbar">
                     <div class="chat-agent-pick">
-                        <select id="chatAgentSelect" class="agent-pill" onchange="onChatAgentChange()" aria-label="Agent selection">
-                            <option value="auto" selected>● Auto agent selection</option>
-                            <option value="director">🎯 Director</option>
-                        </select>
                         <span class="route-line" id="lastRouteLine"></span>
                     </div>
                     <div class="chat-topbar-right">
@@ -978,13 +973,13 @@ input,select,textarea{max-width:100%}
                         <button type="button" class="secondary" onclick="clearChat()">Clear this session</button>
                     </div>
                 </div>
-                <div id="directorChatOptions" style="display:none; gap:14px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:13px; color:#8b949e;">
+                <div id="directorChatOptions" style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:13px; color:#8b949e;">
                     <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
-                    <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
+                    <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-approve (Director applies fixes without approval)</label>
                 </div>
                 <div class="chat-mode-row">
                     <span class="chat-input-for">Chat input for:</span>
-                    <span class="mode-pill"><button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">💬 Auto-detect</button><span class="mode-pill-dot">·</span><button type="button" class="secondary mode-btn" data-mode="general" onclick="setMediaMode('general', this)">General</button></span>
+                    <span class="mode-pill"><button type="button" class="secondary mode-btn active" data-mode="auto" onclick="setMediaMode('auto', this)">💬 Chat</button></span>
                     <button type="button" class="secondary mode-btn" data-mode="image" onclick="setMediaMode('image', this)">🖼️ Image</button>
                     <button type="button" class="secondary mode-btn" data-mode="video" onclick="setMediaMode('video', this)">🎬 Video</button>
                     <button type="button" class="secondary mode-btn" data-mode="audio" onclick="setMediaMode('audio', this)">🎙️ Audio</button>
@@ -1233,13 +1228,13 @@ input,select,textarea{max-width:100%}
                      is the general-request input. Switching options never mixes
                      drafts or files. -->
                 <div class="composer-mode active" data-composer="auto">
-                    <div class="composer-label" id="composerLabel">💬 General request — Auto-detect</div>
+                    <div class="composer-label" id="composerLabel">💬 Chat</div>
                     <div id="chatAttachChips-auto" class="attach-chips"></div>
                     <div style="display:flex; gap:8px;">
                         <div class="composer-wrap">
                             <button type="button" class="attach-btn" title="Attach files (up to 5, 6 MB each)" onclick="document.getElementById('chatFileInput-auto').click()">📎</button>
                             <input type="file" id="chatFileInput-auto" multiple hidden onchange="onChatFilesChosen(this, 'auto')">
-                            <textarea id="chatInput-auto" rows="1" placeholder="Ask anything — a general request for your agents..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat();}"></textarea>
+                            <textarea id="chatInput-auto" rows="1" placeholder="Ask anything — general requests and Director work share this chat..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChat();}"></textarea>
                         </div>
                         <button type="button" class="mic-btn" id="chatMicBtn-auto" title="Speak message" onclick="toggleMic('chatInput-auto', 'chatMicBtn-auto', true)">🎤</button>
                         <button type="button" class="primary send-request" onclick="sendChat()">Send request</button>
@@ -2363,8 +2358,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         let currentSection = 'chat';
         function showTab(id, btn) {
-            // Nav: Chat (Auto-detect/General + Director mode, with
-            // Director tools + Agents as collapsibles in the same tab) ·
+            // Nav: Chat (one combined chat, Director tools + Agents
+            // as collapsibles in the same tab) ·
             // Media Studio (Image/Video/Audio/Story) · Files · Apps · Engine.
             if (id === 'director-agents') { id = 'chat'; const d=document.getElementById('directorCollapse'); if (d) d.open = true; }
             currentSection = id;
@@ -2377,13 +2372,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (document.getElementById(panelId)) {
                 document.getElementById(panelId).classList.add('active');
             }
-            // Mode buttons: Chat shows only Auto-detect · General;
+            // Mode buttons: Chat shows only the one 💬 Chat pill;
             // Media Studio shows Image/Video/Audio/Story (last mode kept).
             document.querySelectorAll('.mode-btn').forEach(b => {
                 const m = b.getAttribute('data-mode');
                 b.style.display = (id === 'media-studio')
-                    ? ((m === 'auto' || m === 'general') ? 'none' : '')
-                    : ((m === 'auto' || m === 'general') ? '' : 'none');
+                    ? ((m === 'auto') ? 'none' : '')
+                    : ((m === 'auto') ? '' : 'none');
             });
             const pointer = document.getElementById('openMediaStudioPointer');
             if (pointer) pointer.style.display = (id === 'chat') ? '' : 'none';
@@ -2392,12 +2387,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 // Console rail also shows in Media Studio (CSS hides
                 // only the avatar there). Returning restores the open
                 // Auto/General session + transcript — never fresh here.
-                if (!['auto','general'].includes(chatMediaMode)) {
-                    let lastChat = 'auto';
-                    try { lastChat = localStorage.getItem('agent-bench-chat-mode') || 'auto'; } catch (e) {}
-                    if (!['auto','general'].includes(lastChat)) lastChat = 'auto';
-                    const b = document.querySelector(`.mode-btn[data-mode="${lastChat}"]`);
-                    if (b) setMediaMode(lastChat, b);
+                if (chatMediaMode !== 'auto') {
+                    const b = document.querySelector('.mode-btn[data-mode="auto"]');
+                    setMediaMode('auto', b);
                 }
                 loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility(); restoreCombinedCollapses();
             }
@@ -5674,24 +5666,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                  <button type="button" class="secondary" onclick="pollDirectorLoop('${id}')">↻ Loop status</button>
                </div>`).join('');
         }
-        // General + Director are ONE chat: the agent selector above
-        // routes a turn to the Director inside the same session/thread.
-        // Director target/auto-apply options show only for Director.
-        function onChatAgentChange() {
-            const sel = document.getElementById('chatAgentSelect');
-            const opts = document.getElementById('directorChatOptions');
-            if (opts) opts.style.display = (sel && sel.value === 'director') ? 'flex' : 'none';
-            try { localStorage.setItem('agent-bench-chat-agent', sel ? sel.value : 'auto'); } catch (e) {}
-        }
-        (function restoreChatAgent() {
-            try {
-                const v = localStorage.getItem('agent-bench-chat-agent');
-                const sel = document.getElementById('chatAgentSelect');
-                if (sel && (v === 'director' || v === 'auto')) sel.value = v;
-            } catch (e) {}
-            // DOM above this script is parsed; options row exists.
-            if (typeof onChatAgentChange === 'function') onChatAgentChange();
-        })();
+        // General + Director are ONE combined chat (preview parity):
+        // no toggle or selector separates them. Every turn sends
+        // agent_id 'auto' and the server auto-routes -- general
+        // requests to the sub-agents, Director-type requests to the
+        // Director in this same session/thread. Target / Auto-approve
+        // above stay visible in the composer for Director turns.
+        try { localStorage.removeItem('agent-bench-chat-agent'); } catch (e) {}
         async function runDirector() {
             const goal = document.getElementById('directorGoal').value.trim();
             if (!goal) return;
@@ -5763,8 +5744,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 pinned_at: Date.now() });
         }
         function setMediaMode(mode, btn) {
+            if (mode === 'general') mode = 'auto';  // one combined Chat
             chatMediaMode = mode;
-            const composerMode = (mode === 'general') ? 'auto' : mode;
+            const composerMode = mode;
             if (['image','video','audio','story'].includes(mode)) { try { localStorage.setItem('agent-bench-media-mode', mode); } catch (e) {} }
             if (['auto','general'].includes(mode)) { try { localStorage.setItem('agent-bench-chat-mode', mode); } catch (e) {} }
             document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
@@ -5787,7 +5769,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const titles = { auto: '💬 Chat sessions', general: '💬 Chat sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
             document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
             const compLabel = document.getElementById('composerLabel');
-            if (compLabel) compLabel.innerText = mode === 'general' ? '💬 General request — General' : '💬 General request — Auto-detect';
+            if (compLabel) compLabel.innerText = '💬 Chat';
             const vp = document.getElementById('videoPointer');
             if (vp) vp.style.display = ['auto','general'].includes(mode) ? '' : 'none';
             renderRefineStyles();
@@ -5991,7 +5973,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 clearMediaDraft('audio');
                 await speakChat(message, mode); input.value = ''; return '';
             }
-            const agent_id = (document.getElementById('chatAgentSelect') || {}).value || 'auto';  // auto routes server-side; director = Director chat agent
+            const agent_id = 'auto';  // one combined chat: server auto-routes General vs Director
             if (!message && !modeFiles(mode).length) return '';
             if (typeof stopSpeaking === 'function') stopSpeaking();
             if (typeof vaSetState === 'function') { vaExpression('neutral'); vaCaption(message); vaSetState('thinking'); }
