@@ -11,3 +11,5 @@ gTTS>=2.5,<3
 pydantic==2.14.4
 starlette==1.10.0
 websockets==17.4
+google-api-python-client>=2.140.0
+google-auth>=2.0.0

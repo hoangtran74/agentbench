@@ -876,6 +876,23 @@ creates no session and no video. Headline buttons are detected
 structurally, so translated headlines keep them. An empty Topic
 is refused in the form instead of submitting.
 
+Once the draft's actual video is generated, its player carries an
+**⬆ Upload to YouTube** button. It opens an upload form with the
+draft video, channel `UC31NPJPYJQ4_X7FtQB9aVog`, the script title
+prefilled, and the description auto-filled with its hashtags
+(editable; privacy defaults to Private, plus category, tags and a
+made-for-kids declaration). Nothing uploads until **⬆ Upload to
+YouTube** is pressed in that form (owner token required); the
+signed-in account is verified to be on that channel first, and a
+mismatch uploads nothing. Sign-in reuses your own
+`apps/youtube_ai_console/` OAuth files (`client_secrets.json` +
+`token.json` from Connect / Verify YouTube OAuth there) — if they
+are missing or expired the form says so plainly instead of faking
+success. A successful upload records the video id/link on the clip,
+and uploading the same draft again asks first. This is scoped to
+generated YouTube Shorts drafts; the Files → Videos upload section
+removed earlier stays removed.
+
 ## Director research / troubleshoot / fix loop
 
 Chat → 🎯 Director tools (collapsible) → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or

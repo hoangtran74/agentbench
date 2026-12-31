@@ -126,6 +126,7 @@ _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
     "/api/files/delete", "/api/files/folders", "/api/upload",
     "/api/agents", "/api/console/clear", "/api/videos/convert-portrait", "/api/videos/import",
+    "/api/youtube/upload",
 }
 
 def owner_token_ok(request) -> bool:
@@ -7236,6 +7237,8 @@ def _stored_clip_record(preview_path):
                 "video_voice": src.get("video_voice")
                                or user.get("video_voice"),
                 "session_id": sess.get("id", ""),
+                "youtube_draft": (src.get("youtube_draft")
+                                  or user.get("youtube_draft") or {}),
             }
     return {}
 
@@ -7673,7 +7676,8 @@ def _run_actual_video_job(job_id: str):
                 "video_profile_sheet_ids": job.get(
                     "video_profile_sheet_ids", []),
                 "dialogue": dialogue, "clone_note": clone_note,
-                "length_label": video_options_label(opts)}
+                "length_label": video_options_label(opts),
+                "youtube_draft": job.get("youtube_draft") or {}}
         with open(os.path.join(os.path.dirname(full), os.path.basename(full) + ".meta.json"),
                   "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2)
@@ -7738,7 +7742,8 @@ def _run_actual_video_job(job_id: str):
                             "video_profile_sheet_ids", []),
                         "dialogue": job.get("dialogue") or [],
                         "clone_note": _clone_note,
-                        "length_label": video_options_label(opts)}
+                        "length_label": video_options_label(opts),
+                "youtube_draft": job.get("youtube_draft") or {}}
                 with open(full + ".meta.json", "w", encoding="utf-8") as f:
                     json.dump(meta, f, indent=2)
                 with VIDEO_JOBS_LOCK:
@@ -9739,6 +9744,21 @@ class ChatAttachment(BaseModel):
     content_type: str = ""
 
 
+def _clean_youtube_draft(raw) -> dict:
+    """Whitelisted, length-capped YouTube draft metadata."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key, cap in (("title", 200), ("description", 5000),
+                     ("keyword", 80), ("hook", 300),
+                     ("topic", 500), ("source", 200),
+                     ("script", 2000)):
+        val = str(raw.get(key) or "").strip()[:cap]
+        if val:
+            out[key] = val
+    return out
+
+
 class ChatReq(BaseModel):
     agent_id: str
     message: str = ""
@@ -9790,6 +9810,10 @@ class ChatReq(BaseModel):
     # (YouTube draft: headline titles the Video session without
     # being reposted at the top of the draft post).
     session_title: str = ""
+    # YouTube Shorts draft metadata (title/description/keyword/
+    # hook/topic/source) carried with the Video-chat draft post
+    # so the generated clip can prefill the upload form.
+    youtube_draft: dict = {}
 
 
 class MediaRenameReq(BaseModel):
@@ -10568,7 +10592,9 @@ def api_chat(req: ChatReq, request: _Request):
                 "image_options": image_opts if req.media_mode == "image" else {},
                 "translate_country": (req.translate_country or "").strip().upper()
                     if translation_direction(req) else "",
-                "lip_sync": bool(req.lip_sync)}
+                "lip_sync": bool(req.lip_sync),
+                "youtube_draft": (_clean_youtube_draft(req.youtube_draft)
+                                  if req.media_mode == "video" else {})}
     if not req.youtube_script:
         append_session_message(session_id, user_msg)
         CHAT_HISTORY.append({"role": "user", "content": display_message})
@@ -10954,7 +10980,8 @@ def _refresh_sheet_mappings(sheets):
 
 def _start_actual_video_job(preview_path, prompt, opts, voice=None,
                             sheets=None, sheet_ids=None, dialogue=None,
-                            voice_profile_id="", lip_sync=True):
+                            voice_profile_id="", lip_sync=True,
+                            youtube_draft=None):
     """Create + start an actual-video job carrying sheets/dialogue/
     voice picks. Returns job_id."""
     job_id = uuid.uuid4().hex[:12]
@@ -10968,6 +10995,7 @@ def _start_actual_video_job(preview_path, prompt, opts, voice=None,
            "video_profile_sheet_ids": list(sheet_ids or []),
            "dialogue": dialogue or [],
            "lip_sync": bool(lip_sync),
+           "youtube_draft": _clean_youtube_draft(youtube_draft),
            "created_at": datetime.now().strftime("%H:%M:%S")}
     with VIDEO_JOBS_LOCK:
         VIDEO_JOBS[job_id] = job
@@ -11006,7 +11034,8 @@ def api_video_actual(req: VideoActualReq):
                       "video_profile_sheet_ids":
                           meta.get("video_profile_sheet_ids") or [],
                       "dialogue": meta.get("dialogue") or [],
-                      "video_voice": meta.get("video_voice")}
+                      "video_voice": meta.get("video_voice"),
+                      "youtube_draft": meta.get("youtube_draft") or {}}
     if stored.get("options"):
         opts = normalize_legacy_video_options(stored["options"])
         err = None
@@ -11046,7 +11075,8 @@ def api_video_actual(req: VideoActualReq):
     job_id = _start_actual_video_job(
         preview_path, prompt, opts, voice=voice, sheets=sheets,
         sheet_ids=sheet_ids, dialogue=dialogue,
-        voice_profile_id=voice_profile_id, lip_sync=req.lip_sync)
+        voice_profile_id=voice_profile_id, lip_sync=req.lip_sync,
+        youtube_draft=stored.get("youtube_draft") or {})
     return {"job_id": job_id, "status": "pending", "options": opts,
             "label": video_options_label(opts),
             "preview_path": preview_path}
@@ -11156,6 +11186,314 @@ def api_save_last_frame(req: LastFrameReq):
             "image_message_id": frame_msg.get("id"), "last_frame_path": rel}
 
 
+
+# --- YouTube Shorts draft upload (Dec 31, Hoang) -------------------------
+# After a draft actual video is generated, its bubble offers
+# "Upload to YouTube": a form prefilled with the script title and
+# description + hashtags, uploaded to Hoang's channel only on
+# explicit submit. Scoped to the draft flow -- the Files -> Videos
+# upload/rotation section removed Dec 22 stays removed. OAuth
+# credentials are Hoang's own youtube_ai_console files (token.json /
+# client_secrets.json in that app folder), reused read/refresh-only;
+# never fabricated, shown, or logged. No browser sign-in server-side.
+YOUTUBE_CHANNEL_ID = "UC31NPJPYJQ4_X7FtQB9aVog"
+_YT_SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
+              "https://www.googleapis.com/auth/youtube.readonly"]
+_YT_UPLOAD_LOCKS = {}
+_YT_UPLOAD_LOCKS_GUARD = threading.Lock()
+# Test seam: a callable returning a YouTube API client (stubbed in
+# verification; real uploads never run there).
+_youtube_client_factory = None
+
+
+def _youtube_console_dir():
+    return os.path.join(APPS_DIR, "youtube_ai_console")
+
+
+def _youtube_hashtags(text):
+    seen, out = set(), []
+    for tag in re.findall(r"#[\w]+", text or "", flags=re.UNICODE):
+        low = tag.lower()
+        if low not in seen:
+            seen.add(low)
+            out.append(tag)
+    return out
+
+
+def _youtube_prefill(video_path):
+    """Title/description/hashtags prefill for a generated draft clip,
+    from its stored script metadata (falling back to the Title: line
+    in the draft prompt for clips generated before metadata rode
+    along). Hashtags are auto-filled into the description."""
+    meta = _video_meta_record(video_path)
+    draft = _clean_youtube_draft(meta.get("youtube_draft"))
+    prompt = meta.get("prompt") or ""
+    title = draft.get("title") or ""
+    if not title:
+        m = re.search(r"(?m)^Title:\s*(.+)$", prompt)
+        title = m.group(1).strip() if m else ""
+    if not title:
+        title = os.path.splitext(os.path.basename(video_path or ""))[0]
+    description = draft.get("description") or draft.get("hook") or ""
+    tags = _youtube_hashtags(description)
+    keyword = re.sub(r"[^\w]", "", draft.get("keyword") or "",
+                     flags=re.UNICODE)
+    for extra in (("#" + keyword) if keyword else "",
+                  "#AvatarsDebate" if "avatars debate" in title.lower()
+                  else "", "#Shorts"):
+        if extra and extra.lower() not in {t.lower() for t in tags}:
+            tags.append(extra)
+    if tags:
+        missing = [t for t in tags
+                   if t.lower() not in description.lower()]
+        if missing:
+            description = (description.rstrip() + "\n\n" +
+                           " ".join(missing)).strip()
+    return {"title": title[:100], "description": description[:5000],
+            "hashtags": tags, "keyword": draft.get("keyword") or "",
+            "topic": draft.get("topic") or "",
+            "source": draft.get("source") or "",
+            "youtube_upload": meta.get("youtube_upload") or {}}
+
+
+def _youtube_creds_state():
+    """Setup state only -- never credential values."""
+    try:
+        import googleapiclient.discovery  # noqa: F401
+        import google.oauth2.credentials  # noqa: F401
+    except Exception:
+        return "libs_missing"
+    folder = _youtube_console_dir()
+    if not os.path.isfile(os.path.join(folder, "client_secrets.json")):
+        return "missing_client_secrets"
+    token_path = os.path.join(folder, "token.json")
+    if not os.path.isfile(token_path):
+        return "missing_token"
+    try:
+        with open(token_path, encoding="utf-8") as f:
+            scopes = (json.load(f) or {}).get("scopes") or []
+    except Exception:
+        return "token_unreadable"
+    if not set(_YT_SCOPES) <= set(scopes):
+        return "token_missing_scopes"
+    return "ready"
+
+
+def _youtube_client():
+    if _youtube_client_factory is not None:
+        return _youtube_client_factory()
+    from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import Request as _GRequest
+    from googleapiclient.discovery import build
+    folder = _youtube_console_dir()
+    token_path = os.path.join(folder, "token.json")
+    creds = Credentials.from_authorized_user_file(token_path, _YT_SCOPES)
+    if not creds.valid:
+        if creds.expired and creds.refresh_token:
+            creds.refresh(_GRequest())
+            fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                         0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(creds.to_json())
+        else:
+            raise RuntimeError(
+                "YouTube sign-in has expired. Open Apps -> "
+                "youtube_ai_console and Connect / Verify YouTube "
+                "OAuth again, choosing your channel.")
+    return build("youtube", "v3", credentials=creds)
+
+
+def _youtube_insert(client, full_path, body):
+    """Resumable upload; returns the inserted video resource.
+    Stub clients in verification expose videos().insert().execute()
+    and receive media_body as the file path string."""
+    if _youtube_client_factory is not None:
+        return client.videos().insert(
+            part="snippet,status", body=body,
+            media_body=full_path).execute()
+    from googleapiclient.http import MediaFileUpload
+    media = MediaFileUpload(full_path, mimetype="video/mp4",
+                            chunksize=8 * 1024 * 1024, resumable=True)
+    request = client.videos().insert(part="snippet,status", body=body,
+                                     media_body=media)
+    response = None
+    while response is None:
+        _status, response = request.next_chunk()
+    return response
+
+
+class YoutubeUploadReq(BaseModel):
+    video_path: str
+    title: str = ""
+    description: str = ""
+    privacy: str = "private"  # private | unlisted | public
+    category_id: str = "28"
+    tags: list = []
+    made_for_kids: bool = False
+    confirm_duplicate: bool = False
+
+
+@app.get("/api/youtube/upload-info")
+def api_youtube_upload_info(video_path: str = ""):
+    full = resolve_existing(video_path or "")
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": "Generated draft video not found."},
+                            status_code=404)
+    prefill = _youtube_prefill(rel_of(full))
+    return {"channel_id": YOUTUBE_CHANNEL_ID,
+            "video_path": rel_of(full),
+            "creds_state": _youtube_creds_state(),
+            **prefill}
+
+
+@app.post("/api/youtube/upload")
+def api_youtube_upload(req: YoutubeUploadReq):
+    """Upload ONE generated draft MP4 to Hoang's channel, only on
+    explicit form submit. Owner-gated (middleware). Verifies the
+    signed-in account is on the target channel before uploading."""
+    rel = (req.video_path or "").strip()
+    full = resolve_existing(rel)
+    if not full or not os.path.isfile(full):
+        return JSONResponse({"error": "Generated draft video not found."},
+                            status_code=404)
+    rel = rel_of(full)
+    if not rel.lower().endswith(".mp4") or \
+            not rel.replace("\\", "/").startswith("data/videos/"):
+        return JSONResponse(
+            {"error": "Only a generated draft MP4 in data/videos can "
+                      "be uploaded from here."}, status_code=400)
+    size = os.path.getsize(full)
+    if size <= 0:
+        return JSONResponse({"error": "Draft video file is empty."},
+                            status_code=400)
+    title = (req.title or "").strip()
+    description = (req.description or "").strip()
+    if not title or len(title) > 100:
+        return JSONResponse(
+            {"error": "Title is required (max 100 characters)."},
+            status_code=400)
+    if len(description) > 5000:
+        return JSONResponse(
+            {"error": "Description is too long (max 5000 characters)."},
+            status_code=400)
+    if "<" in title or ">" in title:
+        return JSONResponse(
+            {"error": "Title cannot contain < or > (YouTube rule)."},
+            status_code=400)
+    privacy = (req.privacy or "private").strip().lower()
+    if privacy not in ("private", "unlisted", "public"):
+        return JSONResponse({"error": "Privacy must be private, "
+                                      "unlisted or public."},
+                            status_code=400)
+    category_id = str(req.category_id or "28").strip()
+    if not category_id.isdigit():
+        return JSONResponse({"error": "Category must be a YouTube "
+                                      "category id."}, status_code=400)
+    tags = [str(t).strip().lstrip("#")[:100] for t in (req.tags or [])
+            if str(t).strip()][:30]
+    state = _youtube_creds_state()
+    if state != "ready" and _youtube_client_factory is None:
+        msgs = {
+            "libs_missing": "YouTube upload libraries are not in this "
+                            "image yet -- pull and recreate so "
+                            "requirements install.",
+            "missing_client_secrets": "No client_secrets.json in "
+                "Apps -> youtube_ai_console yet. Add it there (see "
+                "that app's README), then Connect / Verify YouTube "
+                "OAuth.",
+            "missing_token": "Not signed in to YouTube yet. Open Apps "
+                "-> youtube_ai_console -> Connect / Verify YouTube "
+                "OAuth, choosing your channel.",
+            "token_unreadable": "The saved YouTube sign-in "
+                "(token.json in youtube_ai_console) could not be "
+                "read. Sign in again there.",
+            "token_missing_scopes": "The saved YouTube sign-in lacks "
+                "upload permission. Sign in again in "
+                "youtube_ai_console, approving upload access.",
+        }
+        return JSONResponse({"error": msgs.get(state, state),
+                             "creds_state": state}, status_code=409)
+    with _YT_UPLOAD_LOCKS_GUARD:
+        lock = _YT_UPLOAD_LOCKS.setdefault(rel, threading.Lock())
+    if not lock.acquire(blocking=False):
+        return JSONResponse(
+            {"error": "An upload of this draft is already running."},
+            status_code=409)
+    try:
+        meta = _video_meta_record(rel)
+        existing = meta.get("youtube_upload") or {}
+        if existing.get("video_id") and not req.confirm_duplicate:
+            return JSONResponse(
+                {"error": "This draft was already uploaded: " +
+                          str(existing.get("url") or
+                              existing.get("video_id")),
+                 "youtube_upload": existing,
+                 "already_uploaded": True}, status_code=409)
+        try:
+            client = _youtube_client()
+            mine = [c.get("id") for c in client.channels().list(
+                part="id", mine=True).execute().get("items", [])]
+        except Exception as e:
+            log_console("YOUTUBE", _redact_secrets(
+                f"Upload sign-in/channel check failed: {e}"))
+            return JSONResponse(
+                {"error": "YouTube sign-in/channel check failed: " +
+                          _redact_secrets(str(e))[:300]},
+                status_code=502)
+        if YOUTUBE_CHANNEL_ID not in mine:
+            log_console("YOUTUBE",
+                        "Upload refused: signed-in account is not on "
+                        f"channel {YOUTUBE_CHANNEL_ID} "
+                        f"(mine: {mine}).")
+            return JSONResponse(
+                {"error": "The signed-in Google account is not on "
+                          f"channel {YOUTUBE_CHANNEL_ID}. Sign in "
+                          "again in youtube_ai_console, choosing "
+                          "that channel. Nothing was uploaded.",
+                 "channel_mismatch": True}, status_code=403)
+        body = {"snippet": {"title": title,
+                            "description": description,
+                            "categoryId": category_id,
+                            "tags": tags},
+                "status": {"privacyStatus": privacy,
+                           "selfDeclaredMadeForKids":
+                               bool(req.made_for_kids)}}
+        try:
+            res = _youtube_insert(client, full, body)
+        except Exception as e:
+            log_console("YOUTUBE", _redact_secrets(
+                f"Upload failed for {rel}: {e}"))
+            return JSONResponse(
+                {"error": "YouTube upload failed: " +
+                          _redact_secrets(str(e))[:300]},
+                status_code=502)
+        video_id = str((res or {}).get("id") or "")
+        if not video_id:
+            return JSONResponse(
+                {"error": "YouTube returned no video id; check the "
+                          "channel before retrying (avoid a "
+                          "duplicate)."}, status_code=502)
+        record = {"video_id": video_id,
+                  "url": f"https://youtube.com/shorts/{video_id}",
+                  "channel_id": YOUTUBE_CHANNEL_ID,
+                  "privacy": privacy, "title": title,
+                  "uploaded_at": datetime.now().isoformat(
+                      timespec="seconds")}
+        meta["youtube_upload"] = record
+        try:
+            with open(full + ".meta.json", "w", encoding="utf-8") as f:
+                json.dump(meta, f, indent=2)
+        except Exception as e:
+            log_console("YOUTUBE",
+                        f"Uploaded {video_id} but meta save failed: {e}")
+        log_console("YOUTUBE",
+                    f"Uploaded draft {rel} -> {record['url']} "
+                    f"({privacy})")
+        return {"status": "uploaded", **record}
+    finally:
+        lock.release()
+
+
 @app.get("/api/videos")
 def api_videos():
     """List workspace video files, with length/quality/view metadata when a
@@ -11188,7 +11526,9 @@ def api_videos():
                       "video_profile_sheet_ids": meta.get("video_profile_sheet_ids") or [],
                       "dialogue": meta.get("dialogue") or [],
                       "clone_note": meta.get("clone_note") or "",
-                      "preview_path": meta.get("preview_path") or ""})
+                      "preview_path": meta.get("preview_path") or "",
+                      "youtube_draft": meta.get("youtube_draft") or {},
+                      "youtube_upload": meta.get("youtube_upload") or {}})
     items.sort(key=lambda i: i["v"], reverse=True)
     with MEDIA_FOLDERS_LOCK:
         folders = [dict(f) for f in MEDIA_FOLDERS if f.get("kind") == "video"]
