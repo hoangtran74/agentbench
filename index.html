@@ -1832,11 +1832,14 @@ input,select,textarea{max-width:100%}
                         <textarea id="ytUploadDescription" rows="5" maxlength="5000"></textarea></div>
                     <div class="yt-upload-row">
                         <div class="yt-upload-field"><label for="ytUploadPrivacy">Privacy</label>
-                            <select id="ytUploadPrivacy">
+                            <select id="ytUploadPrivacy" onchange="syncYoutubeUploadPrivacy('select')">
                                 <option value="private" selected>Private</option>
                                 <option value="unlisted">Unlisted</option>
                                 <option value="public">Public</option>
-                            </select></div>
+                            </select>
+                            <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:6px">
+                                <input type="checkbox" id="ytUploadGoPublic" style="width:auto" onchange="syncYoutubeUploadPrivacy('checkbox')"> 🌐 Go public</label>
+                            <div style="font-size:12px;opacity:.75">Unchecked uploads Private (or Unlisted if picked above); checked uploads Public.</div></div>
                         <div class="yt-upload-field"><label for="ytUploadCategory">Category</label>
                             <select id="ytUploadCategory">
                                 <option value="25">News &amp; Politics</option>
@@ -5337,6 +5340,27 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return `<button type="button" class="secondary" onclick="openYoutubeUploadForm('${escapeHtml(previewPath)}', '${escapeHtml(videoPath)}')">⬆ Upload to YouTube</button>`;
         }
         let ytUploadState = {previewPath: '', videoPath: '', busy: false};
+        function syncYoutubeUploadPrivacy(source) {
+            // "Go public" checkbox is primary; the Privacy select
+            // mirrors it so the two can never contradict. Unlisted
+            // stays available from the select (checkbox unchecked).
+            const box = document.getElementById('ytUploadGoPublic');
+            const sel = document.getElementById('ytUploadPrivacy');
+            if (!box || !sel) return;
+            if (source === 'checkbox') {
+                if (box.checked) sel.value = 'public';
+                else if (sel.value === 'public') sel.value = 'private';
+            } else {
+                box.checked = sel.value === 'public';
+            }
+        }
+        function youtubeUploadPrivacy() {
+            const box = document.getElementById('ytUploadGoPublic');
+            const sel = document.getElementById('ytUploadPrivacy');
+            if (box && box.checked) return 'public';
+            const v = sel ? sel.value : 'private';
+            return v === 'public' ? 'private' : v;
+        }
         function closeYoutubeUploadForm() {
             const m = document.getElementById('ytUploadModal');
             if (m) m.classList.remove('open');
@@ -5350,6 +5374,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const submit = document.getElementById('ytUploadSubmit');
             document.getElementById('ytUploadVideo').src =
                 '/api/preview/' + encPath(videoPath);
+            // Every open starts Private with "Go public" unchecked,
+            // so a previous draft's tick never carries over.
+            document.getElementById('ytUploadGoPublic').checked = false;
+            document.getElementById('ytUploadPrivacy').value = 'private';
+            submit.textContent = '⬆ Upload to YouTube';
             status.textContent = 'Loading draft title, description and hashtags…';
             submit.disabled = true;
             modal.classList.add('open');
@@ -5387,7 +5416,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         escapeHtml(setup) + '</span>';
                     submit.disabled = true;
                 } else {
-                    status.textContent = 'Ready — hashtags auto-filled in the description. Privacy defaults to Private.';
+                    status.textContent = 'Ready — hashtags auto-filled in the description. Uploads Private unless you tick 🌐 Go public.';
                     submit.disabled = false;
                 }
             } catch (e) {
@@ -5418,7 +5447,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     body: JSON.stringify({
                         video_path: ytUploadState.videoPath, title,
                         description: document.getElementById('ytUploadDescription').value,
-                        privacy: document.getElementById('ytUploadPrivacy').value,
+                        privacy: youtubeUploadPrivacy(),
                         category_id: document.getElementById('ytUploadCategory').value,
                         tags: document.getElementById('ytUploadTags').value
                             .split(',').map(t => t.trim()).filter(Boolean),

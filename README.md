@@ -880,7 +880,10 @@ Once the draft's actual video is generated, its player carries an
 **⬆ Upload to YouTube** button. It opens an upload form with the
 draft video, channel `UC31NPJPYJQ4_X7FtQB9aVog`, the script title
 prefilled, and the description auto-filled with its hashtags
-(editable; privacy defaults to Private, plus category, tags and a
+(editable; privacy defaults to Private with a **🌐 Go public**
+checkbox — unchecked uploads Private, checked uploads Public, and
+the Privacy select mirrors the checkbox so they never contradict,
+Unlisted still pickable from the select — plus category, tags and a
 made-for-kids declaration). Nothing uploads until **⬆ Upload to
 YouTube** is pressed in that form (owner token required); the
 signed-in account is verified to be on that channel first, and a
