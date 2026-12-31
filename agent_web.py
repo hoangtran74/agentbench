@@ -684,6 +684,81 @@ PROVIDER_CAPABILITIES = {
                  "as plain provider errors in Console.",
     },
 }
+def model_cost_info(provider, model):
+    """Cost / free-tier badge for one model in one Engine slot.
+
+    Classification only (icon + label + short detail), grounded in the
+    per-provider credit terms above -- no invented per-token prices,
+    which change and are not readable with a normal API key. The UI
+    mirrors these rules so typing/selecting a model updates the badge
+    live; fetched model lists carry this server-side copy per model.
+    """
+    p = (provider or "").strip().lower()
+    m = (model or "").strip()
+    low = m.lower()
+    if not m:
+        return {"icon": "❓", "tier": "unknown", "label": "No model selected",
+                "detail": "Pick or type a model to see its cost / free-tier info."}
+    if p == "ollama":
+        return {"icon": "🏠", "tier": "local_free",
+                "label": "Local — free",
+                "detail": "Runs on your own machine: no account, credits or "
+                          "usage metering (your hardware/electricity only)."}
+    if p == "custom":
+        return {"icon": "❓", "tier": "endpoint_dependent",
+                "label": "Cost depends on your endpoint",
+                "detail": "Agent Bench cannot know this endpoint's pricing "
+                          "or free tier — check its provider dashboard."}
+    if p == "openrouter":
+        if low.endswith(":free") or low in ("openrouter/free", "free"):
+            return {"icon": "🆓", "tier": "free",
+                    "label": "Free model",
+                    "detail": "OpenRouter free model: 20 requests/min, "
+                              "50/day (1,000/day after buying 10+ credits "
+                              "lifetime)."}
+        return {"icon": "💲", "tier": "paid",
+                "label": "Paid — prepaid credits",
+                "detail": "Draws on OpenRouter prepaid credits (1 credit = "
+                          "$1); price follows the routed model."}
+    if p == "genai":
+        if any(x in low for x in ("veo", "imagen", "-image", "tts",
+                                  "audio", "embedding")) or "-pro" in low \
+                or low.endswith("pro"):
+            return {"icon": "💲", "tier": "paid",
+                    "label": "Paid tier",
+                    "detail": "Pro / image / video / speech Gemini models "
+                              "are paid-only (no free tier); billed to the "
+                              "linked Cloud Billing account."}
+        if "flash" in low or "gemma" in low:
+            return {"icon": "🆓💲", "tier": "free_tier_or_paid",
+                    "label": "Free tier available",
+                    "detail": "Selected Flash/Gemma models are free of "
+                              "charge within per-project rate/day quotas "
+                              "(AI Studio); paid use beyond that."}
+        return {"icon": "🆓💲", "tier": "free_tier_or_paid",
+                "label": "Free tier for selected models",
+                "detail": "Some Gemini models have a free tier, others "
+                          "are paid-only — check this model in Google AI "
+                          "Studio rate limits."}
+    paid_notes = {
+        "openai": "No free tier or signup credit; prepaid credits from "
+                  "the first call.",
+        "claude": "No free tier, trial or signup credit; prepaid usage "
+                  "credits.",
+        "deepseek": "No published free tier or signup grant; prepaid "
+                    "per token (any granted balance is spent first).",
+        "mistral": "No free API tier since Nov 2026; prepaid credits or "
+                   "a plan with included API usage.",
+    }
+    if p in paid_notes:
+        return {"icon": "💲", "tier": "paid",
+                "label": "Paid — prepaid, no free tier",
+                "detail": paid_notes[p]}
+    return {"icon": "❓", "tier": "unknown",
+            "label": "Cost unknown",
+            "detail": "Check the provider's pricing page for this model."}
+
+
 # Providers removed from Engine: named in an old saved config, .env, or
 # model profile they are ignored with a Console note, never a crash, and
 # their saved keys are dropped on the next Engine save (never echoed).
@@ -6218,6 +6293,9 @@ def _engine_slots_status():
             "base_url": ENGINE_CONFIG["urls"].get(prov, ""),
             "default_url": slot["default_url"],
             "model": ENGINE_CONFIG["models"].get(prov, ""),
+            "model_cost": model_cost_info(
+                prov, ENGINE_CONFIG["models"].get(prov, "")
+                or slot["default_model"]),
             "default_model": slot["default_model"],
             "has_key": has_key, "key_source": source,
             "key_required": slot["key_required"],
@@ -12331,7 +12409,9 @@ def api_list_models(req: ModelsReq):
                 ids = [i for i in ids if any(x in i for x in ("gpt", "o1", "o3", "o4"))]
             models = sorted(ids)
         log_console("ENGINE", f"Fetched {len(models)} model(s) for {p}")
-        return {"models": models}
+        return {"models": models,
+                "model_details": [{"id": m, "cost": model_cost_info(p, m)}
+                                  for m in models]}
     except Exception as e:
         _kind, _msg = format_provider_error(e, p, ENGINE_CONFIG["models"].get(p, ""))
         log_console("ENGINE", _redact_secrets(f"Model fetch failed for {p}: {e}"))

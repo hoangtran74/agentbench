@@ -158,6 +158,17 @@ slot's configured key (key never shown/logged); elsewhere the note says
 plainly that the balance is dashboard-only — Agent Bench never invents
 a balance.
 
+Each slot's **selected model** also shows a per-model **cost icon**
+under its Model field, updating live as you type or pick, and every
+fetched model in the ↻ Models list carries the same icon:
+🆓 free model (OpenRouter `:free`), 🆓💲 free tier available
+(selected Gemini Flash/Gemma models, within AI Studio quotas),
+💲 paid/prepaid with no free tier (OpenAI, Claude, DeepSeek, Mistral,
+paid OpenRouter models, Gemini Pro/image/video/speech),
+🏠 local free (Ollama), ❓ endpoint-dependent (Custom). It is a
+classification from the terms below, not a per-token price — exact
+pricing stays on the provider's pricing page.
+
 - **Google GenAI (Gemini)** — Free tier: selected Gemini models free of
   charge, no credit card; per-project requests/min, tokens/min and
   requests/day limits (exact numbers per model in Google AI Studio;

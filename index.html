@@ -2011,7 +2011,11 @@ input,select,textarea{max-width:100%}
                     8 slots, one per AI provider, each with its own API key, model and base URL.
                     Expand <b>Capability details</b> on any slot for what it can do, what
                     Agent Bench uses it for, and its <b>credit / free tier / usage</b>
-                    (live balance check where the provider API allows it with your key). (Azure Speech country voices are a separate
+                    (live balance check where the provider API allows it with your key).
+                    Each slot's selected model also shows a <b>cost icon</b> under the
+                    Model field — 🆓 free, 🆓💲 free tier available, 💲 paid/prepaid,
+                    🏠 local free, ❓ endpoint-dependent — and fetched model lists
+                    carry the same icon per model. (Azure Speech country voices are a separate
                     speech-only <code>.env</code> setting — <code>AZURE_SPEECH_KEY</code> /
                     <code>AZURE_SPEECH_REGION</code> — not an Engine provider.)
                     <b>Apply &amp; make active</b> on a slot saves it and makes it the provider
@@ -8313,6 +8317,56 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     </details>`;
         }
 
+        // Per-model cost / free-tier badge. Mirrors the server's
+        // model_cost_info() rules so typing or selecting a model in any
+        // Engine slot updates the icon live; fetched lists also carry
+        // the server copy per model. Classification only -- no invented
+        // per-token prices.
+        function engineModelCost(provider, model) {
+            const m = (model || '').trim(), low = m.toLowerCase();
+            if (!m) return {icon:'❓', label:'No model selected',
+                detail:'Pick or type a model to see its cost / free-tier info.'};
+            if (provider === 'ollama') return {icon:'🏠', label:'Local — free',
+                detail:'Runs on your own machine: no account, credits or usage metering (your hardware/electricity only).'};
+            if (provider === 'custom') return {icon:'❓', label:'Cost depends on your endpoint',
+                detail:"Agent Bench cannot know this endpoint's pricing or free tier — check its provider dashboard."};
+            if (provider === 'openrouter') {
+                if (low.endsWith(':free') || low === 'openrouter/free' || low === 'free')
+                    return {icon:'🆓', label:'Free model',
+                        detail:'OpenRouter free model: 20 requests/min, 50/day (1,000/day after buying 10+ credits lifetime).'};
+                return {icon:'💲', label:'Paid — prepaid credits',
+                    detail:'Draws on OpenRouter prepaid credits (1 credit = $1); price follows the routed model.'};
+            }
+            if (provider === 'genai') {
+                if (['veo','imagen','-image','tts','audio','embedding'].some(x => low.includes(x))
+                        || low.includes('-pro') || low.endsWith('pro'))
+                    return {icon:'💲', label:'Paid tier',
+                        detail:'Pro / image / video / speech Gemini models are paid-only (no free tier); billed to the linked Cloud Billing account.'};
+                if (low.includes('flash') || low.includes('gemma'))
+                    return {icon:'🆓💲', label:'Free tier available',
+                        detail:'Selected Flash/Gemma models are free of charge within per-project rate/day quotas (AI Studio); paid use beyond that.'};
+                return {icon:'🆓💲', label:'Free tier for selected models',
+                    detail:'Some Gemini models have a free tier, others are paid-only — check this model in Google AI Studio rate limits.'};
+            }
+            const paid = {
+                openai: 'No free tier or signup credit; prepaid credits from the first call.',
+                claude: 'No free tier, trial or signup credit; prepaid usage credits.',
+                deepseek: 'No published free tier or signup grant; prepaid per token (any granted balance is spent first).',
+                mistral: 'No free API tier since Nov 2026; prepaid credits or a plan with included API usage.'};
+            if (paid[provider]) return {icon:'💲', label:'Paid — prepaid, no free tier', detail: paid[provider]};
+            return {icon:'❓', label:'Cost unknown', detail:"Check the provider's pricing page for this model."};
+        }
+        function engineModelCostHtml(provider, model, serverCost) {
+            const c = serverCost || engineModelCost(provider, model);
+            return `<span title="${escapeHtml(c.detail || '')}">${escapeHtml(c.icon)} <b>${escapeHtml(c.label)}</b></span>` +
+                (c.detail ? ` <span style="opacity:.8;">— ${escapeHtml(c.detail)}</span>` : '');
+        }
+        function updateEngineModelCost(provider) {
+            const el = document.getElementById('engModelCost-' + provider);
+            const input = document.getElementById('engModel-' + provider);
+            if (el && input) el.innerHTML = engineModelCostHtml(provider, input.value);
+        }
+
         function renderEngineSlots() {
             const wrap = document.getElementById('engSlots');
             const slots = engineState.providers || [];
@@ -8328,9 +8382,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     </div>
                     <label>Model</label>
                     <input id="engModel-${slot.id}" value="${escapeHtml(slot.model || '')}"
-                           placeholder="${escapeHtml(slot.default_model || 'model name')}">
+                           placeholder="${escapeHtml(slot.default_model || 'model name')}"
+                           oninput="updateEngineModelCost('${slot.id}')">
+                    <div id="engModelCost-${slot.id}" style="font-size:12px; margin-top:4px;">${engineModelCostHtml(slot.id, slot.model || slot.default_model, slot.model_cost)}</div>
                     <select id="engModelSelect-${slot.id}" style="margin-top:6px;"
-                            onchange="document.getElementById('engModel-${slot.id}').value = this.value">
+                            onchange="document.getElementById('engModel-${slot.id}').value = this.value; updateEngineModelCost('${slot.id}')">
                         <option value="">-- Fetch live models or type above --</option>
                     </select>
                     <label>API Base URL</label>
@@ -8410,10 +8466,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 sel.innerHTML = '<option value="">No models found</option>';
                 return;
             }
+            const details = {};
+            (data.model_details || []).forEach(d => { details[d.id] = d.cost; });
             sel.innerHTML = '<option value="">-- Select an available model --</option>' +
-                data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+                data.models.map(m => {
+                    const c = details[m] || engineModelCost(provider, m);
+                    return `<option value="${escapeHtml(m)}" title="${escapeHtml(c.label + ' — ' + (c.detail || ''))}">${escapeHtml(c.icon)} ${escapeHtml(m)} — ${escapeHtml(c.label)}</option>`;
+                }).join('');
             const current = document.getElementById('engModel-' + provider).value;
             if (current && data.models.includes(current)) sel.value = current;
+            updateEngineModelCost(provider);
         }
 
         async function checkEngineCredit(provider) {
