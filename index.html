@@ -42,7 +42,7 @@
         button.mic-btn.recording { background: #da3633; border-color: #f85149; animation: pulse 1.1s infinite; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
 
-        #chatBox { height: 440px; overflow-y: auto; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px; }
+        #chatBox { max-height: 72dvh; overflow-y: auto; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px; }
         .msg-row { display: flex; width: 100%; }
         .msg-row.user { justify-content: flex-end; }
         .msg-row.agent { justify-content: flex-start; }
@@ -539,13 +539,13 @@
         .voice-match-list button{font-size:12px;padding:5px 10px;border-radius:999px}
         .chat-mic-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;color:#8b949e;font-size:12px}
         .chat-mic-row select{margin:0;width:auto;max-width:220px}
-        #chatBox{height:min(52vh,560px);min-height:300px;border-radius:10px}
+        #chatBox{max-height:72dvh;border-radius:10px}
         .composer-mode .composer-wrap input{border-radius:999px;padding:11px 14px 11px 40px;margin:0}
         .composer-mode .primary,.composer-mode .mic-btn{border-radius:999px}
         .refine-bar{margin-top:10px}
         .flow-dash .card{border-radius:12px}
         .voice-avatar .va-controls button{border-radius:999px}
-        @media(max-width:900px){#chatBox{height:420px;min-height:260px}.chat-agent-voice-panel .agent-voice-select{min-width:0;width:100%}}
+        @media(max-width:900px){#chatBox{max-height:72dvh}.chat-agent-voice-panel .agent-voice-select{min-width:0;width:100%}}
         .dc-left{min-width:0;overflow:hidden}
         .chat-card{min-width:0;overflow:hidden}
         .voice-coverage{display:block;flex:1 1 100%;min-width:0;overflow-wrap:anywhere;line-height:1.35}
@@ -567,9 +567,9 @@
         #chat .session-rows{flex:1 1 auto;min-height:0;overflow-y:auto}
         .dc-left{display:flex;min-width:0;min-height:0}
         .dc-left>.card{flex:1;display:flex;flex-direction:column;margin:0;overflow-y:auto;min-height:0}
-        #chatOutputWrap{flex:1;min-height:0}
+        #chatOutputWrap{flex:1}
         #chatOutputWrap:has(#chatBox:empty){display:none}
-        #chatBox{height:100%;min-height:220px}
+        #chatBox{max-height:72dvh}
         .flow-dash{position:static;display:flex;flex-direction:column;min-height:0;overflow-y:auto;padding-right:2px}
         .flow-dash .console-card{flex:none}
         .console-head{gap:8px;flex-wrap:wrap}
@@ -705,9 +705,9 @@
 #chat .dc-layout{height:100%;min-height:0}
 #chat .dc-left>.card{overflow:hidden;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.28)}
 #chat .chat-card>*{flex:none}
-#chat #chatOutputWrap{flex:1 1 auto;min-height:110px;overflow:hidden;display:flex}
+#chat #chatOutputWrap{flex:1 1 auto;overflow:visible;display:flex;flex-direction:column}
 #chat #chatOutputWrap:has(#chatBox:empty){display:none}
-#chat #chatBox{flex:1;height:auto;min-height:0;overflow-y:auto;border-radius:12px}
+#chat #chatBox{flex:none;width:100%;max-height:72dvh;overflow-y:auto;border-radius:12px}
 #chat .refine-bar{margin-top:auto;padding-top:10px}
 #chat .composer-mode.active{flex:none}
 #chat .chat-agent-voice-panel,#chat #videoOptionsPanel,#chat #audioPanel,#chat #storyPanel{flex:0 1 auto;max-height:52dvh;overflow-y:auto;border-radius:12px}
@@ -717,11 +717,10 @@
    shrinks first); it still scrolls internally on short windows and the
    refine bar + composer stay pinned below it. */
 #chat #audioPanel{flex:1 1 auto;min-height:min(640px,72dvh);max-height:78dvh}
-/* Chat output respond box: tall by default (72dvh like preview,
-   560px floor); option panels scroll, output no longer a slit. */
+/* Chat output respond box: no height value. It expands with the
+   response and is capped by max-height only, then scrolls inside. */
 #chat.panel.active{height:auto;min-height:calc(100dvh - 108px)}
-#chat #chatOutputWrap{flex:1 1 auto;min-height:max(560px,72dvh)}
-#chat #chatBox{min-height:max(560px,72dvh)}
+#chat #chatBox{max-height:72dvh}
 @media(max-height:700px){#chat #audioPanel{min-height:min(420px,56dvh);max-height:62dvh}}
 /* Media Studio matches preview: Agent flow diagram + Console log
    rail on the right (resizable divider kept); only the animated
@@ -751,7 +750,7 @@
 .session-sidebar{border-radius:14px}
 .tw12-panel,.video-opts,.audio-panel,.profile-sheet-panel{border-radius:12px;background:#10161f}
 button.primary{border-radius:999px}button.secondary{border-radius:999px}
-@media(max-width:900px){.videos-split{grid-template-columns:1fr!important}#chat.panel.active{height:auto}#chat .dc-layout{height:auto}#chat #chatBox{min-height:260px}}
+@media(max-width:900px){.videos-split{grid-template-columns:1fr!important}#chat.panel.active{height:auto}#chat .dc-layout{height:auto}#chat #chatBox{max-height:72dvh}}
 /* ---- Preview-matched Chat (screenshot 2026-12-27, left localhost
    vs right preview): same panels, pills, emoji, avatar, Sankey ---- */
 header{padding:10px 16px;gap:18px;background:#0d1117}
@@ -870,8 +869,7 @@ input,select,textarea{max-width:100%}
   #chat .dc-left{grid-column:1;grid-row:2;min-height:0}
   #chat .flow-dash{grid-column:1;grid-row:3}
   #chat .dc-left>.card{overflow:visible}
-  #chat #chatBox{min-height:420px;max-height:72dvh}
-  #chat #chatOutputWrap{min-height:420px}
+  #chat #chatBox{max-height:72dvh}
   .files-layout,.dir-chat-layout,.tw12-ide-grid{grid-template-columns:minmax(0,1fr)}
   .tw12-apps-split,.apps-split{grid-template-columns:minmax(0,1fr)}
   .tw12-apps-divider,.apps-divider{display:none}
@@ -893,6 +891,11 @@ input,select,textarea{max-width:100%}
   .sankey-wrap svg{min-width:0!important;width:100%}
   .voice-avatar svg{height:190px}
 }
+/* All chat outputs (General, Director and every Media Studio mode,
+   which share #chatBox, plus Director chat/output): no height value
+   at all. Each box expands with its response up to max-height only,
+   then scrolls internally. */
+#chat #chatBox,#dirChatBox,#directorOut{max-height:72dvh;overflow-y:auto}
 </style>
 </head>
 <body>
@@ -1391,7 +1394,7 @@ input,select,textarea{max-width:100%}
                         <div id="dirChatSessions" class="session-rows">Loading Director sessions…</div>
                     </aside>
                     <div style="min-width:0;">
-                        <div id="dirChatBox" style="max-height:420px; overflow:auto; border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
+                        <div id="dirChatBox" style="border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
                         <div style="display:flex; gap:8px; margin-top:8px; align-items:flex-start;">
                             <textarea id="dirChatInput" rows="2" style="margin:0; flex:1;" placeholder="Message the Director… e.g. fix: paste traceback, or research: how does X work?" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendDirectorChat();}"></textarea>
                             <button type="button" class="primary" onclick="sendDirectorChat()">➤ Send</button>

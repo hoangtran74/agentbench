@@ -34,8 +34,9 @@ session and transcript — only ➕ New chat starts fresh. Media Studio
 (🖼️ Image · 🎬 Video · 🎙️ Audio · 📖 Story) keeps the same right rail:
 the same **Agent flow** Sankey diagram + avatar editor with 🖥️ **Console** log below it
 (resizable divider kept, refreshed on entering Media Studio); only the
-animated avatar is General Chat only and hides in Media Studio. App-shell layout: only the chat output
-scrolls, ✦ Refine (4 options per category) and the multiline composer
+animated avatar is General Chat only and hides in Media Studio. App-shell layout: every chat output
+(General, Director, and each Media Studio mode) has no height value — it expands with the response
+up to a `max-height` cap (72dvh) only, then scrolls internally; ✦ Refine (4 options per category) and the multiline composer
 (Enter send, Shift+Enter newline) stay pinned at the bottom.
 
 Media Studio: Story sources come from workspace data
