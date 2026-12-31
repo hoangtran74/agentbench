@@ -1589,11 +1589,9 @@ def create_chat_session(mode: str, folder_id=None, force_new: bool = False,
     mode per folder. The new session's section (mode) is recorded at
     creation and never changes.
 
-    force_new + first_message is the YouTube-draft submit path: that
-    submit IS the new Video session's first prompt, so a brand-new
-    distinct session is created (never an empty-session reuse, never
-    the previous Video session) with the topic as its first message,
-    which lists it and auto-titles it from the topic."""
+    force_new + first_message creates a brand-new distinct session
+    (never an empty-session reuse) with that first message, which
+    lists it and auto-titles it from the message."""
     mode = mode if mode in CHAT_SESSION_MODES else "general"  # director -> general
     if folder_id:
         folder = _get_chat_folder(folder_id)
@@ -9665,12 +9663,21 @@ def api_chat(req: ChatReq, request: _Request):
     mode = _mode_for_media_mode(req.media_mode)
     # A fresh chat's first message gets its own new session (reusing an
     # empty one), never appended to the most recent old session.
-    try:
-        sess = (create_chat_session(mode, getattr(req, "folder_id", "") or None)
-                if getattr(req, "fresh_session", False) and not req.session_id
-                else resolve_chat_session(mode, req.session_id))
-    except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
+    if req.youtube_script:
+        # Ephemeral YouTube draft script turn: it must NOT post in
+        # the main General chat (Hoang, Dec 31) -- no session is
+        # resolved or created for it and nothing below persists
+        # the prompt or the script reply in any chat session.
+        # The draft post in the Video chat creates that Video
+        # session itself. Detail goes to Console only.
+        sess = {"id": "", "mode": "video", "messages": []}
+    else:
+        try:
+            sess = (create_chat_session(mode, getattr(req, "folder_id", "") or None)
+                    if getattr(req, "fresh_session", False) and not req.session_id
+                    else resolve_chat_session(mode, req.session_id))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
     session_id = sess["id"]
     # Thirteenth batch: character sheets (up to 6), sheet voice wins.
     from thirteenth_video import (load_character_sheets,
@@ -9898,7 +9905,12 @@ def api_chat(req: ChatReq, request: _Request):
     _chat_outcome = ("audio" if req.media_mode == "audio" else
                      "video_preview" if req.media_mode == "video" else
                      "image" if req.media_mode == "image" else "text")
-    record_route(routed_agent, route_reason, message, outcome=_chat_outcome)
+    if req.youtube_script:
+        log_console("YOUTUBE", "Draft script turn (ephemeral; nothing "
+                               "posted in main Chat, draft posts in "
+                               "the Video chat and creates its session)")
+    else:
+        record_route(routed_agent, route_reason, message, outcome=_chat_outcome)
     display_message = message or ("📎 " + ", ".join(a.name or a.path for a in req.attachments))
     if attachment_context:
         message = (message + "\n\n[Attached files]\n" + "\n".join(attachment_context)) if message \
@@ -10130,12 +10142,18 @@ def api_chat(req: ChatReq, request: _Request):
                 "translate_country": (req.translate_country or "").strip().upper()
                     if translation_direction(req) else "",
                 "lip_sync": bool(req.lip_sync)}
-    append_session_message(session_id, user_msg)
-    CHAT_HISTORY.append({"role": "user", "content": display_message})
-    sess_msgs = [m for m in sess.get("messages", []) if m.get("role") in ("user", "assistant")]
-    recent = [{"role": m["role"], "content": m["content"]} for m in sess_msgs[-11:]]
-    # The enriched message (with attachment contents) is what the agent sees.
-    recent = recent[:-1] + [{"role": "user", "content": message}] if recent else [{"role": "user", "content": message}]
+    if not req.youtube_script:
+        append_session_message(session_id, user_msg)
+        CHAT_HISTORY.append({"role": "user", "content": display_message})
+    if req.youtube_script:
+        # Script turn sees only its own prompt -- no General chat
+        # history is read into it and none is written back.
+        recent = [{"role": "user", "content": message}]
+    else:
+        sess_msgs = [m for m in sess.get("messages", []) if m.get("role") in ("user", "assistant")]
+        recent = [{"role": m["role"], "content": m["content"]} for m in sess_msgs[-11:]]
+        # The enriched message (with attachment contents) is what the agent sees.
+        recent = recent[:-1] + [{"role": "user", "content": message}] if recent else [{"role": "user", "content": message}]
     _chat_len_before = len(CHAT_HISTORY)
 
     _det_caption = ""
@@ -10348,7 +10366,7 @@ def api_chat(req: ChatReq, request: _Request):
         # default response is the assistant reply and is persisted in
         # this session below like any final answer.
         _turn = stream_agent_turn(
-            req.agent_id, recent, save_to_chat=True,
+            req.agent_id, recent, save_to_chat=not req.youtube_script,
             require_write_approval=False, extra_system=extra_system,
             media_attachments=media_attachments or None,
             allow_tools=not req.youtube_script,
@@ -10365,7 +10383,7 @@ def api_chat(req: ChatReq, request: _Request):
                 _raw_reply, _translate_target, agent_id=req.agent_id)
             if _note:
                 _reply += _note
-            if _reply != _raw_reply:
+            if _reply != _raw_reply and not req.youtube_script:
                 # CHAT_HISTORY holds the untranslated reply; swap it
                 # so the session copy below persists the same
                 # translated text the bubble shows and voice reads
@@ -10388,7 +10406,7 @@ def api_chat(req: ChatReq, request: _Request):
         # The assistant reply was appended to CHAT_HISTORY by the turn; copy
         # it into this session (with its media mode) so the session stays whole.
         try:
-            if len(CHAT_HISTORY) > _chat_len_before:
+            if not req.youtube_script and len(CHAT_HISTORY) > _chat_len_before:
                 last = CHAT_HISTORY[-1]
                 if last.get("role") == "assistant":
                     _mp = ""

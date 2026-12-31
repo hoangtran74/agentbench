@@ -1794,7 +1794,7 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-head">
                     <div>
                         <h3 id="ytPromptTitle">🎬 Generate YouTube prompt</h3>
-                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit: a new Video session chat is created and you are redirected there, where the portrait 9:16, 10s, 360p draft video preview starts (length 10s and quality 360p auto-selected). The headline you clicked is passed through as the Topic.</div>
+                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit: you are redirected to a fresh Video chat (nothing is posted in the main Chat), Portrait 9:16, 10s and 360p are preselected, and the draft post there creates its own new Video session. The headline you clicked is passed through as the Topic.</div>
                     </div>
                     <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubePromptForm()" aria-label="Close YouTube prompt form">✕</button>
                 </div>
@@ -2729,7 +2729,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             draft.turns = turns;
             return draft;
         }
-        function youtubeDraftError(message) {
+        function youtubeDraftError(message, sessionId) {
+            // Draft status/error lives in the new Video session
+            // only -- never posted in the main General chat. If
+            // Hoang has navigated away from that Video session,
+            // keep it out of whatever thread is on screen.
+            if (chatMediaMode !== 'video' ||
+                    (sessionId && activeSessionByMode.video !== sessionId)) {
+                console.warn(message);
+                return;
+            }
             const box = document.getElementById('chatBox');
             if (!box) return;
             const row = document.createElement('div');
@@ -2740,47 +2749,49 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             box.scrollTop = box.scrollHeight;
             updateChatVisibility();
         }
-        async function createYoutubeDraftVideoSession(topic, source) {
-            // Submit IS this new Video session's first prompt: the
-            // server creates a brand-new distinct Video session
-            // (never the previous one, never an empty reuse) titled
-            // from the topic, so it lists immediately.
-            const first = '🎬 YouTube draft video — Topic: ' + topic +
-                (source ? '\nSource: ' + source : '');
-            const res = await fetch('/api/chat/sessions', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({mode: 'video', force_new: true,
-                                      first_message: first})});
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || !data.session || !data.session.id)
-                throw new Error(data.error || 'could not create the new Video session');
-            return data.session;
+        function preselectYoutubeDraftVideoOptions() {
+            // Preselect the draft format AT SUBMIT, so the new
+            // Video session opens already showing Portrait 9:16
+            // (plus 10s / Low 360p) in its Video options and
+            // summary badge -- not only in the generation payload
+            // once the script returns. A previous manual Landscape
+            // choice is overridden for this draft; manual changes
+            // after still work through onVideoOptionsChange().
+            videoOptions = {...videoOptions, length: 'xlong',
+                            quality: 'low', view: 'portrait'};
+            const pick = (id, val) => { const el = document.getElementById(id);
+                if (el && [...el.options].some(o => o.value === val)) el.value = val; };
+            pick('videoLength', videoOptions.length);
+            pick('videoQuality', videoOptions.quality);
+            pick('videoView', videoOptions.view);
+            onVideoOptionsChange();
         }
-        async function redirectToVideoSession(sessionId) {
-            // Redirect NOW (at submit, not after the script returns):
-            // Media Studio -> Video with the new session open and
-            // selected in the Video session list.
+        function redirectToFreshVideoChat() {
+            // Redirect at submit to a FRESH Video chat with NO
+            // session yet: the draft post in that Video chat is
+            // its first prompt and creates the Video session
+            // itself (titled from the headline/topic). Nothing is
+            // posted in the main General chat, and the previous
+            // Video session stays untouched in the list.
             try { localStorage.setItem('agent-bench-media-mode', 'video'); } catch (e) {}
-            activeSessionByMode.video = sessionId;
+            delete activeSessionByMode.video;
             delete pendingFolderByMode.video;
             if (typeof tw12FreshModes !== 'undefined')
-                delete tw12FreshModes.video;
+                tw12FreshModes.video = true;
             try { localStorage.setItem('agent-bench-active-sessions',
                 JSON.stringify(activeSessionByMode)); } catch (e) {}
             showTab('media-studio', document.querySelectorAll('nav button')[1]);
-            if (chatMediaMode !== 'video')
-                setMediaMode('video', document.querySelector('.mode-btn[data-mode="video"]'));
-            await loadSessions();
-            // loadSessions opens the remembered (new) session; pin it
-            // again in case a racing load guessed another one.
-            if (activeSessionByMode.video !== sessionId) {
-                activeSessionByMode.video = sessionId;
-                await openSession(sessionId, true);
-                renderSessionList();
-            }
+            setMediaMode('video', document.querySelector('.mode-btn[data-mode="video"]'));
+            const box = document.getElementById('chatBox');
+            if (box) box.innerHTML = '';
+            preselectYoutubeDraftVideoOptions();
+            renderSessionList();
+            updateChatVisibility();
         }
-        function youtubeDraftStatus(message) {
+        function youtubeDraftStatus(message, sessionId) {
+            if (chatMediaMode !== 'video' ||
+                    (sessionId && activeSessionByMode.video !== sessionId))
+                return null;
             const box = document.getElementById('chatBox');
             if (!box) return null;
             const row = document.createElement('div');
@@ -2793,26 +2804,23 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return row;
         }
         async function fetchYoutubeDraftScript(prompt) {
-            // Draft script turn (youtube_script bypass) fetched
-            // directly so the user stays in the new Video session:
-            // no JSON bubble/voice reading pollutes that thread. The
-            // turn still records in the General chat session.
+            // Ephemeral draft script turn (youtube_script bypass):
+            // fetched directly while Hoang is in the fresh Video
+            // chat. It posts NOTHING in the main General chat --
+            // no session id is sent, the server persists neither
+            // the prompt nor the script reply in any chat session
+            // (detail goes to Console), and no JSON bubble/voice
+            // reading appears anywhere. The draft post in the
+            // Video chat below is what creates the Video session.
             const headers = {'Content-Type': 'application/json'};
             try { const t = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : '';
                   if (t) headers['X-AgentBench-Owner-Token'] = t; } catch (e) {}
-            const generalId = activeSessionByMode.general || '';
             const res = await fetch('/api/chat', {
                 method: 'POST', headers,
                 body: JSON.stringify({
                     agent_id: 'auto', message: prompt, media_mode: 'auto',
-                    session_id: generalId, fresh_session: !generalId,
+                    session_id: '', fresh_session: false,
                     youtube_script: true, ...translatePayload('auto')})});
-            const assigned = res.headers.get('X-Chat-Session');
-            if (assigned) {
-                activeSessionByMode.general = assigned;
-                try { localStorage.setItem('agent-bench-active-sessions',
-                    JSON.stringify(activeSessionByMode)); } catch (e) {}
-            }
             if (!res.ok || !res.body)
                 throw new Error('script request failed (HTTP ' + res.status + ')');
             const reader = res.body.getReader();
@@ -2825,18 +2833,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             return cleanStream(accumulated);
         }
-        async function startYoutubeDraftVideo(draft, sessionId) {
-            // Portrait 9:16, 10s, 360p draft preview IN the new Video
-            // session created at submit, from scene_prompt with the
-            // exact dialogue turns. That session has no previous
-            // clip, so this is a new preview frame -- never a
-            // refinement reusing another clip's frame, and the
-            // previous Video session/history is untouched.
+        async function startYoutubeDraftVideo(draft, topic, source) {
+            // Post the draft IN the fresh Video chat: this post is
+            // that chat's first prompt, so it creates the Video
+            // session itself (no pre-created shell, nothing in
+            // the main General chat), titled from the headline/
+            // topic on its first line. Portrait 9:16, 10s, 360p
+            // preview from scene_prompt + exact dialogue turns;
+            // previous Video session/history untouched.
             const dialogue = draft.turns.length
                 ? draft.turns.map(t => 'Speaker ' + t.speaker + ': "' +
                     t.text.replace(/"/g, "'") + '"').join('\n')
                 : '"' + String(draft.script || '').trim().replace(/"/g, "'") + '"';
             const prompt = [
+                '🎬 YouTube draft video — Topic: ' + topic +
+                    (source ? '\nSource: ' + source : ''),
                 'Vertical YouTube Shorts draft video — portrait 9:16, 10 seconds, 360p.',
                 'Scene: ' + String(draft.scene_prompt).trim(),
                 'Two editorial political-cartoon avatars debate in this scene: ' +
@@ -2846,25 +2857,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 draft.title ? 'Title: ' + String(draft.title).trim() : '',
                 draft.hook ? 'Opening hook: ' + String(draft.hook).trim() : '',
             ].filter(Boolean).join('\n\n');
-            // Auto-select the draft length/quality Hoang asked
-            // for: 10s (xlong) and Low 360p, portrait 9:16. The
-            // selectors below show the selection in the new
-            // Video session; manual changes still work after.
-            videoOptions = {...videoOptions, length: 'xlong',
-                            quality: 'low', view: 'portrait'};
-            const pick = (id, val) => { const el = document.getElementById(id);
-                if (el && [...el.options].some(o => o.value === val)) el.value = val; };
-            pick('videoLength', videoOptions.length);
-            pick('videoQuality', videoOptions.quality);
-            pick('videoView', videoOptions.view);
-            onVideoOptionsChange();
-            activeSessionByMode.video = sessionId;
+            // Portrait/10s/360p were preselected at submit; re-apply
+            // so the selectors/badge still show them for this post
+            // even if a session load raced in between.
+            preselectYoutubeDraftVideoOptions();
+            // No active Video session: sendChat posts with
+            // session_id '' + fresh_session, so the server creates
+            // the session from this very post and the client adopts
+            // the assigned id (redirect stays in that session).
+            delete activeSessionByMode.video;
+            delete pendingFolderByMode.video;
             if (typeof tw12FreshModes !== 'undefined')
-                delete tw12FreshModes.video;
+                tw12FreshModes.video = true;
             // The draft is scene + turns only: picked character
             // sheets / pending Video attachments must not hijack
-            // it. Restored after the send either way, without
-            // touching the new session.
+            // it. Restored after the send either way.
             const savedSheets = pickedSheetIds;
             const savedFiles = modeFiles('video').slice();
             pickedSheetIds = [];
@@ -2880,7 +2887,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 renderAttachChips('video');
                 if (typeof renderCharacterSheets === 'function')
                     renderCharacterSheets();
-                activeSessionByMode.video = sessionId;
                 renderSessionList();
             }
         }
@@ -2904,25 +2910,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const topic = String(values.topic).trim();
             const source = String(values.source || '').trim();
             closeYoutubePromptForm();
-            // Create the new Video session chat and redirect there
-            // at submit, before the script is generated.
-            let session;
-            try {
-                session = await createYoutubeDraftVideoSession(topic, source);
-            } catch (e) {
-                youtubeDraftError('🎬 Draft video not started — ' + e.message + '.');
-                return;
-            }
-            await redirectToVideoSession(session.id);
+            // Preselect Portrait 9:16 + 10s + 360p at submit and
+            // redirect to a fresh Video chat. Nothing posts in
+            // the main General chat; the draft post in the Video
+            // chat creates its session itself.
+            preselectYoutubeDraftVideoOptions();
+            redirectToFreshVideoChat();
             const status = youtubeDraftStatus(
-                'Generating the draft script for this new Video session…');
+                'Generating the draft script in this Video chat…');
             let reply = '';
             try {
                 reply = await fetchYoutubeDraftScript(prompt);
             } catch (e) {
                 if (status) status.remove();
                 youtubeDraftError('🎬 Draft video not started — ' + e.message +
-                    '. This new Video session is yours to use; submit again from the headline to retry.');
+                    '. No Video session was created; submit again from the headline to retry.');
                 return;
             }
             const draft = parseYoutubeDraftJson(reply);
@@ -2930,12 +2932,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (status) status.remove();
                 youtubeDraftError('🎬 Draft video not started — the reply ' +
                     'was not a usable draft script (scene_prompt + ' +
-                    'turns). No video was generated in this new Video ' +
-                    'session; edit the prompt form and submit again.');
+                    'turns). No video session was created; edit the ' +
+                    'prompt form and submit again.');
                 return;
             }
             if (status) status.remove();
-            await startYoutubeDraftVideo(draft, session.id);
+            await startYoutubeDraftVideo(draft, topic, source);
         }
         document.addEventListener('keydown', e => {
             if (e.key !== 'Escape') return;

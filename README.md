@@ -840,22 +840,21 @@ keyword rule, "Avatars Debate" title suffix, and hashtags rule
 (no reply-format line item — the structured script format is
 supplied internally by the server). Edit any line item (↺ Reset defaults restores
 them, 📋 Copy prompt copies the assembled prompt), then
-**🎬 Submit — generate draft video** first creates a brand-new
-Video session chat (the submit is its first prompt, titled from the
-Topic, listed immediately, previous Video session untouched) and
-redirects you to Media Studio → Video with that session open. The
-assembled prompt then runs as a General-chat turn
-(`youtube_script` bypass: Director, headlines and live search never
-see it, tools disabled) and the reply is the structured draft
-video script (`keyword`, `hook`, `scene_prompt`, `turns`,
-`script`, `title`, `description`). It is parsed and a portrait
-9:16, 10s, 360p draft video preview automatically starts in that new
-Video session — length 10s (Extra long, also in the Video/Refine
-length selectors) and quality Low 360p are auto-selected and shown
-in the Video options; manual changes still work afterwards. The
-draft uses the `scene_prompt` with the exact dialogue turns; an
-unusable script reply shows a plain error in the new Video
-session and starts no video. Headline buttons are detected
+**🎬 Submit — generate draft video** preselects Portrait 9:16,
+Extra long 10s and Low 360p in the Video options and redirects you
+to a fresh Media Studio → Video chat — nothing is posted in the
+main General chat. The assembled prompt runs as an ephemeral
+script turn (`youtube_script` bypass: Director, headlines and live
+search never see it, tools disabled, prompt and script reply are
+persisted in no chat session; detail in Console). The structured
+draft script (`keyword`, `hook`, `scene_prompt`, `turns`, `script`,
+`title`, `description`) is parsed and the draft is then posted in
+that Video chat as its first prompt, which creates the Video
+session itself (titled from the headline/Topic, previous Video
+session untouched) with the portrait 9:16, 10s, 360p draft preview
+generating there; manual option changes still work afterwards. An
+unusable script reply shows a plain error in the Video chat and
+creates no session and no video. Headline buttons are detected
 structurally, so translated headlines keep them. An empty Topic
 is refused in the form instead of submitting.
 
