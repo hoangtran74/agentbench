@@ -405,6 +405,7 @@ never commit real keys):
     "custom": "your-model-name"
   },
   "temperatures": {  // independent per engine; null = unset for that engine only (no temperature sent to it)
+    // Claude never receives temperature at all: anthropic SDK 2.x removed the parameter, so its provider default always applies.
     "genai": 0.3, "claude": null, "openrouter": 0.3, "ollama": 0.3, "custom": 0.3
   },
   "temperature": 0.3,  // legacy mirror of the active engine

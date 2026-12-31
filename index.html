@@ -8442,6 +8442,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                             <b>Unset</b> — provider default, not sent
                         </label>
                     </div>
+                    ${slot.id === 'claude' ? '<div style="font-size:12px; margin-top:4px; opacity:.85;">Claude models don\'t accept a temperature parameter — it is never sent to Claude, so the provider default always applies for this engine.</div>' : ''}
                     <label>API Base URL</label>
                     <input id="engUrl-${slot.id}" value="${escapeHtml(slot.base_url || '')}"
                            placeholder="${escapeHtml(slot.default_url || 'https://your-endpoint.example/v1')}">

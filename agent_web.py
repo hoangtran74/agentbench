@@ -1183,7 +1183,13 @@ APP_PORTS = list(range(_lo, _hi + 1))
 def _temperature_kwargs(temp) -> dict:
     """{} when temperature is unset (None): the parameter is omitted
     from the provider request entirely, so the provider/model default
-    applies. A set value is sent as-is."""
+    applies. A set value is sent as-is.
+
+    NEVER use this for Claude: anthropic SDK 2.x removed the
+    temperature parameter from messages.create()/messages.stream()
+    (passing it raises "Messages.stream() got an unexpected keyword
+    argument 'temperature'"), so Claude calls send no temperature at
+    all and the provider default always applies for that engine."""
     return {} if temp is None else {"temperature": float(temp)}
 
 
@@ -5987,8 +5993,9 @@ def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
                     content.append({"type": "image", "source": {
                         "type": "base64", "media_type": x["mime_type"],
                         "data": x["data_b64"]}})
+                # No temperature: anthropic SDK 2.x rejects the kwarg.
                 resp = client.messages.create(
-                    model=mdl, max_tokens=512, **_temperature_kwargs(0 if cand.get("temperature") is not None else None),
+                    model=mdl, max_tokens=512,
                     messages=[{"role": "user", "content": content}])
                 text = "".join(b.text for b in resp.content
                                if getattr(b, "type", "") == "text").strip()
@@ -7155,8 +7162,9 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                 refined = (resp.choices[0].message.content or "").strip()
             elif provider == "claude":
                 client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
+                # No temperature: anthropic SDK 2.x rejects the kwarg.
                 resp = client.messages.create(model=model, max_tokens=2048, system=system,
-                                              messages=[{"role": "user", "content": draft}], **_temperature_kwargs(temp))
+                                              messages=[{"role": "user", "content": draft}])
                 refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 refined = ""
@@ -8876,10 +8884,12 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                             "type": "base64", "media_type": att["mime_type"], "data": att["data_b64"]}})
                     last["content"] = content
             for _round in range(MAX_TOOL_ROUNDS):
+                # No temperature: anthropic SDK 2.x removed the
+                # parameter from Messages.stream() — passing it raises
+                # "unexpected keyword argument 'temperature'".
                 with client.messages.stream(
                     model=model, max_tokens=8192, system=sys_prompt,
                     messages=msgs, tools=claude_tools or None,
-                    **_temperature_kwargs(attempt_temp)
                 ) as stream:
                     for text in stream.text_stream:
                         full_reply += text
@@ -12450,9 +12460,9 @@ def _director_llm_complete(system, user):
                 text = (resp.choices[0].message.content or "").strip()
             elif prov == "claude":
                 client = anthropic.Anthropic(api_key=key, base_url=url, timeout=MODEL_TIMEOUT)
+                # No temperature: anthropic SDK 2.x rejects the kwarg.
                 resp = client.messages.create(model=mdl, max_tokens=4096, system=system,
-                                              messages=[{"role": "user", "content": user}],
-                                              **_temperature_kwargs(tmp))
+                                              messages=[{"role": "user", "content": user}])
                 text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 text = ""
@@ -13794,8 +13804,9 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                     content.append({"type": "image", "source": {
                         "type": "base64", "media_type": x["mime_type"],
                         "data": x["data_b64"]}})
+                # No temperature: anthropic SDK 2.x rejects the kwarg.
                 resp = client.messages.create(
-                    model=mdl, max_tokens=4096, **_temperature_kwargs(cand["temperature"]),
+                    model=mdl, max_tokens=4096,
                     messages=[{"role": "user", "content": content}])
                 text = "".join(b.text for b in resp.content
                                if getattr(b, "type", "") == "text").strip()
