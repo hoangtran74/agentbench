@@ -1013,7 +1013,7 @@ input,select,textarea{max-width:100%}
                 </div>
                 <div id="audioPanel" class="audio-panel" style="display:none;">
                     <h4>🎙️ Voice profiles &amp; text to speech</h4>
-                    <div class="tw12-note" id="voiceRunnerNote">Clone profiles speak by cloning their exact sample with local ZipVoice; voice styles are designed by local Maya1 (it cannot clone). If a runner is not configured you get a plain error — never a substitute voice. To enable: set <code>ZIPVOICE_RUNNER_CMD</code> + <code>ZIPVOICE_MODEL_DIR</code> (or <code>ZIPVOICE_MODEL_URL</code> + <code>ZIPVOICE_MODEL_SHA256</code>) and/or <code>MAYA1_RUNNER_CMD</code> + <code>MAYA1_MODEL_DIR</code> (or <code>MAYA1_MODEL_URL</code> + <code>MAYA1_MODEL_SHA256</code>) in <code>.env</code>, then recreate the container — or drop a runner script speaking the request/result JSON contract at <code>workspace/tools/zipvoice_runner.py</code> / <code>workspace/tools/maya1_runner.py</code> and it is auto-configured.</div>
+                    <div class="tw12-note" id="voiceRunnerNote">Clone profiles speak by cloning their exact sample with local ZipVoice; voice styles are designed by local Maya1 (it cannot clone). If a runner is not configured you get a plain error — never a substitute voice. To enable: set <code>ZIPVOICE_RUNNER_CMD</code> + <code>ZIPVOICE_MODEL_DIR</code> (or <code>ZIPVOICE_MODEL_URL</code> + <code>ZIPVOICE_MODEL_SHA256</code>) and/or <code>MAYA1_RUNNER_CMD</code> + <code>MAYA1_MODEL_DIR</code> (or <code>MAYA1_MODEL_URL</code> + <code>MAYA1_MODEL_SHA256</code>) in <code>.env</code>, then recreate the container — or drop a runner script speaking the request/result JSON contract at <code>workspace/apps/media_studio/tools/zipvoice_runner.py</code> / <code>workspace/apps/media_studio/tools/maya1_runner.py</code> and it is auto-configured.</div>
                     <label for="speakWithSelect">Speak with — 🌐 country language / voice profile</label>
 <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="speakWithSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="speakWithSelect" role="status" style="font-size:12px;color:#8b949e"></span>
 <select id="speakWithSelect" onchange="tw12OnSpeakWithChange()"></select>
@@ -2067,7 +2067,7 @@ input,select,textarea{max-width:100%}
                     </p>
                     <p id="engLocalFallbackStatus" style="margin:8px 0 0; font-size:13px;"></p>
                 </div>
-                <p style="margin:12px 0 0; font-size:13px; opacity:.85;">🎙️ Local voice runners (Media Studio → Audio): ZipVoice cloning needs <code>ZIPVOICE_RUNNER_CMD</code> + <code>ZIPVOICE_MODEL_DIR</code> (or <code>ZIPVOICE_MODEL_URL</code> + <code>ZIPVOICE_MODEL_SHA256</code>); Maya1 voice design needs <code>MAYA1_RUNNER_CMD</code> + <code>MAYA1_MODEL_DIR</code> (or <code>MAYA1_MODEL_URL</code> + <code>MAYA1_MODEL_SHA256</code>) in <code>.env</code> beside <code>docker-compose.yml</code>, then recreate. A user-placed <code>workspace/tools/zipvoice_runner.py</code> / <code>maya1_runner.py</code> (request/result JSON contract) is auto-configured. Unconfigured = plain 503, never a substitute voice.</p>
+                <p style="margin:12px 0 0; font-size:13px; opacity:.85;">🎙️ Local voice runners (Media Studio → Audio): ZipVoice cloning needs <code>ZIPVOICE_RUNNER_CMD</code> + <code>ZIPVOICE_MODEL_DIR</code> (or <code>ZIPVOICE_MODEL_URL</code> + <code>ZIPVOICE_MODEL_SHA256</code>); Maya1 voice design needs <code>MAYA1_RUNNER_CMD</code> + <code>MAYA1_MODEL_DIR</code> (or <code>MAYA1_MODEL_URL</code> + <code>MAYA1_MODEL_SHA256</code>) in <code>.env</code> beside <code>docker-compose.yml</code>, then recreate. A user-placed <code>workspace/apps/media_studio/tools/zipvoice_runner.py</code> / <code>maya1_runner.py</code> (request/result JSON contract) is auto-configured. Unconfigured = plain 503, never a substitute voice.</p>
                 <div id="engSlots" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; margin-top:14px;"></div>
                 <p id="engStatus" style="min-height:1.2em; margin:10px 0 0; font-size:13px;"></p>
                 <details style="margin-top:14px;">
@@ -5913,7 +5913,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             loadAgents(); renderFlow();
         }
 
-        const CATEGORY_ORDER = ['apps', 'data', 'agents', 'models', 'tools', 'packages'];
+        const CATEGORY_ORDER = ['apps', 'data'];
         let currentFilesView = 'all';
         let filesSource = 'local'; // 'local' (default) or 'gitlab' — Files source selector
         let currentFolder = '';

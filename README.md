@@ -75,8 +75,7 @@ configs stay untracked/out of the image; the tracked Mark-LVIII
 `api_keys.json` is an empty template — never commit it once a real
 key is filled in. Localhost
 and preview share the same workspace structure/features
-(`apps/<project>/` project folders + shared `data/`; legacy
-`agents/ models/ tools/ packages/` are read-only fallbacks); media and sessions stay in
+(`apps/<project>/` project folders + shared `data/` only); media and sessions stay in
 the preview and are not seeded to localhost. A populated localhost
 workspace still receives missing structure/builtin-app files
 missing-only. Path spellings all resolve to the one live copy:
@@ -127,12 +126,15 @@ apps/<project>/
   config/queue/drafts in its folder. Both carry a `manifest.json`.
 - **`data/`** — shared data only: chat/media sessions, generated
   images/videos/audio, voice profiles, uploads, notes.
-- **Legacy `agents/ tools/ models/ packages/ data/<app>/`** remain
-  readable fallbacks (the snapshot push route cannot delete them)
-  but are shadowed by project folders on a duplicate id; a legacy
-  file edited after the move still wins until the next save writes
-  it into the project folder, and per-app data is adopted
-  copy-if-newer. Nothing is deleted by the migration.
+- **Legacy `agents/ tools/ models/ packages/ data/<app>/`** were
+  moved into their proper app and deleted (Hoang, 2026-12-30). On a
+  populated localhost the first start after pulling migrates any
+  remaining legacy copies the same way — a newer legacy edit is
+  adopted into the project folder first, pruned-agent/tool
+  tombstones are deleted, shared `data/` is untouched — then
+  removes the legacy copies and empty folders. Legacy path
+  spellings (`agents/<id>.json`, `tools/<name>.py`, ...) fold to
+  the proper `apps/<project>/` folder.
 - `GET /api/packages` (alias `projects` in the response) serves the
   manifests; Agents list and Apps rows show 📦 project badges.
   New agents/tools/model profiles created in Chat land in

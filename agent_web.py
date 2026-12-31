@@ -195,10 +195,6 @@ WORKSPACE_DIR = _derive_dir("AGENTBENCH_WORKSPACE", "workspace")
 CATEGORIES = {
     "apps":   "Project folders. One folder per project: apps/<project>/ holds its manifest.json, agent(s), tools/, data/, models/ and app entry (main.py = server on $PORT, or index.html = static page). Core Chat/Director agents, shared tools and model profiles live in apps/_core/ (hidden from Apps).",
     "data":   "Shared data only: chat/media sessions, generated images/videos/audio, voice profiles, uploads, notes. Per-app data lives in apps/<project>/data/.",
-    "agents": "LEGACY sub-agent definitions (shadowed by apps/<project>/ agent files; new agents are written to apps/_core/agents/).",
-    "models": "LEGACY model profiles (shadowed by apps/<project>/models/; new profiles are written to apps/_core/models/).",
-    "tools":  "LEGACY custom Python tools (shadowed by apps/<project>/tools/; new tools are written to apps/_core/tools/).",
-    "packages": "LEGACY capability manifests (shadowed by apps/<project>/manifest.json).",
 }
 _WORKSPACE_SEED_NOTICE = ""
 
@@ -2507,12 +2503,13 @@ def _local_image_bytes(prompt, refs=None):
 # Shared cross-project data (chat/media sessions, generated media,
 # voice profiles, uploads) stays in data/ -- it belongs to no one app.
 #
-# Loaders read project folders first; legacy agents/ tools/ models/
-# packages/ data/<app>/ files remain readable as a fallback (the
-# snapshot push route cannot delete them) but are shadowed on a
-# duplicate id, and every write goes to the project folder. Existing
-# per-app data is migrated copy-if-newer, never deleted/overwritten
-# blindly, so a populated localhost keeps its real tree/state.
+# Hoang, 2026-12-30 (later): "git deployer stuff in data /agent move
+# to its proper app (same for other files)" + go-ahead to delete the
+# legacy copies. migrate_legacy_project_files() moves any remaining
+# legacy agents/ tools/ models/ packages/ data/<app>/ file into its
+# proper apps/<project>/ folder (a newer legacy edit wins, tombstones
+# for pruned agents/tools are deleted) and then removes the legacy
+# copy + empty legacy folders. Shared data/ stays shared.
 # ---------------------------------------------------------------------------
 # Where a built-in agent lives when no manifest is on disk yet (fresh
 # workspace before seeding): project agents in their app, core in _core.
@@ -2542,10 +2539,9 @@ def _manifest_agents(m: dict) -> list:
 
 
 def load_capability_packages() -> list:
-    """Project manifests (apps/*/manifest.json) + legacy packages/*.
-
-    A project manifest wins over a legacy packages/<id> manifest with
-    the same id. Hot-reloaded on every call."""
+    """Project manifests (apps/*/manifest.json); a not-yet-migrated
+    legacy packages/<id> manifest is still read until migration runs.
+    Hot-reloaded on every call."""
     out, seen = [], set()
     sources = [(os.path.join(APPS_DIR, "*", "manifest.json"), "apps"),
                (os.path.join(PACKAGES_DIR, "*", "manifest.json"), "packages")]
@@ -2687,8 +2683,8 @@ def model_profile_paths() -> dict:
 
 def app_data_rel(app: str) -> str:
     """Per-app data file inside its project folder, migrating a
-    legacy data/<app>/app-data.json copy-if-newer (never deleting
-    the legacy copy, never clobbering newer project data)."""
+    legacy data/<app>/app-data.json copy-if-newer first (the legacy
+    copy is removed by migrate_legacy_project_files)."""
     rel = f"apps/{app}/data/app-data.json"
     try:
         new = os.path.join(WORKSPACE_DIR, rel)
@@ -2698,15 +2694,14 @@ def app_data_rel(app: str) -> str:
             os.makedirs(os.path.dirname(new), exist_ok=True)
             shutil.copy2(legacy, new)
             log_console("FILES", f"Migrated {app} app-data: "
-                                 f"data/{app}/app-data.json -> {rel} "
-                                 "(legacy copy kept)")
+                                 f"data/{app}/app-data.json -> {rel}")
     except OSError as e:
         log_console("FILES", f"App-data migration for {app} skipped: {e}")
     return rel
 
 
 # ---------------------------------------------------------------------------
-# AGENT REGISTRY (backed by workspace/agents/*.json, hot-reloaded every turn)
+# AGENT REGISTRY (apps/<project>/ agent files, hot-reloaded every turn)
 # ---------------------------------------------------------------------------
 DEFAULT_AGENTS = {
     "default": {
@@ -2849,7 +2844,9 @@ def seed_default_agents():
 
 def refresh_agents():
     found = {}
-    for p in sorted(glob.glob(os.path.join(AGENTS_DIR, "*.json"))):
+    for p in sorted(glob.glob(os.path.join(AGENTS_DIR, "*.json"))) + \
+            sorted(glob.glob(os.path.join(APPS_DIR, "_core", "agents",
+                                          "*.json"))):
         aid = os.path.basename(p)[:-5]
         try:
             with open(p, "r", encoding="utf-8") as f:
@@ -4542,6 +4539,22 @@ def normalize_rel(path: str, category: str = "") -> str:
     parts = clean_parts(path)
     if not parts:
         raise ValueError("Empty path.")
+    # Legacy spellings fold to the proper project folder (the legacy
+    # agents/ tools/ models/ packages/ folders were moved into
+    # apps/<project>/ and deleted, Hoang 2026-12-30).
+    if len(parts) == 2 and parts[0] == "agents":
+        aid = parts[1][:-5] if parts[1].endswith(".json") else parts[1]
+        return agent_project_rel(aid)
+    if len(parts) == 2 and parts[0] == "tools":
+        home = ("apps/git_deployer/tools" if parts[1].startswith("git_deployer.")
+                else "apps/media_studio/tools"
+                if parts[1] in ("zipvoice_runner.py", "maya1_runner.py")
+                else "apps/_core/tools")
+        return home + "/" + parts[1]
+    if len(parts) == 2 and parts[0] == "models":
+        return "apps/_core/models/" + parts[1]
+    if len(parts) >= 3 and parts[0] == "packages":
+        return "/".join(["apps", parts[1]] + parts[2:])
     if parts[0] in CATEGORIES:
         return "/".join(parts)
     cat = category if category in CATEGORIES else "data"
@@ -6723,9 +6736,12 @@ TOOL_RUNNER = (
 
 
 def load_dynamic_tools() -> dict:
-    """Re-read tools/*.json on every call, so new and edited tools are live immediately."""
+    """Re-read project tool meta on every call (apps/_core/tools/ for
+    shared/custom tools, manifest tools per project), live immediately."""
     tools = {}
-    for jp in sorted(glob.glob(os.path.join(TOOLS_DIR, "*.json"))):
+    for jp in sorted(glob.glob(os.path.join(TOOLS_DIR, "*.json"))) + \
+            sorted(glob.glob(os.path.join(APPS_DIR, "_core", "tools",
+                                          "*.json"))):
         name = os.path.basename(jp)[:-5]
         if name in BUILTIN_TOOL_NAMES or not TOOL_NAME_RE.match(name):
             continue
@@ -6739,7 +6755,8 @@ def load_dynamic_tools() -> dict:
             _RTN = set()
         if name in _RTN:
             continue
-        if not os.path.exists(os.path.join(TOOLS_DIR, name + ".py")):
+        if not os.path.exists(os.path.join(os.path.dirname(jp),
+                                           name + ".py")):
             continue
         try:
             with open(jp, "r", encoding="utf-8") as f:
@@ -6786,7 +6803,8 @@ def run_dynamic_tool(name: str, args: dict) -> str:
     if name in _RTN:
         return (f"Error: tool '{name}' was removed -- Media Studio "
                 "handles image/video/audio/story creation directly.")
-    path = package_tool_path(name) or os.path.join(TOOLS_DIR, name + ".py")
+    path = package_tool_path(name) or os.path.join(
+        APPS_DIR, "_core", "tools", name + ".py")
     log_console("TOOLS", f"Running custom tool {name}({args})")
     try:
         r = subprocess.run(
@@ -7351,15 +7369,174 @@ def seed_builtin_apps():
         log_console("APPS", f"Builtin apps seed failed: {e}")
 
 
+_LEGACY_MIGRATED = False
+
+
+def migrate_legacy_project_files():
+    """Move legacy project files into their proper app, delete legacy.
+
+    Hoang, 2026-12-30: "git deployer stuff in data /agent move to its
+    proper app (same for other files)", then confirmed go-ahead
+    including deletions. Runs once per process (seed_workspace_
+    structure calls it before its early return, so the Docker bind
+    mount is covered too):
+
+    - agents/<id>.json -> its project agent file (core -> _core);
+      pruned-agent tombstones are deleted, not moved.
+    - tools/<name>.py/.json -> apps/git_deployer/tools/ for
+      git_deployer, apps/media_studio/tools/ for voice runners,
+      else apps/_core/tools/; pruned-tool tombstones deleted.
+    - models/<name>.json -> apps/_core/models/.
+    - packages/<id>/... -> apps/<id>/... (known ids; an unknown
+      package with no apps/<id>/ is left and logged, never guessed).
+    - data/<known-app>/... -> apps/<app>/data/...;
+      data/sample_family.json -> ancestry_tree data,
+      data/internet_access_agent.md -> _core data,
+      data/media_agents_registry.json -> media_studio data.
+    A legacy file newer than the project copy wins (copied over
+    first); an identical/older legacy copy is simply removed.
+    Shared data/ (sessions, media, voice profiles) is untouched.
+    Empty legacy folders are removed. Failures are logged per file
+    and never block startup."""
+    global _LEGACY_MIGRATED
+    if _LEGACY_MIGRATED:
+        return
+    _LEGACY_MIGRATED = True
+    moved, removed = [], []
+
+    def _is_tombstone(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                return bool(json.load(fh).get("removed"))
+        except Exception:
+            return False
+
+    def _move(src, dest_rel):
+        dest = os.path.join(WORKSPACE_DIR, dest_rel)
+        try:
+            if os.path.realpath(src) == os.path.realpath(dest):
+                return
+            if os.path.isfile(dest):
+                if os.path.getmtime(src) > os.path.getmtime(dest):
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    shutil.copy2(src, dest)
+                    moved.append(dest_rel + " (newer legacy adopted)")
+                os.unlink(src)
+                removed.append(os.path.relpath(src, WORKSPACE_DIR)
+                               .replace(os.sep, "/"))
+            else:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.move(src, dest)
+                moved.append(dest_rel)
+        except OSError as e:
+            log_console("FILES", f"Legacy move skipped for {src}: {e}")
+
+    try:
+        for src in sorted(glob.glob(os.path.join(AGENTS_DIR, "*.json"))):
+            aid = os.path.basename(src)[:-5]
+            if _is_tombstone(src):
+                os.unlink(src)
+                removed.append(f"agents/{aid}.json (tombstone)")
+            else:
+                _move(src, agent_project_rel(aid))
+        for src in sorted(glob.glob(os.path.join(TOOLS_DIR, "*"))):
+            if not os.path.isfile(src):
+                continue
+            fn = os.path.basename(src)
+            stem = fn.rsplit(".", 1)[0]
+            meta = os.path.join(TOOLS_DIR, stem + ".json")
+            if os.path.isfile(meta) and _is_tombstone(meta):
+                os.unlink(src)
+                removed.append(f"tools/{fn} (tombstone)")
+            elif fn.startswith("git_deployer."):
+                _move(src, f"apps/git_deployer/tools/{fn}")
+            elif fn in ("zipvoice_runner.py", "maya1_runner.py"):
+                _move(src, f"apps/media_studio/tools/{fn}")
+            else:
+                _move(src, f"apps/_core/tools/{fn}")
+        for src in sorted(glob.glob(os.path.join(MODELS_DIR, "*"))):
+            if os.path.isfile(src) and os.path.basename(src) != ".gitkeep":
+                _move(src, "apps/_core/models/" + os.path.basename(src))
+        for pkg_dir in sorted(glob.glob(os.path.join(PACKAGES_DIR, "*"))):
+            if not os.path.isdir(pkg_dir):
+                continue
+            pid = os.path.basename(pkg_dir)
+            # packages/mark-lviii manifest belongs to apps/Mark-LVIII.
+            app = "Mark-LVIII" if pid.lower() == "mark-lviii" else pid
+            if not os.path.isdir(os.path.join(APPS_DIR, app)):
+                log_console("FILES", f"Legacy packages/{pid}/ left in "
+                                     f"place: no apps/{app}/ project.")
+                continue
+            for root, dirs, names in os.walk(pkg_dir):
+                dirs[:] = [d for d in dirs if d != "__pycache__"]
+                for fn in names:
+                    src = os.path.join(root, fn)
+                    rel = os.path.relpath(src, pkg_dir).replace(os.sep, "/")
+                    if rel == "manifest.json" and os.path.isfile(
+                            os.path.join(APPS_DIR, app, "manifest.json")):
+                        # Superseded by the project manifest (which
+                        # points at apps/<app>/data|models); never
+                        # adopt the older packages/ copy over it.
+                        os.unlink(src)
+                        removed.append(f"packages/{pid}/manifest.json "
+                                       "(superseded)")
+                    elif rel in ("tool.json", "tool.py"):
+                        _move(src, f"apps/{app}/tools/{app}."
+                                   + rel.rsplit(".", 1)[1])
+                    else:
+                        _move(src, f"apps/{app}/{rel}")
+        for app in ("git_deployer", "ancestry_tree", "media_studio",
+                    "voice_studio"):
+            base = os.path.join(WORKSPACE_DIR, "data", app)
+            for root, dirs, names in os.walk(base):
+                dirs[:] = [d for d in dirs if d != "__pycache__"]
+                for fn in names:
+                    src = os.path.join(root, fn)
+                    rel = os.path.relpath(src, base).replace(os.sep, "/")
+                    _move(src, f"apps/{app}/data/{rel}")
+        for src_rel, dest_rel in (
+                ("data/sample_family.json",
+                 "apps/ancestry_tree/data/sample_family.json"),
+                ("data/internet_access_agent.md",
+                 "apps/_core/data/internet_access_agent.md"),
+                ("data/media_agents_registry.json",
+                 "apps/media_studio/data/media_agents_registry.json")):
+            src = os.path.join(WORKSPACE_DIR, src_rel)
+            if os.path.isfile(src):
+                _move(src, dest_rel)
+        # Remove now-empty legacy folders (deepest first).
+        for base in (AGENTS_DIR, TOOLS_DIR, MODELS_DIR, PACKAGES_DIR,
+                     os.path.join(WORKSPACE_DIR, "data", "git_deployer"),
+                     os.path.join(WORKSPACE_DIR, "data", "ancestry_tree"),
+                     os.path.join(WORKSPACE_DIR, "data", "media_studio"),
+                     os.path.join(WORKSPACE_DIR, "data", "voice_studio")):
+            for root, dirs, names in os.walk(base, topdown=False):
+                if "__pycache__" in dirs:
+                    shutil.rmtree(os.path.join(root, "__pycache__"),
+                                  ignore_errors=True)
+                try:
+                    os.rmdir(root)
+                except OSError:
+                    pass
+        if moved or removed:
+            log_console("FILES", "Legacy project files moved to their "
+                        "proper app: " + (", ".join(sorted(moved)) or "-")
+                        + "; legacy copies removed: "
+                        + (", ".join(sorted(removed)) or "-"))
+    except Exception as e:
+        log_console("FILES", f"Legacy project migration skipped: {e}")
+
+
 def seed_workspace_structure():
     """Parity structure for a populated localhost workspace.
 
-    Preview and localhost share agents/models/tools/apps/data
+    Preview and localhost share apps/<project>/ + shared data/
     structure/features; media/sessions stay in preview. Copy only
-    missing seed structure files (live agents/tools, app data
-    folders) into the live bind-mounted workspace -- never
-    overwrite/delete, never copy secrets or session/media metadata,
-    never seed pruned-agent/tool tombstones into a fresh tree."""
+    missing seed structure files into the live bind-mounted
+    workspace -- never overwrite, never copy secrets or
+    session/media metadata. Legacy project files are moved into
+    their proper app first (migrate_legacy_project_files)."""
+    migrate_legacy_project_files()
     try:
         seed_dir = os.path.join(BASE_DIR, "workspace")
         if not os.path.isdir(seed_dir) or \
@@ -7432,7 +7609,7 @@ def seed_workspace_structure():
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 shutil.copy2(src, dest)
                 copied.append(rel)
-        for cat in ("agents", "models", "tools", "packages", "data"):
+        for cat in ("data",):
             src_cat = os.path.join(seed_dir, cat)
             if not os.path.isdir(src_cat):
                 continue
@@ -7628,12 +7805,12 @@ CATEGORY_ENUM = {"type": "string", "enum": list(CATEGORIES.keys()),
                  "description": "Folder category. " + " | ".join(f"{k}: {v}" for k, v in CATEGORIES.items())}
 
 BUILTIN_TOOLS = [
-    _fn("list_files", "List files in the workspace (relative paths, e.g. tools/x.py). Optionally filter by category.",
+    _fn("list_files", "List files in the workspace (relative paths, e.g. apps/_core/tools/x.py). Optionally filter by category.",
         {"category": CATEGORY_ENUM}),
     _fn("read_file", "Read a workspace file by relative path (e.g. apps/todo/main.py).",
         {"path": _S}, ["path"]),
     _fn("write_file", "Create or overwrite a text file. Files are always placed inside a category folder "
-        "(agents, models, tools, apps, data). For apps use path '<app>/<file>' with category 'apps'.",
+        "(apps, data). For apps use path '<app>/<file>' with category 'apps'; agents/tools/models live under apps/<project>/.",
         {"path": _S, "content": _S, "category": CATEGORY_ENUM}, ["path", "content"]),
     _fn("edit_file", "Modify an existing file by replacing text that occurs exactly once. Prefer this over rewriting whole files.",
         {"path": _S, "old_text": _S, "new_text": _S}, ["path", "old_text", "new_text"]),
@@ -7776,7 +7953,7 @@ WORKSPACE_GUIDE = (
     "apps/<project>/ holds each project's manifest.json, agent(s), tools/, data/, models/ and app entry; "
     "core Chat/Director agents, shared tools and model profiles live in apps/_core/; "
     "data/ is shared data only (sessions, generated media, uploads, notes). "
-    "Legacy agents/ tools/ models/ packages/ folders are read-only fallbacks, shadowed by project folders. "
+    "Legacy agents/ tools/ models/ packages/ paths fold to the proper apps/<project>/ folder. "
     "Use list_files/read_file to inspect, edit_file for small changes, run_python and manage_app to test and run things. "
     "Project agents/tools/models are picked up live - no restart needed. "
     "When code produces images or drawings, save them under $WORKSPACE_DIR/data/images/ (custom tools start with that as their working directory); "

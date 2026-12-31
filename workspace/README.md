@@ -26,11 +26,11 @@ This directory is mounted into the app as `/app/workspace`
 - `data/` — shared data only: chat/media sessions, generated
   images/videos/audio, `voice_profiles.json`, character sheets,
   uploads, notes, `preview_export.json`.
-- Legacy `agents/`, `tools/`, `models/`, `packages/`, `data/<app>/` —
-  read-only fallbacks shadowed by the project folders above (kept
-  because the snapshot push route cannot delete files; a legacy file
-  edited after the move wins until the next save, per-app data is
-  adopted copy-if-newer, nothing is deleted).
+- Legacy `agents/`, `tools/`, `models/`, `packages/`, `data/<app>/`
+  were moved into their proper app and deleted (2026-12-30); first
+  start on a populated workspace migrates any remaining legacy
+  copies the same way (newer legacy edit adopted first, tombstones
+  deleted, shared `data/` untouched).
 
 Files created at runtime (uploads, generated images/videos/audio, the
 `.logs/` folder, cloned apps, model caches) are not committed.
