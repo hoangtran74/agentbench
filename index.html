@@ -9121,6 +9121,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             ancestry_helper: ['🌳', '#2da44e']
         };
         let lastFlowData = null;
+        let flowIdleTimer = null;
         let selectedFlowAgentId = '';
         let flowSelectionPinned = false;
         let flowColourOpen = false;
@@ -9153,10 +9154,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const working = agents.find(n =>
                 n.status === 'Working' || n.status === 'Awaiting');
             if (working) return agentAvatarOf(working).id;
-            const last = data.last_route?.agent_id;
-            if (last && agents.some(n => agentAvatarOf(n).id === last)) return last;
             const active = agents.find(n => n.status === 'Active');
             if (active) return agentAvatarOf(active).id;
+            const last = data.last_route?.agent_id;
+            if (last && agents.some(n => agentAvatarOf(n).id === last)) return last;
             return agents.some(n => agentAvatarOf(n).id === 'default')
                 ? 'default' : (agents[0] ? agentAvatarOf(agents[0]).id : '');
         }
@@ -9208,7 +9209,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const av = agentAvatarOf(node);
             const activeId = flowActiveAgentId(lastFlowData);
             const activeNode = flowAgentNodes(lastFlowData).find(
-                n => agentAvatarOf(n).id === activeId);
+                n => agentAvatarOf(n).id === activeId
+                    && (n.status === 'Active' || n.status === 'Working'
+                        || n.status === 'Awaiting'));
             const dotColor = node.status === 'Working'
                     || node.status === 'Awaiting' ? '#e3b341'
                 : node.status === 'Active' ? '#3fb950'
@@ -9375,12 +9378,48 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const res = await fetch('/api/flow');
                 data = await res.json();
             } catch (e) { return; }
+            data._received_at_ms = Date.now();
             drawFlow(data);
+        }
+        function flowEffectiveNow(data) {
+            const serverTime = Number(data?.server_time);
+            if (!Number.isFinite(serverTime)) return Date.now() / 1000;
+            const received = Number(data?._received_at_ms);
+            const elapsed = Number.isFinite(received)
+                ? Math.max(0, Date.now() - received) / 1000 : 0;
+            return serverTime + elapsed;
+        }
+        function applyFlowIdleStatuses(data) {
+            const idleAfter = Number(data?.idle_after_seconds) || 30;
+            const now = flowEffectiveNow(data);
+            let nextExpiryMs = null;
+            (data?.nodes || []).forEach(node => {
+                if (node.status === 'Working' || node.status === 'Awaiting'
+                        || node.status === 'Failed') return;
+                const last = Number(node.last_activity_at);
+                if (!Number.isFinite(last) || last <= 0) {
+                    node.status = 'Idle';
+                    return;
+                }
+                const age = now - last;
+                node.status = age >= -5 && age <= idleAfter ? 'Active' : 'Idle';
+                if (node.status === 'Active') {
+                    const expiryMs = Math.max(50,
+                        (idleAfter - age) * 1000 + 50);
+                    nextExpiryMs = nextExpiryMs === null
+                        ? expiryMs : Math.min(nextExpiryMs, expiryMs);
+                }
+            });
+            if (flowIdleTimer) clearTimeout(flowIdleTimer);
+            flowIdleTimer = nextExpiryMs === null ? null
+                : setTimeout(() => { if (lastFlowData) drawFlow(lastFlowData); },
+                             nextExpiryMs);
         }
         function drawFlow(data) {
             const wrap = document.getElementById('sankeyWrap');
             if (!wrap) return;
             lastFlowData = data;
+            applyFlowIdleStatuses(data);
             renderAgentAvatars(data);
             const nodes = data.nodes || [];
             const links = data.links || [];

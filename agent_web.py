@@ -3436,6 +3436,10 @@ FLOW_COUNTS = {"agents": {}, "outcomes": {}}
 FLOW_LINKS = {}  # (source, target) -> count; sources/targets like "you", "router", "agent:default", "out:text"
 LAST_ROUTE = {"agent_id": None, "agent_name": None, "reason": None, "message": None, "at": None}
 DIRECTOR_RUNS = 0
+# An agent is Active only while it has had flow activity within this
+# window; after 30 seconds with no activity it becomes Idle again.
+FLOW_IDLE_AFTER_SECONDS = 30
+FLOW_LAST_ACTIVITY = {"agents": {}, "outcomes": {}}
 FLOW_LOCK = threading.Lock()
 # Preview parity: flow counts/links/last route survive a restart or
 # container recreate (the preview keeps them server-side), instead of
@@ -3482,6 +3486,18 @@ def _load_flow_state():
                 continue
             if src and tgt and value > 0:
                 FLOW_LINKS[(src, tgt)] = min(value, 1000000000)
+    activity = data.get("last_activity") if isinstance(data.get("last_activity"), dict) else {}
+    for kind in ("agents", "outcomes"):
+        raw = activity.get(kind) if isinstance(activity.get(kind), dict) else {}
+        cleaned = {}
+        for k, v in list(raw.items())[:200]:
+            try:
+                ts = float(v)
+            except Exception:
+                continue
+            if ts > 0:
+                cleaned[str(k)[:80]] = ts
+        FLOW_LAST_ACTIVITY[kind] = cleaned
     last = data.get("last_route")
     if isinstance(last, dict):
         for key in LAST_ROUTE:
@@ -3498,6 +3514,7 @@ def _save_flow_state_locked():
             "links": [{"source": s, "target": t, "value": v}
                       for (s, t), v in sorted(FLOW_LINKS.items())],
             "last_route": LAST_ROUTE,
+            "last_activity": FLOW_LAST_ACTIVITY,
         }
         tmp = FLOW_STATE_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -3514,9 +3531,28 @@ def _flow_bump(link):
     FLOW_LINKS[link] = FLOW_LINKS.get(link, 0) + 1
 
 
+def _flow_touch_locked(agent_id: str = None, outcome: str = None):
+    """Stamp flow activity; caller holds FLOW_LOCK."""
+    now = time.time()
+    if agent_id:
+        FLOW_LAST_ACTIVITY["agents"][str(agent_id)[:80]] = now
+    if outcome:
+        FLOW_LAST_ACTIVITY["outcomes"][str(outcome)[:80]] = now
+    return now
+
+
+def _flow_status(last_activity_at, now: float) -> str:
+    try:
+        ts = float(last_activity_at)
+    except Exception:
+        return "Idle"
+    return "Active" if ts > 0 and -5 <= now - ts <= FLOW_IDLE_AFTER_SECONDS else "Idle"
+
+
 def record_route(agent_id: str, reason: str, message: str, outcome: str = None):
     """Record one routed message (and optionally its outcome) in flow counts."""
     with FLOW_LOCK:
+        _flow_touch_locked(agent_id=agent_id)
         FLOW_COUNTS["agents"][agent_id] = FLOW_COUNTS["agents"].get(agent_id, 0) + 1
         _flow_bump(("you", "router"))
         _flow_bump(("router", f"agent:{agent_id}"))
@@ -3530,6 +3566,7 @@ def record_route(agent_id: str, reason: str, message: str, outcome: str = None):
 
 
 def record_outcome_locked(agent_id: str, outcome: str):
+    _flow_touch_locked(agent_id=agent_id, outcome=outcome)
     FLOW_COUNTS["outcomes"][outcome] = FLOW_COUNTS["outcomes"].get(outcome, 0) + 1
     _flow_bump((f"agent:{agent_id}", f"out:{outcome}"))
 
@@ -3543,6 +3580,7 @@ def record_outcome(agent_id: str, outcome: str):
 def record_director_outcome(outcome: str):
     """Director approval outcomes flow Director -> outcome."""
     with FLOW_LOCK:
+        _flow_touch_locked(outcome=outcome)
         FLOW_COUNTS["outcomes"][outcome] = FLOW_COUNTS["outcomes"].get(outcome, 0) + 1
         _flow_bump(("director", f"out:{outcome}"))
         _save_flow_state_locked()
@@ -3557,9 +3595,29 @@ def flow_snapshot() -> dict:
         agent_counts = dict(FLOW_COUNTS["agents"])
         outcome_counts = dict(FLOW_COUNTS["outcomes"])
         last_route = dict(LAST_ROUTE)
+        agent_activity = dict(FLOW_LAST_ACTIVITY["agents"])
+        outcome_activity = dict(FLOW_LAST_ACTIVITY["outcomes"])
         director_runs = DIRECTOR_RUNS
-    # Node status: the most recently routed agent is Active, the rest Idle;
-    # an agent with a pending/failed job would be Working/Failed (not tracked
+    now = time.time()
+    # A still-running actual-video job is current activity for the
+    # General agent, even when generation itself takes over 30 seconds.
+    # Completion stamps last_activity, so the 30-second idle countdown
+    # starts when the job finishes rather than when it started.
+    try:
+        with VIDEO_JOBS_LOCK:
+            video_running = any(
+                str(job.get("status") or "").lower()
+                in ("pending", "running", "generating", "working")
+                for job in VIDEO_JOBS.values() if isinstance(job, dict))
+    except Exception:
+        video_running = False
+    if video_running:
+        agent_activity["default"] = now
+        outcome_activity["actual_video"] = now
+    latest_activity = max(agent_activity.values(), default=None)
+    # Node status: each agent is Active only for 30 seconds after its own
+    # latest flow activity, then Idle. Counts/links remain historical.
+    # An agent with a pending/failed job would be Working/Failed (not tracked
     # here — jobs report their own status in the chat bubble).
     # Director is removed from the Sankey diagram entirely (fifth batch):
     # no Director node, no Director ribbons, no approval-outcome nodes.
@@ -3570,10 +3628,12 @@ def flow_snapshot() -> dict:
                                      "out:rejected")]
     nodes = []
     nodes.append({"id": "you", "label": "You",
-                  "status": "Active" if sum(agent_counts.values()) else "Idle",
+                  "status": _flow_status(latest_activity, now),
+                  "last_activity_at": latest_activity,
                   "count": sum(agent_counts.values())})
     nodes.append({"id": "router", "label": "Auto Router",
-                  "status": "Active" if sum(agent_counts.values()) else "Idle",
+                  "status": _flow_status(latest_activity, now),
+                  "last_activity_at": latest_activity,
                   "count": sum(agent_counts.values())})
     for aid, ag in agents.items():
         if aid == "director":
@@ -3587,16 +3647,19 @@ def flow_snapshot() -> dict:
                       "avatar_color_name": ag.get("avatar_color_name") or agent_avatar_full(aid)["color_name"],
                       "avatar_accessory": ag.get("avatar_accessory") or "none",
                       "avatar_accessory_icon": ag.get("avatar_accessory_icon") or "",
-                      "status": "Active" if last_route.get("agent_id") == aid else "Idle",
+                      "status": _flow_status(agent_activity.get(aid), now),
+                      "last_activity_at": agent_activity.get(aid),
                       "count": agent_counts.get(aid, 0)})
     for outcome, label in FLOW_OUTCOME_LABELS.items():
         if outcome in ("audio", "approved", "rejected"):
             continue  # preview outcome column: Text/Image/Video/Actual only
         nodes.append({"id": f"out:{outcome}", "label": label,
-                      "status": "Active" if outcome_counts.get(outcome, 0) else "Idle",
+                      "status": _flow_status(outcome_activity.get(outcome), now),
+                      "last_activity_at": outcome_activity.get(outcome),
                       "count": outcome_counts.get(outcome, 0)})
     return {"nodes": nodes, "links": links, "last_route": last_route,
-            "agents": agents}
+            "agents": agents, "server_time": now,
+            "idle_after_seconds": FLOW_IDLE_AFTER_SECONDS}
 
 
 # ---------------------------------------------------------------------------

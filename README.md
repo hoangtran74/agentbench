@@ -24,7 +24,8 @@ icon-nodes → Text/Image/Video/Actual outcomes, Director excluded,
 filled ribbons at real counts, click a node to select it and edit its
 avatar in the editor below the diagram, empty-state line when no flow
 yet; counts/links/last route persist in the state volume across
-recreate instead of resetting to Idle · 0) and
+recreate instead of resetting to Idle · 0; each agent is Active only
+for 30 seconds after its own latest activity, then becomes Idle) and
 🖥️ Console. Country/voice search boxes are readonly until focused so
 browser email autofill cannot fill them.
 General sends as General (no auto media/agent detection); switching
