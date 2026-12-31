@@ -9089,6 +9089,10 @@ class ChatReq(BaseModel):
     translate_country: str = ""       # ISO region, e.g. "VN"
     translate_country_name: str = ""  # display name from the client
     translate_language_name: str = "" # display name from the client
+    # Per-headline YouTube prompt popup submit: a script-generation
+    # turn that must bypass Director/headlines/live-search routing
+    # and reply ONLY JSON (the client then starts the draft video).
+    youtube_script: bool = False
 
 
 class MediaRenameReq(BaseModel):
@@ -9477,7 +9481,8 @@ def api_chat(req: ChatReq, request: _Request):
     live_news_text = ""
     # Chat Auto-detect / General only: media modes (image/video/audio/
     # story) and director turns never trigger an RSS headline fetch.
-    _news_topic = live_news_request(req.media_mode, message)
+    _news_topic = (None if req.youtube_script
+                   else live_news_request(req.media_mode, message))
     if _news_topic is not None:
         news = fetch_live_news(topic=_news_topic, limit=10)
         if news["items"]:
@@ -9527,7 +9532,7 @@ def api_chat(req: ChatReq, request: _Request):
                               "). Say so honestly and do not invent headlines.")
     # Pasted URL: fetch and read it, with an honest failure note if it fails.
     url_text = ""
-    _urls = URL_RE.findall(message or "")
+    _urls = [] if req.youtube_script else URL_RE.findall(message or "")
     if _urls:
         fetched = fetch_url_text(_urls[0])
         if "error" in fetched:
@@ -9540,7 +9545,16 @@ def api_chat(req: ChatReq, request: _Request):
     # decision + reason are recorded for the flow dashboard and the bubble.
     known_agents = list_agents()
     requested = (req.agent_id or "auto").strip().lower()
-    if requested in ("auto", "") or requested not in known_agents:
+    if req.youtube_script:
+        # YouTube draft script: never Director, never the news/
+        # internet agents, whatever words the template contains
+        # (research, headlines, corruption, ...). The General
+        # Assistant answers with tools disabled below.
+        routed_agent, route_reason = (
+            "default",
+            "YouTube draft script turn: General Assistant, "
+            "ONLY-JSON reply, no Director/headlines/live search.")
+    elif requested in ("auto", "") or requested not in known_agents:
         routed_agent, route_reason = route_message(
             message, bool(req.attachments), req.media_mode)
     else:
@@ -9742,6 +9756,13 @@ def api_chat(req: ChatReq, request: _Request):
     _translate_dir = translation_direction(req)
     if _translate_dir:
         extra_system = (_translate_dir + "\n\n") + extra_system
+    if req.youtube_script:
+        extra_system = (
+            "YouTube draft script turn: reply with ONLY the JSON "
+            "object the user asked for — no prose before or after, "
+            "no Markdown fences, no headlines list. Do not use "
+            "tools, live search, or the Director for this turn; "
+            "use only the headline/topic given.\n\n") + extra_system
     user_msg = {"role": "user", "content": display_message, "media_mode": mode,
                 "profile_sheet": bool(req.profile_sheet), "profile_attrs": profile_attrs,
                 "media_path": (media_attachments[0]["path"] if media_attachments else ""),
@@ -9978,6 +9999,7 @@ def api_chat(req: ChatReq, request: _Request):
             req.agent_id, recent, save_to_chat=True,
             require_write_approval=False, extra_system=extra_system,
             media_attachments=media_attachments or None,
+            allow_tools=not req.youtube_script,
             chat_default_on_exhaustion=mode == "general")
         # The assistant reply was appended to CHAT_HISTORY by the turn; copy
         # it into this session (with its media mode) so the session stays whole.

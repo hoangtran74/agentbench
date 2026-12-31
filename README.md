@@ -835,11 +835,18 @@ keyword rule, "Avatars Debate" title suffix, hashtags rule, and the
 ONLY-JSON reply format. Edit any line item (↺ Reset defaults restores
 them, 📋 Copy prompt copies the assembled prompt), then
 **🎬 Submit — generate draft video** sends the assembled prompt as a
-General-chat turn and the reply is the ONLY-JSON draft video script
-(`keyword`, `hook`, `scene_prompt`, `turns`, `script`, `title`,
-`description`). With defaults untouched the assembled prompt is
-identical to the original one-click template. An empty Topic is
-refused in the form instead of submitting.
+General-chat turn (`youtube_script` bypass: Director, headlines and
+live search never see it, tools disabled) and the reply is the
+ONLY-JSON draft video script (`keyword`, `hook`, `scene_prompt`,
+`turns`, `script`, `title`, `description`). The JSON is parsed and a
+portrait 9:16, 8s, 720p draft video preview automatically starts in
+Media Studio → Video (fresh Video session) from the `scene_prompt`
+with the exact dialogue turns; a non-JSON reply shows an error in
+chat and starts no video. Headline buttons are detected
+structurally, so translated headlines keep them. With defaults
+untouched the assembled prompt is identical to the original
+one-click template. An empty Topic is refused in the form instead
+of submitting.
 
 ## Director research / troubleshoot / fix loop
 

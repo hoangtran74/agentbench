@@ -1798,7 +1798,7 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-head">
                     <div>
                         <h3 id="ytPromptTitle">🎬 Generate YouTube prompt</h3>
-                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit to generate the draft video script (ONLY-JSON debate) in this chat. The headline you clicked is passed through as the Topic.</div>
+                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit: the ONLY-JSON draft script lands in this chat and a portrait 9:16, 8s, 720p draft video preview starts in Media Studio → Video. The headline you clicked is passed through as the Topic.</div>
                     </div>
                     <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubePromptForm()" aria-label="Close YouTube prompt form">✕</button>
                 </div>
@@ -2469,11 +2469,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             text = text.replace(/^\s*-\s+(.*)$/gm, '<li>$1</li>');
             text = text.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
             // Each new headline gets a YouTube prompt button: a bold
-            // headline bullet with a linked source inside a Breaking
-            // News / Top Headlines reply. The headline + source travel
-            // in data attributes; generateYoutubePrompt() opens the
-            // popup form prefilled per line item, headline as Topic.
-            if (/Breaking News|Top Headlines/.test(raw || '')) {
+            // headline bullet with a linked source. Detection is
+            // structural (a list of bold bullets each carrying a
+            // source link), not the English heading, so translated
+            // headlines in any language keep their buttons. The
+            // headline + source travel in data attributes;
+            // generateYoutubePrompt() opens the popup form
+            // prefilled per line item, headline as Topic.
+            const _headlineBullets = (text.match(/<li><strong>[\s\S]*?<\/strong>[\s\S]*?<a [^>]*>[\s\S]*?<\/a>[\s\S]*?<\/li>/g) || []).length;
+            if (/Breaking News|Top Headlines/.test(raw || '') || _headlineBullets >= 2) {
                 text = text.replace(/<li><strong>([\s\S]*?)<\/strong>([\s\S]*?)<\/li>/g,
                     (m, headline, rest) => {
                         const src = (rest.match(/<a [^>]*>([\s\S]*?)<\/a>/) || [])[1] || '';
@@ -2702,7 +2706,86 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             btn.innerText = '✓ Copied';
             setTimeout(() => btn.innerText = old, 1500);
         }
-        function submitYoutubePromptForm() {
+        function parseYoutubeDraftJson(raw) {
+            // ONLY-JSON reply, tolerating a code fence or stray
+            // prose around the object. Valid draft = scene_prompt
+            // plus dialogue turns; anything else is not a draft.
+            let text = String(raw || '').trim()
+                .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+            const start = text.indexOf('{'), end = text.lastIndexOf('}');
+            if (start < 0 || end <= start) return null;
+            let draft;
+            try { draft = JSON.parse(text.slice(start, end + 1)); }
+            catch (e) { return null; }
+            if (!draft || typeof draft !== 'object') return null;
+            if (!String(draft.scene_prompt || '').trim()) return null;
+            const turns = (Array.isArray(draft.turns) ? draft.turns : [])
+                .filter(t => t && String(t.text || '').trim())
+                .map(t => ({speaker: String(t.speaker || 'A').trim() || 'A',
+                            text: String(t.text).trim()}));
+            if (!turns.length && !String(draft.script || '').trim())
+                return null;
+            draft.turns = turns;
+            return draft;
+        }
+        function youtubeDraftError(message) {
+            const box = document.getElementById('chatBox');
+            if (!box) return;
+            const row = document.createElement('div');
+            row.className = 'msg-row agent';
+            row.innerHTML = '<div class="bubble"><span style="color:#f85149;">' +
+                escapeHtml(message) + '</span></div>';
+            box.appendChild(row);
+            box.scrollTop = box.scrollHeight;
+            updateChatVisibility();
+        }
+        async function startYoutubeDraftVideo(draft) {
+            // Portrait 9:16, 8s, 720p draft preview in Media
+            // Studio -> Video, from scene_prompt with the exact
+            // dialogue turns. A FRESH Video session, so this is a
+            // new preview frame -- never a refinement reusing the
+            // previous clip's frame.
+            const dialogue = draft.turns.length
+                ? draft.turns.map(t => 'Speaker ' + t.speaker + ': "' +
+                    t.text.replace(/"/g, "'") + '"').join('\n')
+                : '"' + String(draft.script || '').trim().replace(/"/g, "'") + '"';
+            const prompt = [
+                'Vertical YouTube Shorts draft video — portrait 9:16, 8 seconds, 720p.',
+                'Scene: ' + String(draft.scene_prompt).trim(),
+                'Two editorial political-cartoon avatars debate in this scene: ' +
+                    'Speaker A (skeptical pragmatist) and Speaker B (bold optimist), ' +
+                    'fast back-and-forth, only the speaking avatar\'s mouth moves.',
+                'Dialogue exactly:\n' + dialogue,
+                draft.title ? 'Title: ' + String(draft.title).trim() : '',
+                draft.hook ? 'Opening hook: ' + String(draft.hook).trim() : '',
+            ].filter(Boolean).join('\n\n');
+            videoOptions = {...videoOptions, length: 'long',
+                            quality: 'standard', view: 'portrait'};
+            showTab('media-studio', document.querySelectorAll('nav button')[1]);
+            setMediaMode('video', document.querySelector('.mode-btn[data-mode="video"]'));
+            if (typeof tw12StartFreshChat === 'function')
+                tw12StartFreshChat('video');
+            // The draft is scene + turns only: picked character
+            // sheets / pending Video attachments must not hijack
+            // it. Restored after the send either way.
+            const savedSheets = pickedSheetIds;
+            const savedFiles = modeFiles('video').slice();
+            pickedSheetIds = [];
+            chatPendingFilesByMode.video = [];
+            renderAttachChips('video');
+            const input = modeInputEl('video');
+            if (!input) return;
+            input.value = prompt;
+            try { await sendChat('video'); }
+            finally {
+                pickedSheetIds = savedSheets;
+                chatPendingFilesByMode.video = savedFiles;
+                renderAttachChips('video');
+                if (typeof renderCharacterSheets === 'function')
+                    renderCharacterSheets();
+            }
+        }
+        async function submitYoutubePromptForm() {
             const values = youtubePromptFormValues();
             const topicEl = document.getElementById('ytPrompt-topic');
             if (!String(values.topic || '').trim()) {
@@ -2725,7 +2808,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const input = document.getElementById('chatInput-auto');
             if (!input) return;
             input.value = prompt;
-            sendChat();
+            // youtube_script bypass: Director/headlines/live
+            // search never see this turn; reply is ONLY JSON.
+            const reply = await sendChat(undefined, {youtube_script: true});
+            const draft = parseYoutubeDraftJson(reply);
+            if (!draft) {
+                youtubeDraftError('🎬 Draft video not started — the reply ' +
+                    'was not the ONLY-JSON draft script (scene_prompt + ' +
+                    'turns). Edit the prompt form and submit again.');
+                return;
+            }
+            await startYoutubeDraftVideo(draft);
         }
         document.addEventListener('keydown', e => {
             if (e.key !== 'Escape') return;
@@ -5885,17 +5978,18 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return `<span>📎 ${escapeHtml(att.name)}</span>`;
         }
 
-        async function sendChat(modeArg) {
+        async function sendChat(modeArg, opts) {
             const mode = modeArg || chatMediaMode;
+            let replyText = '';
             const input = modeInputEl(mode);
             const message = input.value.trim();
             if (mode === 'audio') {
                 await pinGenerationRestore('audio', 'generating', message);
                 clearMediaDraft('audio');
-                await speakChat(message, mode); input.value = ''; return;
+                await speakChat(message, mode); input.value = ''; return '';
             }
             const agent_id = (document.getElementById('chatAgentSelect') || {}).value || 'auto';  // auto routes server-side; director = Director chat agent
-            if (!message && !modeFiles(mode).length) return;
+            if (!message && !modeFiles(mode).length) return '';
             if (typeof stopSpeaking === 'function') stopSpeaking();
             if (typeof vaSetState === 'function') { vaExpression('neutral'); vaCaption(message); vaSetState('thinking'); }
             lastChatMessage = message;
@@ -5924,7 +6018,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 alert(err.message);
                 input.value = message;  // keep the draft so it can be retried
                 saveMediaDraft(mode);
-                return;
+                return '';
             }
             const sentFiles = modeFiles(mode).slice();
             chatPendingFilesByMode[attachBucket(mode)] = [];
@@ -5992,8 +6086,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 lip_sync: true,
                 director_target: (document.getElementById('dirChatTarget') || {}).value || 'workspace',
                 director_auto_approve: !!((document.getElementById('dirChatAutoApprove') || {}).checked),
+                youtube_script: !!(opts && opts.youtube_script),
                 ...translatePayload(mode)
-            }, agentBubble, () => {
+            }, agentBubble, (fullRaw) => {
+                replyText = cleanStream(fullRaw || '');
                 if (mode === 'video' || mode === 'image') {
                     const badge = document.createElement('div');
                     badge.style.marginTop = '8px';
@@ -6010,6 +6106,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 ? { placeholderHtml: hourglassHtml() + ' Generating your ' + (mode === 'video' ? 'video preview frame' : 'image') + '…' }
                 : undefined);
             updateChatVisibility();
+            return replyText;
         }
 
         async function clearChat() {
