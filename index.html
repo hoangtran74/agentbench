@@ -550,7 +550,7 @@
         .chat-agent-voice-panel button{white-space:normal}
         .voice-avatar .va-name{overflow-wrap:anywhere;line-height:1.3}
         header{flex-wrap:wrap} nav{flex-wrap:wrap;min-width:0}
-        .dc-layout{height:calc(100dvh - 112px);align-items:stretch}
+        .dc-layout{height:auto;align-items:start}
         .session-sidebar{height:auto;max-height:none;margin-right:0;position:static;min-height:0}
         /* Chat/Media session list: full-height sticky rail capped to
            the viewport (header + main padding), rows scroll inside
@@ -561,7 +561,7 @@
         #chat .session-rows{flex:1 1 auto;min-height:0;overflow-y:auto}
         .dc-left{display:flex;min-width:0;min-height:0}
         .dc-left>.card{flex:1;display:flex;flex-direction:column;margin:0;overflow-y:auto;min-height:0}
-        #chatOutputWrap{flex:1}
+        #chatOutputWrap{flex:none;height:auto;min-height:0}
         #chatOutputWrap:has(#chatBox:empty){display:none}
         #chatBox{max-height:72dvh}
         .flow-dash{position:static;display:flex;flex-direction:column;min-height:0;overflow-y:auto;padding-right:2px}
@@ -695,14 +695,14 @@
 
 /* ---- Parity batch: app shell, modern panels; Media Studio keeps
    the Agent flow + Console rail, avatar is General Chat only ---- */
-#chat.panel.active{height:calc(100dvh - 108px);min-height:0}
-#chat .dc-layout{height:100%;min-height:0}
+#chat.panel.active{height:auto;min-height:0}
+#chat .dc-layout{height:auto;min-height:0;align-items:start}
 #chat .dc-left>.card{overflow:hidden;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.28)}
 #chat .chat-card>*{flex:none}
-#chat #chatOutputWrap{flex:1 1 auto;overflow:visible;display:flex;flex-direction:column}
+#chat #chatOutputWrap{flex:none;height:auto;min-height:0;overflow:visible;display:block}
 #chat #chatOutputWrap:has(#chatBox:empty){display:none}
 #chat #chatBox{flex:none;width:100%;max-height:72dvh;overflow-y:auto;border-radius:12px}
-#chat .refine-bar{margin-top:auto;padding-top:10px}
+#chat .refine-bar{margin-top:12px;padding-top:10px}
 #chat .composer-mode.active{flex:none}
 #chat .chat-agent-voice-panel,#chat #videoOptionsPanel,#chat #audioPanel,#chat #storyPanel{flex:0 1 auto;max-height:52dvh;overflow-y:auto;border-radius:12px}
 /* Voice profiles & text to speech holds Speak-with, the profile list,
@@ -713,7 +713,7 @@
 #chat #audioPanel{flex:1 1 auto;min-height:min(640px,72dvh);max-height:78dvh}
 /* Chat output respond box: no height value. It expands with the
    response and is capped by max-height only, then scrolls inside. */
-#chat.panel.active{height:auto;min-height:calc(100dvh - 108px)}
+#chat.panel.active{height:auto;min-height:0}
 #chat #chatBox{max-height:72dvh}
 @media(max-height:700px){#chat #audioPanel{min-height:min(420px,56dvh);max-height:62dvh}}
 /* Media Studio matches preview: Agent flow diagram + Console log
@@ -845,7 +845,7 @@ input,select,textarea{max-width:100%}
   #chat .dc-layout{height:auto;grid-template-columns:minmax(200px,min(var(--session-width,252px),30vw)) 6px minmax(0,1fr);grid-template-rows:minmax(0,auto) auto}
   #chat .session-sidebar{grid-column:1;grid-row:1;max-height:calc(100dvh - 120px)}
   #chat .session-resizer{grid-column:2;grid-row:1}
-  #chat .dc-left{grid-column:3;grid-row:1;min-height:min(720px,calc(100dvh - 120px))}
+  #chat .dc-left{grid-column:3;grid-row:1;align-self:start;height:auto;min-height:0}
   #chat .dc-divider{display:none}
   #chat .flow-dash{grid-column:1/-1;grid-row:2;overflow:visible;margin-top:12px}
   .voice-avatar svg{height:210px}
@@ -888,8 +888,19 @@ input,select,textarea{max-width:100%}
 /* All chat outputs (General, Director and every Media Studio mode,
    which share #chatBox, plus Director output): no height value
    at all. Each box expands with its response up to max-height only,
-   then scrolls internally. */
-#chat #chatBox,#directorOut{max-height:72dvh;overflow-y:auto}
+   then scrolls internally. The surrounding panel/layout/card/wrapper
+   must not stretch either: the session list and Agent flow rail are
+   tall, and a stretched centre card (flex-growing output wrapper +
+   Refine pushed down with margin-top:auto) left a big open empty
+   space under a short response. Content determines the height, so
+   Refine and the composer sit directly below the response. */
+#chat.panel.active{height:auto;min-height:0}
+#chat .dc-layout{height:auto;min-height:0;align-items:start}
+#chat .dc-left{align-self:start;align-items:flex-start;height:auto;min-height:0}
+#chat .dc-left>.card{flex:1 1 auto;align-self:flex-start;width:100%;height:auto;min-height:0}
+#chat #chatOutputWrap{flex:none;height:auto;min-height:0}
+#chat #chatBox,#directorOut{height:auto;min-height:0;max-height:72dvh;overflow-y:auto}
+#chat .refine-bar{margin-top:12px}
 </style>
 </head>
 <body>

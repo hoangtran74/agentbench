@@ -36,8 +36,10 @@ the same **Agent flow** Sankey diagram + avatar editor with 🖥️ **Console** 
 (resizable divider kept, refreshed on entering Media Studio); only the
 animated avatar is General Chat only and hides in Media Studio. App-shell layout: every chat output
 (General, Director, and each Media Studio mode) has no height value — it expands with the response
-up to a `max-height` cap (72dvh) only, then scrolls internally; ✦ Refine (4 options per category) and the multiline composer
-(Enter send, Shift+Enter newline) stay pinned at the bottom.
+up to a `max-height` cap (72dvh) only, then scrolls internally. The panel, layout, centre card and
+output wrapper do not stretch to the session-list/Agent-flow rail height, so a short response leaves
+no big open empty space: ✦ Refine (4 options per category) and the multiline composer
+(Enter send, Shift+Enter newline) sit directly below the response.
 
 Media Studio: Story sources come from workspace data
 (`GET /api/story`: reference_images, profile_sheets, video_clips,
