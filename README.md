@@ -1,9 +1,10 @@
 # agentbench
 
 Agent Bench: FastAPI app (`agent_web.py`) serving `index.html`, with a
-workspace of agents, tools, apps, and data. Chat (General/Image/Video/Audio/
-Story), Agents, Files (local + GitLab source), Apps (import, Web IDE,
-running-app preview with streamed GUI), Director, and Engine tabs.
+workspace of agents, tools, apps, and data. Chat (General + Director mode,
+with Director tools and Agents as collapsibles in the same tab), Media
+Studio (Image/Video/Audio/Story), Files (local + GitLab source), Apps
+(import, Web IDE, running-app preview with streamed GUI), and Engine tabs.
 
 
 ## Chat + Media Studio parity (2026-12-27)
@@ -649,7 +650,7 @@ their config secrets are never committed.
 
 Navigation: **Chat** (Auto-detect · General only) · **Media Studio**
 (Image/Video/Audio/Story) · **Files** · **Apps** · **Director & Agents**
-(Director above Agents/Model Profiles/Custom Tools) · **Engine**.
+(Director above Agents/Model Profiles/Custom Tools) · **Engine**. *(Superseded 2026-12-30: General Chat + Director combined in the Chat tab — Director mode in the Agent selector, Director tools and Agents as collapsibles under the same Chat tab; no separate Director & Agents tab.)*
 
 Video Creation takes up to 6 Image Profiles / Character Sheets; each
 sheet's mapped voice profile is included automatically (no Character
@@ -705,7 +706,7 @@ no convert button. Owner-token gated like other workspace writes.
 
 ## Director chat agent
 
-The Director is also a chat agent. **Director & Agents → 🧭 Director chat**
+The Director is also a chat agent. **Chat → 🎯 Director (collapsible) → 🧭 Director chat**
 is a multi-turn conversation (session list; a new session is created only
 when the first message is sent, and it persists across reloads). Ask plain
 questions, or say **research …**, **troubleshoot …**, **fix …** (paste an
@@ -720,7 +721,7 @@ says so. Provider failover/quota responses work as in Chat.
 
 ## Director research / troubleshoot / fix loop
 
-Director & Agents → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or
+Chat → 🎯 Director (collapsible) → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or
 **🔎 Research** (Build keeps the original agent/app builder). Paste a goal
 or an error log. The Director then, with every step in the timeline and
 Console:
@@ -773,7 +774,7 @@ Pause/Resume, Stop, speed, mic device/language + Test mic), Refine prompt,
 paperclip-in-composer upload, avatar above **Agent flow**, and **Console**
 below it. Avatar controls include Talk, Greet, Pause/Resume, Stop and Voice.
 
-**Voice enable:** the **🔇/🔊 Voice** toggle in Chat and Director & Agents
+**Voice enable:** the **🔇/🔊 Voice** toggle in Chat (incl. the Director collapsible)
 makes the agent read its replies aloud; the choice and the speaking voice
 persist across reloads. The default is a **real server country voice** —
 a named neural voice for your browser locale when one exists exactly,

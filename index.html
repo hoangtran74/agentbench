@@ -16,6 +16,14 @@
         main { flex: 1; padding: 20px; overflow-y: auto; width: 100%; }
         .panel { display: none; }
         .panel.active { display: block; }
+        .combined-collapse{margin-top:14px;border:1px solid #30363d;border-radius:10px;background:#0d1117}
+        .combined-collapse>summary{cursor:pointer;padding:12px 14px;font-weight:600;list-style:none}
+        .combined-collapse>summary::-webkit-details-marker{display:none}
+        .combined-collapse>summary::before{content:"▸ "}
+        .combined-collapse[open]>summary::before{content:"▾ "}
+        .combined-collapse .combined-inner{padding:0 12px 12px}
+        #chat[data-section="media-studio"] .combined-collapse{display:none}
+
         .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
         input, textarea, select { width: 100%; background: #0d1117; border: 1px solid #30363d; color: #e6edf3; padding: 8px 10px; border-radius: 6px; margin-top: 6px; margin-bottom: 12px; }
         button.primary { background: #238636; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; }
@@ -142,7 +150,7 @@
         .preview-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #d29922; text-transform: uppercase; margin-bottom: 6px; }
         .actual-video-status { font-size: 13px; color: #8b949e; margin-top: 8px; }
         .actual-video-status .error { color: #f85149; }
-        /* Chat workspace + flow dashboard (Director is a separate tab) */
+        /* Chat workspace + flow dashboard (Director/Agents collapsible in Chat tab) */
         .nav-badge { background: #da3633; color: #fff; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 700; margin-left: 4px; }
         .dc-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr) 8px var(--flow-width, 350px); align-items: start; gap: 0; }
         .session-sidebar { position: sticky; top: 8px; height: calc(100vh - 16px); max-height: calc(100vh - 16px); display: flex; flex-direction: column; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; margin-right: 12px; }
@@ -848,7 +856,6 @@ input,select,textarea{max-width:100%}
             <button type="button" onclick="showTab('media-studio', this)">🎬 Media Studio</button>
             <button type="button" onclick="showTab('files', this)">📁 Files</button>
             <button type="button" onclick="showTab('apps', this)">🧩 Apps</button>
-            <button type="button" onclick="showTab('director-agents', this)">🎯 Director &amp; Agents <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></button>
             <button type="button" onclick="showTab('engine', this)">⚙️ Engine</button>
         <button type="button" id="tw12OwnerTokenBtn" onclick="tw12PromptOwnerToken(false)"
         title="Owner token for Import / Web IDE / app backends (kept only for this browser session)">🔑 Owner</button>
@@ -856,85 +863,6 @@ input,select,textarea{max-width:100%}
     </header>
 
     <main>
-        <!-- DIRECTOR TAB -->
-        <div id="director" class="panel">
-            <div class="card">
-                <h3>🧭 Director chat</h3>
-                <p style="color:#8b949e; font-size:14px;">Chat with the Director like a chat agent — multi-turn, remembers this session. Ask a question, or say <b>research …</b>, <b>troubleshoot …</b>, <b>fix …</b> (paste an error log) and it runs the research → reproduce → proposed diff → your Approve/Reject → backup → verify loop right in the conversation. <b>build an agent/app …</b> builds it. Owner token required for tools/code-running. A new session is created only when you send the first message.</p>
-                <div class="dir-chat-layout">
-                    <aside class="session-sidebar dir-session-sidebar" aria-label="Director sessions">
-                        <div class="session-head"><h3>🧭 Director sessions</h3><span id="dirChatSessionCount"></span></div>
-                        <div class="session-tools">
-                            <button type="button" class="primary" style="width:100%;" onclick="newDirectorChat()">➕ New chat</button>
-                            <input id="dirChatSessionSearch" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search sessions…" oninput="renderDirectorChatSessions()">
-                        </div>
-                        <div id="dirChatSessions" class="session-rows">Loading Director sessions…</div>
-                    </aside>
-                    <div style="min-width:0;">
-                        <div id="dirChatBox" style="max-height:420px; overflow:auto; border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
-                        <div style="display:flex; gap:8px; margin-top:8px; align-items:flex-start;">
-                            <textarea id="dirChatInput" rows="2" style="margin:0; flex:1;" placeholder="Message the Director… e.g. fix: paste traceback, or research: how does X work?" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendDirectorChat();}"></textarea>
-                            <button type="button" class="primary" onclick="sendDirectorChat()">➤ Send</button>
-                        </div>
-                        <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:13px; color:#8b949e;">
-                            <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
-                            <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
-                            <button type="button" class="secondary" id="dirChatVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
-                            <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="dirChatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirChatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
-                            <span class="voice-status" id="dirChatVoiceStatus"></span>
-                            <span class="voice-coverage" style="font-size:12px;color:#8b949e"></span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="card">
-                <h3>Director — Autonomous Task Orchestrator</h3>
-                <p style="color:#8b949e; font-size:14px;">Assign a goal. <b>Build</b> creates sub agents, tools and apps. <b>Research / Troubleshoot / Fix</b> works like Muse: live web research with sources + code search, reproduce the issue, hypothesis, proposed diff, your Approve / Reject (or auto-apply), backup before edits, verify with a real command, iterate on failure, rollback available. Paste an error log as the goal. Secrets/.env are never touched.</p>
-                <div style="display:flex; gap:8px; align-items:flex-start;">
-                    <textarea id="directorGoal" rows="3" style="margin:0;" placeholder="e.g. Fix: paste an error log / traceback here — or Research: how does X work?"></textarea>
-                    <button type="button" class="mic-btn" id="dirMicBtn" title="Voice input" onclick="toggleMic('directorGoal', 'dirMicBtn', false)">🎤</button>
-                </div>
-                <div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                    <label style="font-size:13px; color:#8b949e;">Mode
-                      <select id="dirMode" style="width:auto;">
-                        <option value="fix" selected>🔧 Fix code issue</option>
-                        <option value="troubleshoot">🩺 Troubleshoot</option>
-                        <option value="research">🔎 Research</option>
-                        <option value="build">🏗️ Build agents/apps</option>
-                      </select></label>
-                    <label style="font-size:13px; color:#8b949e;">Target
-                      <select id="dirTarget" style="width:auto;">
-                        <option value="workspace" selected>Workspace</option>
-                        <option value="repo">Agent Bench repo</option>
-                      </select></label>
-                    <input id="dirVerifyCmd" placeholder="Verify command (optional, e.g. python -m pytest -q)" style="flex:1; min-width:220px;">
-                    <button type="button" class="primary" onclick="runDirector()">Run Objective</button>
-                    <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
-                    <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="dirVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval (backup + verify still run)</label>
-                </div>
-            </div>
-            <div class="card">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <h4 style="margin:0;">Director Output</h4>
-                    <span><button type="button" class="secondary" onclick="clearDirectorOutput()">Clear output</button>
-                    <button type="button" class="secondary" id="directorOutToggle" onclick="toggleDirectorOutput()">▾ Hide output</button></span>
-                </div>
-                <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117; margin-top:8px;">Ready.</div>
-                <div id="directorClearConfirm" style="display:none; margin: 8px 0; padding: 8px; border: 1px solid #d29922; border-radius: 6px; background: #d2992214; font-size:13px;">
-                    <span id="directorClearText"></span>
-                    <button type="button" class="primary" onclick="doClearDirectorOutput()">Yes, clear it</button>
-                    <button type="button" class="secondary" onclick="document.getElementById('directorClearConfirm').style.display='none'">Keep output</button>
-                </div>
-                <div id="directorLoopRun"></div>
-                <div id="directorApprovals"></div>
-            </div>
-            <div class="card">
-                <h4 style="margin:0 0 6px;">Recent decisions</h4>
-                <div id="directorDecisions" style="font-size:13px; color:#8b949e;">No decisions yet — run an objective, then approve or reject its files here.</div>
-            </div>
-        </div>
-
         <!-- CHAT TAB -->
         <div id="chat" class="panel active" data-section="chat">
             <div class="dc-layout" id="dcLayout">
@@ -1394,10 +1322,92 @@ input,select,textarea{max-width:100%}
                     </div>
                 </aside>
             </div>
+            <!-- Combined Chat tab: General/Director chat above; Director
+                 tools and Agents live here as collapsibles (no separate tab). -->
+            <details class="combined-collapse" id="directorCollapse" ontoggle="onCombinedToggle(this)">
+                <summary>🎯 Director — research · troubleshoot · fix <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></summary>
+        <div id="director" class="combined-inner">
+            <div class="card">
+                <h3>🧭 Director chat</h3>
+                <p style="color:#8b949e; font-size:14px;">Chat with the Director like a chat agent — multi-turn, remembers this session. Ask a question, or say <b>research …</b>, <b>troubleshoot …</b>, <b>fix …</b> (paste an error log) and it runs the research → reproduce → proposed diff → your Approve/Reject → backup → verify loop right in the conversation. <b>build an agent/app …</b> builds it. Owner token required for tools/code-running. A new session is created only when you send the first message.</p>
+                <div class="dir-chat-layout">
+                    <aside class="session-sidebar dir-session-sidebar" aria-label="Director sessions">
+                        <div class="session-head"><h3>🧭 Director sessions</h3><span id="dirChatSessionCount"></span></div>
+                        <div class="session-tools">
+                            <button type="button" class="primary" style="width:100%;" onclick="newDirectorChat()">➕ New chat</button>
+                            <input id="dirChatSessionSearch" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search sessions…" oninput="renderDirectorChatSessions()">
+                        </div>
+                        <div id="dirChatSessions" class="session-rows">Loading Director sessions…</div>
+                    </aside>
+                    <div style="min-width:0;">
+                        <div id="dirChatBox" style="max-height:420px; overflow:auto; border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
+                        <div style="display:flex; gap:8px; margin-top:8px; align-items:flex-start;">
+                            <textarea id="dirChatInput" rows="2" style="margin:0; flex:1;" placeholder="Message the Director… e.g. fix: paste traceback, or research: how does X work?" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendDirectorChat();}"></textarea>
+                            <button type="button" class="primary" onclick="sendDirectorChat()">➤ Send</button>
+                        </div>
+                        <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:13px; color:#8b949e;">
+                            <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
+                            <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
+                            <button type="button" class="secondary" id="dirChatVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
+                            <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="dirChatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirChatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
+                            <span class="voice-status" id="dirChatVoiceStatus"></span>
+                            <span class="voice-coverage" style="font-size:12px;color:#8b949e"></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <h3>Director — Autonomous Task Orchestrator</h3>
+                <p style="color:#8b949e; font-size:14px;">Assign a goal. <b>Build</b> creates sub agents, tools and apps. <b>Research / Troubleshoot / Fix</b> works like Muse: live web research with sources + code search, reproduce the issue, hypothesis, proposed diff, your Approve / Reject (or auto-apply), backup before edits, verify with a real command, iterate on failure, rollback available. Paste an error log as the goal. Secrets/.env are never touched.</p>
+                <div style="display:flex; gap:8px; align-items:flex-start;">
+                    <textarea id="directorGoal" rows="3" style="margin:0;" placeholder="e.g. Fix: paste an error log / traceback here — or Research: how does X work?"></textarea>
+                    <button type="button" class="mic-btn" id="dirMicBtn" title="Voice input" onclick="toggleMic('directorGoal', 'dirMicBtn', false)">🎤</button>
+                </div>
+                <div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <label style="font-size:13px; color:#8b949e;">Mode
+                      <select id="dirMode" style="width:auto;">
+                        <option value="fix" selected>🔧 Fix code issue</option>
+                        <option value="troubleshoot">🩺 Troubleshoot</option>
+                        <option value="research">🔎 Research</option>
+                        <option value="build">🏗️ Build agents/apps</option>
+                      </select></label>
+                    <label style="font-size:13px; color:#8b949e;">Target
+                      <select id="dirTarget" style="width:auto;">
+                        <option value="workspace" selected>Workspace</option>
+                        <option value="repo">Agent Bench repo</option>
+                      </select></label>
+                    <input id="dirVerifyCmd" placeholder="Verify command (optional, e.g. python -m pytest -q)" style="flex:1; min-width:220px;">
+                    <button type="button" class="primary" onclick="runDirector()">Run Objective</button>
+                    <button type="button" class="secondary" id="dirVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
+                    <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="dirVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#8b949e; margin-left:8px;"><input type="checkbox" id="dirAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval (backup + verify still run)</label>
+                </div>
+            </div>
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h4 style="margin:0;">Director Output</h4>
+                    <span><button type="button" class="secondary" onclick="clearDirectorOutput()">Clear output</button>
+                    <button type="button" class="secondary" id="directorOutToggle" onclick="toggleDirectorOutput()">▾ Hide output</button></span>
+                </div>
+                <div id="directorOut" class="bubble" style="max-width:100%; background:#0d1117; margin-top:8px;">Ready.</div>
+                <div id="directorClearConfirm" style="display:none; margin: 8px 0; padding: 8px; border: 1px solid #d29922; border-radius: 6px; background: #d2992214; font-size:13px;">
+                    <span id="directorClearText"></span>
+                    <button type="button" class="primary" onclick="doClearDirectorOutput()">Yes, clear it</button>
+                    <button type="button" class="secondary" onclick="document.getElementById('directorClearConfirm').style.display='none'">Keep output</button>
+                </div>
+                <div id="directorLoopRun"></div>
+                <div id="directorApprovals"></div>
+            </div>
+            <div class="card">
+                <h4 style="margin:0 0 6px;">Recent decisions</h4>
+                <div id="directorDecisions" style="font-size:13px; color:#8b949e;">No decisions yet — run an objective, then approve or reject its files here.</div>
+            </div>
         </div>
 
-        <!-- AGENTS TAB -->
-        <div id="agents" class="panel">
+            </details>
+            <details class="combined-collapse" id="agentsCollapse" ontoggle="onCombinedToggle(this)">
+                <summary>🤖 Agents — create / edit / registered</summary>
+        <div id="agents" class="combined-inner">
             <div class="card">
                 <h3>Create / Edit Agent</h3>
                 <label>Agent ID (slug)</label>
@@ -1417,6 +1427,10 @@ input,select,textarea{max-width:100%}
                 <h3>Registered Agents</h3>
                 <div id="agentList"></div>
             </div>
+        </div>
+
+            </details>
+
         </div>
 
         <!-- FILES TAB: Google Drive-style workspace and nested Media -->
@@ -2245,11 +2259,24 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             custom: ''
         };
 
+
+        function onCombinedToggle(el) {
+            try { localStorage.setItem('agent-bench-' + el.id, el.open ? '1' : '0'); } catch (e) {}
+            if (el.open && el.id === 'directorCollapse') loadDirectorChatSessions();
+            if (el.open && el.id === 'agentsCollapse') loadAgents();
+        }
+        function restoreCombinedCollapses() {
+            ['directorCollapse','agentsCollapse'].forEach(id => {
+                const el = document.getElementById(id); if (!el) return;
+                try { if (localStorage.getItem('agent-bench-' + id) === '1') el.open = true; } catch (e) {}
+            });
+        }
         let currentSection = 'chat';
         function showTab(id, btn) {
-            // Thirteenth batch nav: Chat (Auto-detect/General only) ·
-            // Media Studio (Image/Video/Audio/Story) · Files · Apps ·
-            // Director & Agents (Director above Agents) · Engine.
+            // Nav: Chat (Auto-detect/General + Director mode, with
+            // Director tools + Agents as collapsibles in the same tab) ·
+            // Media Studio (Image/Video/Audio/Story) · Files · Apps · Engine.
+            if (id === 'director-agents') { id = 'chat'; const d=document.getElementById('directorCollapse'); if (d) d.open = true; }
             currentSection = id;
             document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
             document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
@@ -2257,14 +2284,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const panelId = (id === 'media-studio') ? 'chat' : id;
             const chatPanel = document.getElementById('chat');
             if (chatPanel) chatPanel.dataset.section = id;
-            if (id === 'director-agents') {
-                document.getElementById('director').classList.add('active');
-                document.getElementById('agents').classList.add('active');
-                // Session list first and on its own: a failure in the
-                // agents/flow loads must never leave it unloaded.
-                loadDirectorChatSessions();
-                loadAgents(); renderFlow();
-            } else if (document.getElementById(panelId)) {
+            if (document.getElementById(panelId)) {
                 document.getElementById(panelId).classList.add('active');
             }
             // Mode buttons: Chat shows only Auto-detect · General;
@@ -2289,7 +2309,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     const b = document.querySelector(`.mode-btn[data-mode="${lastChat}"]`);
                     if (b) setMediaMode(lastChat, b);
                 }
-                loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility();
+                loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility(); loadDirectorChatSessions(); restoreCombinedCollapses();
             }
             if (id === 'media-studio') {
                 let last = 'image';

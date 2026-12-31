@@ -11482,7 +11482,7 @@ def api_director_loop_action(run_id: str, action: str):
 
 # --- Director as a conversational chat agent --------------------------------
 # Hoang: "director also can be like chat agent". Multi-turn sessions
-# (mode "director" in the Director & Agents panel; also selectable in the
+# (mode "director" in the Chat tab Director collapsible; also selectable in the
 # main Chat tab), plain answers, research, troubleshoot/fix through the
 # existing Director loop with diff approval, Build via the Director guide.
 # Tools / code-running / loop are owner-gated; without the owner token the
