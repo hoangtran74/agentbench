@@ -1180,9 +1180,17 @@ except Exception:
     _lo, _hi = 8100, 8110
 APP_PORTS = list(range(_lo, _hi + 1))
 
+def _temperature_kwargs(temp) -> dict:
+    """{} when temperature is unset (None): the parameter is omitted
+    from the provider request entirely, so the provider/model default
+    applies. A set value is sent as-is."""
+    return {} if temp is None else {"temperature": float(temp)}
+
+
 ENGINE_CONFIG = {
     "provider": clean_env("ENGINE_PROVIDER", "genai").lower(),
     "model": clean_env("MODEL_NAME", "gemini-3.5-flash-lite"),
+    # None = unset: no temperature is sent, provider default applies.
     "temperature": 0.3,
     # Per-slot key / base URL / model. Env vars seed each slot and win
     # over the saved engine_config.json on restart.
@@ -1260,8 +1268,13 @@ def _load_saved_engine_config():
     removed_saved_provider = saved_provider in REMOVED_ENGINE_PROVIDERS
     if saved_provider in VALID_PROVIDERS and not clean_env("ENGINE_PROVIDER"):
         ENGINE_CONFIG["provider"] = saved_provider
-    if isinstance(saved.get("temperature"), (int, float)):
-        ENGINE_CONFIG["temperature"] = float(saved["temperature"])
+    if "temperature" in saved:
+        # null = explicitly unset (provider default); a number = set.
+        _t = saved.get("temperature")
+        if _t is None:
+            ENGINE_CONFIG["temperature"] = None
+        elif isinstance(_t, (int, float)) and not isinstance(_t, bool):
+            ENGINE_CONFIG["temperature"] = float(_t)
     if isinstance(saved.get("failover_enabled"), bool) \
             and not clean_env("ENGINE_FAILOVER"):
         ENGINE_CONFIG["failover_enabled"] = saved["failover_enabled"]
@@ -5910,7 +5923,7 @@ def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
                 resp = client.models.generate_content(
                     model=mdl,
                     contents=[types.Content(role="user", parts=parts)],
-                    config=types.GenerateContentConfig(temperature=0))
+                    config=types.GenerateContentConfig(**_temperature_kwargs(0 if cand.get('temperature') is not None else None)))
                 text = (resp.text or "").strip()
             elif prov in OPENAI_COMPAT_PROVIDERS:
                 client = _openai_compat_client(prov, key, url)
@@ -5921,7 +5934,7 @@ def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
                     content.append({"type": "image_url", "image_url": {
                         "url": f"data:{x['mime_type']};base64,{x['data_b64']}"}})
                 resp = client.chat.completions.create(
-                    model=mdl, temperature=0,
+                    model=mdl, **_temperature_kwargs(0 if cand.get("temperature") is not None else None),
                     messages=[{"role": "user", "content": content}])
                 text = (resp.choices[0].message.content or "").strip()
             elif prov == "claude":
@@ -5935,7 +5948,7 @@ def _vision_ask_images(prompt: str, loaded: list, label_prefix="Image"):
                         "type": "base64", "media_type": x["mime_type"],
                         "data": x["data_b64"]}})
                 resp = client.messages.create(
-                    model=mdl, max_tokens=512, temperature=0,
+                    model=mdl, max_tokens=512, **_temperature_kwargs(0 if cand.get("temperature") is not None else None),
                     messages=[{"role": "user", "content": content}])
                 text = "".join(b.text for b in resp.content
                                if getattr(b, "type", "") == "text").strip()
@@ -7091,18 +7104,18 @@ def refine_prompt_with_engine(draft: str, style_id: str) -> dict:
                 client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
                 resp = client.models.generate_content(
                     model=model, contents=[types.Content(role="user", parts=[types.Part.from_text(text=draft)])],
-                    config=types.GenerateContentConfig(system_instruction=system, temperature=temp))
+                    config=types.GenerateContentConfig(system_instruction=system, **_temperature_kwargs(temp)))
                 refined = (resp.text or "").strip()
             elif provider in OPENAI_COMPAT_PROVIDERS:
                 client = _openai_compat_client(provider, api_key, base_url)
                 resp = client.chat.completions.create(
-                    model=model, temperature=temp,
+                    model=model, **_temperature_kwargs(temp),
                     messages=[{"role": "system", "content": system}, {"role": "user", "content": draft}])
                 refined = (resp.choices[0].message.content or "").strip()
             elif provider == "claude":
                 client = anthropic.Anthropic(api_key=api_key, base_url=base_url, timeout=MODEL_TIMEOUT)
                 resp = client.messages.create(model=model, max_tokens=2048, system=system,
-                                              messages=[{"role": "user", "content": draft}], temperature=temp)
+                                              messages=[{"role": "user", "content": draft}], **_temperature_kwargs(temp))
                 refined = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 refined = ""
@@ -7262,7 +7275,7 @@ def tool_create_model(args: dict, require_approval: bool):
         "provider": args.get("provider", ""),
         "model": current_model(str(args.get("provider", "")).strip().lower(),
                                str(args.get("model", "") or "")),
-        "temperature": float(args.get("temperature", 0.3) if args.get("temperature") is not None else 0.3),
+        "temperature": (None if args.get("temperature") is None else float(args["temperature"])),  # null/absent = unset
     }
     if args.get("base_url"):
         data["base_url"] = args["base_url"]
@@ -8438,7 +8451,7 @@ BUILTIN_TOOLS = [
         ["id", "name", "role"]),
     _fn("create_model", "Create or update a model profile (saved to models/<name>.json) that agents can reference via model_profile.",
         {"name": _S, "provider": {"type": "string", "enum": list(VALID_PROVIDERS)}, "model": _S,
-         "temperature": {"type": "number"}, "base_url": _S, "description": _S},
+         "temperature": {"type": ["number", "null"], "description": "Optional; omit or null = unset (provider default, not sent)."}, "base_url": _S, "description": _S},
         ["name", "provider", "model"]),
     _fn("create_tool", "Create or update a custom Python tool (saves tools/<name>.py + tools/<name>.json). "
         "The code must define `def run(**kwargs)` returning a string. It becomes callable by agents immediately.",
@@ -8522,7 +8535,7 @@ def run_tool_dispatch(fn: str, args: dict, require_write_approval: bool = False,
 def resolve_engine(agent: dict):
     provider = ENGINE_CONFIG["provider"]
     model = ENGINE_CONFIG["models"].get(provider) or ENGINE_CONFIG["model"]
-    temp = float(ENGINE_CONFIG["temperature"])
+    temp = ENGINE_CONFIG.get("temperature")  # None = unset
     base_url = ENGINE_CONFIG["urls"].get(provider, "")
     prof_name = agent.get("model_profile")
     if prof_name:
@@ -8557,7 +8570,9 @@ def resolve_engine(agent: dict):
                         f"with {_repl}.")
                 model = _repl or _prof_model
                 base_url = prof.get("base_url") or ENGINE_CONFIG["urls"].get(provider, "")
-            temp = float(prof.get("temperature", temp))
+            if "temperature" in prof:
+                _pt = prof.get("temperature")
+                temp = None if _pt is None else float(_pt)
         except Exception as e:
             log_console("ENGINE", f"Model profile '{prof_name}' unavailable ({e}); using global engine")
     return (provider, current_model(provider, model), temp, base_url,
@@ -8676,7 +8691,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             config_kwargs = {"system_instruction": sys_prompt}
             if genai_tools and genai_tools[0].function_declarations:
                 config_kwargs["tools"] = genai_tools
-            if "3.8" not in model:
+            if temp is not None and "3.8" not in model:
                 config_kwargs["temperature"] = temp
 
             for _round in range(MAX_TOOL_ROUNDS):
@@ -8751,7 +8766,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 kwargs = {"model": model, "messages": msgs, "stream": True}
                 if openai_tools:
                     kwargs["tools"] = openai_tools
-                if not model.startswith(("o1", "o3", "gpt-5")):
+                if temp is not None and not model.startswith(("o1", "o3", "gpt-5")):
                     kwargs["temperature"] = temp
 
                 stream = client.chat.completions.create(**kwargs)
@@ -8820,7 +8835,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 with client.messages.stream(
                     model=model, max_tokens=8192, system=sys_prompt,
                     messages=msgs, tools=claude_tools or None,
-                    temperature=temp
+                    **_temperature_kwargs(temp)
                 ) as stream:
                     for text in stream.text_stream:
                         full_reply += text
@@ -9149,7 +9164,9 @@ class EngineReq(BaseModel):
     provider: str
     base_url: str = ""
     model: str = ""
-    temperature: float = 0.3
+    # Explicit null = unset (provider default, not sent); omitted =
+    # leave the current setting unchanged (see model_fields_set).
+    temperature: float | None = None
     api_key: str = ""
     clear_key: bool = False
     failover_enabled: bool | None = None
@@ -12377,12 +12394,12 @@ def _director_llm_complete(system, user):
                 client = genai.Client(api_key=key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
                 resp = client.models.generate_content(
                     model=mdl, contents=[types.Content(role="user", parts=[types.Part.from_text(text=user)])],
-                    config=types.GenerateContentConfig(system_instruction=system, temperature=tmp))
+                    config=types.GenerateContentConfig(system_instruction=system, **_temperature_kwargs(tmp)))
                 text = (resp.text or "").strip()
             elif prov in OPENAI_COMPAT_PROVIDERS:
                 client = _openai_compat_client(prov, key, url)
                 resp = client.chat.completions.create(
-                    model=mdl, temperature=tmp,
+                    model=mdl, **_temperature_kwargs(tmp),
                     messages=[{"role": "system", "content": system},
                               {"role": "user", "content": user}])
                 text = (resp.choices[0].message.content or "").strip()
@@ -12390,7 +12407,7 @@ def _director_llm_complete(system, user):
                 client = anthropic.Anthropic(api_key=key, base_url=url, timeout=MODEL_TIMEOUT)
                 resp = client.messages.create(model=mdl, max_tokens=4096, system=system,
                                               messages=[{"role": "user", "content": user}],
-                                              temperature=tmp)
+                                              **_temperature_kwargs(tmp))
                 text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
             else:
                 text = ""
@@ -13390,7 +13407,9 @@ def api_set_engine(req: EngineReq):
             log_console("ENGINE", deprecated_warning)
         ENGINE_CONFIG["models"][p] = _repl or req.model.strip()
     ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(p, "")
-    ENGINE_CONFIG["temperature"] = max(0.0, min(2.0, float(req.temperature)))
+    if "temperature" in req.model_fields_set:
+        ENGINE_CONFIG["temperature"] = (None if req.temperature is None
+            else max(0.0, min(2.0, float(req.temperature))))
     if req.clear_key:
         ENGINE_CONFIG["keys"][p] = "ollama" if p == "ollama" else ""
     elif req.api_key.strip():
@@ -13411,6 +13430,7 @@ def api_set_engine(req: EngineReq):
     if deprecated_warning and warning and deprecated_warning not in warning:
         warning = deprecated_warning + " " + warning
     log_console("ENGINE", f"Applied provider={p}, model={ENGINE_CONFIG['model']}, "
+                          f"temperature={ENGINE_CONFIG['temperature'] if ENGINE_CONFIG['temperature'] is not None else 'unset'}, "
                           f"has_key={has_key}, persisted={persisted}")
     return {"status": "updated", "provider": p, "model": ENGINE_CONFIG["model"],
             "temperature": ENGINE_CONFIG["temperature"],
@@ -13700,7 +13720,7 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                 resp = client.models.generate_content(
                     model=mdl,
                     contents=[types.Content(role="user", parts=parts)],
-                    config=types.GenerateContentConfig(temperature=temp))
+                    config=types.GenerateContentConfig(**_temperature_kwargs(temp)))
                 text = (resp.text or "").strip()
             elif prov in OPENAI_COMPAT_PROVIDERS:
                 client = _openai_compat_client(prov, key, url)
@@ -13711,7 +13731,7 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                     content.append({"type": "image_url", "image_url": {
                         "url": f"data:{x['mime_type']};base64,{x['data_b64']}"}})
                 resp = client.chat.completions.create(
-                    model=mdl, temperature=temp,
+                    model=mdl, **_temperature_kwargs(temp),
                     messages=[{"role": "user", "content": content}])
                 text = (resp.choices[0].message.content or "").strip()
             elif prov == "claude":
@@ -13725,7 +13745,7 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                         "type": "base64", "media_type": x["mime_type"],
                         "data": x["data_b64"]}})
                 resp = client.messages.create(
-                    model=mdl, max_tokens=4096, temperature=temp,
+                    model=mdl, max_tokens=4096, **_temperature_kwargs(temp),
                     messages=[{"role": "user", "content": content}])
                 text = "".join(b.text for b in resp.content
                                if getattr(b, "type", "") == "text").strip()

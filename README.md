@@ -402,7 +402,7 @@ never commit real keys):
     "ollama": "qwen3.5:4b",
     "custom": "your-model-name"
   },
-  "temperature": 0.3,
+  "temperature": 0.3,  // or null = unset: no temperature is sent, the provider/model default applies (Engine tab: tick "Unset")
   "failover_enabled": true,
   "failover_order": ["genai", "openrouter"],
   "urls": {
