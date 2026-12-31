@@ -822,16 +822,24 @@ the saved pick does not re-aim the voice, turning translation off
 does not move it back, and dictation language is untouched.
 
 Each headline in a Breaking News reply carries a
-**🎬 Generate YouTube prompt** button (plus 📋 copy): it sends the
-high-retention YouTube Shorts debate template — bold-challenge angle,
-~24-word/10-second narration, Speaker A (skeptical pragmatist) vs
-Speaker B (bold optimist), `scene_prompt`, viral-question `title`
-ending in "Avatars Debate", hook/payoff loop, who-benefits/who-pays
-beat, corruption accountability check with alleged/reportedly wording,
-1–3-word keyword, hashtags in the description — with that headline
-(and its source) as Topic, and the reply is ONLY JSON
+**🎬 Generate YouTube prompt** button (plus 📋 copy). Clicking it opens
+a popup form with a prefilled, editable input for every line item of
+the high-retention YouTube Shorts debate template — intro, target
+format, Topic (the clicked headline passes through, with its source as
+its own field), bold-challenge angle, ~24-word/10-second length,
+stakes rule, Speaker A (skeptical pragmatist) vs Speaker B (bold
+optimist) format, `scene_prompt` rule, viral-question `title` rule,
+hook rule, ending/loop rule, who-benefits/who-pays beat, corruption
+accountability check, alleged/reportedly wording rules, 1–3-word
+keyword rule, "Avatars Debate" title suffix, hashtags rule, and the
+ONLY-JSON reply format. Edit any line item (↺ Reset defaults restores
+them, 📋 Copy prompt copies the assembled prompt), then
+**🎬 Submit — generate draft video** sends the assembled prompt as a
+General-chat turn and the reply is the ONLY-JSON draft video script
 (`keyword`, `hook`, `scene_prompt`, `turns`, `script`, `title`,
-`description`).
+`description`). With defaults untouched the assembled prompt is
+identical to the original one-click template. An empty Topic is
+refused in the form instead of submitting.
 
 ## Director research / troubleshoot / fix loop
 

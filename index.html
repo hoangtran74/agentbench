@@ -800,6 +800,24 @@ nav button{border-radius:8px;padding:7px 13px}
 .translate-note{color:#8b949e;font-size:12px}
 .headline-yt{display:inline-flex;gap:6px;margin-left:8px;vertical-align:middle}
 .headline-yt button{padding:2px 8px;font-size:12px;border-radius:999px}
+/* YouTube prompt popup form: above every other layer (session
+   popup 1000, delete modal 400) so it never paints behind. */
+.yt-prompt-modal{position:fixed;inset:0;z-index:1100;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.65);padding:16px}
+.yt-prompt-modal.open{display:flex}
+.yt-prompt-inner{width:100%;max-width:780px;max-height:92dvh;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:12px;background:#161b22;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.yt-prompt-head{display:flex;align-items:flex-start;gap:10px;padding:16px 16px 10px;border-bottom:1px solid #21262d}
+.yt-prompt-head h3{margin:0;font-size:16px}
+.yt-prompt-head .yt-prompt-sub{color:#8b949e;font-size:12px;margin-top:4px;line-height:1.5}
+.yt-prompt-head .yt-prompt-close{margin-left:auto;flex:none}
+.yt-prompt-fields{overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.yt-prompt-field label{display:block;font-size:13px;font-weight:600;margin-bottom:5px;color:#e6edf3}
+.yt-prompt-field textarea{width:100%;box-sizing:border-box;resize:vertical;background:#0d1117;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:8px 10px;font:inherit;font-size:13px;line-height:1.5}
+.yt-prompt-field textarea:focus{outline:none;border-color:#1f6feb}
+.yt-prompt-field textarea.yt-prompt-invalid{border-color:#f85149}
+.yt-prompt-error{display:none;color:#f85149;font-size:13px;padding:0 16px 8px}
+.yt-prompt-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:12px 16px 16px;border-top:1px solid #21262d}
+.yt-prompt-actions .yt-prompt-submit{background:#238636;border-color:#238636;color:#fff;font-weight:700}
+@media(max-width:640px){.yt-prompt-modal{padding:8px}.yt-prompt-inner{max-height:96dvh}.yt-prompt-actions button{flex:1 1 auto}}
 .send-request{border-radius:10px!important;padding:11px 20px;font-weight:700;background:#238636}
 .voice-avatar{position:relative;text-align:left;padding:12px;background:#10161f;border-radius:14px}
 .voice-avatar svg{width:100%;max-width:none;height:230px;border-radius:12px;background:linear-gradient(160deg,#1d5f6e,#123a44 72%)}
@@ -1776,6 +1794,26 @@ input,select,textarea{max-width:100%}
             </div>
         </div>
 
+        <div class="yt-prompt-modal" id="ytPromptModal" role="dialog" aria-modal="true" aria-labelledby="ytPromptTitle">
+            <div class="yt-prompt-inner">
+                <div class="yt-prompt-head">
+                    <div>
+                        <h3 id="ytPromptTitle">🎬 Generate YouTube prompt</h3>
+                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit to generate the draft video script (ONLY-JSON debate) in this chat. The headline you clicked is passed through as the Topic.</div>
+                    </div>
+                    <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubePromptForm()" aria-label="Close YouTube prompt form">✕</button>
+                </div>
+                <div class="yt-prompt-fields" id="ytPromptFields"></div>
+                <p class="yt-prompt-error" id="ytPromptError" role="alert"></p>
+                <div class="yt-prompt-actions">
+                    <button type="button" class="secondary" onclick="resetYoutubePromptForm()">↺ Reset defaults</button>
+                    <button type="button" class="secondary" id="ytPromptCopyBtn" onclick="copyYoutubePromptForm(this)">📋 Copy prompt</button>
+                    <button type="button" class="secondary" onclick="closeYoutubePromptForm()">Cancel</button>
+                    <button type="button" class="yt-prompt-submit" onclick="submitYoutubePromptForm()">🎬 Submit — generate draft video</button>
+                </div>
+            </div>
+        </div>
+
         <div class="media-viewer" id="mediaViewer" role="dialog" aria-modal="true" aria-label="Media viewer">
             <div class="media-viewer-inner">
                 <div class="media-viewer-bar">
@@ -2434,8 +2472,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // Each new headline gets a YouTube prompt button: a bold
             // headline bullet with a linked source inside a Breaking
             // News / Top Headlines reply. The headline + source travel
-            // in data attributes; generateYoutubePrompt() sends the
-            // exact Shorts debate template with that headline as Topic.
+            // in data attributes; generateYoutubePrompt() opens the
+            // popup form prefilled per line item, headline as Topic.
             if (/Breaking News|Top Headlines/.test(raw || '')) {
                 text = text.replace(/<li><strong>([\s\S]*?)<\/strong>([\s\S]*?)<\/li>/g,
                     (m, headline, rest) => {
@@ -2450,7 +2488,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                             escapeHtml(plain(headline)) + '" data-source="' +
                             escapeHtml(plain(src)) +
                             '" onclick="generateYoutubePrompt(this)" ' +
-                            'title="Generate a YouTube Shorts debate prompt from this headline">🎬 Generate YouTube prompt</button>' +
+                            'title="Open the YouTube prompt form for this headline — edit each line item, then submit for draft video generation">🎬 Generate YouTube prompt</button>' +
                             '<button type="button" class="secondary" data-headline="' +
                             escapeHtml(plain(headline)) + '" data-source="' +
                             escapeHtml(plain(src)) +
@@ -2547,53 +2585,142 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         document.addEventListener('DOMContentLoaded', populateTranslateCountries);
 
-        /* ---- Per-headline YouTube Shorts prompt: the exact template
-           Hoang specified, with the clicked headline as Topic (and
-           its source named for the 'according to <outlet>' rule).
-           Generate sends it as a General-chat turn so the reply is
-           the ONLY-JSON debate script; 📋 copies the prompt instead
-           (e.g. for the YouTube console). ---- */
+        /* ---- Per-headline YouTube Shorts prompt popup form:
+           clicking 🎬 Generate YouTube prompt on a headline opens
+           a popup form with a prefilled, editable input for every
+           line item of the exact template Hoang specified; the
+           clicked headline passes through as the Topic (its source
+           is its own field, for the 'according to <outlet>' rule).
+           Submit assembles the edited line items and sends them as
+           a General-chat turn, so the reply is the ONLY-JSON draft
+           video script. 📋 on the headline (and in the form)
+           copies the assembled prompt instead (e.g. for the
+           YouTube console). Defaults assemble byte-identically to
+           the original one-click template. ---- */
+        function youtubePromptFields(headline, source) {
+            return [
+                {key: 'intro', label: 'Intro', rows: 2,
+                 value: 'You write high-retention YouTube Shorts and TikTok videos that people watch to the end.'},
+                {key: 'target_format', label: 'Target format', rows: 1,
+                 value: 'Target format: vertical short-form video (YouTube Shorts).'},
+                {key: 'topic', label: 'Topic (headline passed through)', rows: 2,
+                 value: headline || ''},
+                {key: 'source', label: 'Source (named for “according to <outlet>”)', rows: 1,
+                 value: source || ''},
+                {key: 'angle', label: 'Angle', rows: 2,
+                 value: 'Angle: Frame it as a bold challenge with a clear obstacle and a clear outcome.'},
+                {key: 'length', label: 'Length', rows: 2,
+                 value: 'Length: about 24 words of spoken narration (10 seconds). Use short, punchy clauses written for the ear.'},
+                {key: 'stakes', label: 'Stakes rule', rows: 2,
+                 value: 'Every sentence must raise the stakes or move toward the reveal. Cut tangents, filler, and pleasantries.'},
+                {key: 'format', label: 'Format — debate avatars', rows: 3,
+                 value: 'Format as a fast back-and-forth debate between two editorial political-cartoon avatars: Speaker A (skeptical pragmatist) and Speaker B (bold optimist). Alternate short turns.'},
+                {key: 'scene_prompt', label: 'Scene prompt rule', rows: 3,
+                 value: 'Also write a concise 8-to-14 word visual summary of the prompt in `scene_prompt` describing a semi-realistic background scene that illustrates what they are debating.'},
+                {key: 'title_rule', label: 'Title rule', rows: 3,
+                 value: "Phrase `title` as a punchy, viral question that sparks disagreement (for example: 'Is <topic> actually helping, or making things worse?')."},
+                {key: 'hook', label: 'Hook rule', rows: 3,
+                 value: "The first line is the hook: state the promise, contrast, or tension in under 9 words. No greetings, no intro, no 'hey guys', no channel name."},
+                {key: 'ending', label: 'Ending / loop rule', rows: 2,
+                 value: 'End on the payoff and make the final clause flow grammatically back into the opening hook.'},
+                {key: 'who_benefits', label: 'Who benefits / who bears the cost', rows: 3,
+                 value: "Include one short beat on who benefits from this and who bears the cost. Name only parties the headline names or that follow directly from the facts, and mark inference with 'appears to' or 'critics say'."},
+                {key: 'accountability', label: 'Accountability check', rows: 5,
+                 value: 'Accountability check: say plainly whether the reported conduct, if true, would fit the definition of corruption (abusing public office or entrusted power for private gain, such as bribery or embezzlement). Give the definition in everyday words and name which element the reporting does or does not establish. If the story does not involve any of these, say nothing about them and write normally; never stretch a story to fit. Name who would investigate (for example prosecutors, regulators or the International Criminal Court) when relevant.'},
+                {key: 'wording', label: 'Wording rules', rows: 4,
+                 value: "Wording rules for that check: say 'alleged', 'reportedly' or 'according to <outlet>' for anything not established. Never state or imply that a named person or organisation committed a crime unless a court or tribunal has convicted them or found them liable. Use only facts in the headline given; when unsure, hedge instead of guessing."},
+                {key: 'keyword', label: 'Keyword rule', rows: 2,
+                 value: 'Pick the main searchable topic keyword (1 to 3 words). Use it in the first sentence of the script, and in the title.'},
+                {key: 'title_suffix', label: 'Title suffix', rows: 1,
+                 value: 'Add the word "Avatars Debate" in the title at the end.'},
+                {key: 'hashtags', label: 'Hashtags rule', rows: 1,
+                 value: 'Add proper hashtags relate to the video in the description.'},
+                {key: 'reply_format', label: 'Reply format (ONLY JSON)', rows: 5,
+                 value: 'Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_prompt": "semi-realistic background summarizing the debate prompt", "turns": [{"speaker": "A", "text": "..."}, {"speaker": "B", "text": "..."}], "script": "full narration", "title": "viral debate question under 75 characters ending with ? (curiosity gap, no clickbait fluff)", "description": "1 to 2 sentences that plainly say what the video is about"}'},
+            ];
+        }
+        function youtubePromptFromFields(values) {
+            const v = k => String((values || {})[k] || '').trim();
+            const topic = v('topic') +
+                (v('source') ? ' (according to ' + v('source') + ')' : '');
+            const lines = [
+                v('target_format'), 'Topic: ' + topic, v('angle'),
+                v('length'), v('stakes'), v('format'), v('scene_prompt'),
+                v('title_rule'), v('hook'), v('ending'), v('who_benefits'),
+                v('accountability'), v('wording'), v('keyword'),
+                v('title_suffix'), v('hashtags'),
+            ].filter(Boolean);
+            return [v('intro'), ...lines.map(l => '- ' + l), v('reply_format')]
+                .filter(Boolean).join('\n\n');
+        }
         function youtubePromptForHeadline(headline, source) {
-            const topic = headline + (source ? ' (according to ' + source + ')' : '');
-            return `You write high-retention YouTube Shorts and TikTok videos that people watch to the end.
-
-- Target format: vertical short-form video (YouTube Shorts).
-
-- Topic: ${topic}
-
-- Angle: Frame it as a bold challenge with a clear obstacle and a clear outcome.
-
-- Length: about 24 words of spoken narration (10 seconds). Use short, punchy clauses written for the ear.
-
-- Every sentence must raise the stakes or move toward the reveal. Cut tangents, filler, and pleasantries.
-
-- Format as a fast back-and-forth debate between two editorial political-cartoon avatars: Speaker A (skeptical pragmatist) and Speaker B (bold optimist). Alternate short turns.
-
-- Also write a concise 8-to-14 word visual summary of the prompt in \`scene_prompt\` describing a semi-realistic background scene that illustrates what they are debating.
-
-- Phrase \`title\` as a punchy, viral question that sparks disagreement (for example: 'Is <topic> actually helping, or making things worse?').
-
-- The first line is the hook: state the promise, contrast, or tension in under 9 words. No greetings, no intro, no 'hey guys', no channel name.
-
-- End on the payoff and make the final clause flow grammatically back into the opening hook.
-
-- Include one short beat on who benefits from this and who bears the cost. Name only parties the headline names or that follow directly from the facts, and mark inference with 'appears to' or 'critics say'.
-
-- Accountability check: say plainly whether the reported conduct, if true, would fit the definition of corruption (abusing public office or entrusted power for private gain, such as bribery or embezzlement). Give the definition in everyday words and name which element the reporting does or does not establish. If the story does not involve any of these, say nothing about them and write normally; never stretch a story to fit. Name who would investigate (for example prosecutors, regulators or the International Criminal Court) when relevant.
-
-- Wording rules for that check: say 'alleged', 'reportedly' or 'according to <outlet>' for anything not established. Never state or imply that a named person or organisation committed a crime unless a court or tribunal has convicted them or found them liable. Use only facts in the headline given; when unsure, hedge instead of guessing.
-
-- Pick the main searchable topic keyword (1 to 3 words). Use it in the first sentence of the script, and in the title.
-
-- Add the word "Avatars Debate" in the title at the end.
-
-- Add proper hashtags relate to the video in the description.
-
-Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_prompt": "semi-realistic background summarizing the debate prompt", "turns": [{"speaker": "A", "text": "..."}, {"speaker": "B", "text": "..."}], "script": "full narration", "title": "viral debate question under 75 characters ending with ? (curiosity gap, no clickbait fluff)", "description": "1 to 2 sentences that plainly say what the video is about"}`;
+            const values = {};
+            for (const f of youtubePromptFields(headline, source))
+                values[f.key] = f.value;
+            return youtubePromptFromFields(values);
+        }
+        let ytPromptDefaults = null;
+        function renderYoutubePromptFields(fields) {
+            const wrap = document.getElementById('ytPromptFields');
+            if (!wrap) return;
+            wrap.innerHTML = fields.map(f =>
+                '<div class="yt-prompt-field"><label for="ytPrompt-' +
+                escapeHtml(f.key) + '">' + escapeHtml(f.label) + '</label>' +
+                '<textarea id="ytPrompt-' + escapeHtml(f.key) +
+                '" data-yt-key="' + escapeHtml(f.key) + '" rows="' +
+                (f.rows || 2) + '">' + escapeHtml(f.value) +
+                '</textarea></div>').join('');
+            const err = document.getElementById('ytPromptError');
+            if (err) { err.textContent = ''; err.style.display = 'none'; }
+        }
+        function youtubePromptFormValues() {
+            const values = {};
+            document.querySelectorAll('#ytPromptFields textarea[data-yt-key]')
+                .forEach(t => { values[t.dataset.ytKey] = t.value; });
+            return values;
         }
         function generateYoutubePrompt(btn) {
-            const prompt = youtubePromptForHeadline(
+            ytPromptDefaults = youtubePromptFields(
                 btn.dataset.headline || '', btn.dataset.source || '');
+            renderYoutubePromptFields(ytPromptDefaults);
+            const modal = document.getElementById('ytPromptModal');
+            if (!modal) return;
+            modal.classList.add('open');
+            const topic = document.getElementById('ytPrompt-topic');
+            if (topic) topic.focus();
+        }
+        function closeYoutubePromptForm() {
+            const modal = document.getElementById('ytPromptModal');
+            if (modal) modal.classList.remove('open');
+        }
+        function resetYoutubePromptForm() {
+            if (ytPromptDefaults) renderYoutubePromptFields(ytPromptDefaults);
+        }
+        function copyYoutubePromptForm(btn) {
+            navigator.clipboard.writeText(
+                youtubePromptFromFields(youtubePromptFormValues()));
+            const old = btn.innerText;
+            btn.innerText = '✓ Copied';
+            setTimeout(() => btn.innerText = old, 1500);
+        }
+        function submitYoutubePromptForm() {
+            const values = youtubePromptFormValues();
+            const topicEl = document.getElementById('ytPrompt-topic');
+            if (!String(values.topic || '').trim()) {
+                const err = document.getElementById('ytPromptError');
+                if (err) {
+                    err.textContent = 'Topic is empty — enter the headline/topic before submitting.';
+                    err.style.display = 'block';
+                }
+                if (topicEl) {
+                    topicEl.classList.add('yt-prompt-invalid');
+                    topicEl.focus();
+                }
+                return;
+            }
+            if (topicEl) topicEl.classList.remove('yt-prompt-invalid');
+            const prompt = youtubePromptFromFields(values);
+            closeYoutubePromptForm();
             if (!['auto', 'general'].includes(chatMediaMode))
                 setMediaMode('auto');
             const input = document.getElementById('chatInput-auto');
@@ -2601,6 +2728,16 @@ Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_pro
             input.value = prompt;
             sendChat();
         }
+        document.addEventListener('keydown', e => {
+            if (e.key !== 'Escape') return;
+            const modal = document.getElementById('ytPromptModal');
+            if (modal && modal.classList.contains('open'))
+                closeYoutubePromptForm();
+        });
+        document.addEventListener('click', e => {
+            const modal = document.getElementById('ytPromptModal');
+            if (modal && e.target === modal) closeYoutubePromptForm();
+        });
         function copyYoutubePrompt(btn) {
             const prompt = youtubePromptForHeadline(
                 btn.dataset.headline || '', btn.dataset.source || '');
