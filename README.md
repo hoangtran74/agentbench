@@ -836,8 +836,9 @@ cached/fallback, follow-up and after reload — carries its own
 **🎬 Generate YouTube prompt** button (plus 📋 copy) right at that
 headline bullet, opening the form with that headline as Topic and
 its source; non-news lists get none. Clicking it opens
-a popup form whose actual prompt is created from the selected
-**prompt template** saved under `workspace/data/prompt_template/`
+a popup form showing ONE actual prompt built from the selected
+**prompt template** instruction saved under `workspace/data/prompt_template/`
+(the template's line items are not listed in the form)
 (the form as **Prompt Template #1**, seeded missing-only and never
 overwriting your edits; its last two inputs — Title suffix and
 Hashtags rule — were removed, hashtags are requested internally in
@@ -859,8 +860,11 @@ accountability check, alleged/reportedly wording rules and the
 script format is supplied internally by the server). Note: editing
 Prompt Template #1 modifies its tracked seed file, so `git status`
 shows it locally — commit/stash it before a pull that touches it.
-Edit any line item for this headline (↺ Reset defaults restores
-the template values, 📋 Copy prompt copies the assembled prompt), then
+Edit the actual prompt itself for this headline — that changes
+this draft only, never the saved template (switching template or
+↺ Reset from template rebuilds it, 📋 Copy prompt copies it;
+the template line items are listed only inside ✏️ Modify
+template), then
 **🎬 Submit — generate draft video** preselects Portrait 9:16,
 Extra long 10s and Low 360p in the Video options and redirects you
 to a fresh Media Studio → Video chat — nothing is posted in the

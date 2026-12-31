@@ -814,6 +814,7 @@ li.sub-bullet{margin-left:22px;list-style-type:circle;font-size:.95em}
 .yt-prompt-field textarea{width:100%;box-sizing:border-box;resize:vertical;background:#0d1117;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:8px 10px;font:inherit;font-size:13px;line-height:1.5}
 .yt-prompt-field textarea:focus{outline:none;border-color:#1f6feb}
 .yt-prompt-field textarea.yt-prompt-invalid{border-color:#f85149}
+.yt-prompt-actual textarea{min-height:min(420px,52dvh)}
 .yt-prompt-error{display:none;color:#f85149;font-size:13px;padding:0 16px 8px}
 .yt-prompt-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:12px 16px 16px;border-top:1px solid #21262d}
 .yt-prompt-actions .yt-prompt-submit{background:#238636;border-color:#238636;color:#fff;font-weight:700}
@@ -1804,7 +1805,7 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-head">
                     <div>
                         <h3 id="ytPromptTitle">🎬 Generate YouTube prompt</h3>
-                        <div class="yt-prompt-sub" id="ytPromptSub">The actual prompt is created from the selected prompt template (saved under data/prompt_template) with the clicked headline as the Topic — edit any line item, then submit: fresh Video chat, nothing posted in the main Chat, Portrait 9:16, 10s and 360p preselected.</div>
+                        <div class="yt-prompt-sub" id="ytPromptSub">This is the actual prompt built from the selected prompt template instruction (saved under data/prompt_template) with the clicked headline as the Topic — edit the prompt itself for this draft, then submit: fresh Video chat, nothing posted in the main Chat, Portrait 9:16, 10s and 360p preselected.</div>
                     </div>
                     <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubePromptForm()" aria-label="Close YouTube prompt form">✕</button>
                 </div>
@@ -1826,7 +1827,7 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-fields" id="ytPromptFields"></div>
                 <p class="yt-prompt-error" id="ytPromptError" role="alert"></p>
                 <div class="yt-prompt-actions">
-                    <button type="button" class="secondary" onclick="resetYoutubePromptForm()">↺ Reset defaults</button>
+                    <button type="button" class="secondary" onclick="resetYoutubePromptForm()">↺ Reset from template</button>
                     <button type="button" class="secondary" id="ytPromptCopyBtn" onclick="copyYoutubePromptForm(this)">📋 Copy prompt</button>
                     <button type="button" class="secondary" onclick="closeYoutubePromptForm()">Cancel</button>
                     <button type="button" class="yt-prompt-submit" id="ytPromptSubmitBtn" onclick="submitYoutubePromptForm()">🎬 Submit — generate draft video</button>
@@ -2629,7 +2630,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                             escapeHtml(headline) + '" data-source="' +
                             escapeHtml(source) +
                             '" onclick="generateYoutubePrompt(this)" ' +
-                            'title="Open the YouTube prompt form for this headline — edit each line item, then submit for draft video generation">🎬 Generate YouTube prompt</button>' +
+                            'title="Open the actual YouTube prompt built for this headline from the selected template — edit it, then submit for draft video generation">🎬 Generate YouTube prompt</button>' +
                             '<button type="button" class="secondary" data-headline="' +
                             escapeHtml(headline) + '" data-source="' +
                             escapeHtml(source) +
@@ -2750,16 +2751,18 @@ AGENTBENCH_OWNER_TOKEN=</pre>
 
         /* ---- Per-headline YouTube Shorts prompt popup form:
            clicking 🎬 Generate YouTube prompt on a headline opens
-           a popup form with a prefilled, editable input for every
-           line item of the exact template Hoang specified; the
-           clicked headline passes through as the Topic (its source
-           is its own field, for the 'according to <outlet>' rule).
-           Submit assembles the edited line items and sends them as
-           a General-chat turn for the draft video script (the
-           structured reply format is supplied internally by the
-           server, not as a form line item). 📋 on the headline (and in the form)
-           copies the assembled prompt instead (e.g. for the
-           YouTube console). ---- */
+           a popup showing ONE actual built prompt — assembled
+           from the selected prompt template instruction with the
+           clicked headline as the Topic (source folded in for
+           the 'according to <outlet>' rule) — in a single
+           editable textarea, NOT the template's line items.
+           Editing it changes this draft only, never the saved
+           template (✏️ Modify template is the separate mode that
+           lists/edits the template items). Submit sends the
+           edited actual prompt exactly as the ephemeral draft
+           script turn (the structured reply format is supplied
+           internally by the server, never shown). 📋 on the
+           headline (and in the form) copies the actual prompt. ---- */
         function youtubePromptFields(headline, source) {
             return [
                 {key: 'intro', label: 'Intro', rows: 2,
@@ -2834,6 +2837,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         let ytTemplateSelectedId = '';
         let ytPromptHeadline = '', ytPromptSource = '';
         let ytPromptModifying = false;
+        let ytPromptActualDirty = false;   // user edited actual prompt
+        let ytPromptActualDraft = '';      // preserved across Modify
         function youtubeSelectedTemplate() {
             return (ytTemplates || []).find(
                 t => t.id === ytTemplateSelectedId) || null;
@@ -2898,9 +2903,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                   'placeholders filled from the clicked headline. ' +
                   'Update saves, Delete removes the template.'
                 : (youtubeSelectedTemplate()
-                    ? 'Actual prompt from “' +
+                    ? 'Actual prompt built from “' +
                       youtubeSelectedTemplate().name +
-                      '” (data/prompt_template); Topic = clicked headline.'
+                      '” (data/prompt_template); Topic = clicked ' +
+                      'headline. Editing the prompt changes this ' +
+                      'draft only — use ✏️ Modify template to change ' +
+                      'the saved template.'
                     : 'No prompt template saved — restore Prompt ' +
                       'Template #1 to continue.');
         }
@@ -2916,10 +2924,32 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             renderYoutubeTemplateBar();
         }
+        function youtubeActualPromptText() {
+            const el = document.getElementById('ytPromptActual');
+            return el ? el.value : null;
+        }
+        function renderYoutubeActualPrompt(prompt) {
+            // ONE actual built prompt, editable for this draft —
+            // the template line items are not listed here.
+            const wrap = document.getElementById('ytPromptFields');
+            if (!wrap) return;
+            wrap.innerHTML =
+                '<div class="yt-prompt-field yt-prompt-actual">' +
+                '<label for="ytPromptActual">Actual prompt ' +
+                '(built from the selected template instruction)</label>' +
+                '<textarea id="ytPromptActual" rows="18" ' +
+                'oninput="ytPromptActualDirty=true">' +
+                escapeHtml(prompt) + '</textarea></div>';
+            ytPromptActualDirty = false;
+            ytPromptShowError('');
+        }
         function renderYoutubePromptFromTemplate() {
             ytPromptDefaults = youtubeTemplateFieldsFor(
                 ytPromptHeadline, ytPromptSource);
-            renderYoutubePromptFields(ytPromptDefaults);
+            const values = {};
+            for (const f of ytPromptDefaults) values[f.key] = f.value;
+            renderYoutubeActualPrompt(youtubePromptFromFields(
+                values, ytPromptDefaults));
             renderYoutubeTemplateBar();
         }
         async function selectYoutubePromptTemplate(id) {
@@ -2939,6 +2969,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function modifyYoutubePromptTemplate() {
             const t = youtubeSelectedTemplate();
             if (!t) return;
+            // Keep any edited actual prompt so Cancel modify
+            // returns to it untouched.
+            const actual = youtubeActualPromptText();
+            if (actual !== null) ytPromptActualDraft = actual;
             ytPromptModifying = true;
             const name = document.getElementById('ytPromptTemplateName');
             if (name) name.value = t.name;
@@ -2949,6 +2983,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function cancelModifyYoutubePromptTemplate() {
             ytPromptModifying = false;
             renderYoutubePromptFromTemplate();
+            if (ytPromptActualDraft) {
+                renderYoutubeActualPrompt(ytPromptActualDraft);
+                ytPromptActualDirty = true;
+                renderYoutubeTemplateBar();
+            }
         }
         function youtubeTemplatePayload() {
             const t = youtubeSelectedTemplate();
@@ -3047,14 +3086,18 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             ytPromptHeadline = btn.dataset.headline || '';
             ytPromptSource = btn.dataset.source || '';
             ytPromptModifying = false;
+            ytPromptActualDraft = '';
             const modal = document.getElementById('ytPromptModal');
             if (!modal) return;
             modal.classList.add('open');
             renderYoutubePromptFromTemplate();
             await loadYoutubePromptTemplates();
-            if (!ytPromptModifying) renderYoutubePromptFromTemplate();
-            const topic = document.getElementById('ytPrompt-topic');
-            if (topic) topic.focus();
+            // Rebuild from the loaded selected template, unless
+            // Hoang already started editing the actual prompt.
+            if (!ytPromptModifying && !ytPromptActualDirty)
+                renderYoutubePromptFromTemplate();
+            const actual = document.getElementById('ytPromptActual');
+            if (actual) actual.focus();
         }
         function closeYoutubePromptForm() {
             const modal = document.getElementById('ytPromptModal');
@@ -3062,11 +3105,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function resetYoutubePromptForm() {
             if (ytPromptModifying) { modifyYoutubePromptTemplate(); return; }
+            ytPromptActualDraft = '';
             renderYoutubePromptFromTemplate();
         }
         function copyYoutubePromptForm(btn) {
-            navigator.clipboard.writeText(youtubePromptFromFields(
-                youtubePromptFormValues(), ytPromptDefaults));
+            const actual = youtubeActualPromptText();
+            navigator.clipboard.writeText(actual !== null ? actual
+                : youtubePromptFromFields(
+                    youtubePromptFormValues(), ytPromptDefaults));
             const old = btn.innerText;
             btn.innerText = '✓ Copied';
             setTimeout(() => btn.innerText = old, 1500);
@@ -3274,25 +3320,23 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     '(Update or Cancel modify) before submitting.');
                 return;
             }
-            const values = youtubePromptFormValues();
-            const topicEl = document.getElementById('ytPrompt-topic');
-            if (!String(values.topic || '').trim()) {
-                const err = document.getElementById('ytPromptError');
-                if (err) {
-                    err.textContent = 'Topic is empty — enter the headline/topic before submitting.';
-                    err.style.display = 'block';
-                }
-                if (topicEl) {
-                    topicEl.classList.add('yt-prompt-invalid');
-                    topicEl.focus();
+            // Submit the edited ACTUAL prompt exactly as shown —
+            // editing it never changes the saved template.
+            const prompt = youtubeActualPromptText() || '';
+            const actualEl = document.getElementById('ytPromptActual');
+            if (!ytPromptHeadline.trim() || !prompt.trim()) {
+                ytPromptShowError(!ytPromptHeadline.trim()
+                    ? 'Topic is empty — open the form from a headline before submitting.'
+                    : 'The actual prompt is empty — Reset from template or type a prompt before submitting.');
+                if (actualEl) {
+                    actualEl.classList.add('yt-prompt-invalid');
+                    actualEl.focus();
                 }
                 return;
             }
-            if (topicEl) topicEl.classList.remove('yt-prompt-invalid');
-            const prompt = youtubePromptFromFields(
-                values, ytPromptDefaults);
-            const topic = String(values.topic).trim();
-            const source = String(values.source || '').trim();
+            if (actualEl) actualEl.classList.remove('yt-prompt-invalid');
+            const topic = ytPromptHeadline.trim();
+            const source = ytPromptSource.trim();
             closeYoutubePromptForm();
             // Preselect Portrait 9:16 + 10s + 360p at submit and
             // redirect to a fresh Video chat. Nothing posts in
