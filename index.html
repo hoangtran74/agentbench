@@ -1023,6 +1023,7 @@ input,select,textarea{max-width:100%}
                             <option value="short" selected>Short 4s</option>
                             <option value="medium">Medium 6s</option>
                             <option value="long">Long 8s</option>
+                            <option value="xlong">Extra long 10s</option>
                         </select></div>
                     <div><label>Quality</label>
                         <select id="videoQuality" onchange="onVideoOptionsChange()">
@@ -1793,7 +1794,7 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-head">
                     <div>
                         <h3 id="ytPromptTitle">🎬 Generate YouTube prompt</h3>
-                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit: a new Video session chat is created and you are redirected there, where the portrait 9:16, 8s, 720p draft video preview starts. The headline you clicked is passed through as the Topic.</div>
+                        <div class="yt-prompt-sub">Every line item is prefilled — edit any of them, then submit: a new Video session chat is created and you are redirected there, where the portrait 9:16, 10s, 360p draft video preview starts (length 10s and quality 360p auto-selected). The headline you clicked is passed through as the Topic.</div>
                     </div>
                     <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubePromptForm()" aria-label="Close YouTube prompt form">✕</button>
                 </div>
@@ -2591,11 +2592,11 @@ AGENTBENCH_OWNER_TOKEN=</pre>
            clicked headline passes through as the Topic (its source
            is its own field, for the 'according to <outlet>' rule).
            Submit assembles the edited line items and sends them as
-           a General-chat turn, so the reply is the ONLY-JSON draft
-           video script. 📋 on the headline (and in the form)
+           a General-chat turn for the draft video script (the
+           structured reply format is supplied internally by the
+           server, not as a form line item). 📋 on the headline (and in the form)
            copies the assembled prompt instead (e.g. for the
-           YouTube console). Defaults assemble byte-identically to
-           the original one-click template. ---- */
+           YouTube console). ---- */
         function youtubePromptFields(headline, source) {
             return [
                 {key: 'intro', label: 'Intro', rows: 2,
@@ -2634,8 +2635,6 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                  value: 'Add the word "Avatars Debate" in the title at the end.'},
                 {key: 'hashtags', label: 'Hashtags rule', rows: 1,
                  value: 'Add proper hashtags relate to the video in the description.'},
-                {key: 'reply_format', label: 'Reply format (ONLY JSON)', rows: 5,
-                 value: 'Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_prompt": "semi-realistic background summarizing the debate prompt", "turns": [{"speaker": "A", "text": "..."}, {"speaker": "B", "text": "..."}], "script": "full narration", "title": "viral debate question under 75 characters ending with ? (curiosity gap, no clickbait fluff)", "description": "1 to 2 sentences that plainly say what the video is about"}'},
             ];
         }
         function youtubePromptFromFields(values) {
@@ -2649,7 +2648,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 v('accountability'), v('wording'), v('keyword'),
                 v('title_suffix'), v('hashtags'),
             ].filter(Boolean);
-            return [v('intro'), ...lines.map(l => '- ' + l), v('reply_format')]
+            return [v('intro'), ...lines.map(l => '- ' + l)]
                 .filter(Boolean).join('\n\n');
         }
         function youtubePromptForHeadline(headline, source) {
@@ -2703,7 +2702,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             setTimeout(() => btn.innerText = old, 1500);
         }
         function parseYoutubeDraftJson(raw) {
-            // ONLY-JSON reply, tolerating a code fence or stray
+            // Structured script reply (format supplied internally
+            // by the server), tolerating a code fence or stray
             // prose around the object. Valid draft = scene_prompt
             // plus dialogue turns; anything else is not a draft.
             let text = String(raw || '').trim()
@@ -2714,8 +2714,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             try { draft = JSON.parse(text.slice(start, end + 1)); }
             catch (e) { return null; }
             if (!draft || typeof draft !== 'object') return null;
-            if (!String(draft.scene_prompt || '').trim()) return null;
+            draft.scene_prompt = String(draft.scene_prompt ||
+                draft.scene || draft.visual_summary || '').trim();
+            if (!draft.scene_prompt) return null;
             const turns = (Array.isArray(draft.turns) ? draft.turns : [])
+                .map((t, i) => typeof t === 'string'
+                    ? {speaker: i % 2 ? 'B' : 'A', text: t}
+                    : t)
                 .filter(t => t && String(t.text || '').trim())
                 .map(t => ({speaker: String(t.speaker || 'A').trim() || 'A',
                             text: String(t.text).trim()}));
@@ -2788,7 +2793,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return row;
         }
         async function fetchYoutubeDraftScript(prompt) {
-            // ONLY-JSON script turn (youtube_script bypass) fetched
+            // Draft script turn (youtube_script bypass) fetched
             // directly so the user stays in the new Video session:
             // no JSON bubble/voice reading pollutes that thread. The
             // turn still records in the General chat session.
@@ -2821,7 +2826,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return cleanStream(accumulated);
         }
         async function startYoutubeDraftVideo(draft, sessionId) {
-            // Portrait 9:16, 8s, 720p draft preview IN the new Video
+            // Portrait 9:16, 10s, 360p draft preview IN the new Video
             // session created at submit, from scene_prompt with the
             // exact dialogue turns. That session has no previous
             // clip, so this is a new preview frame -- never a
@@ -2832,7 +2837,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     t.text.replace(/"/g, "'") + '"').join('\n')
                 : '"' + String(draft.script || '').trim().replace(/"/g, "'") + '"';
             const prompt = [
-                'Vertical YouTube Shorts draft video — portrait 9:16, 8 seconds, 720p.',
+                'Vertical YouTube Shorts draft video — portrait 9:16, 10 seconds, 360p.',
                 'Scene: ' + String(draft.scene_prompt).trim(),
                 'Two editorial political-cartoon avatars debate in this scene: ' +
                     'Speaker A (skeptical pragmatist) and Speaker B (bold optimist), ' +
@@ -2841,8 +2846,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 draft.title ? 'Title: ' + String(draft.title).trim() : '',
                 draft.hook ? 'Opening hook: ' + String(draft.hook).trim() : '',
             ].filter(Boolean).join('\n\n');
-            videoOptions = {...videoOptions, length: 'long',
-                            quality: 'standard', view: 'portrait'};
+            // Auto-select the draft length/quality Hoang asked
+            // for: 10s (xlong) and Low 360p, portrait 9:16. The
+            // selectors below show the selection in the new
+            // Video session; manual changes still work after.
+            videoOptions = {...videoOptions, length: 'xlong',
+                            quality: 'low', view: 'portrait'};
             const pick = (id, val) => { const el = document.getElementById(id);
                 if (el && [...el.options].some(o => o.value === val)) el.value = val; };
             pick('videoLength', videoOptions.length);
@@ -2920,7 +2929,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (!draft) {
                 if (status) status.remove();
                 youtubeDraftError('🎬 Draft video not started — the reply ' +
-                    'was not the ONLY-JSON draft script (scene_prompt + ' +
+                    'was not a usable draft script (scene_prompt + ' +
                     'turns). No video was generated in this new Video ' +
                     'session; edit the prompt form and submit again.');
                 return;
@@ -5115,8 +5124,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         function videoOptionsLabel(opts) {
-            const secs = opts.length_sec || { short: 4, medium: 6, long: 8 }[opts.length] || 4;
-            const label = { short: 'Short', medium: 'Medium', long: 'Long' }[opts.length] || 'Short';
+            const secs = opts.length_sec || { short: 4, medium: 6, long: 8, xlong: 10 }[opts.length] || 4;
+            const label = { short: 'Short', medium: 'Medium', long: 'Long', xlong: 'Extra long' }[opts.length] || 'Short';
             const qual = { low: 'Low 360p', standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[opts.quality] || 'Standard 720p';
             const view = { landscape: 'Landscape 16:9', portrait: 'Portrait 9:16', square: 'Square 1:1', cinematic: 'Cinematic 21:9' }[opts.view] || 'Landscape 16:9';
             const angle = { auto: 'Auto angle', 'eye-level': 'Eye-level', 'low-angle': 'Low angle', 'high-angle': 'High angle', overhead: 'Overhead', dutch: 'Dutch tilt', 'over-shoulder': 'Over-shoulder', pov: 'POV', aerial: 'Aerial' }[opts.camera_angle];
@@ -10095,7 +10104,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <label>Notes</label><input class="rc-notes" placeholder="Anything else">
                 <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" class="rc-lipsync" checked style="width:auto;"> Better lip sync (word-timed to the cloned voice)</label>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <span><label>Length</label><select class="rc-length"><option value="">Keep current</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option></select></span>
+                  <span><label>Length</label><select class="rc-length"><option value="">Keep current</option><option value="short">Short 4s</option><option value="medium">Medium 6s</option><option value="long">Long 8s</option><option value="xlong">Extra long 10s</option></select></span>
                   <span><label>Quality</label><select class="rc-quality"><option value="">Keep</option><option value="low">Low 360p</option><option value="standard">Standard 720p</option><option value="hd">HD 1080p</option><option value="ultra">Ultra 4K</option></select></span>
                   <span><label>View</label><select class="rc-view"><option value="">Keep current</option><option value="landscape">Landscape 16:9</option><option value="portrait">Portrait 9:16</option></select></span>
                   <span><label>Camera angle</label><select class="rc-camera-angle"><option value="">Keep</option><option value="auto">Auto</option><option value="eye-level">Eye-level</option><option value="low-angle">Low angle</option><option value="high-angle">High angle</option><option value="overhead">Overhead / top-down</option><option value="dutch">Dutch tilt</option><option value="over-shoulder">Over-shoulder</option><option value="pov">POV (first-person)</option><option value="aerial">Aerial / drone</option></select></span>

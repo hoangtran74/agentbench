@@ -987,7 +987,10 @@ MODEL_TIMEOUT = 120  # seconds per LLM API call
 # ---------------------------------------------------------------------------
 # Video creation options shown in Chat when Video mode is selected.
 # Veo 3.1 alignment (eleventh batch): lengths 4/6/8s, views 16:9 / 9:16 only.
-VIDEO_LENGTHS = {"short": 4, "medium": 6, "long": 8}  # label -> seconds (Veo 3.1)
+# Dec 31: Hoang asked the YouTube draft to auto-select 10s, so "xlong"
+# (10s) is a current length too (Video + Refine selectors, badge,
+# refine carry); older clips keep their stored options/badges.
+VIDEO_LENGTHS = {"short": 4, "medium": 6, "long": 8, "xlong": 10}  # label -> seconds
 LEGACY_VIDEO_LENGTHS = {"short": 5, "medium": 10, "long": 15}  # pre-alignment badges
 LEGACY_LENGTH_MAP = {5: "short", 10: "medium", 15: "long", 4: "short", 6: "medium", 8: "long"}
 VIDEO_QUALITIES = {
@@ -6035,7 +6038,8 @@ def normalize_legacy_video_options(opts: dict) -> dict:
     """Map pre-Veo stored options tier-for-tier for anything NEW that
     inherits from an old clip (continuation/refinement/retry/actual video):
     5s->4s, 10s->6s, 15s->8s, Square/Cinematic->Landscape. Old clips keep
-    their stored badges; only inheritance is mapped."""
+    their stored badges; only inheritance is mapped. A current clip
+    stored as length "xlong" (10s, no length_sec) keeps 10s."""
     opts = dict(opts or {})
     secs = opts.get("length_sec") or opts.get("seconds")
     if secs is None and isinstance(opts.get("length"), str):
@@ -6067,8 +6071,9 @@ def normalize_legacy_video_options(opts: dict) -> dict:
 
 
 def validate_video_options(opts: dict):
-    """Validate/normalise NEW video options (Veo 3.1 only). Returns (options, error).
-    Legacy 5/10/15s and Square/Cinematic are rejected for new creations;
+    """Validate/normalise NEW video options. Returns (options, error).
+    Lengths are 4/6/8/10s (short/medium/long/xlong); legacy 5/15s and
+    Square/Cinematic are rejected for new creations;
     normalize_legacy_video_options maps stored old options when inheriting."""
     opts = opts or {}
     length = str(opts.get("length", DEFAULT_VIDEO_OPTIONS["length"])).strip().lower()
@@ -6089,10 +6094,10 @@ def validate_video_options(opts: dict):
         secs = int(m.group(1))
         inv = {v: k for k, v in VIDEO_LENGTHS.items()}
         if secs not in inv:
-            return None, f"Invalid video length '{length}': Veo 3.1 lengths are 4s, 6s or 8s (short, medium or long)."
+            return None, f"Invalid video length '{length}': lengths are 4s, 6s, 8s or 10s (short, medium, long or xlong)."
         length = inv[secs]
     if length not in VIDEO_LENGTHS:
-        return None, f"Invalid video length '{length}': Veo 3.1 lengths are 4s, 6s or 8s (short, medium or long)."
+        return None, f"Invalid video length '{length}': lengths are 4s, 6s, 8s or 10s (short, medium, long or xlong)."
     if quality not in VIDEO_QUALITIES:
         return None, f"Invalid video quality '{quality}': choose low (360p), standard, hd or ultra."
     if view == "16:9": view = "landscape"
@@ -6188,7 +6193,7 @@ def video_options_label(opts: dict) -> str:
         label = {5: "Short", 10: "Medium", 15: "Long"}.get(secs, "")
     else:
         secs = VIDEO_LENGTHS.get(opts.get("length", ""), "")
-        label = {"short": "Short", "medium": "Medium", "long": "Long"}.get(opts.get("length", ""), "")
+        label = {"short": "Short", "medium": "Medium", "long": "Long", "xlong": "Extra long"}.get(opts.get("length", ""), "")
     qual = VIDEO_QUALITIES.get(opts.get("quality", ""), "")
     view = VIDEO_VIEWS.get(opts.get("view", ""), "") or LEGACY_VIDEO_VIEWS.get(opts.get("view", ""), "")
     view_label = {"landscape": "Landscape", "portrait": "Portrait",
@@ -9389,8 +9394,10 @@ class ChatReq(BaseModel):
     translate_country_name: str = ""  # display name from the client
     translate_language_name: str = "" # display name from the client
     # Per-headline YouTube prompt popup submit: a script-generation
-    # turn that must bypass Director/headlines/live-search routing
-    # and reply ONLY JSON (the client then starts the draft video).
+    # turn that must bypass Director/headlines/live-search routing.
+    # The structured reply format is supplied internally below (the
+    # form/assembled prompt no longer carries a reply-format line);
+    # the client parses it and starts the draft video.
     youtube_script: bool = False
 
 
@@ -9881,7 +9888,7 @@ def api_chat(req: ChatReq, request: _Request):
         routed_agent, route_reason = (
             "default",
             "YouTube draft script turn: General Assistant, "
-            "ONLY-JSON reply, no Director/headlines/live search.")
+            "structured script reply, no Director/headlines/live search.")
     elif requested in ("auto", "") or requested not in known_agents:
         routed_agent, route_reason = route_message(
             message, bool(req.attachments), req.media_mode)
@@ -10082,10 +10089,21 @@ def api_chat(req: ChatReq, request: _Request):
     if url_text:
         extra_system = (url_text + "\n\n") + extra_system
     if req.youtube_script:
+        # Internal structured format: the draft form no longer has a
+        # reply-format line item (Hoang removed it Dec 31), so the
+        # server supplies the exact structure the client parses.
         extra_system = (
-            "YouTube draft script turn: reply with ONLY the JSON "
-            "object the user asked for — no prose before or after, "
-            "no Markdown fences, no headlines list. Do not use "
+            "YouTube draft script turn: reply with ONLY this JSON "
+            "object — no prose before or after, no Markdown fences, "
+            "no headlines list: {\"keyword\": \"...\", \"hook\": "
+            "\"first spoken line\", \"scene_prompt\": \"semi-realistic "
+            "background summarizing the debate prompt\", \"turns\": "
+            "[{\"speaker\": \"A\", \"text\": \"...\"}, {\"speaker\": "
+            "\"B\", \"text\": \"...\"}], \"script\": \"full "
+            "narration\", \"title\": \"viral debate question under 75 "
+            "characters ending with ? (curiosity gap, no clickbait "
+            "fluff)\", \"description\": \"1 to 2 sentences that "
+            "plainly say what the video is about\"}. Do not use "
             "tools, live search, or the Director for this turn; "
             "use only the headline/topic given.\n\n") + extra_system
     # Translation direction goes LAST in the system prompt: buried
