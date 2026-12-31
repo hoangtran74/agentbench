@@ -385,7 +385,7 @@ PROVIDER_SLOTS = {
     "ollama":     {"label": "Ollama (Local)", "kind": "ollama",
                    "env_key": "", "env_url": "OLLAMA_BASE_URL",
                    "default_url": "http://host.docker.internal:11434",
-                   "default_model": "llama3.1", "key_required": False},
+                   "default_model": "qwen3.5:4b", "key_required": False},
     "custom":     {"label": "Custom (OpenAI-compatible)", "kind": "openai_compat",
                    "env_key": "CUSTOM_AI_API_KEY", "env_url": "CUSTOM_AI_BASE_URL",
                    "default_url": "",
@@ -399,13 +399,59 @@ PROVIDER_SLOTS = {
 # availability -- presets are starting points, and for Ollama the
 # model must be pulled first). Custom has no presets: its models are
 # whatever the user's endpoint serves.
+# Checked against vendor/internet sources 2026-12-30: Gemini 2.5 Flash/Pro
+# deprecated 2026-12-01 (routed to 3.5 Flash-Lite / 3.8 Flash), 2.0 family
+# gone, Veo preview endpoints shut down 2026-10-22 (replacement Omni 1.2),
+# 2.5 TTS preview shut down 2026-12-18, 2.5 Flash Image shuts down
+# 2027-03-15. OpenRouter's :free list turns over often -- presets below
+# were listed 2026-12-30 and the live fetch is the source of truth.
 MODEL_PRESETS = {
-    "genai": ["gemini-3.5-flash-lite", "gemini-2.5-flash",
-              "gemini-2.5-flash-lite", "gemini-2.0-flash",
-              "gemini-2.0-flash-lite"],
-    "openrouter": ["openrouter/free"],
-    "ollama": ["llama3.1", "llama3.2", "qwen2.5", "gemma3", "phi3"],
+    "genai": ["gemini-3.5-flash-lite", "gemini-3.8-flash",
+              "gemini-3.6-flash", "gemini-3.1-flash-lite",
+              "gemini-4-hydrogen", "gemini-helium"],
+    "openrouter": ["openrouter/free", "z-ai/glm-5.3:free",
+                   "nvidia/nemotron-3.5-super-vl:free",
+                   "nvidia/nemotron-3-ultra-550b-a55b:free",
+                   "google/gemma-4-31b-it:free",
+                   "google/gemma-4-26b-a4b-it:free",
+                   "prime-intellect/intellect-4:free"],
+    "ollama": ["qwen3.5:4b", "gemma4:e4b", "qwen3.5:9b",
+               "gemma4:12b", "gpt-oss:20b", "llama3.1"],
     "custom": [],
+}
+
+# Deprecated model id -> current replacement (vendor-checked 2026-12-30).
+# Saved/env selections naming a deprecated id are migrated with a
+# Console note instead of silently calling a routed/shut-down model.
+DEPRECATED_MODEL_REPLACEMENTS = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro": "gemini-3.8-flash",
+    "gemini-2.0-flash": "gemini-3.5-flash-lite",
+    "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-image": "gemini-3.1-flash-lite-image",
+    "gemini-2.5-flash-preview-tts": "gemini-3.8-flash-lite-tts",
+    "gemini-2.5-pro-preview-tts": "gemini-3.8-flash-tts",
+    "veo-3.1-generate-preview": "gemini-omni-1.2-flash",
+    "veo-3.1-lite-generate-preview": "gemini-omni-1.2-flash",
+    "veo-3.0-generate-preview": "gemini-omni-1.2-flash",
+    "gemini-omni-1.1-flash": "gemini-omni-1.2-flash",
+    "gemini-omni-flash-preview": "gemini-omni-1.2-flash",
+}
+
+# Published paid prices (USD per 1M tokens in/out unless noted), vendor
+# pages checked 2026-12-30; free-tier models cost $0 within quota.
+MODEL_PRICE_NOTES = {
+    "gemini-3.5-flash-lite": "Free tier; paid $0.30 in / $2.50 out per 1M tokens.",
+    "gemini-3.8-flash": "Free tier; paid $0.75/$3.75 per 1M through 2026-12-31, then $1.50/$7.50 from 2027-01-01.",
+    "gemini-3.6-flash": "Free tier; paid $0.75/$3.75 per 1M through 2026-12-31, then $1.50/$7.50 from 2027-01-01.",
+    "gemini-3.1-flash-lite": "Free tier; paid $0.25/$1.50 per 1M (earliest shutdown 2027-05-07).",
+    "gemini-4-hydrogen": "Free tier; paid $1.50/$7.50 per 1M.",
+    "gemini-helium": "Free tier; paid $1.50/$7.50 per 1M (released 2026-12-18).",
+    "gemini-3.1-flash-lite-image": "Paid only: about $0.0336 per 1K image ($30/1M image output tokens) + $0.25/1M input.",
+    "gemini-3.1-flash-image": "Paid only: about $0.067 per 1K image.",
+    "gemini-3.8-flash-lite-tts": "Free tier; paid $0.50 text in / $6 audio out per 1M through 2026-12-31, then $1/$12 (about $0.009/min, then $0.018/min).",
+    "gemini-3.8-flash-tts": "Free tier; paid $0.50 text in / $9 audio out per 1M through 2026-12-31, then $1/$18 (about $0.0135/min, then $0.027/min).",
+    "gemini-omni-1.2-flash": "Paid only, no free tier: about $0.023/s at 360p, $0.07/s at 720p, $0.104/s at 1080p, $0.209/s at 4K + $1.50/1M input tokens.",
 }
 
 # Detailed per-provider capability info, served to the Engine UI (expandable
@@ -435,11 +481,14 @@ PROVIDER_CAPABILITIES = {
         "used_in_agent_bench": [
             _CHAT,
             "Image generation and reference-image editing "
-            "(IMAGE_MODEL, default gemini-2.5-flash-image)",
-            "Video generation — Veo 3.1, the only video provider "
-            "(VIDEO_MODEL, default veo-3.1-generate-preview)",
+            "(IMAGE_MODEL, default gemini-3.1-flash-lite-image, "
+            "about $0.0336 per 1K image, paid only)",
+            "Video generation — Gemini Omni 1.2 Flash via the "
+            "Interactions API, the only video provider (VIDEO_MODEL, "
+            "default gemini-omni-1.2-flash; Veo preview endpoints "
+            "shut down 2026-10-22; paid only, about $0.07/s at 720p)",
             "Speech fallback tier (SPEECH_MODEL, default "
-            "gemini-2.5-flash-preview-tts, labelled simulated accent)",
+            "gemini-3.8-flash-lite-tts, labelled simulated accent)",
             "Reference-image detection and character-sheet vision checks",
         ],
         "capabilities": [
@@ -447,7 +496,7 @@ PROVIDER_CAPABILITIES = {
             "video input on capable models)",
             "Vision/image input: yes",
             "Image generation: yes (wired here)",
-            "Video generation: yes, Veo (wired here)",
+            "Video generation: yes, Gemini Omni 1.2 Flash (wired here)",
             "TTS/speech: yes (wired here as a fallback tier)",
             "Embeddings: offered by Google, not used in Agent Bench",
             "Tool/function calling: yes, native format",
@@ -598,6 +647,12 @@ def model_cost_info(provider, model):
                 "label": "Cost depends on your endpoint",
                 "detail": "Agent Bench cannot know this endpoint's pricing "
                           "or free tier — check its provider dashboard."}
+    if low in DEPRECATED_MODEL_REPLACEMENTS:
+        repl = DEPRECATED_MODEL_REPLACEMENTS[low]
+        return {"icon": "⚠️", "tier": "deprecated",
+                "label": "Deprecated model",
+                "detail": f"{m} is deprecated/shut down; use {repl}. "
+                          + MODEL_PRICE_NOTES.get(repl, "")}
     if p == "openrouter":
         if low.endswith(":free") or low in ("openrouter/free", "free"):
             return {"icon": "🆓", "tier": "free",
@@ -610,7 +665,14 @@ def model_cost_info(provider, model):
                 "detail": "Draws on OpenRouter prepaid credits (1 credit = "
                           "$1); price follows the routed model."}
     if p == "genai":
-        if any(x in low for x in ("veo", "imagen", "-image", "tts",
+        if low in MODEL_PRICE_NOTES:
+            paid_only = low.startswith("gemini-omni") or "-image" in low
+            return {"icon": "💲" if paid_only else "🆓💲",
+                    "tier": "paid" if paid_only else "free_tier_or_paid",
+                    "label": "Paid only" if paid_only else "Free tier available",
+                    "detail": MODEL_PRICE_NOTES[low]
+                              + " (vendor-checked 2026-12-30)"}
+        if any(x in low for x in ("veo", "imagen", "-image", "tts", "omni",
                                   "audio", "embedding")) or "-pro" in low \
                 or low.endswith("pro"):
             return {"icon": "💲", "tier": "paid",
@@ -823,9 +885,10 @@ def _refine_fallback(style_id: str, draft: str, template: str) -> str:
 VIDEO_JOBS = {}
 VIDEO_JOBS_LOCK = threading.Lock()
 
-# Video generation provider. Only "genai" (Gemini Veo image-to-video) is
-# implemented; it is key-gated on GEMINI_API_KEY and model-gated on
-# VIDEO_MODEL (default veo-3.1-generate-preview, Veo 3.1). No key is ever hard-coded:
+# Video generation provider. Only "genai" (Gemini Omni image-to-video
+# via the Interactions API; Veo preview endpoints shut down 2026-10-22)
+# is implemented; it is key-gated on GEMINI_API_KEY and model-gated on
+# VIDEO_MODEL (default gemini-omni-1.2-flash). No key is ever hard-coded:
 # without a configured provider/key the job fails closed with an
 # explanation instead of producing a fake video.
 # (Assigned below, after clean_env is defined.)
@@ -839,7 +902,9 @@ def clean_env(key: str, default: str = "") -> str:
 
 
 VIDEO_PROVIDER = clean_env("VIDEO_PROVIDER", "genai")
-VIDEO_MODEL = clean_env("VIDEO_MODEL", "veo-3.1-generate-preview")
+VIDEO_MODEL = DEPRECATED_MODEL_REPLACEMENTS.get(
+    clean_env("VIDEO_MODEL", "gemini-omni-1.2-flash").lower(),
+    clean_env("VIDEO_MODEL", "gemini-omni-1.2-flash"))
 
 
 try:
@@ -1036,6 +1101,16 @@ def _save_engine_config_file() -> bool:
         return False
 
 _load_saved_engine_config()
+for _prov in list(ENGINE_CONFIG["models"]):
+    _mdl = str(ENGINE_CONFIG["models"].get(_prov) or "")
+    _repl = DEPRECATED_MODEL_REPLACEMENTS.get(_mdl.strip().lower())
+    if _repl:
+        _ENGINE_MIGRATION_NOTES.append(
+            f"Deprecated model {_mdl} in the {_prov} slot was replaced "
+            f"with {_repl} (vendor deprecation, checked 2026-12-30).")
+        ENGINE_CONFIG["models"][_prov] = _repl
+ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(
+    ENGINE_CONFIG["provider"], ENGINE_CONFIG["model"])
 
 CONSOLE_LOGS = []
 CHAT_HISTORY = []
@@ -4314,7 +4389,7 @@ def _run_speech_job(job_id: str):
                     http_options={"api_version": "v1beta",
                                   "timeout": MODEL_TIMEOUT * 1000})
                 model = clean_env("SPEECH_MODEL",
-                                  "gemini-2.5-flash-preview-tts")
+                                  "gemini-3.8-flash-lite-tts")
                 resp = client.models.generate_content(
                     model=model,
                     contents=[f"Read the following text aloud exactly, "
@@ -4469,7 +4544,7 @@ def _run_speech_job(job_id: str):
     except Exception as e:
         _kind, _msg = format_provider_error(
             e, "genai",
-            clean_env("SPEECH_MODEL", "gemini-2.5-flash-preview-tts"))
+            clean_env("SPEECH_MODEL", "gemini-3.8-flash-lite-tts"))
         with SPEECH_JOBS_LOCK:
             job.update({"status": "failed",
                         "error": _msg if _kind
@@ -4976,7 +5051,9 @@ def _genai_image_bytes(prompt, refs):
     key = ENGINE_CONFIG["keys"].get("genai", "")
     if not key:
         raise RuntimeError("no GEMINI_API_KEY configured")
-    model = clean_env("IMAGE_MODEL") or "gemini-2.5-flash-image"
+    model = DEPRECATED_MODEL_REPLACEMENTS.get(
+        (clean_env("IMAGE_MODEL") or "gemini-3.1-flash-lite-image").lower(),
+        clean_env("IMAGE_MODEL") or "gemini-3.1-flash-lite-image")
     client = genai.Client(api_key=key, http_options={"api_version": "v1beta", "timeout": MODEL_TIMEOUT * 1000})
     parts = [types.Part.from_text(text=prompt)]
     for att in refs or []:
@@ -6074,6 +6151,60 @@ def _generate_videos_once(client, motion_prompt, image_bytes, mime, opts,
         raise
 
 
+def _omni_generate_and_download(client, motion_prompt, image_bytes, mime,
+                                opts, reference_images=None):
+    """Gemini Omni 1.2 Flash via Interactions API (Veo preview endpoints
+    shut down 2026-10-22). First input image is the exact preview frame;
+    character sheets follow as identity references (Omni supports up to
+    6 reference images). Native 360p exists, so Low needs no downscale.
+    """
+    import base64 as _b64
+    inputs = [{"type": "image",
+               "data": _b64.b64encode(image_bytes).decode(),
+               "mime_type": mime}]
+    for r in (reference_images or [])[:6]:
+        if r:
+            inputs.append({"type": "image",
+                           "data": _b64.b64encode(r["data"]).decode(),
+                           "mime_type": r["mime_type"]})
+    inputs.append({"type": "text", "text": motion_prompt})
+    interaction = client.interactions.create(
+        model=VIDEO_MODEL, input=inputs,
+        response_format={"type": "video",
+                         "aspect_ratio": VIDEO_VIEWS[opts["view"]],
+                         "resolution": "360p" if opts["quality"] == "low"
+                         else VIDEO_QUALITIES[opts["quality"]].lower(),
+                         "duration": f"{VIDEO_LENGTHS[opts['length']]}s",
+                         "delivery": "uri"})
+    out = getattr(interaction, "output_video", None)
+    if out is None:
+        for step in getattr(interaction, "steps", None) or []:
+            for part in getattr(step, "content", None) or []:
+                if getattr(part, "type", "") == "video":
+                    out = part
+    if out is None:
+        raise RuntimeError("Omni finished without producing a video.")
+    data = getattr(out, "data", None)
+    if data:
+        return _b64.b64decode(data) if isinstance(data, str) else bytes(data)
+    uri = getattr(out, "uri", None)
+    if not uri:
+        raise RuntimeError("Omni returned a video with no data or URI.")
+    name = "files/" + str(uri).rstrip("/").split("/")[-1]
+    deadline = time.time() + 600
+    while time.time() < deadline:
+        info = client.files.get(name=name)
+        state = getattr(getattr(info, "state", None), "name", "") or ""
+        if state == "ACTIVE":
+            break
+        if state == "FAILED":
+            raise RuntimeError("Omni video file processing failed.")
+        time.sleep(VIDEO_POLL_SECONDS)
+    got = client.files.download(file=uri)
+    if isinstance(got, (bytes, bytearray)) and got:
+        return bytes(got)
+    raise RuntimeError("Omni video download returned no bytes.")
+
 def _veo_generate_and_download(client, motion_prompt, image_bytes, mime,
                                opts, reference_images=None):
     """Generate + poll + download, auto-retrying a busy/overloaded
@@ -6083,6 +6214,10 @@ def _veo_generate_and_download(client, motion_prompt, image_bytes, mime,
     last_err = None
     for attempt in range(4):
         try:
+            if VIDEO_MODEL.lower().startswith("gemini-omni"):
+                return _omni_generate_and_download(
+                    client, motion_prompt, image_bytes, mime, opts,
+                    reference_images=reference_images)
             operation = _generate_videos_once(
                 client, motion_prompt, image_bytes, mime, opts,
                 reference_images=reference_images)
@@ -6278,8 +6413,8 @@ def _run_actual_video_job(job_id: str):
         # Cloned dialogue over scene sound (before any 360p downscale,
         # so the downscale keeps the mixed audio).
         video_bytes, clone_note = _apply_cloned_dialogue(video_bytes, job)
-        if opts["quality"] == "low":
-            # 360p is below Veo's minimum: downscale the real generated
+        if opts["quality"] == "low" and not VIDEO_MODEL.lower().startswith("gemini-omni"):
+            # 360p was below Veo's minimum: downscale the real generated
             # file to 640x360 / 360x640, audio kept (preview parity).
             import tempfile
             _w, _h = (360, 640) if opts["view"] == "portrait" else (640, 360)

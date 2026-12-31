@@ -2116,7 +2116,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
   "models": {
     "genai": "gemini-3.5-flash-lite",
     "openrouter": "openrouter/free",
-    "ollama": "llama3.1",
+    "ollama": "qwen3.5:4b",
     "custom": "your-model-name"
   },
   "temperature": 0.3,
@@ -8337,8 +8337,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return {icon:'💲', label:'Paid — prepaid credits',
                     detail:'Draws on OpenRouter prepaid credits (1 credit = $1); price follows the routed model.'};
             }
+            const DEPRECATED = {'gemini-2.5-flash':'gemini-3.5-flash-lite','gemini-2.5-pro':'gemini-3.8-flash','gemini-2.0-flash':'gemini-3.5-flash-lite','gemini-2.0-flash-lite':'gemini-3.5-flash-lite','gemini-2.5-flash-image':'gemini-3.1-flash-lite-image','gemini-2.5-flash-preview-tts':'gemini-3.8-flash-lite-tts','veo-3.1-generate-preview':'gemini-omni-1.2-flash','gemini-omni-1.1-flash':'gemini-omni-1.2-flash'};
+            if (DEPRECATED[low]) return {icon:'⚠️', label:'Deprecated model',
+                detail:m + ' is deprecated/shut down; use ' + DEPRECATED[low] + ' (vendor-checked 2026-12-30).'};
+            const PRICES = {'gemini-3.5-flash-lite':'Free tier; paid $0.30/$2.50 per 1M tokens.','gemini-3.8-flash':'Free tier; paid $0.75/$3.75 per 1M through 2026-12-31, then $1.50/$7.50.','gemini-3.6-flash':'Free tier; paid $0.75/$3.75 per 1M through 2026-12-31, then $1.50/$7.50.','gemini-3.1-flash-lite':'Free tier; paid $0.25/$1.50 per 1M.','gemini-4-hydrogen':'Free tier; paid $1.50/$7.50 per 1M.','gemini-helium':'Free tier; paid $1.50/$7.50 per 1M.','gemini-3.1-flash-lite-image':'Paid only: about $0.0336 per 1K image.','gemini-3.8-flash-lite-tts':'Free tier; paid $0.50/$6 per 1M through 2026-12-31, then $1/$12.','gemini-omni-1.2-flash':'Paid only: about $0.07/s at 720p ($0.023/s 360p, $0.104/s 1080p, $0.209/s 4K).'};
+            if (provider === 'genai' && PRICES[low]) {
+                const paidOnly = low.startsWith('gemini-omni') || low.includes('-image');
+                return {icon: paidOnly ? '💲' : '🆓💲', label: paidOnly ? 'Paid only' : 'Free tier available',
+                    detail: PRICES[low] + ' (vendor-checked 2026-12-30)'};
+            }
             if (provider === 'genai') {
-                if (['veo','imagen','-image','tts','audio','embedding'].some(x => low.includes(x))
+                if (['veo','omni','imagen','-image','tts','audio','embedding'].some(x => low.includes(x))
                         || low.includes('-pro') || low.endsWith('pro'))
                     return {icon:'💲', label:'Paid tier',
                         detail:'Pro / image / video / speech Gemini models are paid-only (no free tier); billed to the linked Cloud Billing account.'};
