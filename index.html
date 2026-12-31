@@ -23,6 +23,15 @@
         .combined-collapse[open]>summary::before{content:"▾ "}
         .combined-collapse .combined-inner{padding:0 12px 12px}
         #chat[data-section="media-studio"] .combined-collapse{display:none}
+        /* Video "Add an image profile" section: collapsible, collapsed
+           by default (no open attribute); picked count stays in summary. */
+        .image-profile-collapse{border:1px solid #30363d;border-radius:10px;background:#0d1117}
+        .image-profile-collapse>summary{cursor:pointer;padding:10px 12px;font-size:13px;font-weight:600;list-style:none}
+        .image-profile-collapse>summary::-webkit-details-marker{display:none}
+        .image-profile-collapse>summary::before{content:"▸ "}
+        .image-profile-collapse[open]>summary::before{content:"▾ "}
+        .image-profile-collapse .image-profile-inner{padding:0 12px 12px}
+        #imageProfilePickedCount{color:#8b949e;font-weight:400}
 
         .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
         input, textarea, select { width: 100%; background: #0d1117; border: 1px solid #30363d; color: #e6edf3; padding: 8px 10px; border-radius: 6px; margin-top: 6px; margin-bottom: 12px; }
@@ -1036,10 +1045,14 @@ input,select,textarea{max-width:100%}
                         <span class="zoom-slider"><input type="range" id="videoZoomFraming" min="0.5" max="5" step="0.25" value="1" oninput="onVideoOptionsChange()" aria-label="Video zoom framing 0.5 to 5 times"><span id="videoZoomFramingVal">1x</span><span class="zoom-presets" role="group" aria-label="Video zoom framing presets"><button type="button" class="secondary zoom-preset" data-video-zoom-preset="0.5" onclick="setVideoZoomPreset(0.5)">0.5×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="1" onclick="setVideoZoomPreset(1)">1×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="2" onclick="setVideoZoomPreset(2)">2×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="3" onclick="setVideoZoomPreset(3)">3×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="5" onclick="setVideoZoomPreset(5)">5×</button></span></span></div>
                     <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9 · Auto angle · Auto view · Auto range · No zoom · 1x zoom framing</span>
                     <div class="sheet-picker" style="flex-basis:100%;">
-                      <div style="font-size:13px; font-weight:600;">📋 Add an image profile (up to 6 character sheets)</div>
-                      <div id="characterSheetList" style="font-size:13px; color:#8b949e;">Loading character sheets…</div>
-                      <div id="characterSheetPicked"></div>
-                      <div id="characterVoiceRow" style="margin-top:6px; font-size:13px; color:#8b949e;"></div>
+                      <details class="image-profile-collapse" id="imageProfileCollapse">
+                        <summary>📋 Add an image profile (up to 6 character sheets) <span id="imageProfilePickedCount"></span></summary>
+                        <div class="image-profile-inner">
+                          <div id="characterSheetList" style="font-size:13px; color:#8b949e;">Loading character sheets…</div>
+                          <div id="characterSheetPicked"></div>
+                          <div id="characterVoiceRow" style="margin-top:6px; font-size:13px; color:#8b949e;"></div>
+                        </div>
+                      </details>
                       <div id="videoVoiceSection" style="margin-top:8px;">
                         <label for="videoVoiceSelect" style="font-size:13px; font-weight:600;">🎙️ Character voice · 🌍 Country language &amp; voice — Video</label>
                         <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="videoVoiceSelect" placeholder="Search country / voice…" aria-label="Search video voice by country, language or voice name" title="Filter by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="videoVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span>
@@ -5872,6 +5885,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return `<label style="display:block;width:112px;padding:6px;border:1px solid ${picked ? '#1f6feb' : '#30363d'};border-radius:10px;cursor:pointer;">${img}<span style="display:flex;gap:4px;align-items:flex-start;margin-top:4px;"><input type="checkbox" style="width:auto;" ${picked ? 'checked' : ''} onchange="toggleCharacterSheet('${escapeHtml(String(sh.id))}', this.checked)"><span>${escapeHtml(sh.name || sh.path || ('sheet ' + sh.id))}<br><span style="color:#8b949e;font-size:11px;">${sh.voice_name ? '🎙️ ' + escapeHtml(sh.voice_name) : 'no voice mapped'}</span></span></span></label>`;
             }).join('') + '</div><div style="font-size:12px;color:#8b949e;margin-top:4px;">Only sheets in the profile folder (Files → Images) are offered here — move a sheet into that folder to add it, out to remove it.</div>';
             const picked = characterSheets.filter(sh => pickedSheetIds.map(String).includes(String(sh.id)));
+            const countEl = document.getElementById('imageProfilePickedCount');
+            if (countEl) countEl.textContent = picked.length ? `· ${picked.length}/6 added` : '';
             const chips = document.getElementById('characterSheetPicked');
             if (chips) chips.innerHTML = picked.map((sh, i) =>
               `<span class="sheet-chip">${i + 1}. ${escapeHtml(sh.name || '')}${sh.voice_name ? ' 🎙️ ' + escapeHtml(sh.voice_name) : ''} <button type="button" class="secondary" onclick="toggleCharacterSheet('${escapeHtml(String(sh.id))}', false)">✕</button></span>`).join('')
