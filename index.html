@@ -2057,7 +2057,7 @@ input,select,textarea{max-width:100%}
                     <span id="keyStatusBadge" class="badge-warn">Checking key...</span>
                 </div>
                 <p style="margin:0 0 12px; font-size:13px; opacity:.85;">
-                    5 slots (Google GenAI, Anthropic Claude — paid, no free tier, brought back on request — OpenRouter, Ollama local, Custom endpoint), each with its own API key, model and base URL.
+                    5 slots (Google GenAI, Anthropic Claude — paid, no free tier, brought back on request — OpenRouter, Ollama local, Custom endpoint), each with its own API key, model, base URL and <b>temperature</b> (set or <b>Unset</b> independently per engine — changing one never changes another).
                     Expand <b>Capability details</b> on any slot for what it can do, what
                     Agent Bench uses it for, and its <b>credit / free tier / usage</b>
                     (live balance check where the provider API allows it with your key).
@@ -2073,7 +2073,7 @@ input,select,textarea{max-width:100%}
                     Environment variables from <code>.env</code> win over saved values on restart.
                 </p>
                 <div style="margin-top:14px; border:1px solid #30363d; border-radius:10px; padding:12px;">
-                <label><b>🌡️ Temperature</b> (0.0 - 1.0, applies to the active slot; also on every engine card below)</label>
+                <label><b>🌡️ Temperature</b> (0.0 - 1.0, active engine only — every engine card below has its own independent Temperature / Unset)</label>
                 <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                     <input id="engTemp" type="number" step="0.1" min="0" max="1" style="max-width:160px;"
                            placeholder="Unset — provider default" oninput="syncEngineTemp('')">
@@ -2177,7 +2177,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
     "ollama": "qwen3.5:4b",
     "custom": "your-model-name"
   },
-  "temperature": 0.3,  // or null = unset (provider default, not sent)
+  "temperatures": {  // independent per engine; null = unset for that engine only
+    "genai": 0.3, "claude": null, "openrouter": 0.3, "ollama": 0.3, "custom": 0.3
+  },
+  "temperature": 0.3,  // legacy mirror of the active engine
   "failover_enabled": true,
   "failover_order": ["genai", "openrouter"],
   "urls": {
@@ -8429,12 +8432,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                         <input id="engTemp-${slot.id}" type="number" step="0.1" min="0" max="1" style="max-width:140px;"
                                placeholder="Unset — provider default"
-                               value="${engineState.temperature === null || engineState.temperature === undefined ? '' : engineState.temperature}"
-                               ${engineState.temperature === null || engineState.temperature === undefined ? 'disabled' : ''}
+                               value="${slot.temperature === null || slot.temperature === undefined ? '' : slot.temperature}"
+                               ${slot.temperature === null || slot.temperature === undefined ? 'disabled' : ''}
                                oninput="syncEngineTemp('${slot.id}')">
                         <label style="display:flex; gap:6px; align-items:center; cursor:pointer; font-size:13px;">
                             <input id="engTempUnset-${slot.id}" type="checkbox" style="width:auto;"
-                                   ${engineState.temperature === null || engineState.temperature === undefined ? 'checked' : ''}
+                                   ${slot.temperature === null || slot.temperature === undefined ? 'checked' : ''}
                                    onchange="syncEngineTemp('${slot.id}')">
                             <b>Unset</b> — provider default, not sent
                         </label>
@@ -8497,6 +8500,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         function syncEngineTemp(source) {
+            // Independent per engine: editing one card touches only that
+            // card. The top box mirrors the ACTIVE engine only.
+            const activeId = (engineState.providers || []).find(x => x.active)?.id || engineState.provider;
+            const provider = source || activeId;
             const unsetEl = document.getElementById(source ? 'engTempUnset-' + source : 'engTempUnset');
             const tempEl = document.getElementById(source ? 'engTemp-' + source : 'engTemp');
             if (!unsetEl || !tempEl) return;
@@ -8504,19 +8511,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (tempEl.value === '') unsetEl.checked = true;
             const value = unset ? '' : tempEl.value;
             const apply = (t, u) => { if (t) { t.value = value; t.disabled = unset; t.placeholder = 'Unset — provider default'; } if (u) u.checked = unset; };
-            apply(document.getElementById('engTemp'), document.getElementById('engTempUnset'));
-            (engineState.providers || []).forEach(slot => apply(
-                document.getElementById('engTemp-' + slot.id),
-                document.getElementById('engTempUnset-' + slot.id)));
+            apply(document.getElementById('engTemp-' + provider),
+                  document.getElementById('engTempUnset-' + provider));
+            if (provider === activeId)
+                apply(document.getElementById('engTemp'), document.getElementById('engTempUnset'));
         }
 
         async function loadEngine() {
             const res = await fetch('/api/engine');
             engineState = await res.json();
-            const _tempUnset = engineState.temperature === null || engineState.temperature === undefined;
+            const _activeSlot = (engineState.providers || []).find(x => x.active);
+            const _activeTemp = _activeSlot ? _activeSlot.temperature : engineState.temperature;
+            const _tempUnset = _activeTemp === null || _activeTemp === undefined;
             document.getElementById('engTempUnset').checked = _tempUnset;
             document.getElementById('engTemp').disabled = _tempUnset;
-            document.getElementById('engTemp').value = _tempUnset ? '' : engineState.temperature;
+            document.getElementById('engTemp').value = _tempUnset ? '' : _activeTemp;
             renderEngineSlots();
         }
 

@@ -1187,10 +1187,36 @@ def _temperature_kwargs(temp) -> dict:
     return {} if temp is None else {"temperature": float(temp)}
 
 
+def _clean_temperature(value):
+    """None = unset for that engine; numbers clamp to the Engine range."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.3
+    return max(0.0, min(2.0, float(value)))
+
+
+def _engine_temperature(provider: str):
+    """This engine's own temperature (None = unset, not sent)."""
+    temps = ENGINE_CONFIG.get("temperatures") or {}
+    if provider in temps:
+        return _clean_temperature(temps[provider])
+    return _clean_temperature(ENGINE_CONFIG.get("temperature", 0.3))
+
+
+def _sync_active_temperature():
+    ENGINE_CONFIG["temperature"] = _engine_temperature(
+        ENGINE_CONFIG.get("provider", "genai"))
+
+
 ENGINE_CONFIG = {
     "provider": clean_env("ENGINE_PROVIDER", "genai").lower(),
     "model": clean_env("MODEL_NAME", "gemini-3.5-flash-lite"),
-    # None = unset: no temperature is sent, provider default applies.
+    # Per-engine temperature: None = unset for that engine only (no
+    # temperature sent to it, its provider default applies). Changing
+    # one engine never changes another. "temperature" mirrors the
+    # active engine for older readers/config files.
+    "temperatures": {prov: 0.3 for prov in PROVIDER_SLOTS},
     "temperature": 0.3,
     # Per-slot key / base URL / model. Env vars seed each slot and win
     # over the saved engine_config.json on restart.
@@ -1269,12 +1295,17 @@ def _load_saved_engine_config():
     if saved_provider in VALID_PROVIDERS and not clean_env("ENGINE_PROVIDER"):
         ENGINE_CONFIG["provider"] = saved_provider
     if "temperature" in saved:
-        # null = explicitly unset (provider default); a number = set.
-        _t = saved.get("temperature")
-        if _t is None:
-            ENGINE_CONFIG["temperature"] = None
-        elif isinstance(_t, (int, float)) and not isinstance(_t, bool):
-            ENGINE_CONFIG["temperature"] = float(_t)
+        # Legacy single temperature: seed every engine with it (the old
+        # global behaviour), then per-engine values below override.
+        _legacy_temp = _clean_temperature(saved.get("temperature"))
+        ENGINE_CONFIG["temperatures"] = {
+            prov: _legacy_temp for prov in VALID_PROVIDERS}
+        ENGINE_CONFIG["temperature"] = _legacy_temp
+    if isinstance(saved.get("temperatures"), dict):
+        for prov, value in saved["temperatures"].items():
+            prov = str(prov).strip().lower()
+            if prov in VALID_PROVIDERS:
+                ENGINE_CONFIG["temperatures"][prov] = _clean_temperature(value)
     if isinstance(saved.get("failover_enabled"), bool) \
             and not clean_env("ENGINE_FAILOVER"):
         ENGINE_CONFIG["failover_enabled"] = saved["failover_enabled"]
@@ -1313,7 +1344,7 @@ def _load_saved_engine_config():
             ENGINE_CONFIG["keys"][prov] = str(key)
     _gone_saved = sorted(
         {str(p).strip().lower()
-         for section in ("keys", "models", "urls")
+         for section in ("keys", "models", "urls", "temperatures")
          for p in (saved.get(section) or {})
          if str(p).strip().lower() in REMOVED_ENGINE_PROVIDERS}
         | ({saved_provider} if removed_saved_provider else set()))
@@ -1348,6 +1379,7 @@ def _load_saved_engine_config():
     ENGINE_CONFIG["model"] = (clean_env("MODEL_NAME")
                               or ENGINE_CONFIG["models"].get(ENGINE_CONFIG["provider"], ""))
     ENGINE_CONFIG["models"][ENGINE_CONFIG["provider"]] = ENGINE_CONFIG["model"]
+    _sync_active_temperature()
 
 def _save_engine_config_file() -> bool:
     try:
@@ -1360,7 +1392,12 @@ def _save_engine_config_file() -> bool:
                        "models": {k: v for k, v in
                                   ENGINE_CONFIG["models"].items()
                                   if k in VALID_PROVIDERS},
-                       "temperature": ENGINE_CONFIG["temperature"],
+                       "temperatures": {k: _clean_temperature(v) for k, v in
+                                        ENGINE_CONFIG["temperatures"].items()
+                                        if k in VALID_PROVIDERS},
+                       # Legacy mirror of the active engine only.
+                       "temperature": _engine_temperature(
+                           ENGINE_CONFIG["provider"]),
                        "failover_enabled": ENGINE_CONFIG["failover_enabled"],
                        "local_fallback_enabled": ENGINE_CONFIG.get("local_fallback_enabled", True),
                        "failover_order": ENGINE_CONFIG["failover_order"],
@@ -1392,6 +1429,7 @@ for _prov in list(ENGINE_CONFIG["models"]):
         ENGINE_CONFIG["models"][_prov] = _repl
 ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(
     ENGINE_CONFIG["provider"], ENGINE_CONFIG["model"])
+_sync_active_temperature()
 
 CONSOLE_LOGS = []
 CHAT_HISTORY = []
@@ -2732,7 +2770,8 @@ def _failover_candidates(primary_provider, primary_model, primary_temp,
             "provider": prov,
             "model": current_model(
                 prov, ENGINE_CONFIG["models"].get(prov, "")),
-            "temperature": primary_temp,
+            # Each failover engine uses its OWN temperature/unset.
+            "temperature": _engine_temperature(prov),
             "base_url": ENGINE_CONFIG["urls"].get(prov, ""),
             "api_key": ENGINE_CONFIG["keys"].get(prov, "")})
     ready = [c for c in candidates if not _provider_cooling_down(c["provider"])]
@@ -2848,6 +2887,7 @@ def _keep_switched_provider_active(prov: str, model: str = ""):
     if model:
         ENGINE_CONFIG["models"][prov] = model
     ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(prov, model)
+    _sync_active_temperature()
     _save_engine_config_file()
     log_console("ENGINE", f"🔀 {PROVIDER_LABELS.get(prov, prov)} "
                           f"({ENGINE_CONFIG['model']}) is now the active "
@@ -7031,6 +7071,7 @@ def _engine_slots_status():
                 prov, ENGINE_CONFIG["models"].get(prov, "")
                 or slot["default_model"]),
             "default_model": slot["default_model"],
+            "temperature": _engine_temperature(prov),
             "model_presets": [{"id": m, "cost": model_cost_info(prov, m)}
                               for m in without_deprecated_models(
                                   prov, MODEL_PRESETS.get(prov, []))[0]],
@@ -8535,7 +8576,7 @@ def run_tool_dispatch(fn: str, args: dict, require_write_approval: bool = False,
 def resolve_engine(agent: dict):
     provider = ENGINE_CONFIG["provider"]
     model = ENGINE_CONFIG["models"].get(provider) or ENGINE_CONFIG["model"]
-    temp = ENGINE_CONFIG.get("temperature")  # None = unset
+    temp = _engine_temperature(provider)  # this engine only; None = unset
     base_url = ENGINE_CONFIG["urls"].get(provider, "")
     prof_name = agent.get("model_profile")
     if prof_name:
@@ -8570,6 +8611,8 @@ def resolve_engine(agent: dict):
                         f"with {_repl}.")
                 model = _repl or _prof_model
                 base_url = prof.get("base_url") or ENGINE_CONFIG["urls"].get(provider, "")
+                if "temperature" not in prof:
+                    temp = _engine_temperature(provider)
             if "temperature" in prof:
                 _pt = prof.get("temperature")
                 temp = None if _pt is None else float(_pt)
@@ -8660,7 +8703,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             return res, " ✗ " + res[:160].replace("\n", " ") + media
         return res, " ✓" + media
 
-    def attempt(provider, model, base_url, api_key, has_failover_alternative=False):
+    def attempt(provider, model, base_url, api_key, attempt_temp,
+                has_failover_alternative=False):
         nonlocal full_reply, hit_limit
         # 1. GOOGLE GENAI SDK
         if provider == "genai":
@@ -8691,8 +8735,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
             config_kwargs = {"system_instruction": sys_prompt}
             if genai_tools and genai_tools[0].function_declarations:
                 config_kwargs["tools"] = genai_tools
-            if temp is not None and "3.8" not in model:
-                config_kwargs["temperature"] = temp
+            if attempt_temp is not None and "3.8" not in model:
+                config_kwargs["temperature"] = attempt_temp
 
             for _round in range(MAX_TOOL_ROUNDS):
                 for attempt in range(3):
@@ -8766,8 +8810,8 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 kwargs = {"model": model, "messages": msgs, "stream": True}
                 if openai_tools:
                     kwargs["tools"] = openai_tools
-                if temp is not None and not model.startswith(("o1", "o3", "gpt-5")):
-                    kwargs["temperature"] = temp
+                if attempt_temp is not None and not model.startswith(("o1", "o3", "gpt-5")):
+                    kwargs["temperature"] = attempt_temp
 
                 stream = client.chat.completions.create(**kwargs)
                 tool_chunks = {}
@@ -8835,7 +8879,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
                 with client.messages.stream(
                     model=model, max_tokens=8192, system=sys_prompt,
                     messages=msgs, tools=claude_tools or None,
-                    **_temperature_kwargs(temp)
+                    **_temperature_kwargs(attempt_temp)
                 ) as stream:
                     for text in stream.text_stream:
                         full_reply += text
@@ -8881,6 +8925,7 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         tried.append(f"{PROVIDER_LABELS.get(c_provider, c_provider)} ({c_model})")
         try:
             yield from attempt(c_provider, c_model, cand["base_url"], cand["api_key"],
+                               cand["temperature"],
                                has_failover_alternative=idx < len(candidates) - 1)
             if idx > 0 or c_provider != provider:
                 _keep_switched_provider_active(c_provider, c_model)
@@ -13347,7 +13392,9 @@ def api_get_engine():
         "provider": p,
         "base_url": ENGINE_CONFIG["urls"].get(p, ""),
         "model": ENGINE_CONFIG["models"].get(p) or ENGINE_CONFIG["model"],
-        "temperature": ENGINE_CONFIG["temperature"],
+        "temperature": _engine_temperature(p),
+        "temperatures": {prov: _engine_temperature(prov)
+                         for prov in VALID_PROVIDERS},
         "has_key": bool(ENGINE_CONFIG["keys"].get(p)),
         "urls": ENGINE_CONFIG["urls"],
         "models": ENGINE_CONFIG["models"],
@@ -13408,8 +13455,9 @@ def api_set_engine(req: EngineReq):
         ENGINE_CONFIG["models"][p] = _repl or req.model.strip()
     ENGINE_CONFIG["model"] = ENGINE_CONFIG["models"].get(p, "")
     if "temperature" in req.model_fields_set:
-        ENGINE_CONFIG["temperature"] = (None if req.temperature is None
-            else max(0.0, min(2.0, float(req.temperature))))
+        # Only this engine changes; every other engine keeps its own.
+        ENGINE_CONFIG["temperatures"][p] = _clean_temperature(req.temperature)
+    _sync_active_temperature()
     if req.clear_key:
         ENGINE_CONFIG["keys"][p] = "ollama" if p == "ollama" else ""
     elif req.api_key.strip():
@@ -13430,10 +13478,12 @@ def api_set_engine(req: EngineReq):
     if deprecated_warning and warning and deprecated_warning not in warning:
         warning = deprecated_warning + " " + warning
     log_console("ENGINE", f"Applied provider={p}, model={ENGINE_CONFIG['model']}, "
-                          f"temperature={ENGINE_CONFIG['temperature'] if ENGINE_CONFIG['temperature'] is not None else 'unset'}, "
+                          f"temperature[{p}]={_engine_temperature(p) if _engine_temperature(p) is not None else 'unset'}, "
                           f"has_key={has_key}, persisted={persisted}")
     return {"status": "updated", "provider": p, "model": ENGINE_CONFIG["model"],
-            "temperature": ENGINE_CONFIG["temperature"],
+            "temperature": _engine_temperature(p),
+            "temperatures": {prov: _engine_temperature(prov)
+                             for prov in VALID_PROVIDERS},
             "base_url": ENGINE_CONFIG["urls"].get(p, ""), "has_key": has_key,
             "keys_status": {k: bool(v) for k, v in ENGINE_CONFIG["keys"].items()},
             "providers": _engine_slots_status(),
@@ -13720,7 +13770,7 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                 resp = client.models.generate_content(
                     model=mdl,
                     contents=[types.Content(role="user", parts=parts)],
-                    config=types.GenerateContentConfig(**_temperature_kwargs(temp)))
+                    config=types.GenerateContentConfig(**_temperature_kwargs(cand["temperature"])))
                 text = (resp.text or "").strip()
             elif prov in OPENAI_COMPAT_PROVIDERS:
                 client = _openai_compat_client(prov, key, url)
@@ -13731,7 +13781,7 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                     content.append({"type": "image_url", "image_url": {
                         "url": f"data:{x['mime_type']};base64,{x['data_b64']}"}})
                 resp = client.chat.completions.create(
-                    model=mdl, **_temperature_kwargs(temp),
+                    model=mdl, **_temperature_kwargs(cand["temperature"]),
                     messages=[{"role": "user", "content": content}])
                 text = (resp.choices[0].message.content or "").strip()
             elif prov == "claude":
@@ -13745,7 +13795,7 @@ def _story_llm_call(prompt: str, images: list = None) -> str:
                         "type": "base64", "media_type": x["mime_type"],
                         "data": x["data_b64"]}})
                 resp = client.messages.create(
-                    model=mdl, max_tokens=4096, **_temperature_kwargs(temp),
+                    model=mdl, max_tokens=4096, **_temperature_kwargs(cand["temperature"]),
                     messages=[{"role": "user", "content": content}])
                 text = "".join(b.text for b in resp.content
                                if getattr(b, "type", "") == "text").strip()

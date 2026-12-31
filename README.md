@@ -404,7 +404,10 @@ never commit real keys):
     "ollama": "qwen3.5:4b",
     "custom": "your-model-name"
   },
-  "temperature": 0.3,  // or null = unset: no temperature is sent, the provider/model default applies (Engine tab: tick "Unset" on the Temperature box or on any engine card, then Apply that slot)
+  "temperatures": {  // independent per engine; null = unset for that engine only (no temperature sent to it)
+    "genai": 0.3, "claude": null, "openrouter": 0.3, "ollama": 0.3, "custom": 0.3
+  },
+  "temperature": 0.3,  // legacy mirror of the active engine
   "failover_enabled": true,
   "failover_order": ["genai", "openrouter"],
   "urls": {
