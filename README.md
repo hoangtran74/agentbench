@@ -866,8 +866,10 @@ persisted in no chat session; detail in Console). The structured
 draft script (`keyword`, `hook`, `scene_prompt`, `turns`, `script`,
 `title`, `description`) is parsed and the draft is then posted in
 that Video chat as its first prompt, which creates the Video
-session itself (titled from the headline/Topic, previous Video
-session untouched) with the portrait 9:16, 10s, 360p draft preview
+session itself (titled internally from the headline/Topic — the
+Topic is not reposted at the top of the Video-chat post; previous
+Video session untouched; narration length defaults to about
+24–30 words, breathing room) with the portrait 9:16, 10s, 360p draft preview
 generating there; manual option changes still work afterwards. An
 unusable script reply shows a plain error in the Video chat and
 creates no session and no video. Headline buttons are detected

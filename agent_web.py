@@ -1656,7 +1656,10 @@ def append_session_message(session_id: str, msg: dict):
         # first request. This message is the first request when no earlier
         # user message exists — e.g. a session emptied and reused for a
         # new topic takes the NEW request's title, not the old topic's.
-        if msg.get("role") == "user" and msg.get("content") and not sess.get("title_locked"):
+        if msg.get("role") == "user" and msg.get("content") and not sess.get("title_locked") \
+                and not (sess.get("title_from_clear")
+                         and (sess.get("title") or "").strip()
+                         and sess.get("title") != "New chat"):
             if sess.get("title_cleared"):
                 # Title was cleared back to 'New chat' + unlocked: the
                 # next request auto-titles the session again.
@@ -1667,6 +1670,25 @@ def append_session_message(session_id: str, msg: dict):
                 sess["title"] = _session_title_from(msg["content"])
         sess.setdefault("messages", []).append(msg)
         sess["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_chat_sessions_locked()
+
+
+def _set_internal_session_title(session_id: str, title: str) -> None:
+    """Title a just-created session internally (e.g. YouTube draft
+    headline) without posting that title in the thread. Display
+    uses the stored title; clearing the session still resets it."""
+    clean = _session_title_from(title or "")
+    if not session_id or clean == "New chat":
+        return
+    with CHAT_SESSIONS_LOCK:
+        sess = CHAT_SESSIONS.get(session_id)
+        if not sess or sess.get("title_locked"):
+            return
+        if any(m.get("role") == "user" for m in sess.get("messages", [])):
+            return
+        sess["title"] = clean
+        sess["title_from_clear"] = True
+        sess["title_cleared"] = False
         _save_chat_sessions_locked()
 
 
@@ -9764,6 +9786,10 @@ class ChatReq(BaseModel):
     # form/assembled prompt no longer carries a reply-format line);
     # the client parses it and starts the draft video.
     youtube_script: bool = False
+    # Internal title for a fresh session created by this send
+    # (YouTube draft: headline titles the Video session without
+    # being reposted at the top of the draft post).
+    session_title: str = ""
 
 
 class MediaRenameReq(BaseModel):
@@ -10046,6 +10072,9 @@ def api_chat(req: ChatReq, request: _Request):
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
     session_id = sess["id"]
+    if (getattr(req, "fresh_session", False) and not req.session_id
+            and (getattr(req, "session_title", "") or "").strip()):
+        _set_internal_session_title(session_id, req.session_title)
     # Thirteenth batch: character sheets (up to 6), sheet voice wins.
     from thirteenth_video import (load_character_sheets,
                                   validate_sheet_selection,

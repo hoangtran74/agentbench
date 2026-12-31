@@ -2610,7 +2610,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 {key: 'angle', label: 'Angle', rows: 2,
                  value: 'Angle: Frame it as a bold challenge with a clear obstacle and a clear outcome.'},
                 {key: 'length', label: 'Length', rows: 2,
-                 value: 'Length: about 24 words of spoken narration (10 seconds). Use short, punchy clauses written for the ear.'},
+                 value: 'Length: about 24–30 words of spoken narration, breathing room (10 seconds). Use short, punchy clauses written for the ear.'},
                 {key: 'stakes', label: 'Stakes rule', rows: 2,
                  value: 'Every sentence must raise the stakes or move toward the reveal. Cut tangents, filler, and pleasantries.'},
                 {key: 'format', label: 'Format — debate avatars', rows: 3,
@@ -2837,17 +2837,19 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // Post the draft IN the fresh Video chat: this post is
             // that chat's first prompt, so it creates the Video
             // session itself (no pre-created shell, nothing in
-            // the main General chat), titled from the headline/
-            // topic on its first line. Portrait 9:16, 10s, 360p
+            // the main General chat), titled internally from the
+            // headline/topic (never reposted at the top of the
+            // post). Portrait 9:16, 10s, 360p
             // preview from scene_prompt + exact dialogue turns;
             // previous Video session/history untouched.
             const dialogue = draft.turns.length
                 ? draft.turns.map(t => 'Speaker ' + t.speaker + ': "' +
                     t.text.replace(/"/g, "'") + '"').join('\n')
                 : '"' + String(draft.script || '').trim().replace(/"/g, "'") + '"';
+            // No Topic repost at the top of the Video-chat post
+            // (Hoang, Dec 31): the headline travels internally as
+            // the session title only, never as a posted header.
             const prompt = [
-                '🎬 YouTube draft video — Topic: ' + topic +
-                    (source ? '\nSource: ' + source : ''),
                 'Vertical YouTube Shorts draft video — portrait 9:16, 10 seconds, 360p.',
                 'Scene: ' + String(draft.scene_prompt).trim(),
                 'Two editorial political-cartoon avatars debate in this scene: ' +
@@ -2880,7 +2882,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const input = modeInputEl('video');
             if (!input) return;
             input.value = prompt;
-            try { await sendChat('video'); }
+            try { await sendChat('video', {session_title: topic}); }
             finally {
                 pickedSheetIds = savedSheets;
                 chatPendingFilesByMode.video = savedFiles;
@@ -6196,6 +6198,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 director_target: (document.getElementById('dirChatTarget') || {}).value || 'workspace',
                 director_auto_approve: !!((document.getElementById('dirChatAutoApprove') || {}).checked),
                 youtube_script: !!(opts && opts.youtube_script),
+                session_title: (opts && opts.session_title) || '',
                 ...translatePayload(mode)
             }, agentBubble, (fullRaw) => {
                 replyText = cleanStream(fullRaw || '');
