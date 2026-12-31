@@ -961,7 +961,7 @@ input,select,textarea{max-width:100%}
             <div class="card chat-card">
                 <div class="chat-topbar">
                     <div class="chat-agent-pick">
-                        <select id="chatAgentSelect" class="agent-pill" onchange="onChatAgentChange()" title="One combined chat: Auto-detect routes server-side; Director answers in this same thread (research/troubleshoot/fix loop, owner-gated tools)">
+                        <select id="chatAgentSelect" class="agent-pill" onchange="onChatAgentChange()" aria-label="Agent selection">
                             <option value="auto" selected>● Auto agent selection</option>
                             <option value="director">🎯 Director</option>
                         </select>
@@ -979,7 +979,6 @@ input,select,textarea{max-width:100%}
                     </div>
                 </div>
                 <div id="directorChatOptions" style="display:none; gap:14px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:13px; color:#8b949e;">
-                    <span>🎯 Director in this chat — say <b>research …</b>, <b>troubleshoot …</b>, <b>fix …</b> or <b>build …</b>; same session, same history as General.</span>
                     <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
                     <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
                 </div>

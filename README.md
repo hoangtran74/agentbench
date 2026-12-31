@@ -798,7 +798,7 @@ questions, or say **research …**, **troubleshoot …**, **fix …** (paste an
 error log) and the Director runs the loop below inside the conversation,
 showing the proposed diff with **Approve / Reject / Rollback** buttons;
 Target and Auto-apply options appear under the selector while Director
-is picked. **build an agent/app …** builds/orchestrates. The
+is picked. The chat section carries no “General + 🎯 Director” title. **build an agent/app …** builds/orchestrates. The
 **🎯 Director tools** collapsible below the chat holds only the
 orchestrator, output, approvals and decisions. Tools, code
 search/running and applying fixes are owner-gated; without the owner
