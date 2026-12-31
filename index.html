@@ -799,6 +799,7 @@ nav button{border-radius:8px;padding:7px 13px}
 .translate-note{color:#8b949e;font-size:12px}
 .headline-yt{display:inline-flex;gap:6px;margin-left:8px;vertical-align:middle}
 .headline-yt button{padding:2px 8px;font-size:12px;border-radius:999px}
+li.sub-bullet{margin-left:22px;list-style-type:circle;font-size:.95em}
 /* YouTube prompt popup form: above every other layer (session
    popup 1000, delete modal 400) so it never paints behind. */
 .yt-prompt-modal{position:fixed;inset:0;z-index:1100;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.65);padding:16px}
@@ -2523,7 +2524,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
-        function renderMarkdown(raw) {
+        function renderMarkdown(raw, opts) {
             let text = escapeHtml(raw);
             text = text.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
                 return `<div class="code-wrap"><button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>${code}</code></pre></div>`;
@@ -2548,37 +2549,111 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 return '<a href="' + url + '" target="_blank" rel="noopener">' + host + '</a>' + trail;
             });
             text = text.replace(/\u0001(\d+)\u0002/g, (_, i) => _protected[Number(i)]);
-            text = text.replace(/^\s*-\s+(.*)$/gm, '<li>$1</li>');
-            text = text.replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
-            // Each new headline gets a YouTube prompt button: a bold
-            // headline bullet with a linked source. Detection is
-            // structural (a list of bold bullets each carrying a
-            // source link), not the English heading, so translated
-            // headlines in any language keep their buttons. The
-            // headline + source travel in data attributes;
-            // generateYoutubePrompt() opens the popup form
-            // prefilled per line item, headline as Topic.
-            const _headlineBullets = (text.match(/<li><strong>[\s\S]*?<\/strong>[\s\S]*?<a [^>]*>[\s\S]*?<\/a>[\s\S]*?<\/li>/g) || []).length;
-            if (/📰|Breaking News|Latest News|Top Headlines/.test(raw || '') || _headlineBullets >= 2) {
-                text = text.replace(/<li><strong>([\s\S]*?)<\/strong>([\s\S]*?)<\/li>/g,
-                    (m, headline, rest) => {
-                        const src = (rest.match(/<a [^>]*>([\s\S]*?)<\/a>/) || [])[1] || '';
-                        const plain = h => h.replace(/<[^>]+>/g, '')
-                            .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-                            .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-                            .replace(/&amp;/g, '&').trim();
-                        return '<li><strong>' + headline + '</strong>' + rest +
-                            '<span class="headline-yt">' +
+            // Bullets: -, • or numbered; indented lines are sub-bullets
+            // (Source/Published/Summary) and never get headline buttons.
+            text = text.replace(/^([ \t]*)(?:[-•]|\d+[.)])\s+(.*)$/gm,
+                (m, indent, body) => '<li' +
+                    (indent.replace(/\t/g, '  ').length >= 2
+                        ? ' class="sub-bullet"' : '') + '>' + body + '</li>');
+            text = text.replace(/(<li(?: class="sub-bullet")?>.*<\/li>\n?)+/g,
+                m => `<ul>${m}</ul>`);
+            // 🎬 Generate YouTube prompt button at EACH headline in a
+            // Chat news reply (Hoang, Dec 31): one button per headline
+            // bullet, right after the headline text -- not one per
+            // reply, not only the first, not below the reply. A news
+            // reply is known from stored metadata (history/stream
+            // header), the 📰 heading (kept through translation), a
+            // news heading, or a structural list of headline bullets
+            // carrying source/published markers. Headlines may be
+            // bold, linked, or plain; sub-bullets and non-news lists
+            // get none; re-rendering never duplicates a button.
+            const _plain = h => String(h || '').replace(/<[^>]+>/g, '')
+                .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+                .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+                .replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+            const _labelRe = /^(source|published|summary|fuente|publicado|resumen|nguồn|đăng|tóm tắt|来源|发布|摘要)\s*[:：]/i;
+            const _lis = [...text.matchAll(/<li( class="sub-bullet")?>([\s\S]*?)<\/li>/g)];
+            const _headlineLike = _lis.filter(m => !m[1] &&
+                !_labelRe.test(_plain(m[2])) &&
+                (/<strong>/.test(m[2]) || /<a /.test(m[2])) &&
+                /(published|summary|source|publicado|resumen|fuente|đăng|tóm tắt|nguồn|发布|摘要|来源)\s*[:：]/i.test(_plain(m[2]))).length;
+            const _isNews = !!(opts && opts.news) ||
+                /📰/.test(raw || '') ||
+                /\b(breaking news|latest news|top headlines|headlines)\b/i.test(raw || '') ||
+                _headlineLike >= 2;
+            if (_isNews && _lis.length) {
+                // Source from a following Source: sub-bullet, per headline.
+                const _subSource = {};
+                _lis.forEach((m, i) => {
+                    if (!m[1]) return;
+                    const sm = _plain(m[2]).match(/^(?:source|fuente|nguồn|来源)\s*[:：]\s*(.+)$/i);
+                    if (!sm) return;
+                    for (let j = i - 1; j >= 0; j--)
+                        if (!_lis[j][1]) { _subSource[j] = sm[1].trim(); break; }
+                });
+                let _idx = -1;
+                text = text.replace(/<li( class="sub-bullet")?>([\s\S]*?)<\/li>/g,
+                    (m, sub, body) => {
+                        _idx++;
+                        if (sub || body.includes('headline-yt')) return m;
+                        const plainBody = _plain(body);
+                        if (!plainBody || _labelRe.test(plainBody)) return m;
+                        const strong = body.match(/<strong>([\s\S]*?)<\/strong>/);
+                        const link = body.match(/<a [^>]*>([\s\S]*?)<\/a>/);
+                        let headline = '', source = _subSource[_idx] || '';
+                        if (strong) {
+                            headline = _plain(strong[1]);
+                            if (!source && link) source = _plain(link[1]);
+                        } else if (link) {
+                            const before = _plain(body.slice(0, link.index))
+                                .replace(/[—–\-·:：]\s*$/, '').trim();
+                            headline = before || _plain(link[1]);
+                            if (!source && before) source = _plain(link[1]);
+                        } else {
+                            headline = plainBody
+                                .split(/\s·\s|\s—\s/)[0].trim();
+                        }
+                        if (!source) {
+                            const sm = plainBody.match(/(?:source|fuente|nguồn|来源)\s*[:：]\s*([^·]+)/i);
+                            if (sm) source = sm[1].trim();
+                        }
+                        if (!source) {
+                            const tail = plainBody.split(/\s—\s/).slice(1)
+                                .join(' — ').split(/\s·\s/)[0].trim();
+                            if (tail && tail !== headline) source = tail;
+                        }
+                        headline = headline.replace(/^📰\s*/, '').trim();
+                        if (!headline) return m;
+                        const btn = '<span class="headline-yt">' +
                             '<button type="button" class="secondary" data-headline="' +
-                            escapeHtml(plain(headline)) + '" data-source="' +
-                            escapeHtml(plain(src)) +
+                            escapeHtml(headline) + '" data-source="' +
+                            escapeHtml(source) +
                             '" onclick="generateYoutubePrompt(this)" ' +
                             'title="Open the YouTube prompt form for this headline — edit each line item, then submit for draft video generation">🎬 Generate YouTube prompt</button>' +
                             '<button type="button" class="secondary" data-headline="' +
-                            escapeHtml(plain(headline)) + '" data-source="' +
-                            escapeHtml(plain(src)) +
+                            escapeHtml(headline) + '" data-source="' +
+                            escapeHtml(source) +
                             '" onclick="copyYoutubePrompt(this)" ' +
-                            'title="Copy the YouTube prompt for this headline">📋</button></span></li>';
+                            'title="Copy the YouTube prompt for this headline">📋</button></span>';
+                        // Right at the headline: after the bold headline
+                        // or headline link, else after the first segment.
+                        let placed;
+                        if (strong) {
+                            const at = body.indexOf('</strong>') + 9;
+                            placed = body.slice(0, at) + btn + body.slice(at);
+                        } else if (link && _plain(body.slice(0, link.index))) {
+                            placed = body.slice(0, link.index) + btn +
+                                body.slice(link.index);
+                        } else if (link) {
+                            const at = body.indexOf('</a>') + 4;
+                            placed = body.slice(0, at) + btn + body.slice(at);
+                        } else {
+                            const cut = body.search(/\s·\s|\s—\s/);
+                            placed = cut > 0
+                                ? body.slice(0, cut) + btn + body.slice(cut)
+                                : body + btn;
+                        }
+                        return '<li>' + placed + '</li>';
                     });
             }
             text = text.replace(/\n/g, '<br>');
@@ -5372,6 +5447,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 // the post-response loadSessions() reopens THIS session
                 // (with its output) instead of guessing chatSessions[0].
                 const assignedSession = res.headers.get('X-Chat-Session');
+                const _streamNews = /Live headlines/.test(res.headers.get('X-Route-Reason') || '');
                 if (assignedSession && payload && payload.media_mode) {
                     activeSessionByMode[sessionModeFor(payload.media_mode)] = assignedSession;
                     delete pendingFolderByMode[sessionModeFor(payload.media_mode)];
@@ -5386,7 +5462,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     accumulated += decoder.decode(value, { stream: true });
                     const displayOnly = cleanStream(accumulated);
                     if (displayOnly.trim()) {
-                        targetEl.innerHTML = renderMarkdown(displayOnly) + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated) + placeholderHtml;
+                        targetEl.innerHTML = renderMarkdown(displayOnly, {news: _streamNews}) + imageCardsHtml(accumulated) + videoCardsHtml(accumulated) + directorLoopCardsHtml(accumulated) + placeholderHtml;
                     }
                     const box = document.getElementById('chatBox');
                     if (box) box.scrollTop = box.scrollHeight;
@@ -5406,7 +5482,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     if (row) row.remove(); else targetEl.innerHTML = '';
                     if (typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
                 } else {
-                    targetEl.innerHTML = renderMarkdown(cleanFinal) + cardsHtml + (cleanFinal ? messageVoiceBarHtml(cleanFinal) : '');
+                    targetEl.innerHTML = renderMarkdown(cleanFinal, {news: _streamNews}) + cardsHtml + (cleanFinal ? messageVoiceBarHtml(cleanFinal) : '');
                     // Avatar reads only the final answer.
                     if (typeof vaExpression==='function') vaExpression(vaExpressionFor(cleanFinal));
                     if (cleanFinal) speakText(cleanFinal);
@@ -9019,7 +9095,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 // created media: strip them from the text (cleanStream) and
                 // render them as cards below, exactly like the live stream.
                 bubble.innerHTML = m.content ? (m.role === 'assistant'
-                    ? renderMarkdown(cleanStream(m.content)) + imageCardsHtml(m.content) + videoCardsHtml(m.content) + directorLoopCardsHtml(m.content)
+                    ? renderMarkdown(cleanStream(m.content), {news: m.news_topic !== undefined || /Live headlines/.test(m.route_reason || '')}) + imageCardsHtml(m.content) + videoCardsHtml(m.content) + directorLoopCardsHtml(m.content)
                     : renderMarkdown(m.content)) : '';
                 if (m.role === 'assistant' && m.media_mode === 'image' && m.image_options && Object.keys(m.image_options).length) {
                     bubble.innerHTML += `<div style="margin-top:6px;"><span class="opts-badge">${escapeHtml(imageOptionsLabel(m.image_options))}</span></div>`;

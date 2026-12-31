@@ -10108,7 +10108,11 @@ def api_chat(req: ChatReq, request: _Request):
                             f"{_news_topic or 'top headlines'}: "
                             + "; ".join(news["errors"]))
             for it in news["items"]:
-                title = str(it.get("title") or "").strip()
+                # One bullet per headline, always: collapse whitespace
+                # and strip markdown that would break the bold headline
+                # (the client puts a 🎬 button at every headline).
+                title = re.sub(r"\s+", " ",
+                               str(it.get("title") or "")).replace("**", "").strip()
                 src = (it.get("source") or "Source").replace("[", "").replace("]", "")
                 # Topic search comes from Google News, whose titles
                 # carry a " - Publisher" suffix: name the publisher
@@ -10123,7 +10127,10 @@ def api_chat(req: ChatReq, request: _Request):
                 if it.get("published"):
                     bullet += f" · Published: {it['published']}"
                 if it.get("summary"):
-                    bullet += f" · Summary: {it['summary']}"
+                    _summ = re.sub(r"\s+", " ",
+                                   str(it["summary"])).replace("**", "").strip()
+                    if _summ:
+                        bullet += f" · Summary: {_summ}"
                 lines.append(bullet)
             live_news_text = "\n".join(lines)
         else:
@@ -10144,6 +10151,11 @@ def api_chat(req: ChatReq, request: _Request):
             live_news_text, _news_translated, _news_note = \
                 translate_reply_text(live_news_text, _news_target,
                                      agent_id=_news_agent)
+            if _news_translated and news["items"] \
+                    and "📰" not in live_news_text:
+                # Keep the structural news marker through translation
+                # so every translated headline keeps its 🎬 button.
+                live_news_text = "📰 " + live_news_text.lstrip()
             if not _news_translated and news["items"]:
                 live_news_text += _news_note or (
                     "\n\n🌐 Translation is on, but no Engine "

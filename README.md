@@ -830,9 +830,12 @@ rendered directly as professional bullets (bold headline, source
 name linked, never a full source URL, Published/Summary when the
 feed carries them). Per-source failure detail (HTTP status, size,
 content type) is in the Console log; a failed fetch says so
-plainly and invents nothing. Each headline
-in a news reply carries a
-**🎬 Generate YouTube prompt** button (plus 📋 copy). Clicking it opens
+plainly and invents nothing. Every headline
+in a Chat news reply — breaking/topic/top, translated,
+cached/fallback, follow-up and after reload — carries its own
+**🎬 Generate YouTube prompt** button (plus 📋 copy) right at that
+headline bullet, opening the form with that headline as Topic and
+its source; non-news lists get none. Clicking it opens
 a popup form whose actual prompt is created from the selected
 **prompt template** saved under `workspace/data/prompt_template/`
 (the form as **Prompt Template #1**, seeded missing-only and never
