@@ -1228,8 +1228,8 @@ input,select,textarea{max-width:100%}
                         <button type="button" class="primary send-request" onclick="sendChat()">Send request</button>
                     </div>
                     <div class="translate-row" id="translateRow">
-                        <label><input type="checkbox" id="translateEnabled" style="width:auto;margin:0;" onchange="onTranslateChange()"> 🌐 Translate replies</label>
-                        <select id="translateCountry" aria-label="Translation country" onchange="onTranslateChange()" disabled></select>
+                        <label><input type="checkbox" id="translateEnabled" style="width:auto;margin:0;" onchange="onTranslateChange(false, true)"> 🌐 Translate replies</label>
+                        <select id="translateCountry" aria-label="Translation country" title="Picking a language also sets the agent voice to that language" onchange="onTranslateChange(false, true)" disabled></select>
                         <span class="translate-note" id="translateNote">Off — replies in the chat language.</span>
                     </div>
                 </div>
@@ -2475,7 +2475,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
            voice picker uses (flag + country + locale); the pick and
            on/off persist per device. Server derives the locale from
            the region and instructs the model; media modes never send
-           it. ---- */
+           it. Clicking a language (or switching translation on)
+           also changes the agent voice to that language/country --
+           same real server voice, gender kept, avatar follows;
+           a clone profile keeps its exact sample with the country
+           as its accent locale. Loading the saved pick does NOT
+           re-aim the voice, turning translation off does not move
+           it back, and dictation language is never touched. ---- */
         function translateState() {
             let saved = {};
             try { saved = JSON.parse(localStorage.getItem('agent-bench-translate') || '{}'); } catch (e) {}
@@ -2502,7 +2508,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (box) box.checked = st.enabled;
             onTranslateChange(true);
         }
-        function onTranslateChange(skipSave) {
+        function onTranslateChange(skipSave, syncVoice) {
             const box = document.getElementById('translateEnabled');
             const sel = document.getElementById('translateCountry');
             const note = document.getElementById('translateNote');
@@ -2511,12 +2517,19 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const opt = sel.options[sel.selectedIndex];
             if (note) note.textContent = box.checked && opt
                 ? 'Replies translated to ' + (opt.dataset.language || '') +
-                  ' (' + (opt.dataset.country || '') + ').'
+                  ' (' + (opt.dataset.country || '') +
+                  ') — agent voice follows this pick.'
                 : 'Off — replies in the chat language.';
             if (!skipSave) {
                 try { localStorage.setItem('agent-bench-translate',
                     JSON.stringify({enabled: box.checked, country: sel.value})); } catch (e) {}
             }
+            /* User clicked a language / switched translation on:
+               the agent voice changes to that language too. */
+            if (syncVoice && box.checked && opt && opt.dataset.locale &&
+                    typeof onAvatarNationalityChange === 'function')
+                onAvatarNationalityChange(opt.dataset.locale,
+                    {fromTranslate: true});
         }
         function translatePayload(mode) {
             if (!['auto', 'general'].includes(mode))
@@ -3530,7 +3543,8 @@ Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_pro
             try{return (JSON.parse(localStorage.getItem('agent-bench-avatar-nationality')||'{}'))[pick]||'';}
             catch(e){return '';}
         }
-        function onAvatarNationalityChange(locale){
+        function onAvatarNationalityChange(locale,opts){
+            opts=opts||{};
             vaPrimeAudioContext();
             /* Selecting a country switches to that country's REAL
                server voice (exact, or labelled nearest / language-
@@ -3549,7 +3563,8 @@ Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_pro
                     m[agentVoicePick]=locale;
                     localStorage.setItem('agent-bench-avatar-nationality',JSON.stringify(m));}catch(e){}
                 renderAgentVoiceControls();
-                agentVoiceStatus('Avatar accent: '+locale+
+                agentVoiceStatus((opts.fromTranslate
+                    ?'Agent voice language: ':'Avatar accent: ')+locale+
                     ' — next cloned/designed reply uses this country/language; the profile sample itself is unchanged.');
                 return;
             }
@@ -3589,10 +3604,16 @@ Reply with ONLY JSON: {"keyword": "...", "hook": "first spoken line", "scene_pro
                 localStorage.setItem('agent-bench-avatar-nationality',JSON.stringify(m));}catch(e){}
             renderAgentVoiceControls();
             const c=vaCountryForLocale(locale);
-            const msg='Avatar country: '+c.flag+' '+c.country+' · '+locale+
+            const msg=(opts.fromTranslate?'Agent voice: ':'Avatar country: ')+
+                c.flag+' '+c.country+' · '+locale+
                 ' → '+note+'.';
-            if(ttsEnabled)speakText('Voice ready.',{force:true});
-            else agentVoiceStatus(msg+' Enable Voice or Read to me to hear it.');
+            /* From a translate-language click the switch is silent
+               (no English test phrase in the new language); the
+               status line names the new voice instead. */
+            if(ttsEnabled&&!opts.fromTranslate)
+                speakText('Voice ready.',{force:true});
+            else agentVoiceStatus(msg+(ttsEnabled?''
+                :' Enable Voice or Read to me to hear it.'));
         }
         function vaIntrinsicLocaleFor(pick){
             const server=vaParseServerPick(pick);

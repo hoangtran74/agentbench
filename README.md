@@ -812,7 +812,14 @@ country's primary language — headlines included, Markdown and
 source links intact, strict formats such as ONLY JSON keeping their
 keys with translated values. Media modes never translate. With no
 Engine provider configured, breaking-news headlines are shown
-untranslated with a plain note.
+untranslated with a plain note. Clicking a language (or switching
+translation on) also changes the 🔊 Agent voice to that
+language/country — the same real server voice (exact, or labelled
+nearest/language-only), gender kept, avatar following; a saved
+clone profile keeps its exact sample with the country as its
+accent locale. The switch is silent (status line only), loading
+the saved pick does not re-aim the voice, turning translation off
+does not move it back, and dictation language is untouched.
 
 Each headline in a Breaking News reply carries a
 **🎬 Generate YouTube prompt** button (plus 📋 copy): it sends the
