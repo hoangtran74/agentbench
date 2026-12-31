@@ -126,7 +126,9 @@ _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
     "/api/files/delete", "/api/files/folders", "/api/upload",
     "/api/agents", "/api/console/clear", "/api/videos/convert-portrait", "/api/videos/import",
-    "/api/youtube/upload",
+    "/api/youtube/upload", "/api/youtube/auth/start",
+    "/api/youtube/auth/complete", "/api/youtube/auth-status",
+    "/api/youtube/client-secrets",
 }
 
 def owner_token_ok(request) -> bool:
@@ -155,7 +157,8 @@ def owner_gate_response():
 @app.middleware("http")
 async def _owner_gate_middleware(request: _Request, call_next):
     path = request.url.path
-    gated = path.startswith(_OWNER_GATED_PREFIXES)
+    gated = path.startswith(_OWNER_GATED_PREFIXES) or \
+        path == "/api/youtube/auth-status"
     # Engine settings: applying an API key must work on a local first run
     # (no owner token configured yet), but once AGENTBENCH_OWNER_TOKEN is
     # set, changing provider/base-url/key requires that token. Previously
@@ -8535,174 +8538,13 @@ def seed_mark_lviii_placeholder():
 
 
 BUILTIN_APPS = ("_core", "ancestry_tree", "media_studio", "voice_studio",
-                "git_deployer", "youtube_ai_console")
-
-
-def _migrate_youtube_streamlit_headless():
-    """Patch an existing youtube_ai_console main.py in the live workspace.
-
-    Seeding never overwrites an existing app, so a copy seeded before the
-    headless fix keeps `--server.port=8000` with no headless flag and
-    Streamlit dies on its stdin welcome prompt (exit 255, stdin DEVNULL).
-    Narrow in-place patch only: literal port/address become PORT/HOST
-    env and headless flags are added inline; all other user edits are
-    preserved. A file without those literals is untouched (the
-    STREAMLIT_SERVER_HEADLESS env for app children still covers it)."""
-    try:
-        import re as _re
-        path = os.path.join(APPS_DIR, "youtube_ai_console", "main.py")
-        if not os.path.isfile(path):
-            return
-        with open(path, encoding="utf-8") as f:
-            src = f.read()
-        if "streamlit" not in src or "headless" in src:
-            return
-        out = src
-        if "--server.port=8000" in out:
-            if "import os" not in out:
-                out = "import os\n" + out
-            if "port = os.environ" not in out:
-                out = _re.sub(r"^(\s*)(cmd\s*=\s*\[)",
-                              r'\1port = os.environ.get("PORT", "8000")\n'
-                              r'\1host = os.environ.get("HOST", "localhost")\n'
-                              r"\1\2", out, count=1, flags=_re.M)
-            out = out.replace('"--server.port=8000"', 'f"--server.port={port}"')
-            out = out.replace("'--server.port=8000'", 'f"--server.port={port}"')
-            out = out.replace(
-                '"--server.address=localhost"',
-                'f"--server.address={host}", "--server.headless=true", '
-                '"--browser.gatherUsageStats=false"')
-            out = out.replace(
-                "'--server.address=localhost'",
-                'f"--server.address={host}", "--server.headless=true", '
-                '"--browser.gatherUsageStats=false"')
-        if out != src:
-            compile(out, path, "exec")  # never write a broken patch
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(out)
-            log_console("APPS", "Migrated youtube_ai_console main.py: "
-                                "PORT/HOST env + Streamlit headless.")
-    except Exception as e:
-        log_console("APPS", f"youtube_ai_console headless migration failed: {e}")
-
-# 1x1 dark JPEG used only as the bg.jpg placeholder (the app replaces /
-# regenerates a full 1080x1920 background itself; a real bg.jpg the user
-# drops in is never overwritten). Binary seed files cannot travel in the
-# repo snapshot, so bg.jpg is generated here at runtime instead.
-_YT_BG_PLACEHOLDER_JPEG_B64 = (
-    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////"
-    "////////////////////////////////////////////2wBDAf//////////////////////////"
-    "////////////////////////////////////////////////////////////wAARCAAQABADAREA"
-    "AhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==")
-
-_YT_DEFAULT_CONFIG = {
-    "provider": "Gemini", "gemini_key": "", "claude_key": "",
-    "channel_id": "UC31NPJPYJQ4_X7FtQB9aVog", "post_time": "09:00",
-    "auto_generate": False, "rss_url": "https://google.com",
-    "convert_to_shorts": True, "video_source": "ai",
-    "existing_video": "", "existing_title": "New video #Shorts",
-}
-
-_YT_README = """# YouTube AI Control Console
-
-Streamlit console: RSS headline -> Gemini/Claude script -> edge-tts
-voiceover -> moviepy Short -> review queue -> YouTube OAuth upload.
-
-Files: app.py (console), main.py (launcher), requirements.txt,
-config.json (settings, seeded with empty keys), queue.json (review
-queue), runs.json (run history), drafts/ (draft videos), bg.jpg
-(Shorts background placeholder; replace with your own 1080x1920 image),
-run.ps1 (Windows launcher; creates .venv locally -- in Agent Bench the
-app environment is managed for you).
-
-## client_secrets.json / token.json (placeholders)
-
-The console renders and drafts WITHOUT these files; they are only for
-connecting/uploading to YouTube. Empty placeholders are seeded so the
-folder matches a local checkout. Replace them with your real files --
-never commit the real values:
-
-1. Google Cloud Console -> enable YouTube Data API v3.
-2. Credentials -> Create OAuth client ID -> Desktop app -> download JSON.
-3. Save it here as client_secrets.json (replacing the placeholder).
-4. Tab 2 -> Connect / Verify YouTube OAuth -> sign in choosing your
-   channel. That writes the real token.json.
-
-Run: Agent Bench Apps -> youtube_ai_console -> Run/View, or locally
-`python main.py` / `.\\run.ps1`, then http://localhost:8000
-"""
-
-_YT_RUN_PS1 = """# Run the YouTube AI Control Console locally (Windows PowerShell).
-$ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
-if (-not (Test-Path ".venv\\Scripts\\python.exe")) {
-    python -m venv .venv
-    .\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
-}
-.\\.venv\\Scripts\\python.exe .\\main.py
-"""
-
-
-def _seed_youtube_console_files():
-    """Seed the local-checkout file layout into youtube_ai_console/.
-
-    Hoang's local folder has .venv, drafts/, app.py, bg.jpg,
-    client_secrets.json, config.json, main.py, queue.json, README.md,
-    run.ps1, runs.json, token.json; the Agent Bench copy only had
-    app.py/main.py/requirements.txt and the page stayed blank. Create
-    every missing safe file (defaults/empty/placeholder) so the console
-    renders like the local checkout. NEVER overwrite an existing file
-    (his config/queue/token/client_secrets/bg.jpg are preserved), and
-    never seed real secret values: client_secrets.json/token.json are
-    empty placeholders with instructions (README.md). .venv is not
-    seeded -- Agent Bench manages the app environment itself."""
-    try:
-        folder = os.path.join(APPS_DIR, "youtube_ai_console")
-        if not os.path.isfile(os.path.join(folder, "app.py")):
-            return
-        created = []
-
-        def _write(name, content, mode="w"):
-            path = os.path.join(folder, name)
-            if os.path.exists(path):
-                return
-            with open(path, mode) as f:
-                f.write(content)
-            created.append(name)
-
-        os.makedirs(os.path.join(folder, "drafts"), exist_ok=True)
-        _write("config.json",
-               json.dumps(_YT_DEFAULT_CONFIG, indent=2) + "\n")
-        _write("queue.json", "[]\n")
-        _write("runs.json", "[]\n")
-        _write("README.md", _YT_README)
-        _write("run.ps1", _YT_RUN_PS1)
-        _write("bg.jpg",
-               base64.b64decode(_YT_BG_PLACEHOLDER_JPEG_B64), "wb")
-        _write("client_secrets.json", json.dumps({
-            "_placeholder": "Replace this file with your real Google "
-                            "OAuth Desktop-app JSON (see README.md). "
-                            "Never commit the real values.",
-            "installed": {
-                "client_id": "", "client_secret": "",
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                "token_uri": "https://oauth2.googleapis.com/token",
-                "redirect_uris": ["http://localhost"],
-            },
-        }, indent=2) + "\n")
-        _write("token.json", json.dumps({
-            "_placeholder": "Created for real after Tab 2 -> Connect / "
-                            "Verify YouTube OAuth sign-in (README.md). "
-                            "Never commit the real token.",
-        }, indent=2) + "\n")
-        if created:
-            log_console("APPS", "youtube_ai_console: seeded missing "
-                                "file(s) " + ", ".join(created)
-                                + " (existing files preserved; "
-                                  "client_secrets/token are empty "
-                                  "placeholders).")
-    except Exception as e:  # never block the apps list on seeding
-        log_console("APPS", f"youtube_ai_console file seed failed: {e}")
+                "git_deployer")
+# Removed Dec 31 at Hoang's direction ("delete the youtube_ai_console
+# apps (not needed there)"): never listed/seeded again; a leftover
+# folder on a populated localhost is migrated (Google auth files to
+# .agentbench/youtube/) and deleted by
+# _youtube_migrate_auth_and_remove_console().
+REMOVED_APPS = {"youtube_ai_console"}
 
 
 def seed_builtin_apps():
@@ -8710,7 +8552,7 @@ def seed_builtin_apps():
 
     Root cause of "localhost apps missing lots of features": compose
     bind-mounts host ./workspace over the image seed, so apps that only
-    exist in the image/preview (youtube_ai_console, ancestry_tree, ...)
+    exist in the image/preview (ancestry_tree, ...)
     never reach localhost. The tracked workspace/ tree is the live
     /app/workspace root itself, so there is no second source to copy
     from; this only runs when a repo checkout workspace differs from
@@ -9054,30 +8896,14 @@ def list_apps_info() -> list:
     seed_mark_lviii_placeholder()
     seed_mark_lviii_config_template()
     seed_builtin_apps()
-    _seed_youtube_console_files()
-    _migrate_youtube_streamlit_headless()
-    try:
-        # Existing-workspace requirements migration: Hoang's copy imports
-        # plotly (app.py) but its requirements.txt never listed it, so
-        # Run installed everything except plotly and the page died on
-        # ModuleNotFoundError. Append any imported-but-unlisted
-        # distributions; the next Run installs them (hash changes).
-        from twelfth_backend import ensure_requirements_cover_imports
-        _added = ensure_requirements_cover_imports(
-            os.path.join(APPS_DIR, "youtube_ai_console"))
-        if _added:
-            log_console("APPS", "youtube_ai_console requirements migration: "
-                                "added " + ", ".join(_added))
-    except Exception as e:
-        log_console("APPS", f"youtube_ai_console requirements migration "
-                            f"failed: {e}")
+    _youtube_migrate_auth_and_remove_console()
     out = []
     for d in sorted(glob.glob(os.path.join(APPS_DIR, "*"))):
         if not os.path.isdir(d):
             continue
         name = os.path.basename(d)
-        if name.startswith("_"):
-            continue  # apps/_core is a project folder, not a runnable app
+        if name.startswith("_") or name in REMOVED_APPS:
+            continue  # _core is a project folder; removed apps never list
         manifest = {}
         try:
             with open(os.path.join(d, "app.json"), "r", encoding="utf-8") as f:
@@ -10042,7 +9868,24 @@ def chrome_devtools_workspace():
 
 
 @app.get("/")
-def index():
+def index(code: str = "", state: str = "", error: str = ""):
+    # Desktop-app OAuth clients accept any loopback port, so Google
+    # returns sign-in to this origin's root. A code+state here is
+    # that redirect (state minted by the owner-gated auth start);
+    # hand it to the same finish path as the callback endpoint.
+    if code and state:
+        from fastapi.responses import HTMLResponse as _HTMLResponse
+        result = _youtube_oauth_finish(code, state)
+        return _HTMLResponse(_youtube_oauth_callback_page(result),
+                             headers={"Cache-Control": "no-store"})
+    if error and state:
+        from fastapi.responses import HTMLResponse as _HTMLResponse
+        result = {"ok": False, "state": "needs_signin",
+                  "message": f"Google sign-in was not completed "
+                             f"({error}). Press 🔐 Sign in with "
+                             "Google in the upload form again."}
+        return _HTMLResponse(_youtube_oauth_callback_page(result),
+                             headers={"Cache-Control": "no-store"})
     # Never let the browser heuristically cache the single-page UI:
     # after a rebuild the same URL must serve the new sections (Apps
     # split/Import/Web IDE, Engine slots), not a stale cached page.
@@ -11192,22 +11035,141 @@ def api_save_last_frame(req: LastFrameReq):
 # "Upload to YouTube": a form prefilled with the script title and
 # description + hashtags, uploaded to Hoang's channel only on
 # explicit submit. Scoped to the draft flow -- the Files -> Videos
-# upload/rotation section removed Dec 22 stays removed. OAuth
-# credentials are Hoang's own youtube_ai_console files (token.json /
-# client_secrets.json in that app folder), reused read/refresh-only;
-# never fabricated, shown, or logged. No browser sign-in server-side.
+# upload/rotation section removed Dec 22 stays removed.
+#
+# Google authentication happens IN the upload form (Dec 31: "when
+# upload to Youtube, need to do google authentication first"): the
+# form checks sign-in status on open, and if the token is missing /
+# expired / revoked it shows a "Sign in with Google" button there --
+# Hoang is never sent to another app to sign in (the
+# youtube_ai_console app was deleted the same day). Auth files live
+# server-side in .agentbench/youtube/ beside the Engine config
+# (Docker volume, gitignored, 0600, never shown/logged/committed);
+# a leftover youtube_ai_console folder on a populated localhost has
+# its real client_secrets.json/token.json migrated there first, then
+# the folder is deleted. Nothing uploads before sign-in + channel
+# verification + explicit Submit.
 YOUTUBE_CHANNEL_ID = "UC31NPJPYJQ4_X7FtQB9aVog"
 _YT_SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
               "https://www.googleapis.com/auth/youtube.readonly"]
 _YT_UPLOAD_LOCKS = {}
 _YT_UPLOAD_LOCKS_GUARD = threading.Lock()
-# Test seam: a callable returning a YouTube API client (stubbed in
-# verification; real uploads never run there).
+_YT_AUTH_PENDING = {}   # state nonce -> pending OAuth flow (10 min)
+_YT_AUTH_LOCK = threading.Lock()
+_YT_AUTH_VERIFIED = {"at": 0.0, "channel_id": ""}
+# Test seams: callables stubbed in verification (real sign-in/upload
+# never run there). _youtube_client_factory returns a YouTube API
+# client; _youtube_token_exchange(code, pending, client) returns the
+# token endpoint JSON dict.
 _youtube_client_factory = None
+_youtube_token_exchange = None
 
 
-def _youtube_console_dir():
+class _YoutubeAuthError(RuntimeError):
+    """Sign-in missing/expired/revoked: the form must re-auth."""
+
+
+def _youtube_auth_dir():
+    override = (os.environ.get("AGENTBENCH_YOUTUBE_AUTH_DIR") or "").strip()
+    if override:
+        return override
+    return os.path.join(
+        os.path.dirname(os.path.abspath(ENGINE_CONFIG_PATH)), "youtube")
+
+
+def _youtube_legacy_console_dir():
     return os.path.join(APPS_DIR, "youtube_ai_console")
+
+
+def _youtube_read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _youtube_client_config(data):
+    """(kind, config) from a client_secrets.json dict, or (None, {})
+    for the seeded placeholder / anything unusable."""
+    for kind in ("installed", "web"):
+        cfg = (data or {}).get(kind)
+        if isinstance(cfg, dict) and str(cfg.get("client_id") or "").strip() \
+                and str(cfg.get("client_secret") or "").strip():
+            return kind, cfg
+    return None, {}
+
+
+def _youtube_token_is_real(data):
+    return bool(str((data or {}).get("refresh_token") or "").strip()
+                or str((data or {}).get("token") or "").strip())
+
+
+def _youtube_write_secret(path, text):
+    """Atomic 0600 write for auth files."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _youtube_migrate_auth_and_remove_console():
+    """One-way migration + app removal (Dec 31).
+
+    Copies Hoang's real client_secrets.json / token.json out of a
+    leftover apps/youtube_ai_console/ into .agentbench/youtube/
+    (never overwriting a real file already there), then deletes the
+    app folder. If the auth copy fails, the folder is left in place
+    and the failure logged -- auth is never destroyed to delete an
+    app. Idempotent; cheap when the folder is already gone."""
+    legacy = _youtube_legacy_console_dir()
+    if not os.path.isdir(legacy):
+        return
+    with _YT_AUTH_LOCK:
+        if not os.path.isdir(legacy):
+            return
+        try:
+            auth_dir = _youtube_auth_dir()
+            migrated = []
+            for name, is_real in (
+                    ("client_secrets.json",
+                     lambda d: _youtube_client_config(d)[0] is not None),
+                    ("token.json", _youtube_token_is_real)):
+                src = os.path.join(legacy, name)
+                dst = os.path.join(auth_dir, name)
+                if not os.path.isfile(src):
+                    continue
+                if is_real(_youtube_read_json(dst)):
+                    continue  # newer auth already migrated/signed in
+                if not is_real(_youtube_read_json(src)):
+                    continue  # seeded placeholder: nothing to keep
+                with open(src, encoding="utf-8") as f:
+                    _youtube_write_secret(dst, f.read())
+                migrated.append(name)
+            try:
+                app_stop("youtube_ai_console")
+            except Exception:
+                pass
+            shutil.rmtree(legacy)
+            _YT_AUTH_VERIFIED.update(at=0.0, channel_id="")
+            log_console(
+                "YOUTUBE",
+                "Removed apps/youtube_ai_console (Hoang, Dec 31); "
+                "Google auth migrated to .agentbench/youtube/: "
+                + (", ".join(migrated) if migrated
+                   else "no real auth files found"))
+        except Exception as e:
+            log_console(
+                "YOUTUBE",
+                "youtube_ai_console removal deferred (auth migration "
+                f"failed, folder kept): {_redact_secrets(str(e))[:200]}")
 
 
 def _youtube_hashtags(text):
@@ -11258,49 +11220,316 @@ def _youtube_prefill(video_path):
 
 def _youtube_creds_state():
     """Setup state only -- never credential values."""
+    _youtube_migrate_auth_and_remove_console()
     try:
         import googleapiclient.discovery  # noqa: F401
         import google.oauth2.credentials  # noqa: F401
     except Exception:
         return "libs_missing"
-    folder = _youtube_console_dir()
-    if not os.path.isfile(os.path.join(folder, "client_secrets.json")):
+    folder = _youtube_auth_dir()
+    kind, _cfg = _youtube_client_config(_youtube_read_json(
+        os.path.join(folder, "client_secrets.json")))
+    if kind is None:
         return "missing_client_secrets"
     token_path = os.path.join(folder, "token.json")
     if not os.path.isfile(token_path):
         return "missing_token"
-    try:
-        with open(token_path, encoding="utf-8") as f:
-            scopes = (json.load(f) or {}).get("scopes") or []
-    except Exception:
-        return "token_unreadable"
-    if not set(_YT_SCOPES) <= set(scopes):
+    data = _youtube_read_json(token_path)
+    if not _youtube_token_is_real(data):
+        return "missing_token"
+    if not set(_YT_SCOPES) <= set(data.get("scopes") or []):
         return "token_missing_scopes"
     return "ready"
 
 
-def _youtube_client():
+def _youtube_creds_from_token_data(data):
+    from google.oauth2.credentials import Credentials
+    expiry = None
+    raw_expiry = str((data or {}).get("expiry") or "").strip()
+    if raw_expiry:
+        try:
+            expiry = datetime.fromisoformat(
+                raw_expiry.replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            expiry = None
+    return Credentials(
+        token=data.get("token"), refresh_token=data.get("refresh_token"),
+        token_uri=data.get("token_uri")
+        or "https://oauth2.googleapis.com/token",
+        client_id=data.get("client_id"),
+        client_secret=data.get("client_secret"),
+        scopes=list(data.get("scopes") or _YT_SCOPES), expiry=expiry)
+
+
+def _youtube_client(creds=None):
     if _youtube_client_factory is not None:
         return _youtube_client_factory()
-    from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request as _GRequest
     from googleapiclient.discovery import build
-    folder = _youtube_console_dir()
-    token_path = os.path.join(folder, "token.json")
-    creds = Credentials.from_authorized_user_file(token_path, _YT_SCOPES)
-    if not creds.valid:
-        if creds.expired and creds.refresh_token:
-            creds.refresh(_GRequest())
-            fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-                         0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(creds.to_json())
-        else:
-            raise RuntimeError(
-                "YouTube sign-in has expired. Open Apps -> "
-                "youtube_ai_console and Connect / Verify YouTube "
-                "OAuth again, choosing your channel.")
+    if creds is None:
+        token_path = os.path.join(_youtube_auth_dir(), "token.json")
+        creds = _youtube_creds_from_token_data(
+            _youtube_read_json(token_path))
+        if not creds.valid:
+            if creds.expired and creds.refresh_token:
+                try:
+                    creds.refresh(_GRequest())
+                except Exception as e:
+                    raise _YoutubeAuthError(
+                        "Google refused to refresh the YouTube "
+                        "sign-in (the token may have been revoked or "
+                        "expired). Press 🔐 Sign in with Google in "
+                        "this form, then submit again. Nothing was "
+                        "uploaded.") from e
+                _youtube_write_secret(token_path, creds.to_json())
+            else:
+                raise _YoutubeAuthError(
+                    "YouTube sign-in has expired. Press 🔐 Sign in "
+                    "with Google in this form, choosing your "
+                    "channel. Nothing was uploaded.")
     return build("youtube", "v3", credentials=creds)
+
+
+def _youtube_my_channel_ids(client):
+    return [c.get("id") for c in client.channels().list(
+        part="id", mine=True).execute().get("items", [])]
+
+
+def _youtube_auth_status():
+    """Real sign-in check for the form: refresh + channel verify.
+
+    Returns a plain state the form renders; never credential values.
+    A verified channel is cached 5 minutes so reopening the form
+    does not burn quota; sign-in/upload failure clears the cache."""
+    state = _youtube_creds_state()
+    base = {"channel_id": YOUTUBE_CHANNEL_ID, "creds_state": state}
+    if state == "missing_client_secrets":
+        return {**base, "state": "missing_client_secrets",
+                "signed_in": False,
+                "message": "Google sign-in needs your OAuth client "
+                           "file first: upload client_secrets.json "
+                           "below (Google Cloud Console → YouTube "
+                           "Data API v3 → Credentials → OAuth "
+                           "client ID → Desktop app → download "
+                           "JSON), then press 🔐 Sign in with "
+                           "Google."}
+    if state == "libs_missing":
+        return {**base, "state": "libs_missing", "signed_in": False,
+                "message": "YouTube upload libraries are not in "
+                           "this image yet — pull and recreate so "
+                           "requirements install."}
+    if state != "ready" and _youtube_client_factory is None:
+        return {**base, "state": "needs_signin", "signed_in": False,
+                "message": "Not signed in to YouTube yet. Press "
+                           "🔐 Sign in with Google and choose your "
+                           "channel — your filled form stays as-is."}
+    if _youtube_client_factory is None and \
+            _YT_AUTH_VERIFIED["channel_id"] == YOUTUBE_CHANNEL_ID and \
+            time.time() - _YT_AUTH_VERIFIED["at"] < 300:
+        return {**base, "state": "signed_in", "signed_in": True,
+                "message": f"✅ Signed in — channel "
+                           f"{YOUTUBE_CHANNEL_ID} verified."}
+    try:
+        mine = _youtube_my_channel_ids(_youtube_client())
+    except _YoutubeAuthError as e:
+        _YT_AUTH_VERIFIED.update(at=0.0, channel_id="")
+        return {**base, "state": "needs_signin", "signed_in": False,
+                "message": str(e)}
+    except Exception as e:
+        log_console("YOUTUBE", _redact_secrets(
+            f"Sign-in status check failed: {e}"))
+        return {**base, "state": "error", "signed_in": False,
+                "message": "Could not check the YouTube sign-in: "
+                           + _redact_secrets(str(e))[:200]
+                           + " — press 🔐 Sign in with Google to "
+                             "sign in again."}
+    if YOUTUBE_CHANNEL_ID not in mine:
+        _YT_AUTH_VERIFIED.update(at=0.0, channel_id="")
+        return {**base, "state": "channel_mismatch",
+                "signed_in": False,
+                "message": "The signed-in Google account is not on "
+                           f"channel {YOUTUBE_CHANNEL_ID}. Press "
+                           "🔐 Sign in with Google again, choosing "
+                           "that channel. Nothing was uploaded."}
+    _YT_AUTH_VERIFIED.update(at=time.time(),
+                             channel_id=YOUTUBE_CHANNEL_ID)
+    return {**base, "state": "signed_in", "signed_in": True,
+            "message": f"✅ Signed in — channel "
+                       f"{YOUTUBE_CHANNEL_ID} verified."}
+
+
+def _youtube_oauth_start(request):
+    """Begin in-form Google sign-in: state nonce + PKCE, auth URL
+    for a new tab so the filled upload form is preserved.
+
+    Redirect: a Desktop-app OAuth client accepts any loopback port,
+    so Google returns to this origin's root (/?code&state), which
+    the index route hands to the callback. A Web-app client must
+    have <origin>/api/youtube/oauth/callback registered as an
+    authorized redirect URI. Either way the form also offers a
+    paste-back field for the redirect URL/code."""
+    import secrets as _secrets
+    import hashlib as _hashlib
+    from urllib.parse import urlencode as _urlencode
+    _youtube_migrate_auth_and_remove_console()
+    kind, cfg = _youtube_client_config(_youtube_read_json(
+        os.path.join(_youtube_auth_dir(), "client_secrets.json")))
+    if kind is None:
+        return None, _youtube_auth_status()
+    origin = str(request.base_url).rstrip("/")
+    redirect_uri = origin + ("/" if kind == "installed"
+                             else "/api/youtube/oauth/callback")
+    verifier = _secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(
+        _hashlib.sha256(verifier.encode()).digest()
+    ).rstrip(b"=").decode()
+    state = _secrets.token_urlsafe(32)
+    now = time.time()
+    with _YT_AUTH_LOCK:
+        for old in [s for s, p in _YT_AUTH_PENDING.items()
+                    if now - p["created"] > 600]:
+            _YT_AUTH_PENDING.pop(old, None)
+        _YT_AUTH_PENDING[state] = {
+            "verifier": verifier, "redirect_uri": redirect_uri,
+            "created": now}
+    params = {
+        "client_id": cfg["client_id"], "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": " ".join(_YT_SCOPES),
+        "access_type": "offline", "prompt": "consent",
+        "include_granted_scopes": "true", "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256"}
+    auth_uri = cfg.get("auth_uri") \
+        or "https://accounts.google.com/o/oauth2/auth"
+    return {"auth_url": auth_uri + "?" + _urlencode(params),
+            "state": state, "redirect_uri": redirect_uri,
+            "client_type": kind,
+            "message": "Google sign-in opened in a new tab — choose "
+                       f"channel {YOUTUBE_CHANNEL_ID}. This form "
+                       "keeps your title/description/hashtags and "
+                       "enables Upload once sign-in verifies."}, None
+
+
+def _youtube_exchange_code(code, pending, cfg):
+    if _youtube_token_exchange is not None:
+        return _youtube_token_exchange(code, pending, cfg)
+    import urllib.parse as _up
+    import urllib.request as _ur
+    body = _up.urlencode({
+        "code": code, "client_id": cfg["client_id"],
+        "client_secret": cfg["client_secret"],
+        "redirect_uri": pending["redirect_uri"],
+        "grant_type": "authorization_code",
+        "code_verifier": pending["verifier"]}).encode()
+    req = _ur.Request(
+        cfg.get("token_uri") or "https://oauth2.googleapis.com/token",
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with _ur.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _youtube_oauth_finish(code, state):
+    """Exchange + channel-verify + only then store token.json.
+
+    A wrong-channel sign-in writes nothing (the previous token is
+    untouched) and uploads nothing."""
+    with _YT_AUTH_LOCK:
+        pending = _YT_AUTH_PENDING.pop(state or "", None)
+    if not pending or time.time() - pending["created"] > 600:
+        return {"ok": False, "state": "needs_signin",
+                "message": "That sign-in link expired or was "
+                           "already used. Press 🔐 Sign in with "
+                           "Google in the upload form again."}
+    if not (code or "").strip():
+        return {"ok": False, "state": "needs_signin",
+                "message": "Google returned no sign-in code. "
+                           "Press 🔐 Sign in with Google again."}
+    kind, cfg = _youtube_client_config(_youtube_read_json(
+        os.path.join(_youtube_auth_dir(), "client_secrets.json")))
+    if kind is None:
+        return {"ok": False, "state": "missing_client_secrets",
+                "message": "client_secrets.json is missing — "
+                           "upload it in the form first."}
+    try:
+        tok = _youtube_exchange_code(code.strip(), pending, cfg)
+    except Exception as e:
+        log_console("YOUTUBE", _redact_secrets(
+            f"OAuth code exchange failed: {e}"))
+        return {"ok": False, "state": "needs_signin",
+                "message": "Google sign-in could not be completed "
+                           f"({_redact_secrets(str(e))[:160]}). "
+                           "Press 🔐 Sign in with Google again."}
+    if not tok.get("access_token"):
+        return {"ok": False, "state": "needs_signin",
+                "message": "Google returned no access token. "
+                           "Press 🔐 Sign in with Google again."}
+    scopes = str(tok.get("scope") or "").split() or list(_YT_SCOPES)
+    expiry = ""
+    if tok.get("expires_in"):
+        expiry = datetime.utcfromtimestamp(
+            time.time() + int(tok["expires_in"])).isoformat() + "Z"
+    data = {"token": tok["access_token"],
+            "refresh_token": tok.get("refresh_token") or "",
+            "token_uri": cfg.get("token_uri")
+            or "https://oauth2.googleapis.com/token",
+            "client_id": cfg["client_id"],
+            "client_secret": cfg["client_secret"],
+            "scopes": scopes, "expiry": expiry}
+    if not data["refresh_token"]:
+        # Re-consent without a new refresh token: keep the old one
+        # if it belongs to the same client.
+        old = _youtube_read_json(
+            os.path.join(_youtube_auth_dir(), "token.json"))
+        if old.get("client_id") == cfg["client_id"]:
+            data["refresh_token"] = old.get("refresh_token") or ""
+    try:
+        creds = _youtube_creds_from_token_data(data)
+        mine = _youtube_my_channel_ids(_youtube_client(creds))
+    except Exception as e:
+        log_console("YOUTUBE", _redact_secrets(
+            f"Channel verify after sign-in failed: {e}"))
+        return {"ok": False, "state": "error",
+                "message": "Signed in, but the channel could not "
+                           "be verified: "
+                           + _redact_secrets(str(e))[:160]
+                           + " Nothing was saved or uploaded."}
+    if YOUTUBE_CHANNEL_ID not in mine:
+        log_console("YOUTUBE",
+                    "Sign-in refused: account is not on channel "
+                    f"{YOUTUBE_CHANNEL_ID} (mine: {mine}); token "
+                    "not saved.")
+        return {"ok": False, "state": "channel_mismatch",
+                "message": "That Google account is not on channel "
+                           f"{YOUTUBE_CHANNEL_ID}, so the sign-in "
+                           "was not saved. Press 🔐 Sign in with "
+                           "Google again, choosing that channel."}
+    _youtube_write_secret(
+        os.path.join(_youtube_auth_dir(), "token.json"),
+        json.dumps(data))
+    _YT_AUTH_VERIFIED.update(at=time.time(),
+                             channel_id=YOUTUBE_CHANNEL_ID)
+    log_console("YOUTUBE",
+                f"Google sign-in completed in upload form; channel "
+                f"{YOUTUBE_CHANNEL_ID} verified.")
+    return {"ok": True, "state": "signed_in",
+            "message": f"✅ Signed in — channel "
+                       f"{YOUTUBE_CHANNEL_ID} verified."}
+
+
+def _youtube_oauth_callback_page(result):
+    ok = bool(result.get("ok"))
+    title = "✅ Signed in to YouTube" if ok else "⚠️ YouTube sign-in"
+    msg = html.escape(str(result.get("message") or ""))
+    return ("<!doctype html><html><head><meta charset='utf-8'>"
+            f"<title>{title}</title></head>"
+            "<body style='font-family:system-ui;padding:2rem'>"
+            f"<h2>{title}</h2><p>{msg}</p>"
+            "<p>Close this tab and return to the upload form — "
+            "your filled title/description/hashtags are still "
+            "there.</p>"
+            "<script>setTimeout(function(){try{window.close()}"
+            "catch(e){}},4000)</script></body></html>")
 
 
 def _youtube_insert(client, full_path, body):
@@ -11344,6 +11573,101 @@ def api_youtube_upload_info(video_path: str = ""):
             "video_path": rel_of(full),
             "creds_state": _youtube_creds_state(),
             **prefill}
+
+
+@app.get("/api/youtube/auth-status")
+def api_youtube_auth_status():
+    """In-form Google sign-in status (owner-gated): real refresh +
+    channel verification, plain state for the upload form."""
+    return _youtube_auth_status()
+
+
+@app.post("/api/youtube/auth/start")
+def api_youtube_auth_start(request: _Request):
+    """Begin in-form Google sign-in (owner-gated). Returns the auth
+    URL to open in a new tab; the filled form is preserved."""
+    started, status = _youtube_oauth_start(request)
+    if started is None:
+        return JSONResponse(
+            {"error": status["message"], **status}, status_code=409)
+    return started
+
+
+class YoutubeAuthCompleteReq(BaseModel):
+    code_or_url: str = ""
+    state: str = ""
+
+
+@app.post("/api/youtube/auth/complete")
+def api_youtube_auth_complete(req: YoutubeAuthCompleteReq):
+    """Paste-back completion (owner-gated): Hoang pastes the full
+    redirect URL (or just the code) when Google's redirect cannot
+    reach this server. State nonce still required and single-use."""
+    from urllib.parse import urlparse as _urlparse, parse_qs as _parse_qs
+    raw = (req.code_or_url or "").strip()
+    code, state = raw, (req.state or "").strip()
+    if "://" in raw or "code=" in raw:
+        qs = _parse_qs(_urlparse(raw).query or raw.split("?", 1)[-1])
+        code = (qs.get("code") or [""])[0]
+        state = state or (qs.get("state") or [""])[0]
+    result = _youtube_oauth_finish(code, state)
+    return JSONResponse(result, status_code=200 if result["ok"] else 409)
+
+
+@app.get("/api/youtube/oauth/callback")
+def api_youtube_oauth_callback(code: str = "", state: str = "",
+                               error: str = ""):
+    """Google redirect target for a Web-app OAuth client (register
+    <origin>/api/youtube/oauth/callback). Not owner-header gated --
+    the browser arrives from Google -- but the single-use state
+    nonce was minted by the owner-gated start endpoint."""
+    from fastapi.responses import HTMLResponse as _HTMLResponse
+    if error:
+        result = {"ok": False, "state": "needs_signin",
+                  "message": f"Google sign-in was not completed "
+                             f"({error}). Press 🔐 Sign in with "
+                             "Google in the upload form again."}
+    else:
+        result = _youtube_oauth_finish(code, state)
+    return _HTMLResponse(_youtube_oauth_callback_page(result),
+                         headers={"Cache-Control": "no-store"})
+
+
+class YoutubeClientSecretsReq(BaseModel):
+    content: str = ""
+
+
+@app.post("/api/youtube/client-secrets")
+def api_youtube_client_secrets(req: YoutubeClientSecretsReq):
+    """Save Hoang's OAuth client file from the upload form
+    (owner-gated, 0600, never echoed/logged)."""
+    _youtube_migrate_auth_and_remove_console()
+    try:
+        data = json.loads(req.content or "")
+    except Exception:
+        return JSONResponse(
+            {"error": "That file is not valid JSON. Download the "
+                      "OAuth client JSON from Google Cloud Console "
+                      "and upload it unchanged."}, status_code=400)
+    kind, _cfg = _youtube_client_config(data)
+    if kind is None:
+        return JSONResponse(
+            {"error": "That JSON has no OAuth client_id/"
+                      "client_secret. In Google Cloud Console: "
+                      "enable YouTube Data API v3 → Credentials → "
+                      "Create OAuth client ID → Desktop app → "
+                      "download JSON, then upload that file."},
+            status_code=400)
+    _youtube_write_secret(
+        os.path.join(_youtube_auth_dir(), "client_secrets.json"),
+        json.dumps(data))
+    _YT_AUTH_VERIFIED.update(at=0.0, channel_id="")
+    log_console("YOUTUBE",
+                f"OAuth client file saved from upload form "
+                f"({kind} client).")
+    return {"status": "saved", "client_type": kind,
+            "message": "✅ client_secrets.json saved. Now press "
+                       "🔐 Sign in with Google."}
 
 
 @app.post("/api/youtube/upload")
@@ -11397,22 +11721,21 @@ def api_youtube_upload(req: YoutubeUploadReq):
             "libs_missing": "YouTube upload libraries are not in this "
                             "image yet -- pull and recreate so "
                             "requirements install.",
-            "missing_client_secrets": "No client_secrets.json in "
-                "Apps -> youtube_ai_console yet. Add it there (see "
-                "that app's README), then Connect / Verify YouTube "
-                "OAuth.",
-            "missing_token": "Not signed in to YouTube yet. Open Apps "
-                "-> youtube_ai_console -> Connect / Verify YouTube "
-                "OAuth, choosing your channel.",
-            "token_unreadable": "The saved YouTube sign-in "
-                "(token.json in youtube_ai_console) could not be "
-                "read. Sign in again there.",
-            "token_missing_scopes": "The saved YouTube sign-in lacks "
-                "upload permission. Sign in again in "
-                "youtube_ai_console, approving upload access.",
+            "missing_client_secrets": "Google sign-in needs your "
+                "OAuth client file first: upload "
+                "client_secrets.json in this form, then press "
+                "🔐 Sign in with Google. Nothing was uploaded.",
+            "missing_token": "Not signed in to YouTube yet. Press "
+                "🔐 Sign in with Google in this form, choosing "
+                "your channel. Nothing was uploaded.",
+            "token_missing_scopes": "The saved YouTube sign-in "
+                "lacks upload permission. Press 🔐 Sign in with "
+                "Google in this form, approving upload access. "
+                "Nothing was uploaded.",
         }
         return JSONResponse({"error": msgs.get(state, state),
-                             "creds_state": state}, status_code=409)
+                             "creds_state": state,
+                             "needs_signin": True}, status_code=409)
     with _YT_UPLOAD_LOCKS_GUARD:
         lock = _YT_UPLOAD_LOCKS.setdefault(rel, threading.Lock())
     if not lock.acquire(blocking=False):
@@ -11431,8 +11754,12 @@ def api_youtube_upload(req: YoutubeUploadReq):
                  "already_uploaded": True}, status_code=409)
         try:
             client = _youtube_client()
-            mine = [c.get("id") for c in client.channels().list(
-                part="id", mine=True).execute().get("items", [])]
+            mine = _youtube_my_channel_ids(client)
+        except _YoutubeAuthError as e:
+            _YT_AUTH_VERIFIED.update(at=0.0, channel_id="")
+            return JSONResponse(
+                {"error": str(e), "needs_signin": True},
+                status_code=401)
         except Exception as e:
             log_console("YOUTUBE", _redact_secrets(
                 f"Upload sign-in/channel check failed: {e}"))
@@ -11447,10 +11774,12 @@ def api_youtube_upload(req: YoutubeUploadReq):
                         f"(mine: {mine}).")
             return JSONResponse(
                 {"error": "The signed-in Google account is not on "
-                          f"channel {YOUTUBE_CHANNEL_ID}. Sign in "
-                          "again in youtube_ai_console, choosing "
-                          "that channel. Nothing was uploaded.",
-                 "channel_mismatch": True}, status_code=403)
+                          f"channel {YOUTUBE_CHANNEL_ID}. Press "
+                          "🔐 Sign in with Google in this form "
+                          "again, choosing that channel. Nothing "
+                          "was uploaded.",
+                 "channel_mismatch": True,
+                 "needs_signin": True}, status_code=403)
         body = {"snippet": {"title": title,
                             "description": description,
                             "categoryId": category_id,

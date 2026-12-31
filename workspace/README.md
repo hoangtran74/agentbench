@@ -19,8 +19,8 @@ This directory is mounted into the app as `/app/workspace`
     fallback pages (inline scripts, sealed viewer frame), app-data in
     each `data/`; ZipVoice/Maya1 caches in `media_studio/models/`,
     runner scripts in `media_studio/tools/`.
-  - `apps/Mark-LVIII/`, `apps/youtube_ai_console/` — standalone and
-    encapsulated (own agents/tools/config/data inside the folder).
+  - `apps/Mark-LVIII/` — standalone and encapsulated (own
+    agents/tools/config/data inside the folder).
   Folder apps with files but no app record auto-register under their
   exact name (`_core` excluded).
 - `data/` — shared data only: chat/media sessions, generated

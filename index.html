@@ -1825,6 +1825,22 @@ input,select,textarea{max-width:100%}
                     <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubeUploadForm()" aria-label="Close YouTube upload form">✕</button>
                 </div>
                 <div class="yt-prompt-fields">
+                    <div class="yt-upload-field" id="ytUploadAuthPanel" style="border:1px solid var(--border,#ccc);border-radius:8px;padding:10px">
+                        <div id="ytUploadAuthStatus" role="status">Checking Google sign-in…</div>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                            <button type="button" class="secondary" id="ytUploadSignIn" onclick="signInYoutube()" style="display:none">🔐 Sign in with Google</button>
+                            <label class="secondary" id="ytUploadSecretsLabel" style="display:none;cursor:pointer;padding:6px 10px;border:1px solid var(--border,#ccc);border-radius:6px">📄 Upload client_secrets.json
+                                <input type="file" id="ytUploadSecretsFile" accept=".json,application/json" style="display:none" onchange="uploadYoutubeClientSecrets(this)"></label>
+                        </div>
+                        <details id="ytUploadPasteBack" style="display:none;margin-top:8px">
+                            <summary style="cursor:pointer;font-size:13px">Sign-in tab did not come back? Paste the redirect URL / code</summary>
+                            <div style="display:flex;gap:8px;margin-top:6px">
+                                <input id="ytUploadPasteCode" placeholder="Paste full redirect URL or code" style="flex:1">
+                                <button type="button" class="secondary" onclick="completeYoutubeSignIn()">Complete sign-in</button>
+                            </div>
+                            <div style="font-size:12px;opacity:.75;margin-top:4px">Desktop-app OAuth client: Google returns to http://localhost:8000/ automatically. Web-app client: register http://localhost:8000/api/youtube/oauth/callback as an authorized redirect URI in Google Cloud Console.</div>
+                        </details>
+                    </div>
                     <video class="yt-upload-video" id="ytUploadVideo" controls playsinline preload="metadata"></video>
                     <div class="yt-upload-field"><label for="ytUploadTitleInput">Title</label>
                         <input id="ytUploadTitleInput" maxlength="100"></div>
@@ -5339,7 +5355,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <button type="button" class="secondary" onclick="openYoutubeUploadForm('${escapeHtml(previewPath)}', '${escapeHtml(videoPath)}')">⬆ Upload again…</button>`;
             return `<button type="button" class="secondary" onclick="openYoutubeUploadForm('${escapeHtml(previewPath)}', '${escapeHtml(videoPath)}')">⬆ Upload to YouTube</button>`;
         }
-        let ytUploadState = {previewPath: '', videoPath: '', busy: false};
+        let ytUploadState = {previewPath: '', videoPath: '', busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null};
         function syncYoutubeUploadPrivacy(source) {
             // "Go public" checkbox is primary; the Privacy select
             // mirrors it so the two can never contradict. Unlisted
@@ -5362,13 +5378,160 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             return v === 'public' ? 'private' : v;
         }
         function closeYoutubeUploadForm() {
+            if (ytUploadState.authTimer) {
+                clearInterval(ytUploadState.authTimer);
+                ytUploadState.authTimer = null;
+            }
             const m = document.getElementById('ytUploadModal');
             if (m) m.classList.remove('open');
             const v = document.getElementById('ytUploadVideo');
             if (v) { try { v.pause(); } catch (e) {} }
         }
+        function youtubeOwnerHeaders(extra) {
+            const headers = Object.assign({}, extra || {});
+            try { const t = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : '';
+                  if (t) headers['X-AgentBench-Owner-Token'] = t; } catch (e) {}
+            return headers;
+        }
+        function renderYoutubeAuth(data) {
+            // In-form Google authentication: sign-in state drives
+            // the panel + whether Upload is enabled. Filled
+            // title/description/hashtags/privacy are never touched.
+            const panel = document.getElementById('ytUploadAuthStatus');
+            const signIn = document.getElementById('ytUploadSignIn');
+            const secrets = document.getElementById('ytUploadSecretsLabel');
+            const paste = document.getElementById('ytUploadPasteBack');
+            const submit = document.getElementById('ytUploadSubmit');
+            if (!panel) return;
+            ytUploadState.authState = data.state || '';
+            panel.innerHTML = (data.signed_in ? '' :
+                '<span class="error">⚠️ </span>') +
+                escapeHtml(data.message || '');
+            signIn.style.display = data.signed_in ? 'none' : '';
+            signIn.textContent = data.state === 'channel_mismatch'
+                ? '🔐 Sign in with Google again (choose your channel)'
+                : '🔐 Sign in with Google';
+            secrets.style.display =
+                data.state === 'missing_client_secrets' ? '' : 'none';
+            if (data.state === 'missing_client_secrets')
+                signIn.style.display = 'none';
+            paste.style.display = ytUploadState.pendingAuth &&
+                !data.signed_in ? '' : 'none';
+            if (!ytUploadState.busy)
+                submit.disabled = !data.signed_in;
+            if (data.signed_in && ytUploadState.authTimer) {
+                clearInterval(ytUploadState.authTimer);
+                ytUploadState.authTimer = null;
+                ytUploadState.pendingAuth = false;
+                paste.style.display = 'none';
+            }
+        }
+        async function checkYoutubeAuth() {
+            try {
+                const res = await fetch('/api/youtube/auth-status',
+                    {headers: youtubeOwnerHeaders()});
+                const data = await res.json();
+                if (!res.ok || data.error) throw new Error(
+                    data.error || ('HTTP ' + res.status));
+                renderYoutubeAuth(data);
+                return data;
+            } catch (e) {
+                renderYoutubeAuth({state: 'error', signed_in: false,
+                    message: 'Could not check Google sign-in: ' +
+                        e.message});
+                return null;
+            }
+        }
+        async function signInYoutube() {
+            const panel = document.getElementById('ytUploadAuthStatus');
+            try {
+                const res = await fetch('/api/youtube/auth/start', {
+                    method: 'POST',
+                    headers: youtubeOwnerHeaders(
+                        {'Content-Type': 'application/json'}),
+                    body: '{}'});
+                const data = await res.json();
+                if (!res.ok || data.error) {
+                    if (data.state) renderYoutubeAuth(data);
+                    throw new Error(data.error || ('HTTP ' + res.status));
+                }
+                ytUploadState.pendingAuth = true;
+                ytUploadState.pendingState = data.state || '';
+                window.open(data.auth_url, '_blank', 'noopener');
+                panel.textContent = data.message ||
+                    'Google sign-in opened in a new tab…';
+                document.getElementById('ytUploadPasteBack')
+                    .style.display = '';
+                if (ytUploadState.authTimer)
+                    clearInterval(ytUploadState.authTimer);
+                let tries = 0;
+                ytUploadState.authTimer = setInterval(async () => {
+                    tries += 1;
+                    const status = await checkYoutubeAuth();
+                    if ((status && status.signed_in) || tries > 150) {
+                        clearInterval(ytUploadState.authTimer);
+                        ytUploadState.authTimer = null;
+                    }
+                }, 2000);
+            } catch (e) {
+                panel.innerHTML = '<span class="error">⚠️ ' +
+                    escapeHtml(e.message) + '</span>';
+            }
+        }
+        async function completeYoutubeSignIn() {
+            const panel = document.getElementById('ytUploadAuthStatus');
+            const raw = document.getElementById('ytUploadPasteCode')
+                .value.trim();
+            if (!raw) return;
+            try {
+                const res = await fetch('/api/youtube/auth/complete', {
+                    method: 'POST',
+                    headers: youtubeOwnerHeaders(
+                        {'Content-Type': 'application/json'}),
+                    body: JSON.stringify({code_or_url: raw,
+                        state: ytUploadState.pendingState || ''})});
+                const data = await res.json();
+                if (!res.ok || !data.ok) throw new Error(
+                    data.message || data.error ||
+                    ('HTTP ' + res.status));
+                document.getElementById('ytUploadPasteCode').value = '';
+                await checkYoutubeAuth();
+            } catch (e) {
+                panel.innerHTML = '<span class="error">⚠️ ' +
+                    escapeHtml(e.message) + '</span>';
+            }
+        }
+        async function uploadYoutubeClientSecrets(input) {
+            const panel = document.getElementById('ytUploadAuthStatus');
+            const file = input.files && input.files[0];
+            if (!file) return;
+            try {
+                const content = await file.text();
+                const res = await fetch('/api/youtube/client-secrets', {
+                    method: 'POST',
+                    headers: youtubeOwnerHeaders(
+                        {'Content-Type': 'application/json'}),
+                    body: JSON.stringify({content})});
+                const data = await res.json();
+                if (!res.ok || data.error) throw new Error(
+                    data.error || ('HTTP ' + res.status));
+                panel.textContent = data.message || 'Saved.';
+                await checkYoutubeAuth();
+            } catch (e) {
+                panel.innerHTML = '<span class="error">⚠️ ' +
+                    escapeHtml(e.message) + '</span>';
+            } finally {
+                input.value = '';
+            }
+        }
         async function openYoutubeUploadForm(previewPath, videoPath) {
-            ytUploadState = {previewPath, videoPath, busy: false};
+            if (ytUploadState.authTimer) clearInterval(ytUploadState.authTimer);
+            ytUploadState = {previewPath, videoPath, busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null};
+            document.getElementById('ytUploadAuthStatus').textContent =
+                'Checking Google sign-in…';
+            document.getElementById('ytUploadSignIn').style.display = 'none';
+            document.getElementById('ytUploadSecretsLabel').style.display = 'none';
+            document.getElementById('ytUploadPasteBack').style.display = 'none';
             const modal = document.getElementById('ytUploadModal');
             const status = document.getElementById('ytUploadStatus');
             const submit = document.getElementById('ytUploadSubmit');
@@ -5397,28 +5560,23 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 document.getElementById('ytUploadTags').value =
                     (data.hashtags || []).map(t => t.replace(/^#/, ''))
                         .join(', ');
-                const setup = {
-                    missing_client_secrets: 'Setup needed: add client_secrets.json in Apps → youtube_ai_console (see its README), then Connect / Verify YouTube OAuth there.',
-                    missing_token: 'Setup needed: open Apps → youtube_ai_console → Connect / Verify YouTube OAuth, choosing your channel.',
-                    token_missing_scopes: 'Setup needed: sign in again in youtube_ai_console, approving upload permission.',
-                    token_unreadable: 'Setup needed: saved YouTube sign-in could not be read — sign in again in youtube_ai_console.',
-                    libs_missing: 'Setup needed: pull and recreate so the YouTube upload libraries install.'
-                }[data.creds_state];
-                if (data.youtube_upload && data.youtube_upload.video_id) {
+                const already = data.youtube_upload &&
+                    data.youtube_upload.video_id;
+                if (already) {
                     status.innerHTML = 'Already uploaded: <a href="' +
                         escapeHtml(data.youtube_upload.url || '') +
                         '" target="_blank" rel="noopener">' +
                         escapeHtml(data.youtube_upload.url || '') +
                         '</a> — uploading again asks first.';
-                    submit.disabled = false;
-                } else if (setup) {
-                    status.innerHTML = '<span class="error">' +
-                        escapeHtml(setup) + '</span>';
-                    submit.disabled = true;
                 } else {
-                    status.textContent = 'Ready — hashtags auto-filled in the description. Uploads Private unless you tick 🌐 Go public.';
-                    submit.disabled = false;
+                    status.textContent = 'Hashtags auto-filled in ' +
+                        'the description. Uploads Private unless ' +
+                        'you tick 🌐 Go public.';
                 }
+                // Google authentication first, in this form:
+                // Upload stays disabled until sign-in + channel
+                // verification pass. Filled fields are preserved.
+                await checkYoutubeAuth();
             } catch (e) {
                 status.innerHTML = '<span class="error">' +
                     escapeHtml(e.message) + '</span>';
@@ -5465,8 +5623,16 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     status.textContent = 'Upload cancelled — already on YouTube.';
                     return;
                 }
-                if (!res.ok || data.error)
+                if (!res.ok || data.error) {
+                    if (data.needs_signin) {
+                        status.innerHTML = '<span class="error">⚠️ ' +
+                            escapeHtml(data.error) + '</span>';
+                        ytUploadState.busy = false;
+                        await checkYoutubeAuth();
+                        return;
+                    }
                     throw new Error(data.error || ('HTTP ' + res.status));
+                }
                 const meta = clipMetaFor(ytUploadState.previewPath) || {};
                 meta.youtube_upload = {video_id: data.video_id,
                     url: data.url, privacy: data.privacy};

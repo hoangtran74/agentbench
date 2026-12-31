@@ -124,10 +124,11 @@ apps/<project>/
   built-in capability fallbacks; app-data in each `data/`, local
   ZipVoice/Maya1 model caches in `media_studio/models/zipvoice|maya1`,
   runner scripts in `media_studio/tools/`.
-- **`apps/Mark-LVIII/` / `apps/youtube_ai_console/`** — standalone,
-  encapsulated: Mark's internal `agents/ tools/ memory/ config/`
-  are never merged into Agent Bench registries; YouTube keeps its
-  config/queue/drafts in its folder. Both carry a `manifest.json`.
+- **`apps/Mark-LVIII/`** — standalone, encapsulated: Mark's
+  internal `agents/ tools/ memory/ config/` are never merged into
+  Agent Bench registries. It carries a `manifest.json`. (The
+  `youtube_ai_console` app was deleted 2026-12-31; YouTube upload
+  sign-in now happens in the draft upload form itself.)
 - **`data/`** — shared data only: chat/media sessions, generated
   images/videos/audio, voice profiles, uploads, notes.
 - **Legacy `agents/ tools/ models/ packages/ data/<app>/`** were
@@ -607,7 +608,7 @@ owner header.
 
 View/Run audits the app's top-level Python imports against
 `requirements.txt` before starting. A distribution the app imports but
-never listed (e.g. `plotly` in youtube_ai_console) is appended to
+never listed is appended to
 `requirements.txt` and installed into the app environment on that Run,
 instead of the app dying on `ModuleNotFoundError`. A matching
 requirements hash stamp no longer skips pip when packages are actually
@@ -618,18 +619,6 @@ pywin32") are skipped on Linux — logged in the install output, filtered
 into a generated `.agentbench-requirements.filtered.txt` copy, with the
 app's own `requirements.txt` unchanged — and do not count as missing on
 later Runs.
-
-## youtube_ai_console file layout
-
-The bundled YouTube console seeds the same layout as a local checkout:
-`drafts/`, `config.json` (empty keys), `queue.json`, `runs.json`,
-`README.md`, `run.ps1`, and a `bg.jpg` placeholder, plus empty
-`client_secrets.json` / `token.json` placeholders with instructions.
-Existing files are never overwritten, real OAuth values are never seeded
-or committed, and the console renders without them (they are only needed
-to connect/upload). `.venv` is not seeded — Agent Bench manages the app
-environment. A partial/corrupt `config.json`/`queue.json` no longer
-blanks the page: defaults are merged and the tabs still render.
 
 ## Interrupted pip installs resume automatically
 
@@ -887,11 +876,23 @@ Unlisted still pickable from the select — plus category, tags and a
 made-for-kids declaration). Nothing uploads until **⬆ Upload to
 YouTube** is pressed in that form (owner token required); the
 signed-in account is verified to be on that channel first, and a
-mismatch uploads nothing. Sign-in reuses your own
-`apps/youtube_ai_console/` OAuth files (`client_secrets.json` +
-`token.json` from Connect / Verify YouTube OAuth there) — if they
-are missing or expired the form says so plainly instead of faking
-success. A successful upload records the video id/link on the clip,
+mismatch uploads nothing. Google authentication happens in the
+form itself: it checks sign-in status on open, and if the token is
+missing/expired/revoked it shows **🔐 Sign in with Google** there
+(new tab; the filled title/description/hashtags/privacy stay
+as-is, Upload enables once the channel verifies). Auth files live
+server-side in `.agentbench/youtube/` beside the Engine config
+(gitignored, 0600, never shown/logged/committed); if
+`client_secrets.json` is missing the form offers an upload for it
+(Google Cloud Console → YouTube Data API v3 → Credentials → OAuth
+client ID → Desktop app → download JSON). A Desktop-app client
+returns sign-in to `http://localhost:8000/` automatically; a
+Web-app client needs `http://localhost:8000/api/youtube/oauth/callback`
+registered as an authorized redirect URI, and the form also has a
+paste-back field for the redirect URL/code. On first start after
+this update, a leftover `apps/youtube_ai_console/` folder has its
+real `client_secrets.json`/`token.json` migrated into
+`.agentbench/youtube/` and is then deleted. A successful upload records the video id/link on the clip,
 and uploading the same draft again asks first. This is scoped to
 generated YouTube Shorts drafts; the Files → Videos upload section
 removed earlier stays removed.

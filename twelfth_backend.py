@@ -3871,8 +3871,8 @@ def register_twelfth(app, ctx):
                     "setup_initialized_from_env":
                         setup["setup_initialized_from_env"]}
         used = {i.get("port") for i in running_apps.values() if i.get("port")}
-        # Declared port first (e.g. youtube_ai_console main.py defaults
-        # PORT to 8000): honour it when free, else next free assigned.
+        # Declared port first (e.g. a main.py defaulting PORT to 8000):
+        # honour it when free, else next free assigned.
         declared = None
         try:
             _main = Path(folder, "main.py").read_text(encoding="utf-8", errors="ignore")
