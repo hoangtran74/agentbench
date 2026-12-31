@@ -2364,40 +2364,108 @@ NEWS_FEEDS = [
     ("Google News", "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en"),
     ("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
     ("NPR", "https://feeds.npr.org/1001/rss.xml"),
+    ("The Guardian", "https://www.theguardian.com/world/rss"),
+    ("Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
 ]
+# Category feeds: a second, independent publisher for category asks, so
+# "tech news" is not hostage to one search endpoint.
+_NEWS_CATEGORY_FEEDS = {
+    "technology": [("BBC Technology", "https://feeds.bbci.co.uk/news/technology/rss.xml"),
+                   ("NPR Technology", "https://feeds.npr.org/1019/rss.xml")],
+    "world": [("BBC World", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+              ("NPR World", "https://feeds.npr.org/1004/rss.xml")],
+    "business": [("BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml")],
+    "finance": [("BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml")],
+    "sports": [("BBC Sport", "https://feeds.bbci.co.uk/sport/rss.xml")],
+    "science": [("BBC Science", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml")],
+    "health": [("BBC Health", "https://feeds.bbci.co.uk/news/health/rss.xml")],
+    "politics": [("BBC Politics", "https://feeds.bbci.co.uk/news/politics/rss.xml")],
+    "entertainment": [("BBC Entertainment", "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml")],
+}
+_NEWS_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36")
+_NEWS_CACHE = {}  # topic-key -> {"at": iso, "items": [...]}
 
 
-def _live_http_get(url: str, timeout: float = 8.0):
+def _live_http_get(url: str, timeout: float = 10.0):
     """GET a public URL for live news / URL fetches.
 
-    The proxy is passed explicitly (with the runtime CA bundle when one is
-    configured) instead of relying on httpx's environment parsing: some
-    runtimes set NO_PROXY entries (e.g. "[::1]") that httpx mis-parses as a
-    URL ("Invalid port: ':1]'"), which broke every live fetch. With no
-    proxy configured this is a plain verified request, exactly as before.
+    Robust to the two environment traps that killed every fetch on
+    localhost: a proxy variable copied from the host (e.g. a
+    127.0.0.1 proxy that does not exist inside Docker) and an
+    SSL_CERT_FILE pointing at a host path that is not in the
+    container. A missing CA file is ignored, and if the configured
+    proxy fails the request is retried direct once. Browser-like
+    headers: several news endpoints 403/empty-answer a bare
+    library User-Agent.
     """
     proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or \
         os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY")
-    verify = os.environ.get("SSL_CERT_FILE") or True
-    return httpx.get(url, timeout=timeout, headers={"User-Agent": "AgentBench/1.0"},
-                     follow_redirects=True, trust_env=False,
-                     proxy=proxy or None, verify=verify)
+    ca = (os.environ.get("SSL_CERT_FILE") or "").strip()
+    verify = ca if ca and os.path.isfile(ca) else True
+    headers = {"User-Agent": _NEWS_UA,
+               "Accept": "application/rss+xml, application/atom+xml, "
+                         "application/xml, text/xml, */*;q=0.8",
+               "Accept-Language": "en-US,en;q=0.9"}
+    try:
+        return httpx.get(url, timeout=timeout, headers=headers,
+                         follow_redirects=True, trust_env=False,
+                         proxy=proxy or None, verify=verify)
+    except Exception:
+        if not proxy:
+            raise
+        # Configured proxy unreachable (common: host proxy copied into
+        # Docker via .env) -- one direct attempt before giving up.
+        return httpx.get(url, timeout=timeout, headers=headers,
+                         follow_redirects=True, trust_env=False,
+                         proxy=None, verify=verify)
+
+
+def _rss_local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
 
 
 def _parse_rss(xml_text: str, source: str, limit: int = 10) -> list:
+    """Parse RSS <item> and Atom <entry> feeds, namespaced or not.
+
+    Tolerates a BOM, leading junk before the XML declaration, and
+    trailing junk after </rss>/</feed> (Bing sometimes appends an
+    HTML page), all of which made ElementTree return zero items.
+    """
     items = []
+    text = (xml_text or "").lstrip("\ufeff \t\r\n")
+    start = text.find("<?xml")
+    if start < 0:
+        start = min([i for i in (text.find("<rss"), text.find("<feed"))
+                     if i >= 0], default=-1)
+    if start > 0:
+        text = text[start:]
+    for closer in ("</rss>", "</feed>"):
+        end = text.rfind(closer)
+        if end >= 0:
+            text = text[:end + len(closer)]
+            break
     try:
-        root = ET.fromstring(xml_text)
+        root = ET.fromstring(text)
     except Exception:
         return items
-    for item in root.iter("item"):
-        title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        pub = (item.findtext("pubDate") or "").strip()
-        desc = (item.findtext("description") or "").strip()
+    for node in root.iter():
+        if _rss_local(node.tag) not in ("item", "entry"):
+            continue
+        fields = {}
+        for child in node:
+            name = _rss_local(child.tag)
+            if name == "link" and not (child.text or "").strip():
+                fields[name] = (child.get("href") or "").strip()
+            elif name not in fields:
+                fields[name] = (child.text or "").strip()
+        title = fields.get("title", "")
+        link = fields.get("link", "")
+        pub = fields.get("pubdate") or fields.get("published") or \
+            fields.get("updated") or fields.get("date") or ""
+        desc = fields.get("description") or fields.get("summary") or ""
         if desc:
-            # RSS descriptions are often HTML (Google News wraps a
-            # link list); keep only readable summary text.
             desc = html.unescape(re.sub(r"<[^>]+>", " ", desc))
             desc = re.sub(r"\s+", " ", desc).strip()
             if desc.lower() in title.lower() or len(desc) < 25:
@@ -2405,8 +2473,6 @@ def _parse_rss(xml_text: str, source: str, limit: int = 10) -> list:
             elif len(desc) > 220:
                 desc = desc[:217].rstrip() + "…"
         if title and link:
-            # Google News titles carry a " - Publisher" suffix; keep it --
-            # it names the source, and the link is the exact article URL.
             items.append({"title": title, "link": link, "source": source,
                           "published": pub, "summary": desc})
         if len(items) >= limit:
@@ -2414,27 +2480,202 @@ def _parse_rss(xml_text: str, source: str, limit: int = 10) -> list:
     return items
 
 
-def fetch_live_news(topic: str = "", limit: int = 10) -> dict:
-    """Fetch live headlines. topic='' -> top stories from all feeds;
-    topic set -> Google News search RSS for that topic."""
-    items, errors = [], []
-    urls = []
-    if (topic or "").strip():
-        q = httpx.QueryParams({"q": topic.strip(), "hl": "en-US", "gl": "US", "ceid": "US:en"})
-        urls = [("Google News", f"https://news.google.com/rss/search?{q}")]
-    else:
-        urls = list(NEWS_FEEDS)
-    for source, url in urls:
-        try:
-            r = _live_http_get(url, timeout=8.0)
-            r.raise_for_status()
-            items.extend(_parse_rss(r.text, source, limit=limit))
-        except Exception as e:
-            errors.append(f"{source}: {e}")
-        if len(items) >= limit:
-            break
-    return {"items": items[:limit], "errors": errors}
+def _news_cache_path():
+    return os.path.join(
+        _derive_dir("AGENTBENCH_STATE_DIR", ".agentbench"),
+        "news_cache.json")
 
+
+def _news_cache_load():
+    if _NEWS_CACHE:
+        return _NEWS_CACHE
+    try:
+        with open(_news_cache_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            _NEWS_CACHE.update(data)
+    except Exception:
+        pass
+    return _NEWS_CACHE
+
+
+def _news_cache_save(key, items):
+    _news_cache_load()[key] = {
+        "at": datetime.now().isoformat(timespec="seconds"),
+        "items": items}
+    try:
+        os.makedirs(os.path.dirname(_news_cache_path()), exist_ok=True)
+        with open(_news_cache_path(), "w", encoding="utf-8") as f:
+            json.dump(_NEWS_CACHE, f)
+    except Exception:
+        pass  # cache is best-effort; live results already returned
+
+
+def _fetch_feed(source, url, limit):
+    """One feed, retried once on transient failure. Returns
+    (items, error-or-None); error names status/size/content-type so
+    Console shows WHY a source returned nothing."""
+    last = ""
+    for attempt in range(2):
+        try:
+            r = _live_http_get(url, timeout=10.0)
+            if r.status_code >= 400:
+                last = (f"{source}: HTTP {r.status_code}, "
+                        f"{len(r.content)} bytes, "
+                        f"{r.headers.get('content-type', '?')}")
+                if r.status_code in (429, 500, 502, 503, 504) \
+                        and attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                return [], last
+            items = _parse_rss(r.text, source, limit=limit)
+            if items:
+                return items, None
+            last = (f"{source}: HTTP {r.status_code}, "
+                    f"{len(r.content)} bytes, "
+                    f"{r.headers.get('content-type', '?')}, 0 items parsed")
+            return [], last
+        except Exception as e:
+            last = f"{source}: {type(e).__name__}: {e}"
+            if attempt == 0:
+                time.sleep(0.8)
+    return [], last
+
+
+def _fetch_ddgs_news(query, limit):
+    """DuckDuckGo news search as an independent source."""
+    try:
+        results = DDGS().news(query, max_results=limit) or []
+    except Exception as e:
+        return [], f"DuckDuckGo News: {type(e).__name__}: {e}"
+    items = []
+    for r in results:
+        title = str(r.get("title") or "").strip()
+        link = str(r.get("url") or "").strip()
+        if title and link:
+            items.append({"title": title, "link": link,
+                          "source": str(r.get("source") or "DuckDuckGo News"),
+                          "published": str(r.get("date") or ""),
+                          "summary": str(r.get("body") or "")[:220]})
+    if items:
+        return items, None
+    return [], "DuckDuckGo News: 0 results"
+
+
+def fetch_live_news(topic: str = "", limit: int = 10) -> dict:
+    """Fetch live headlines from several independent sources.
+
+    Topic asks previously depended on ONE Google News search RSS
+    request: if that single fetch was blocked, rate-limited or
+    unparsable, the reply was "didn't return results" even though
+    other publishers were reachable. Now: Google search, Bing
+    search, category publisher feeds, DuckDuckGo news, then (for a
+    topic, labelled) top headlines; top-stories asks walk Google,
+    BBC, NPR, Guardian, Al Jazeera, DuckDuckGo. Sources are tried
+    until enough headlines are collected, deduped by title/link.
+    If every live source fails, the last good fetch for that topic
+    is returned labelled stale -- never invented headlines.
+    """
+    topic = (topic or "").strip()
+    limit = max(1, int(limit or 10))
+    want = min(limit, 5)  # keep trying sources until at least this many
+    plan = []  # (kind, source, url-or-query)
+    if topic:
+        q = httpx.QueryParams({"q": topic, "hl": "en-US", "gl": "US",
+                               "ceid": "US:en"})
+        plan.append(("rss", "Google News",
+                     f"https://news.google.com/rss/search?{q}"))
+        bq = httpx.QueryParams({"q": topic, "format": "rss"})
+        plan.append(("rss", "Bing News",
+                     f"https://www.bing.com/news/search?{bq}"))
+        for src, url in _NEWS_CATEGORY_FEEDS.get(topic.lower(), []):
+            plan.append(("rss", src, url))
+        plan.append(("ddgs", "DuckDuckGo News", f"{topic} news"))
+    else:
+        for src, url in NEWS_FEEDS:
+            plan.append(("rss", src, url))
+        plan.append(("ddgs", "DuckDuckGo News", "top headlines today"))
+    items, errors, seen = [], [], set()
+
+    def _add(new_items):
+        for it in new_items:
+            key = re.sub(r"\W+", " ", it["title"].lower()).strip()
+            if key and key not in seen:
+                seen.add(key)
+                items.append(it)
+
+    for kind, source, target in plan:
+        if len(items) >= limit or (items and len(items) >= want
+                                   and source != plan[0][1]):
+            # Enough from earlier sources; still record nothing.
+            if len(items) >= want:
+                break
+        if kind == "ddgs":
+            got, err = _fetch_ddgs_news(target, limit)
+        else:
+            got, err = _fetch_feed(source, target, limit)
+        if got:
+            _add(got)
+        if err:
+            errors.append(err)
+    fallback = False
+    broadened = ""
+    if topic and not items:
+        # Empty feed retries a broadened topic: drop qualifiers to
+        # the first few content words ("Iran oil prices markets
+        # reacting" -> "Iran oil prices").
+        words = [w for w in re.findall(r"[A-Za-z0-9]+", topic)
+                 if w.lower() not in ("the", "and", "about", "regarding",
+                                      "situation", "latest", "today")]
+        broadened = " ".join(words[:3])
+        if broadened and broadened.lower() != topic.lower():
+            # Direct source walk for the broadened topic (no recursion
+            # into another broaden/fallback round).
+            bq = httpx.QueryParams({"q": broadened, "hl": "en-US",
+                                    "gl": "US", "ceid": "US:en"})
+            for kind, source, target in [
+                    ("rss", "Google News",
+                     f"https://news.google.com/rss/search?{bq}"),
+                    ("ddgs", "DuckDuckGo News", f"{broadened} news")]:
+                got, err = (_fetch_ddgs_news(target, limit)
+                            if kind == "ddgs"
+                            else _fetch_feed(source, target, limit))
+                if got:
+                    _add(got)
+                if err:
+                    errors.append(err)
+                if len(items) >= want:
+                    break
+            if items:
+                _news_cache_save(topic.lower(), items[:limit])
+                return {"items": items[:limit], "errors": errors,
+                        "stale": False, "fallback": False,
+                        "broadened": broadened, "cached_at": ""}
+    if topic and not items:
+        # Labelled last resort: general top headlines beat an empty
+        # error, but the caller must say they are not topic results.
+        top = fetch_live_news(topic="", limit=limit)
+        if top["items"]:
+            items, fallback = top["items"], True
+            errors.extend(top["errors"])
+            if top.get("stale"):
+                return {"items": items[:limit], "errors": errors,
+                        "stale": True, "fallback": True,
+                        "cached_at": top.get("cached_at", "")}
+    if items and not fallback:
+        _news_cache_save(topic.lower() or "__top__", items[:limit])
+        return {"items": items[:limit], "errors": errors,
+                "stale": False, "fallback": False, "cached_at": ""}
+    if fallback:
+        return {"items": items[:limit], "errors": errors,
+                "stale": False, "fallback": True, "cached_at": ""}
+    cached = _news_cache_load().get(topic.lower() or "__top__") or {}
+    if cached.get("items"):
+        return {"items": cached["items"][:limit], "errors": errors,
+                "stale": True, "fallback": False,
+                "cached_at": cached.get("at", "")}
+    return {"items": [], "errors": errors, "stale": False,
+            "fallback": False, "cached_at": ""}
 
 def fetch_url_text(url: str) -> dict:
     """Fetch a pasted public URL and return its title + readable text.
@@ -2472,9 +2713,17 @@ def fetch_url_text(url: str) -> dict:
 # Director-type requests (checked by the caller first) never fetch.
 HEADLINE_RE = re.compile(
     r"\b(news|headlines?|top\s+stories|current\s+events|breaking)\b"
-    r"|\bwhat(?:'s|\s+is)\s+happening\b"
+    r"|\bwhat(?:'s|\s+is)\s+(?:happening|new|going\s+on)\b"
     r"|\bwhat\s+happened\s+(today|in|at|around)\b"
-    r"|\blatest\s+(updates?|developments?)\s+(on|in|about)\b", re.I)
+    r"|\blatest\s+(updates?|developments?|on)\b"
+    r"|\bcurrent\s+(situation|developments?)\b"
+    r"|\bany\s+(updates?|news)\s+(on|about|from|in)\b", re.I)
+# Story follow-ups grounded on the session's last news ask.
+_NEWS_FOLLOWUP_RE = re.compile(
+    r"^\s*(tell\s+me\s+more|more\s+(details?|info|about\s+(it|that|this))|"
+    r"what\s+about\b.+|and\s+then\b.*|why\b.*|how\s+so\b.*|"
+    r"go\s+on\b.*|continue\b.*|expand\s+on\b.+|"
+    r"what\s+does\s+(that|this|it)\s+mean\b.*)\??\s*$", re.I)
 _NEWS_DEFINITION_RE = re.compile(
     r"^\s*(what\s+(is|does)|define|meaning\s+of|explain)\b[^.]{0,40}"
     r"\b(news|headlines?)\b\s*(mean)?\s*\??\s*$", re.I)
@@ -2506,6 +2755,26 @@ def _news_topic_from_message(message: str) -> str:
     "Vietnam"; "top stories" / "today's news" -> "".
     """
     text = re.sub(r"\s+", " ", (message or "").strip()).strip("?.! ")
+    # Long current-facts asks: "what is the latest on Iran and oil
+    # prices, and how are markets reacting today?" -> "Iran and oil
+    # prices"; "current situation in Iran regarding oil" -> "Iran oil".
+    m = re.search(r"\blatest\s+(?:updates?\s+|developments?\s+)?"
+                  r"(?:on|about|regarding)\s+([^,;]+)", text, re.I) or \
+        re.search(r"\bany\s+(?:updates?|news)\s+(?:on|about)\s+([^,;]+)",
+                  text, re.I)
+    if m:
+        return _clean_news_topic(re.sub(
+            r"\s+(today|now|please)$", "", m.group(1), flags=re.I))
+    m = re.search(r"\bcurrent\s+(?:situation|developments?)\s+in\s+"
+                  r"([^,;]+?)(?:\s+(?:regarding|about|on)\s+([^,;]+))?$",
+                  text, re.I)
+    if m:
+        return _clean_news_topic(m.group(1) + (" " + m.group(2)
+                                               if m.group(2) else ""))
+    m = re.search(r"\bwhat(?:'s|\s+is)\s+new\s+(?:in|with|about|on)\s+"
+                  r"([^,;]+)", text, re.I)
+    if m:
+        return _clean_news_topic(m.group(1))
     # "what's happening in/at/around <place>" / "what happened in <place>"
     m = re.search(r"\bwhat(?:'s|\s+is)\s+happening\s+(?:in|at|around)\s+(.+)$",
                   text, re.I) or re.search(
@@ -2539,21 +2808,49 @@ def _news_topic_from_message(message: str) -> str:
     return ""
 
 
-def live_news_request(media_mode: str, message: str):
+def _last_news_topic(session_messages):
+    """Topic of the session's last news ask, or None.
+
+    Grounded on the stored news_topic metadata, a 📰 headline
+    reply, or a previous user news ask -- so "tell me more" after
+    a story fetches more on that story instead of falling through
+    to the model with no live results."""
+    for m in reversed(session_messages or []):
+        if m.get("role") == "assistant" and (
+                m.get("news_topic") is not None
+                or m.get("route_reason") == "Live headlines from RSS feeds."
+                or str(m.get("content") or "").startswith("**📰")):
+            return m.get("news_topic") or ""
+        if m.get("role") == "user":
+            topic = live_news_request("auto", m.get("content") or "")
+            if topic is not None:
+                return topic
+            return None
+    return None
+
+
+def live_news_request(media_mode: str, message: str,
+                      session_messages=None):
     """RSS live-news gate for Chat.
 
     Returns None when the turn must not fetch RSS, else the topic to
     pass to fetch_live_news ('' = top stories). Only the Chat
     Auto-detect / General pills qualify; image/video/audio/story and
     director turns (caller-checked) never trigger a headline fetch.
-    """
+    Longer current-facts questions and story follow-ups grounded on
+    the session's last news ask fetch first too -- previously they
+    fell through to the model, which answered with a canned
+    "live web fetch didn't return results" sentence despite no
+    fetch having run."""
     if (media_mode or "auto").strip().lower() not in ("auto", "general", ""):
         return None
     if _NEWS_DEFINITION_RE.match(message or ""):
         return None
-    if not HEADLINE_RE.search(message or ""):
-        return None
-    return _news_topic_from_message(message)
+    if HEADLINE_RE.search(message or ""):
+        return _news_topic_from_message(message)
+    if session_messages and _NEWS_FOLLOWUP_RE.match(message or ""):
+        return _last_news_topic(session_messages)
+    return None
 
 URL_RE = re.compile(r"https?://\S+")
 
@@ -3813,7 +4110,9 @@ refresh_agents()
 # AUTO-ROUTING + FLOW DASHBOARD (Director & Chat, ported from the preview)
 # ---------------------------------------------------------------------------
 ROUTE_NEWS_RE = re.compile(
-    r"\b(news|headlines?|breaking|current events|today'?s news|latest (news|updates))\b", re.I)
+    r"\b(news|headlines?|breaking|current events|today'?s news|"
+    r"latest (news|updates|developments|on)|what'?s (new|happening|going on)|"
+    r"current (situation|developments))\b", re.I)
 ROUTE_CODE_RE = re.compile(
     r"\b(python|code|function|debug|script|program|bug|refactor|implement|api|sql|"
     r"javascript|typescript|html|css|write (a |an )?\w* (function|class|program))\b", re.I)
@@ -7663,13 +7962,22 @@ def tool_search_news(query: str) -> str:
     log_console("NEWS", f"Searching live news for: {query}")
     try:
         results = DDGS().news(query, max_results=5)
-        if not results:
-            return "No recent news articles found for that query."
-        return _search_bullets(results, "url",
-                               lambda r: r.get("source") or "Source")
+        if results:
+            return _search_bullets(results, "url",
+                                   lambda r: r.get("source") or "Source")
     except Exception as e:
-        log_console("NEWS", f"Search error: {e}")
-        return f"News search failed: {e}"
+        log_console("NEWS", f"DDGS search error: {e}; trying RSS sources")
+    news = fetch_live_news(topic=query, limit=5)
+    if news["items"]:
+        return _search_bullets(
+            [{"title": i["title"], "url": i["link"],
+              "source": i["source"], "date": i["published"],
+              "body": i["summary"]} for i in news["items"]],
+            "url", lambda r: r.get("source") or "Source")
+    log_console("NEWS", "News search failed for "
+                f"{query}: {'; '.join(news['errors'])}")
+    return ("No recent news articles found for that query — every "
+            "live source returned nothing (detail in Console).")
 
 
 def tool_search_web(query: str) -> str:
@@ -9068,7 +9376,11 @@ def stream_agent_turn(agent_id: str, history: list, save_to_chat: bool = True,
         for t in openai_tools
     ]
 
-    sys_prompt = f"You are {agent['name']}. {agent['role']}\n\n{WORKSPACE_GUIDE}"
+    sys_prompt = (f"You are {agent['name']}. {agent['role']}\n\n{WORKSPACE_GUIDE}"
+                  "\n\nFor current facts, news or recent events, use the "
+                  "search_news/search_web tools first and cite what they "
+                  "return. Never claim a live fetch returned nothing "
+                  "unless a tool actually ran and returned empty.")
     if extra_system:
         sys_prompt += "\n\n" + extra_system
     indent = "  " * depth
@@ -9849,10 +10161,18 @@ def api_chat(req: ChatReq, request: _Request):
     live_news_text = ""
     # Chat Auto-detect / General only: media modes (image/video/audio/
     # story) and director turns never trigger an RSS headline fetch.
-    _news_topic = (None if req.youtube_script
-                   or route_message(message, bool(req.attachments),
-                                    req.media_mode)[0] == "director"
-                   else live_news_request(req.media_mode, message))
+    _route_agent = route_message(message, bool(req.attachments),
+                                 req.media_mode)[0]
+    _news_topic = (None if req.youtube_script or _route_agent == "director"
+                   else live_news_request(req.media_mode, message,
+                                          sess.get("messages")))
+    if _news_topic is None and not req.youtube_script \
+            and _route_agent == "reporter" \
+            and not _NEWS_DEFINITION_RE.match(message or ""):
+        # Every News Reporter-routed ask fetches live results first;
+        # it must never reach the model unfetched (the canned
+        # "live web fetch didn't return results" reply).
+        _news_topic = _news_topic_from_message(message)
     if _news_topic is not None:
         news = fetch_live_news(topic=_news_topic, limit=10)
         _news_agent = ("default" if (req.media_mode or "").strip().lower() == "general"
@@ -9870,6 +10190,25 @@ def api_chat(req: ChatReq, request: _Request):
             _breaking = bool(re.search(r"\bbreaking\b", message or "", re.I))
             lines = [("**📰 Breaking News — " if _breaking
                       else "**📰 Latest News — ") + _label + "**\n"]
+            if news.get("broadened"):
+                lines.append(f"No results for the exact topic, so "
+                             f"these are for the broadened search "
+                             f"“{news['broadened']}”.\n")
+            if news.get("fallback"):
+                lines.append(f"Topic search for {_news_topic} returned "
+                             "nothing from any source, so these are "
+                             "general top headlines instead.\n")
+            if news.get("stale"):
+                lines.append("Live feeds are unreachable right now, so "
+                             "these are the last headlines fetched"
+                             + (f" at {news['cached_at']}"
+                                if news.get("cached_at") else "")
+                             + ".\n")
+            if news["errors"]:
+                log_console("NEWS", "Live news sources that returned "
+                            "nothing for "
+                            f"{_news_topic or 'top headlines'}: "
+                            + "; ".join(news["errors"]))
             for it in news["items"]:
                 title = str(it.get("title") or "").strip()
                 src = (it.get("source") or "Source").replace("[", "").replace("]", "")
@@ -9897,8 +10236,11 @@ def api_chat(req: ChatReq, request: _Request):
             live_news_text = (
                 "I couldn't fetch live headlines"
                 + (f" about {_news_topic}" if _news_topic else "")
-                + " just now — the news feeds didn't return results. "
-                  "Please try again in a moment.")
+                + " just now — Google News, Bing News, BBC/NPR and "
+                  "DuckDuckGo all returned nothing (detail in the "
+                  "Console log). If this keeps happening, the "
+                  "container likely has no outbound internet/DNS; "
+                  "please try again in a moment.")
         _news_target = translation_target(req)
         if _news_target:
             live_news_text, _news_translated, _news_note = \
@@ -9912,7 +10254,7 @@ def api_chat(req: ChatReq, request: _Request):
                     "then ask again.")
         record_route(_news_agent, "Your message points to news and current events, so live RSS headlines handle it.", message, outcome="text")
         append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
-        append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": _news_agent, "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
+        append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": _news_agent, "route_reason": "Live headlines from RSS feeds.", "media_mode": mode, "news_topic": _news_topic})
         return StreamingResponse(iter([live_news_text]), media_type="text/event-stream",
                                  headers={"X-Routed-Agent": _news_agent,
                                           "X-Routed-Agent-Name": get_agent(_news_agent)["name"],

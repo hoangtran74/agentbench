@@ -828,11 +828,20 @@ does not move it back, and dictation language is untouched.
 
 Live news renders for any news ask — "breaking news", "world
 news", "tech/sports/business/local news", "news about <topic>",
-"latest headlines", "top stories", "what's happening in <place>"
-— fetched from live RSS at send time and rendered directly as
-professional bullets (bold headline, source name linked, never a
-full source URL, Published/Summary when the feed carries them);
-a failed fetch says so plainly and invents nothing. Each headline
+"latest headlines", "top stories", "what's happening in <place>",
+longer current-facts questions ("what is the latest on Iran and
+oil prices…"), "what's new…", "current situation in…", and story
+follow-ups ("tell me more" fetches more on the session's last
+news topic) — fetched live at send time from several independent
+sources (Google News, Bing News, BBC/NPR category feeds,
+DuckDuckGo News, Guardian/Al Jazeera for top stories) with
+retry, broadened-topic retry, labelled top-headlines fallback and
+labelled last-good cache if every source is unreachable, and
+rendered directly as professional bullets (bold headline, source
+name linked, never a full source URL, Published/Summary when the
+feed carries them). Per-source failure detail (HTTP status, size,
+content type) is in the Console log; a failed fetch says so
+plainly and invents nothing. Each headline
 in a news reply carries a
 **🎬 Generate YouTube prompt** button (plus 📋 copy). Clicking it opens
 a popup form with a prefilled, editable input for every line item of
