@@ -176,7 +176,8 @@ RESTORE_TTL_SECONDS = 6 * 3600
 # environment or ctx, and reports "unverified" plainly without a hash.
 ZIPVOICE = {
     "name": "ZipVoice (full model, not distilled/int8)",
-    "cache_rel": "data/models/zipvoice",
+    "cache_rel": "apps/media_studio/models/zipvoice",
+    "legacy_cache_rel": "data/models/zipvoice",
     "url_env": "ZIPVOICE_MODEL_URL",
     "sha256_env": "ZIPVOICE_MODEL_SHA256",
     "pinned_sha256": None,  # not recorded in plan/memory -- unverified
@@ -192,7 +193,8 @@ ZIPVOICE = {
 # until pinned via env/ctx.
 MAYA1 = {
     "name": "Maya1 expressive voice design (CPU, Q4 GGUF + SNAC)",
-    "cache_rel": "data/models/maya1",
+    "cache_rel": "apps/media_studio/models/maya1",
+    "legacy_cache_rel": "data/models/maya1",
     "url_env": "MAYA1_MODEL_URL",
     "sha256_env": "MAYA1_MODEL_SHA256",
     "approx_size": "~2.3 GB (Q4 GGUF) + SNAC codec, per plan item 26",
@@ -966,6 +968,10 @@ def register_voice_story(app, ctx):
 
     def model_status(spec):
         cache = safe_path(spec["cache_rel"])
+        _legacy_cache = safe_path(spec.get("legacy_cache_rel") or spec["cache_rel"])
+        if not (os.path.isdir(cache) and os.listdir(cache)) and \
+                os.path.isdir(_legacy_cache) and os.listdir(_legacy_cache):
+            cache = _legacy_cache  # model provisioned before the move
         files = []
         if os.path.isdir(cache):
             for root, _dirs, names in os.walk(cache):
@@ -2437,13 +2443,17 @@ def register_voice_story(app, ctx):
                         "is submitted."}
 
     # -- git_deployer_agent (item 13) -----------------------------------------
-    DEPLOY_REL = "data/git_deployer_deployments.json"
-    JOBS_REL = "data/git_deployer_jobs.json"
+    DEPLOY_REL = "apps/git_deployer/data/deployments.json"
+    JOBS_REL = "apps/git_deployer/data/jobs.json"
+    _LEGACY_DEPLOY_REL = "data/git_deployer_deployments.json"
+    _LEGACY_JOBS_REL = "data/git_deployer_jobs.json"
     jobs = {}          # job_id -> live dict (also persisted)
     processes = {}     # deployment_id -> Popen
 
     def deployments():
-        data = read_json(DEPLOY_REL, [])
+        data = read_json(DEPLOY_REL, None)
+        if data is None:  # pre-project-folder state
+            data = read_json(_LEGACY_DEPLOY_REL, [])
         return data if isinstance(data, list) else []
 
     def save_deployment(row):
@@ -2454,7 +2464,9 @@ def register_voice_story(app, ctx):
 
     def save_job(job):
         with lock:
-            rows = read_json(JOBS_REL, [])
+            rows = read_json(JOBS_REL, None)
+            if rows is None:
+                rows = read_json(_LEGACY_JOBS_REL, [])
             rows = [r for r in rows if r.get("id") != job["id"]] \
                 if isinstance(rows, list) else []
             rows.append({k: v for k, v in job.items() if k != "_proc"})

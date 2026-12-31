@@ -3403,6 +3403,8 @@ def register_twelfth(app, ctx):
         found = {}
         if os.path.isdir(apps_dir):
             for entry in sorted(os.listdir(apps_dir)):
+                if entry.startswith("_"):
+                    continue  # apps/_core project folder, not an app
                 full = os.path.join(apps_dir, entry)
                 if not os.path.isdir(full):
                     continue
@@ -5839,9 +5841,21 @@ def register_twelfth(app, ctx):
         return value
 
     def app_data_path(name):
+        # Per-app data lives inside the project folder
+        # (apps/<app>/data/app-data.json); a legacy
+        # data/<app>/app-data.json is adopted copy-if-newer and kept.
         _, exact = app_folder(name)
-        folder = os.path.join(workspace, "data", exact)
-        return exact, os.path.join(folder, "app-data.json")
+        folder = os.path.join(workspace, "apps", exact, "data")
+        path = os.path.join(folder, "app-data.json")
+        legacy = os.path.join(workspace, "data", exact, "app-data.json")
+        try:
+            if os.path.isfile(legacy) and (not os.path.isfile(path) or
+                    os.path.getmtime(legacy) > os.path.getmtime(path)):
+                os.makedirs(folder, exist_ok=True)
+                shutil.copy2(legacy, path)
+        except OSError:
+            pass
+        return exact, path
 
     @app.get("/api/twelfth/apps/{name}/app-data")
     def app_data_load(request: Request, name: str):

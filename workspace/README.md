@@ -3,60 +3,55 @@
 This directory is mounted into the app as `/app/workspace`
 (see `docker-compose.yml`: `./workspace:/app/workspace`).
 
-- `agents/` — sub-agent definitions, one `<id>.json` per agent. The four
-  built-in agents (General Assistant, File Analyst, News Reporter, Python
-  Developer) plus Text-to-Speech and Voice Profile are seeded by
-  `agent_web.py` if their files are missing; the files here add the
-  Text-to-Image, Text-to-Video and Voice Recorder agents, the Internet
-  Access Agent (live web search/fetch via the `web_access` tool), the
-  Ancestry Helper agent (for the ancestry_tree app), and the Git Deployer
-  Agent (assess/clone/install/run repos via the `git_deployer` tool —
-  owner/token-gated, see below).
-- `models/` — model profiles, one `<name>.json` per profile. Empty for now.
-  Local voice models (ZipVoice clone, Maya1 expressive design) are
-  downloaded/cached at runtime by the server, not committed here.
-- `tools/` — custom Python tools: `<name>.py` defines `run(**kwargs)` and
-  `<name>.json` holds its description + parameters. They are re-read on
-  every call, so new and edited tools are live immediately. Note there are
-  two voice-profile tools: `voice_profile` (used by the Voice Profile
-  Agent) and `voice_profile_manager` (used by the Voice Recorder and
-  Text-to-Speech Agents) — both read/write `data/voice_profiles.json`.
-  `git_deployer.py` clones/runs repositories under `apps/<name>/` and
-  refuses every action unless an owner token is configured (below).
-- `apps/` — one folder per app: `main.py` = server on `$PORT`, or
-  `index.html` = static page. `media_studio`, `voice_studio`,
-  `ancestry_tree` and `git_deployer` are static, each with its script
-  **inline** in `index.html` (no external script files), so they run in the
-  sealed Apps viewer frame. The Apps viewer runs an app's stored front-end
-  live in the browser; a server app's Python backend is not live in the
-  browser — it runs under uvicorn on its port when run locally. Folder
-  apps with files but no app record auto-register under their exact name.
-- `data/` — everything else: `media_agents_registry.json` (the media
-  agents/tools registry), `voice_profiles.json` (clone-semantics voice
-  profiles, below), `internet_access_agent.md`, `sample_family.json`
-  (sample family for ancestry_tree), per-app data folders (below), and
-  `git_deployer/` (deployment registry + token-gate notes).
+- `apps/<project>/` — one project folder per application, owning its
+  `manifest.json`, agent(s), `tools/`, `data/`, `models/` and app entry
+  (`main.py` = server on `$PORT`, or `index.html` = static page):
+  - `apps/_core/` — core Chat/Director agents (`agents/<id>.json`:
+    General, Analyst, Reporter, Coder, Director, Internet), shared
+    `tools/web_access.*`, shared model profiles (`models/`), Director
+    runs (`data/director-runs/`). Hidden from Apps; not runnable.
+  - `apps/git_deployer/` — Git Deployer agent (`agent.json`) +
+    `tools/git_deployer.*` (clones/runs repos, owner/token-gated) +
+    static app page + `data/` (deployments/jobs/guide) + `models/`.
+  - `apps/ancestry_tree/` — Family Ancestry Helper (`agent.json`) +
+    static app + `data/app-data.json` (the tree) + `tools/` + `models/`.
+  - `apps/media_studio/` + `apps/voice_studio/` — Media Studio
+    fallback pages (inline scripts, sealed viewer frame), app-data in
+    each `data/`; ZipVoice/Maya1 caches in `media_studio/models/`,
+    runner scripts in `media_studio/tools/`.
+  - `apps/Mark-LVIII/`, `apps/youtube_ai_console/` — standalone and
+    encapsulated (own agents/tools/config/data inside the folder).
+  Folder apps with files but no app record auto-register under their
+  exact name (`_core` excluded).
+- `data/` — shared data only: chat/media sessions, generated
+  images/videos/audio, `voice_profiles.json`, character sheets,
+  uploads, notes, `preview_export.json`.
+- Legacy `agents/`, `tools/`, `models/`, `packages/`, `data/<app>/` —
+  read-only fallbacks shadowed by the project folders above (kept
+  because the snapshot push route cannot delete files; a legacy file
+  edited after the move wins until the next save, per-app data is
+  adopted copy-if-newer, nothing is deleted).
 
 Files created at runtime (uploads, generated images/videos/audio, the
 `.logs/` folder, cloned apps, model caches) are not committed.
 
-## Per-app data (`data/<app>/app-data.json`)
+## Per-app data (`apps/<app>/data/app-data.json`)
 
 `ancestry_tree`, `media_studio` and `voice_studio` autosave their state to
-`data/<app>/app-data.json`, readable/editable in Files and loaded back on
+`apps/<app>/data/app-data.json`, readable/editable in Files and loaded back on
 the next run (saved toast + last-saved line in each app):
 
-- `data/ancestry_tree/app-data.json` — the family tree (`people` map,
+- `apps/ancestry_tree/data/app-data.json` — the family tree (`people` map,
   side filter, view). The app is interactive: drag-pan, Ctrl+wheel/+/- zoom,
   Fit tree, click a card to edit, Esc closes the editor, sidebar folds in a
   narrow pane, photos downscaled so they save. Credential-like keys are
   never written.
-- `data/media_studio/app-data.json` — form state + request history.
+- `apps/media_studio/data/app-data.json` — form state + request history.
   Generate does **not** generate in the app: it opens Chat → Image/Video
   with prompt/style/size prefilled for review, and Chat's generator makes
   the media. Video options are Veo-aligned (4/6/8s, 16:9 or 9:16,
   720p/1080p/4K).
-- `data/voice_studio/app-data.json` — voice profile metadata + form state.
+- `apps/voice_studio/data/app-data.json` — voice profile metadata + form state.
   Record (mic permitting) or import an audio file
   (mp3/wav/m4a/ogg/webm/flac/aac, ≤6 MB); Speak with a clone profile hands
   off to Chat → Audio so synthesis clones the exact sample.

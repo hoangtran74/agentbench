@@ -1,0 +1,13 @@
+{
+  "id": "youtube_ai_console",
+  "name": "YouTube AI Console",
+  "kind": "standalone",
+  "description": "Standalone Streamlit console with its own config, queue, drafts and upload workflow inside its app folder.",
+  "agent_id": "",
+  "agent": "",
+  "tools": [],
+  "app": "apps/youtube_ai_console",
+  "data_dir": "apps/youtube_ai_console",
+  "models_dir": "apps/youtube_ai_console/models",
+  "visibility": "apps"
+}

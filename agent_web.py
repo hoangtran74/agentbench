@@ -193,12 +193,12 @@ def api_owner_gate(request: _Request):
 WORKSPACE_DIR = _derive_dir("AGENTBENCH_WORKSPACE", "workspace")
 
 CATEGORIES = {
-    "agents": "Sub-agent definitions. One <id>.json per agent (name, role, tools, model_profile).",
-    "models": "Model profiles. One <name>.json per profile (provider, model, temperature, base_url).",
-    "tools":  "Custom Python tools. <name>.py defines run(**kwargs) and <name>.json holds its description + parameters.",
-    "apps":   "Applications. One folder per app: apps/<app>/ (main.py = server on $PORT, or index.html = static page).",
-    "packages": "Capability packages. packages/<id>/manifest.json links the agent, tools, app and data that belong to one application; package agent/tool definitions win over legacy agents/ + tools/ files.",
-    "data":   "Everything else: notes, reports, datasets, uploads.",
+    "apps":   "Project folders. One folder per project: apps/<project>/ holds its manifest.json, agent(s), tools/, data/, models/ and app entry (main.py = server on $PORT, or index.html = static page). Core Chat/Director agents, shared tools and model profiles live in apps/_core/ (hidden from Apps).",
+    "data":   "Shared data only: chat/media sessions, generated images/videos/audio, voice profiles, uploads, notes. Per-app data lives in apps/<project>/data/.",
+    "agents": "LEGACY sub-agent definitions (shadowed by apps/<project>/ agent files; new agents are written to apps/_core/agents/).",
+    "models": "LEGACY model profiles (shadowed by apps/<project>/models/; new profiles are written to apps/_core/models/).",
+    "tools":  "LEGACY custom Python tools (shadowed by apps/<project>/tools/; new tools are written to apps/_core/tools/).",
+    "packages": "LEGACY capability manifests (shadowed by apps/<project>/manifest.json).",
 }
 _WORKSPACE_SEED_NOTICE = ""
 
@@ -224,7 +224,7 @@ def _check_workspace_root():
                     return True
             return False
         if not any(_category_has_files(c)
-                   for c in ("agents", "apps", "tools")):
+                   for c in ("apps", "data")):
             _WORKSPACE_SEED_NOTICE = (
                 f"WARNING: workspace root {WORKSPACE_DIR} is effectively "
                 "empty. In Docker that root is host ./workspace "
@@ -253,9 +253,19 @@ def _ensure_workspace():
             os.makedirs(os.path.join(WORKSPACE_DIR, _c), exist_ok=True)
         # Same structure as preview: per-app data folders + media dirs.
         for _sub in (".logs", "data/images", "data/videos",
-                     "data/audio", "data/ancestry_tree",
-                     "data/media_studio", "data/voice_studio",
-                     "data/git_deployer"):
+                     "data/audio",
+                     # Project folders (Hoang, 2026-12-30): each project
+                     # owns its agent/tools/data/models under apps/.
+                     "apps/_core/agents", "apps/_core/tools",
+                     "apps/_core/models", "apps/_core/data",
+                     "apps/git_deployer/tools", "apps/git_deployer/data",
+                     "apps/git_deployer/models",
+                     "apps/ancestry_tree/tools", "apps/ancestry_tree/data",
+                     "apps/ancestry_tree/models",
+                     "apps/media_studio/tools", "apps/media_studio/data",
+                     "apps/media_studio/models",
+                     "apps/voice_studio/tools", "apps/voice_studio/data",
+                     "apps/voice_studio/models"):
             os.makedirs(os.path.join(WORKSPACE_DIR, _sub), exist_ok=True)
         # Probe writability: makedirs(exist_ok) succeeds on a read-only
         # existing tree, which would fail later, less clearly.
@@ -2392,7 +2402,7 @@ def _failover_status() -> dict:
 # workspace app is voice_studio (no voice_media app exists). When every
 # configured provider is quota/rate-limit/unavailable, generation switches
 # to the local app path: the prompt/options are carried into that app's
-# data file (data/<app>/app-data.json, fallback_handoff) so opening it in
+# data file (apps/<app>/data/app-data.json, fallback_handoff) so opening it in
 # Apps shows the carried request, the switch is logged, and a local
 # result is generated and saved back to the session/Files. Toggle:
 # Engine "local fallback" / LOCAL_MEDIA_FALLBACK=false.
@@ -2419,7 +2429,7 @@ def _local_fallback_handoff(kind: str, payload: dict) -> str:
             "restore the app in Apps or retry when the limit resets")
     note = f"\U0001f500 Switched to local {app} app (usage limit)"
     try:
-        rel = f"data/{app}/app-data.json"
+        rel = app_data_rel(app)
         full = safe_path(rel)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         data = {}
@@ -2438,7 +2448,7 @@ def _local_fallback_handoff(kind: str, payload: dict) -> str:
     except Exception as e:
         log_console("ENGINE", f"Local fallback handoff write failed: {e}")
     log_console("ENGINE", note + f" for {kind} creation; prompt carried to "
-                f"Apps -> {app} (data/{app}/app-data.json)")
+                f"Apps -> {app} ({rel})")
     return note
 
 def _local_image_bytes(prompt, refs=None):
@@ -2477,74 +2487,137 @@ def _local_image_bytes(prompt, refs=None):
 
 
 # ---------------------------------------------------------------------------
-# CAPABILITY PACKAGES (workspace/packages/<id>/manifest.json)
-# Logical grouping (Hoang, 2026-12-30): tools/agents/apps that belong to
-# the same application are linked by a manifest instead of naming
-# convention alone. Pilot physical move: Git Deployer + Ancestry keep
-# their agent (and Git Deployer's tool) inside the package; loaders read
-# packages alongside the legacy folders and the package definition wins
-# on duplicate id. App pages keep serving from apps/ (manifest "app"
-# points there) and user data stays in data/ -- no data moves. Legacy
-# agent/tool files remain on disk (snapshot route cannot delete) but are
-# shadowed for packaged ids. Mark-LVIII / YouTube stay standalone;
-# media_studio + voice_studio are Media Studio fallbacks, not separate
-# applications.
+# PROJECT FOLDERS (apps/<project>/manifest.json) -- Hoang, 2026-12-30:
+# "tool/agent/apps/data, and model for overlap and combine under their
+# project under apps folders."
+#
+# Overlap found: the same application was split across agents/,
+# tools/, packages/<id>/, apps/<app>/, data/<app>/ and models/ (plus
+# data/models/ voice caches). Now each project folder owns its pieces:
+#   apps/<project>/manifest.json   links everything below
+#   apps/<project>/agent.json      its agent (or agents/<id>.json)
+#   apps/<project>/tools/          its tools (<name>.py + <name>.json)
+#   apps/<project>/data/           its app data (app-data.json, ...)
+#   apps/<project>/models/         its model profiles / local model caches
+#   apps/<project>/index.html|main.py   the app itself
+# Core Chat/Director agents + shared tools + model profiles are the
+# apps/_core/ project (visibility hidden, never an Apps card).
+# Mark-LVIII / YouTube stay standalone inside their folders (Mark's
+# internal agents/tools are never merged into Agent Bench registries).
+# Shared cross-project data (chat/media sessions, generated media,
+# voice profiles, uploads) stays in data/ -- it belongs to no one app.
+#
+# Loaders read project folders first; legacy agents/ tools/ models/
+# packages/ data/<app>/ files remain readable as a fallback (the
+# snapshot push route cannot delete them) but are shadowed on a
+# duplicate id, and every write goes to the project folder. Existing
+# per-app data is migrated copy-if-newer, never deleted/overwritten
+# blindly, so a populated localhost keeps its real tree/state.
 # ---------------------------------------------------------------------------
+# Where a built-in agent lives when no manifest is on disk yet (fresh
+# workspace before seeding): project agents in their app, core in _core.
+PROJECT_AGENT_HOME = {
+    "ancestry_helper": "apps/ancestry_tree/agent.json",
+    "git_deployer_agent": "apps/git_deployer/agent.json",
+}
+
+
 def _pkg_rel_ok(rel: str) -> bool:
     rel = str(rel or "").replace("\\", "/")
     return bool(rel) and not rel.startswith("/") and ".." not in rel.split("/")
 
 
-def load_capability_packages() -> list:
-    """Validated manifests with linked-piece existence, hot-reloaded."""
+def _manifest_agents(m: dict) -> list:
+    """[{id, file}] from a manifest (agents list or single agent)."""
     out = []
-    for mp in sorted(glob.glob(os.path.join(PACKAGES_DIR, "*", "manifest.json"))):
-        pkg_dir = os.path.dirname(mp)
-        try:
-            with open(mp, encoding="utf-8") as f:
-                m = json.load(f)
-        except Exception as e:
-            log_console("PACKAGES", f"Skipped invalid manifest {mp}: {e}")
-            continue
-        pid = str(m.get("id") or os.path.basename(pkg_dir))
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", pid):
-            continue
-        tools = []
-        for t in (m.get("tools") or []):
-            if isinstance(t, dict) and TOOL_NAME_RE.match(str(t.get("name") or "")):
-                tools.append({"name": str(t["name"]),
-                              "meta": str(t.get("meta") or ""),
-                              "code": str(t.get("code") or "")})
-        app_rel = str(m.get("app") or "")
-        out.append({
-            "id": pid,
-            "name": str(m.get("name") or pid),
-            "kind": str(m.get("kind") or "capability"),
-            "description": str(m.get("description") or ""),
-            "agent_id": str(m.get("agent_id") or ""),
-            "agent": str(m.get("agent") or ""),
-            "tools": tools,
-            "app": app_rel if _pkg_rel_ok(app_rel) else "",
-            "fallback_apps": [a for a in (m.get("fallback_apps") or [])
-                              if _pkg_rel_ok(str(a))],
-            "data_dir": str(m.get("data_dir") or "")
-                        if _pkg_rel_ok(str(m.get("data_dir") or "")) else "",
-            "visibility": str(m.get("visibility") or "apps"),
-            "dir": pkg_dir,
-            "manifest": f"packages/{os.path.basename(pkg_dir)}/manifest.json",
-            "agent_exists": bool(m.get("agent")) and os.path.isfile(
-                os.path.join(pkg_dir, str(m.get("agent")))),
-            "app_exists": bool(app_rel) and os.path.isdir(
-                os.path.join(WORKSPACE_DIR, app_rel)),
-            "data_exists": bool(m.get("data_dir")) and os.path.isdir(
-                os.path.join(WORKSPACE_DIR, str(m.get("data_dir")))),
-        })
+    for a in (m.get("agents") or []):
+        if isinstance(a, dict) and SLUG_RE.match(str(a.get("id") or "")) \
+                and _pkg_rel_ok(str(a.get("file") or "")):
+            out.append({"id": str(a["id"]), "file": str(a["file"])})
+    aid, rel = str(m.get("agent_id") or ""), str(m.get("agent") or "")
+    if aid and rel and SLUG_RE.match(aid) and _pkg_rel_ok(rel) \
+            and aid not in {a["id"] for a in out}:
+        out.append({"id": aid, "file": rel})
+    return out
+
+
+def load_capability_packages() -> list:
+    """Project manifests (apps/*/manifest.json) + legacy packages/*.
+
+    A project manifest wins over a legacy packages/<id> manifest with
+    the same id. Hot-reloaded on every call."""
+    out, seen = [], set()
+    sources = [(os.path.join(APPS_DIR, "*", "manifest.json"), "apps"),
+               (os.path.join(PACKAGES_DIR, "*", "manifest.json"), "packages")]
+    for pattern, source in sources:
+        for mp in sorted(glob.glob(pattern)):
+            pkg_dir = os.path.dirname(mp)
+            try:
+                with open(mp, encoding="utf-8") as f:
+                    m = json.load(f)
+            except Exception as e:
+                log_console("PACKAGES", f"Skipped invalid manifest {mp}: {e}")
+                continue
+            pid = str(m.get("id") or os.path.basename(pkg_dir))
+            if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,79}$", pid) \
+                    or pid in seen:
+                continue
+            seen.add(pid)
+            tools = []
+            for t in (m.get("tools") or []):
+                if isinstance(t, dict) and TOOL_NAME_RE.match(str(t.get("name") or "")):
+                    tools.append({"name": str(t["name"]),
+                                  "meta": str(t.get("meta") or ""),
+                                  "code": str(t.get("code") or "")})
+            agents = _manifest_agents(m)
+            app_rel = str(m.get("app") or "")
+            if not _pkg_rel_ok(app_rel):
+                app_rel = ("apps/" + os.path.basename(pkg_dir)
+                           if source == "apps" else "")
+            data_dir = str(m.get("data_dir") or "")
+            models_dir = str(m.get("models_dir") or "")
+            out.append({
+                "id": pid,
+                "name": str(m.get("name") or pid),
+                "kind": str(m.get("kind") or "capability"),
+                "description": str(m.get("description") or ""),
+                "parent": str(m.get("parent") or ""),
+                "agent_id": agents[0]["id"] if len(agents) == 1 else
+                            str(m.get("agent_id") or ""),
+                "agent": agents[0]["file"] if len(agents) == 1 else
+                         str(m.get("agent") or ""),
+                "agents": agents,
+                "tools": tools,
+                "app": app_rel,
+                "fallback_apps": [a for a in (m.get("fallback_apps") or [])
+                                  if _pkg_rel_ok(str(a))],
+                "data_dir": data_dir if _pkg_rel_ok(data_dir) else "",
+                "shared_data_dir": str(m.get("shared_data_dir") or "")
+                    if _pkg_rel_ok(str(m.get("shared_data_dir") or "")) else "",
+                "models_dir": models_dir if _pkg_rel_ok(models_dir) else "",
+                "visibility": str(m.get("visibility") or "apps"),
+                "source": source,
+                "dir": pkg_dir,
+                "project_dir": os.path.relpath(
+                    pkg_dir, WORKSPACE_DIR).replace(os.sep, "/"),
+                "manifest": os.path.relpath(
+                    mp, WORKSPACE_DIR).replace(os.sep, "/"),
+                "agent_exists": bool(agents) and all(
+                    os.path.isfile(os.path.join(pkg_dir, a["file"]))
+                    for a in agents),
+                "app_exists": bool(app_rel) and os.path.isdir(
+                    os.path.join(WORKSPACE_DIR, app_rel)),
+                "data_exists": bool(data_dir) and os.path.isdir(
+                    os.path.join(WORKSPACE_DIR, data_dir)),
+                "models_exists": bool(models_dir) and os.path.isdir(
+                    os.path.join(WORKSPACE_DIR, models_dir)),
+            })
     return out
 
 
 def package_for_agent(agent_id: str):
     return next((p for p in load_capability_packages()
-                 if p["agent_id"] == agent_id), None)
+                 if any(a["id"] == agent_id for a in p["agents"])), None)
 
 
 def package_for_app(app_name: str):
@@ -2556,7 +2629,7 @@ def package_for_app(app_name: str):
 
 
 def package_tool_path(name: str):
-    """Package tool.py wins over legacy tools/<name>.py."""
+    """Project tool.py wins over legacy tools/<name>.py."""
     for p in load_capability_packages():
         for t in p["tools"]:
             if t["name"] == name and t["code"]:
@@ -2564,6 +2637,72 @@ def package_tool_path(name: str):
                 if os.path.isfile(path):
                     return path
     return None
+
+
+def agent_project_rel(agent_id: str) -> str:
+    """Workspace-relative file an agent is read from / written to:
+    its project folder (manifest), else its built-in home, else
+    apps/_core/agents/ for a new core agent."""
+    pkg = package_for_agent(agent_id)
+    if pkg:
+        for a in pkg["agents"]:
+            if a["id"] == agent_id:
+                return pkg["project_dir"] + "/" + a["file"]
+    return PROJECT_AGENT_HOME.get(
+        agent_id, f"apps/_core/agents/{agent_id}.json")
+
+
+def agent_existing_path(agent_id: str):
+    """Project agent file if present, else legacy agents/<id>.json."""
+    rel = agent_project_rel(agent_id)
+    full = os.path.join(WORKSPACE_DIR, rel)
+    if os.path.isfile(full):
+        return full
+    legacy = os.path.join(AGENTS_DIR, f"{agent_id}.json")
+    return legacy if os.path.isfile(legacy) else None
+
+
+def model_profile_paths() -> dict:
+    """{profile_name: (path, project_id)} -- apps/<project>/models/
+    first (apps/_core shared profiles win a name clash), legacy
+    models/ as fallback."""
+    out = {}
+    dirs = []
+    for p in load_capability_packages():
+        if p["models_dir"]:
+            dirs.append((p["id"], os.path.join(WORKSPACE_DIR,
+                                               p["models_dir"])))
+    dirs.sort(key=lambda d: 0 if d[0] == "_core" else 1)
+    for pid, d in dirs:
+        for path in sorted(glob.glob(os.path.join(d, "*.json"))):
+            out.setdefault(os.path.basename(path)[:-5], (path, pid))
+    for path in sorted(glob.glob(os.path.join(MODELS_DIR, "*.json"))):
+        name = os.path.basename(path)[:-5]
+        cur = out.get(name)
+        # A legacy profile edited after the move still wins.
+        if cur is None or os.path.getmtime(path) > os.path.getmtime(cur[0]):
+            out[name] = (path, "")
+    return out
+
+
+def app_data_rel(app: str) -> str:
+    """Per-app data file inside its project folder, migrating a
+    legacy data/<app>/app-data.json copy-if-newer (never deleting
+    the legacy copy, never clobbering newer project data)."""
+    rel = f"apps/{app}/data/app-data.json"
+    try:
+        new = os.path.join(WORKSPACE_DIR, rel)
+        legacy = os.path.join(WORKSPACE_DIR, "data", app, "app-data.json")
+        if os.path.isfile(legacy) and (not os.path.isfile(new) or
+                os.path.getmtime(legacy) > os.path.getmtime(new)):
+            os.makedirs(os.path.dirname(new), exist_ok=True)
+            shutil.copy2(legacy, new)
+            log_console("FILES", f"Migrated {app} app-data: "
+                                 f"data/{app}/app-data.json -> {rel} "
+                                 "(legacy copy kept)")
+    except OSError as e:
+        log_console("FILES", f"App-data migration for {app} skipped: {e}")
+    return rel
 
 
 # ---------------------------------------------------------------------------
@@ -2686,13 +2825,26 @@ def agent_avatar_full(aid: str, data: dict = None) -> dict:
 
 
 def seed_default_agents():
+    # Seed into the agent's project folder (apps/_core/agents/ for
+    # core agents, apps/<app>/agent.json for project agents). A legacy
+    # agents/<id>.json with user edits is adopted, never shadowed by
+    # a fresh default.
     for aid, a in DEFAULT_AGENTS.items():
-        p = os.path.join(AGENTS_DIR, f"{aid}.json")
-        if not os.path.exists(p):
-            icon, color = agent_avatar(aid)
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump({**a, "tools": [], "model_profile": "",
-                           "avatar_icon": icon, "avatar_color": color}, f, indent=2)
+        rel = agent_project_rel(aid)
+        p = os.path.join(WORKSPACE_DIR, rel)
+        if os.path.exists(p):
+            continue
+        legacy = os.path.join(AGENTS_DIR, f"{aid}.json")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if os.path.isfile(legacy):
+            shutil.copy2(legacy, p)
+            continue
+        icon, color = agent_avatar(aid)
+        tools = (["web_access"] if aid == "internet_access_agent" else
+                 ["git_deployer"] if aid == "git_deployer_agent" else [])
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({**a, "tools": tools, "model_profile": "",
+                       "avatar_icon": icon, "avatar_color": color}, f, indent=2)
 
 
 def refresh_agents():
@@ -2727,14 +2879,24 @@ def refresh_agents():
                       ("git_deployer_agent", "git_deployer")):
         if aid in found and need not in found[aid]["tools"]:
             found[aid]["tools"] = found[aid]["tools"] + [need]
-    # Package agent definitions win over legacy agents/<id>.json.
+    # Project agent definitions win over legacy agents/<id>.json --
+    # unless the legacy file is newer (user edits made before the
+    # project-folder move), in which case those edits win and the
+    # next save writes them into the project folder.
     for pkg in load_capability_packages():
-        aid, rel = pkg["agent_id"], pkg["agent"]
-        if not aid or not rel or not SLUG_RE.match(aid):
-            continue
+      for _pa in pkg["agents"]:
+        aid, rel = _pa["id"], _pa["file"]
         try:
-            with open(os.path.join(pkg["dir"], rel), encoding="utf-8") as f:
+            proj_path = os.path.join(pkg["dir"], rel)
+            with open(proj_path, encoding="utf-8") as f:
                 d = json.load(f)
+            legacy = os.path.join(AGENTS_DIR, f"{aid}.json")
+            if os.path.isfile(legacy) and \
+                    os.path.getmtime(legacy) > os.path.getmtime(proj_path):
+                with open(legacy, encoding="utf-8") as f:
+                    _ld = json.load(f)
+                if not _ld.get("removed"):
+                    d = {**d, **_ld}
             if d.get("removed"):
                 continue
             icon, color = agent_avatar(aid, d)
@@ -5574,11 +5736,16 @@ def _clone_profile_line(profile, text, out_dir):
             "could not be made and no default voice was substituted. "
             "Set ZIPVOICE_RUNNER_CMD (local runner command receiving "
             "{request_json}) and ZIPVOICE_MODEL_DIR (or provision the "
-            "model into workspace/data/models/zipvoice via "
+            "model into workspace/apps/media_studio/models/zipvoice via "
             "ZIPVOICE_MODEL_URL + ZIPVOICE_MODEL_SHA256) in .env, then "
             "recreate the container.")
     model_dir = clean_env("ZIPVOICE_MODEL_DIR") or os.path.join(
-        WORKSPACE_DIR, "data", "models", "zipvoice")
+        WORKSPACE_DIR, "apps", "media_studio", "models", "zipvoice")
+    _legacy_model_dir = os.path.join(WORKSPACE_DIR, "data", "models",
+                                     "zipvoice")
+    if not (os.path.isdir(model_dir) and os.listdir(model_dir)) and \
+            os.path.isdir(_legacy_model_dir) and os.listdir(_legacy_model_dir):
+        model_dir = _legacy_model_dir
     if not os.path.isdir(model_dir) or not os.listdir(model_dir):
         raise RuntimeError(
             "The ZipVoice model is not cached/provisioned, so the "
@@ -6466,7 +6633,7 @@ def tool_create_agent(args: dict, require_approval: bool):
         "tools": list(tools),
         "model_profile": args.get("model_profile", "") or "",
     }
-    return do_write(f"agents/{aid}.json", json.dumps(data, indent=2), require_approval)
+    return do_write(agent_project_rel(aid), json.dumps(data, indent=2), require_approval)
 
 
 def tool_create_model(args: dict, require_approval: bool):
@@ -6479,7 +6646,7 @@ def tool_create_model(args: dict, require_approval: bool):
     }
     if args.get("base_url"):
         data["base_url"] = args["base_url"]
-    return do_write(f"models/{name}.json", json.dumps(data, indent=2), require_approval)
+    return do_write(f"apps/_core/models/{name}.json", json.dumps(data, indent=2), require_approval)
 
 
 def tool_create_tool(args: dict, require_approval: bool):
@@ -6496,12 +6663,12 @@ def tool_create_tool(args: dict, require_approval: bool):
     meta = {"description": args.get("description", ""), "parameters": params}
     code = args.get("code", "")
     # validate both files before writing either one
-    for rel, content in ((f"tools/{name}.py", code), (f"tools/{name}.json", json.dumps(meta, indent=2))):
+    for rel, content in ((f"apps/_core/tools/{name}.py", code), (f"apps/_core/tools/{name}.json", json.dumps(meta, indent=2))):
         err = validate_content(rel, content)
         if err:
             return f"Error: {err}", []
-    msg1, a1 = do_write(f"tools/{name}.py", code, require_approval)
-    msg2, a2 = do_write(f"tools/{name}.json", json.dumps(meta, indent=2), require_approval)
+    msg1, a1 = do_write(f"apps/_core/tools/{name}.py", code, require_approval)
+    msg2, a2 = do_write(f"apps/_core/tools/{name}.json", json.dumps(meta, indent=2), require_approval)
     suffix = "" if require_approval else f" Tool '{name}' is live now: agents can call it on their very next step."
     return f"{msg1} {msg2}{suffix}", a1 + a2
 
@@ -6953,7 +7120,7 @@ def seed_mark_lviii_placeholder():
         log_console("APPS", f"Mark-LVIII placeholder seed failed: {e}")
 
 
-BUILTIN_APPS = ("ancestry_tree", "media_studio", "voice_studio",
+BUILTIN_APPS = ("_core", "ancestry_tree", "media_studio", "voice_studio",
                 "git_deployer", "youtube_ai_console")
 
 
@@ -7205,6 +7372,66 @@ def seed_workspace_structure():
                      "data/voice_profiles.json",
                      "data/preview_export.json"}
         copied = []
+        # Project folders first: manifest + agent(s) + tools/ + data/ +
+        # models/ for every seeded apps/<project>/, missing-only. Where
+        # a legacy counterpart holds the user's real content
+        # (agents/<id>.json, tools/<name>.*, data/<app>/app-data.json,
+        # models/<name>.json) that content is adopted into the project
+        # folder instead of the seed copy shadowing it.
+        for mp in sorted(glob.glob(os.path.join(
+                seed_dir, "apps", "*", "manifest.json"))):
+            proj = os.path.basename(os.path.dirname(mp))
+            try:
+                with open(mp, encoding="utf-8") as fh:
+                    man = json.load(fh)
+            except Exception:
+                continue
+            rels = [f"apps/{proj}/manifest.json"]
+            for a in _manifest_agents(man):
+                rels.append(f"apps/{proj}/{a['file']}")
+            for t in (man.get("tools") or []):
+                if isinstance(t, dict):
+                    for k in ("meta", "code"):
+                        if t.get(k):
+                            rels.append(f"apps/{proj}/{t[k]}")
+            for sub in ("data", "models"):
+                base = os.path.join(seed_dir, "apps", proj, sub)
+                for root, dirs, names in os.walk(base):
+                    dirs[:] = [d for d in dirs if d not in
+                               ("__pycache__", ".venv")]
+                    for fn in names:
+                        rels.append(os.path.relpath(
+                            os.path.join(root, fn), seed_dir).replace(os.sep, "/"))
+            for rel in rels:
+                if is_secret_workspace_rel(rel):
+                    continue
+                dest = os.path.join(WORKSPACE_DIR, rel)
+                if os.path.exists(dest):
+                    continue
+                src = os.path.join(seed_dir, rel)
+                # Adopt legacy user content where it exists.
+                legacy = None
+                parts = rel.split("/")
+                if len(parts) == 3 and parts[2] == "agent.json":
+                    aid = man.get("agent_id") or ""
+                    legacy = os.path.join(WORKSPACE_DIR, "agents",
+                                          f"{aid}.json") if aid else None
+                elif len(parts) == 4 and parts[2] == "agents":
+                    legacy = os.path.join(WORKSPACE_DIR, "agents", parts[3])
+                elif len(parts) == 4 and parts[2] == "tools":
+                    legacy = os.path.join(WORKSPACE_DIR, "tools", parts[3])
+                elif len(parts) == 4 and parts[2] == "models":
+                    legacy = os.path.join(WORKSPACE_DIR, "models", parts[3])
+                elif rel.endswith("/data/app-data.json"):
+                    legacy = os.path.join(WORKSPACE_DIR, "data", proj,
+                                          "app-data.json")
+                if legacy and os.path.isfile(legacy):
+                    src = legacy
+                if not os.path.isfile(src) or os.path.islink(src):
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copy2(src, dest)
+                copied.append(rel)
         for cat in ("agents", "models", "tools", "packages", "data"):
             src_cat = os.path.join(seed_dir, cat)
             if not os.path.isdir(src_cat):
@@ -7276,6 +7503,8 @@ def list_apps_info() -> list:
         if not os.path.isdir(d):
             continue
         name = os.path.basename(d)
+        if name.startswith("_"):
+            continue  # apps/_core is a project folder, not a runnable app
         manifest = {}
         try:
             with open(os.path.join(d, "app.json"), "r", encoding="utf-8") as f:
@@ -7514,7 +7743,10 @@ def resolve_engine(agent: dict):
     prof_name = agent.get("model_profile")
     if prof_name:
         try:
-            with open(os.path.join(MODELS_DIR, f"{prof_name}.json"), "r", encoding="utf-8") as f:
+            _prof_path = model_profile_paths().get(prof_name, (None, ""))[0]
+            if not _prof_path:
+                raise FileNotFoundError(f"model profile {prof_name}")
+            with open(_prof_path, "r", encoding="utf-8") as f:
                 prof = json.load(f)
             provider = str(prof.get("provider", provider)).strip().lower()
             _profile_provider_valid = provider in VALID_PROVIDERS
@@ -7540,11 +7772,13 @@ def resolve_engine(agent: dict):
 
 
 WORKSPACE_GUIDE = (
-    "You work inside a shared workspace organised in category folders: "
-    "agents/ (sub-agent .json), models/ (model profile .json), tools/ (<name>.py + <name>.json), "
-    "apps/<app>/ (applications), data/ (notes, reports, datasets). "
+    "You work inside a shared workspace organised by project: "
+    "apps/<project>/ holds each project's manifest.json, agent(s), tools/, data/, models/ and app entry; "
+    "core Chat/Director agents, shared tools and model profiles live in apps/_core/; "
+    "data/ is shared data only (sessions, generated media, uploads, notes). "
+    "Legacy agents/ tools/ models/ packages/ folders are read-only fallbacks, shadowed by project folders. "
     "Use list_files/read_file to inspect, edit_file for small changes, run_python and manage_app to test and run things. "
-    "Anything in tools/, agents/ and models/ is picked up live - no restart needed. "
+    "Project agents/tools/models are picked up live - no restart needed. "
     "When code produces images or drawings, save them under $WORKSPACE_DIR/data/images/ (custom tools start with that as their working directory); "
     "the UI then shows a preview with a download button automatically."
 )
@@ -8095,7 +8329,7 @@ Workspace categories (always use the dedicated builder so files land in the righ
 - create_model  -> models/<name>.json
 - create_tool   -> tools/<name>.py + tools/<name>.json (run(**kwargs) -> str; agents can call it immediately)
 - create_app    -> apps/<name>/... (main.py reads PORT and serves HTTP, or index.html for a static page)
-- write_file/edit_file with category 'data' for notes, reports and datasets.
+- write_file/edit_file with category 'data' for notes, reports and datasets; project files under apps/<project>/.
 
 Method: 1) short plan, 2) build the pieces, 3) give each sub agent the tools it needs, 4) use delegate_task so a sub agent uses/tests what you built, 5) if something fails, read the error, fix with edit_file, and retest, 6) launch apps with manage_app and report the URL.
 Existing sub agents:
@@ -11639,10 +11873,11 @@ def api_reject_file(approval_id: str):
 
 @app.get("/api/packages")
 def api_packages():
-    """Capability grouping: which agent/tools/app/data form one app."""
+    """Project folders: which agent/tools/data/models form one app."""
     seed_workspace_structure()
-    return {"packages": [{k: v for k, v in p.items() if k != "dir"}
-                         for p in load_capability_packages()]}
+    pkgs = [{k: v for k, v in p.items() if k != "dir"}
+            for p in load_capability_packages()]
+    return {"packages": pkgs, "projects": pkgs}
 
 
 @app.get("/api/agents")
@@ -11650,13 +11885,17 @@ def api_get_agents():
     # Thirteenth batch pruning: Media Studio does image/video/audio/story,
     # so removed media agents never render even if stale files remain.
     from thirteenth_video import REMOVED_AGENT_IDS, agent_label
-    pkgs = {p["agent_id"]: p for p in load_capability_packages()
-            if p["agent_id"]}
-    return {k: {**v, "label": agent_label(k),
+    pkgs = {}
+    for p in load_capability_packages():
+        for a in p["agents"]:
+            pkgs[a["id"]] = p
+    return {k: {**v, "label": agent_label(k), "path": agent_project_rel(k),
                 "package": ({"id": pkgs[k]["id"], "name": pkgs[k]["name"],
                              "kind": pkgs[k]["kind"],
                              "app": pkgs[k]["app"],
-                             "data_dir": pkgs[k]["data_dir"]}
+                             "project_dir": pkgs[k]["project_dir"],
+                             "data_dir": pkgs[k]["data_dir"],
+                             "models_dir": pkgs[k]["models_dir"]}
                             if k in pkgs else None)}
             for k, v in list_agents().items() if k not in REMOVED_AGENT_IDS}
 
@@ -11672,7 +11911,7 @@ def api_save_agent(req: AgentReq):
     # Preserve the existing avatar when the edit form does not send one.
     existing = {}
     try:
-        with open(os.path.join(AGENTS_DIR, f"{aid}.json"), encoding="utf-8") as f:
+        with open(agent_existing_path(aid), encoding="utf-8") as f:
             existing = json.load(f)
     except Exception:
         existing = {}
@@ -11685,7 +11924,7 @@ def api_save_agent(req: AgentReq):
             "avatar_icon": icon, "avatar_color": color,
             **{k: existing[k] for k in ("avatar_character", "avatar_color_name",
                                          "avatar_accessory") if k in existing}}
-    write_workspace_file(f"agents/{aid}.json", json.dumps(data, indent=2))
+    write_workspace_file(agent_project_rel(aid), json.dumps(data, indent=2))
     log_console("AGENTS", f"Saved agent profile: {req.name} ({aid})")
     return {"status": "saved", "agents": list_agents()}
 
@@ -11693,13 +11932,13 @@ def api_save_agent(req: AgentReq):
 @app.post("/api/agents/{aid}/avatar")
 def api_save_agent_avatar(aid: str, req: AgentAvatarReq):
     """Change one agent's avatar icon/colour. Owner-gated in middleware
-    (workspace-writing); persisted in agents/<id>.json so it survives
+    (workspace-writing); persisted in the agent's project file so it survives
     restarts, and the Sankey bar colour follows avatar_color."""
     aid = aid.strip().lower()
     from thirteenth_video import REMOVED_AGENT_IDS
     if aid in REMOVED_AGENT_IDS or not SLUG_RE.match(aid):
         return JSONResponse({"error": "Unknown agent."}, status_code=404)
-    path = os.path.join(AGENTS_DIR, f"{aid}.json")
+    path = agent_existing_path(aid)
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -11738,7 +11977,7 @@ def api_save_agent_avatar(aid: str, req: AgentAvatarReq):
             color = AGENT_AVATAR_COLOR_NAMES[req.avatar_color_name]
         data["avatar_icon"] = icon or cur_icon
         data["avatar_color"] = color or cur_color
-    write_workspace_file(f"agents/{aid}.json", json.dumps(data, indent=2))
+    write_workspace_file(agent_project_rel(aid), json.dumps(data, indent=2))
     refresh_agents()
     log_console("AGENTS", f"Avatar updated: {aid} {data['avatar_icon']} {data['avatar_color']}")
     return {"status": "saved", "agent_id": aid,
@@ -11750,11 +11989,13 @@ def api_save_agent_avatar(aid: str, req: AgentAvatarReq):
 @app.get("/api/models")
 def api_model_profiles():
     out = []
-    for p in sorted(glob.glob(os.path.join(MODELS_DIR, "*.json"))):
+    for name, (p, pid) in sorted(model_profile_paths().items()):
         try:
             with open(p, "r", encoding="utf-8") as f:
                 d = json.load(f)
-            out.append({"name": os.path.basename(p)[:-5], "provider": d.get("provider"), "model": d.get("model")})
+            out.append({"name": name, "provider": d.get("provider"),
+                        "model": d.get("model"), "project": pid,
+                        "path": os.path.relpath(p, WORKSPACE_DIR).replace(os.sep, "/")})
         except Exception:
             continue
     return {"profiles": out}

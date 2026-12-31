@@ -1884,12 +1884,12 @@ input,select,textarea{max-width:100%}
 
           <!-- ancestry_tree dead-frame fallback (items 31,32): only shown
                when the frame's scripts never started. Data still saves to
-               data/ancestry_tree/app-data.json via /api/app-data. -->
+               apps/ancestry_tree/data/app-data.json via /api/app-data. -->
           <div id="tw12AncestryFallback" style="display:none; margin-top:10px;">
             <div class="tw12-banner show" role="alert">
               <span>⚠️ The ancestry_tree page rendered but its scripts did not start in this window,
                 so its own “+ Add Root Person” is dead. Add the root person here instead — it saves
-                to <code>data/ancestry_tree/app-data.json</code>.</span>
+                to <code>apps/ancestry_tree/data/app-data.json</code>.</span>
             </div>
             <div class="tw12-row">
               <input id="tw12RootName" class="tw12-grow" placeholder="Root person name">
@@ -5882,7 +5882,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const REMOVED_AGENTS = ['text_to_image_agent','text_to_video_agent','text_to_speech_agent','tts','voice_profile_agent','voice_recorder_agent','voice_profile'];
             list.innerHTML += '<div style="color:#8b949e; font-size:12px; padding:4px 0;">Media agents removed — Media Studio does image/video/audio/story.</div>';
             for (const [id, ag] of Object.entries(agents).filter(([id]) => !REMOVED_AGENTS.includes(id))) {
-                const extra = `tools: ${(ag.tools && ag.tools.length) ? ag.tools.join(', ') : 'all'} · model: ${ag.model_profile || 'engine default'}` + (ag.package ? ` · 📦 package: ${ag.package.name} (${ag.package.kind})${ag.package.app ? ' · app: ' + ag.package.app : ''}${ag.package.data_dir ? ' · data: ' + ag.package.data_dir : ''}` : '');
+                const extra = `tools: ${(ag.tools && ag.tools.length) ? ag.tools.join(', ') : 'all'} · model: ${ag.model_profile || 'engine default'}` + (ag.package ? ` · 📦 project: ${ag.package.project_dir || ag.package.app || ag.package.name} (${ag.package.kind})${ag.package.data_dir ? ' · data: ' + ag.package.data_dir : ''}${ag.package.models_dir ? ' · models: ' + ag.package.models_dir : ''}` : '');
                 const av = agentAvatarOf({ id: 'agent:' + id, agent_id: id, avatar_icon: ag.avatar_icon, avatar_color: ag.avatar_color });
                 list.innerHTML += `<div style="padding:8px 0; border-bottom:1px solid #30363d;"><span class="agent-avatar-circle" style="display:inline-flex; width:28px; height:28px; font-size:15px; vertical-align:middle; margin-right:7px; background:${av.color}33; border-color:${av.color};">${av.icon}</span><b>${escapeHtml(ag.name)}</b> <span class="badge">${escapeHtml(id)}</span> <span class="badge">${escapeHtml(ag.label || (id === 'git_deployer_agent' ? '⚙ executes for real' : 'Chat auto-routed persona'))}</span><div style="color:#8b949e; font-size:13px;">${escapeHtml(ag.role)}</div><div style="color:#6e7681; font-size:12px;">${escapeHtml(extra)}</div></div>`;
             }
@@ -5913,7 +5913,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             loadAgents(); renderFlow();
         }
 
-        const CATEGORY_ORDER = ['agents', 'models', 'tools', 'packages', 'apps', 'data'];
+        const CATEGORY_ORDER = ['apps', 'data', 'agents', 'models', 'tools', 'packages'];
         let currentFilesView = 'all';
         let filesSource = 'local'; // 'local' (default) or 'gitlab' — Files source selector
         let currentFolder = '';
@@ -11047,7 +11047,7 @@ async function tw12RefreshWsDir() {
   tw12RenderWsDir();
 }
 
-/* ---- Per-app data folder (item 31): data/<app>/app-data.json ---- */
+/* ---- Per-app data in its project folder: apps/<app>/data/app-data.json ---- */
 async function tw12LoadAppData(app) {
   const data = await tw12OwnerJson('/api/app-data/' + encodeURIComponent(app));
   return data.data || data || {};
@@ -11700,7 +11700,7 @@ async function tw12AncestryStatus() {
     const data = await tw12LoadAppData('ancestry_tree');
     const people = data.people || data.roots || [];
     if (status) status.textContent = people.length
-      ? people.length + ' person(s) already saved in data/ancestry_tree/app-data.json.'
+      ? people.length + ' person(s) already saved in apps/ancestry_tree/data/app-data.json.'
       : 'No people saved yet.';
   } catch (e) {
     if (status) status.textContent = 'Could not read saved tree: ' + e.message;
@@ -11725,7 +11725,7 @@ async function tw12AddRootPerson() {
     tw12El('tw12RootDeath').value = '';
     tw12El('tw12RootNotes').value = '';
     status.innerHTML = '<span class="tw12-ok">Saved ' + tw12Esc(name) +
-      ' to data/ancestry_tree/app-data.json · last saved ' + new Date().toLocaleTimeString() + '</span>';
+      ' to apps/ancestry_tree/data/app-data.json · last saved ' + new Date().toLocaleTimeString() + '</span>';
     if (typeof loadFiles === 'function') loadFiles();
   } catch (e) {
     status.innerHTML = '<span class="tw12-error">Could not save: ' + tw12Esc(e.message) + '</span>';

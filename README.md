@@ -75,7 +75,8 @@ configs stay untracked/out of the image; the tracked Mark-LVIII
 `api_keys.json` is an empty template — never commit it once a real
 key is filled in. Localhost
 and preview share the same workspace structure/features
-(`agents/ models/ tools/ packages/ apps/ data/`); media and sessions stay in
+(`apps/<project>/` project folders + shared `data/`; legacy
+`agents/ models/ tools/ packages/` are read-only fallbacks); media and sessions stay in
 the preview and are not seeded to localhost. A populated localhost
 workspace still receives missing structure/builtin-app files
 missing-only. Path spellings all resolve to the one live copy:
@@ -92,25 +93,50 @@ Owner-authenticated Files/Web IDE can edit/save/delete that live
 config (atomic save, invalid JSON refused, 0600); unauthenticated
 callers and app static/relay routes never receive secret configs.
 
-## Capability packages (`workspace/packages/`)
+## Project folders (`workspace/apps/<project>/`)
 
-Tools, agents and apps that belong to the same application are grouped
-logically by `workspace/packages/<id>/manifest.json` (id, name, kind,
-agent_id, tools, app, data_dir, visibility), served at `GET /api/packages`
-and shown as 📦 badges in the Agents list and Apps rows. Loaders read
-packages alongside the legacy `agents/` + `tools/` folders; on a duplicate
-id the package definition wins. Pilot physical move: **Git Deployer**
-(agent + tool inside `packages/git_deployer/`) and **Ancestry Tree**
-(agent inside `packages/ancestry_tree/`); their app pages keep serving
-from `apps/` and user data stays in `data/` (manifests point there, no
-data moved). Legacy `agents/git_deployer_agent.json`,
-`agents/ancestry_helper.json` and `tools/git_deployer.*` remain on disk
-but are shadowed — delete them in a later cleanup. **Media Studio**
-(`media_studio` + `voice_studio` pages) is the built-in capability's
-local fallback, not separate applications. **Mark-LVIII** (encapsulated;
-its internal agents/tools stay inside the app) and **YouTube AI Console**
-remain standalone apps. General/Analyst/Coder/Director/Reporter/Internet
-stay Chat agents; Internet holds the shared `web_access` tool.
+Tools, agents, apps, data and models that belong to the same
+application are combined under its project folder (Hoang,
+2026-12-30). Each project owns:
+
+```text
+apps/<project>/
+  manifest.json   links agent(s), tools, app, data_dir, models_dir
+  agent.json      its agent (core agents: agents/<id>.json)
+  tools/          its tools (<name>.py + <name>.json)
+  data/           its app data (app-data.json, deployments, ...)
+  models/         its model profiles / local model caches
+  index.html | main.py   the app itself
+```
+
+- **`apps/_core/`** — core Chat/Director agents (General, Analyst,
+  Reporter, Coder, Director, Internet), the shared `web_access`
+  tool, shared model profiles (`models/`) and Director runs
+  (`data/director-runs/`). Hidden from the Apps list; not runnable.
+- **`apps/git_deployer/`** — Git Deployer agent + `git_deployer`
+  tool + app page + `data/` (deployments/jobs) + `models/`.
+- **`apps/ancestry_tree/`** — Family Ancestry Helper agent + app +
+  `data/app-data.json` (the tree) + `tools/` + `models/`.
+- **`apps/media_studio/` + `apps/voice_studio/`** — Media Studio
+  built-in capability fallbacks; app-data in each `data/`, local
+  ZipVoice/Maya1 model caches in `media_studio/models/zipvoice|maya1`,
+  runner scripts in `media_studio/tools/`.
+- **`apps/Mark-LVIII/` / `apps/youtube_ai_console/`** — standalone,
+  encapsulated: Mark's internal `agents/ tools/ memory/ config/`
+  are never merged into Agent Bench registries; YouTube keeps its
+  config/queue/drafts in its folder. Both carry a `manifest.json`.
+- **`data/`** — shared data only: chat/media sessions, generated
+  images/videos/audio, voice profiles, uploads, notes.
+- **Legacy `agents/ tools/ models/ packages/ data/<app>/`** remain
+  readable fallbacks (the snapshot push route cannot delete them)
+  but are shadowed by project folders on a duplicate id; a legacy
+  file edited after the move still wins until the next save writes
+  it into the project folder, and per-app data is adopted
+  copy-if-newer. Nothing is deleted by the migration.
+- `GET /api/packages` (alias `projects` in the response) serves the
+  manifests; Agents list and Apps rows show 📦 project badges.
+  New agents/tools/model profiles created in Chat land in
+  `apps/_core/agents|tools|models/`.
 
 ## Engine provider slots and config files
 
@@ -247,7 +273,7 @@ fallback below.
 limit during image or video creation, generation switches to the local
 `media_studio` app; audio switches to the local `voice_studio` app (there
 is no `voice_media` app). The prompt/text and options are carried into
-that app (`data/<app>/app-data.json`, `fallback_handoff`, visible when you
+that app (`apps/<app>/data/app-data.json`, `fallback_handoff`, visible when you
 open it in Apps), the switch is logged in Console only
 (`🔀 Switched to local media_studio app (usage limit)`; never in chat),
 and a local result is generated and saved back to the session/Files

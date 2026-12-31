@@ -17,11 +17,20 @@ def detected_local_runner(kind, workspace):
     a bare package/executable is reported, never auto-run with an
     assumed upstream API."""
     kind_l = kind.lower()
-    scripts = [os.path.join(workspace, "tools", f"{kind_l}_runner.py"),
+    scripts = [os.path.join(workspace, "apps", "media_studio", "tools",
+                            f"{kind_l}_runner.py"),
+               os.path.join(workspace, "apps", "media_studio", "models",
+                            kind_l, "runner.py"),
+               os.path.join(workspace, "tools", f"{kind_l}_runner.py"),
                os.path.join(workspace, "data", "models", kind_l, "runner.py"),
                os.path.join(workspace, f"{kind_l}_runner.py")]
     script = next((x for x in scripts if os.path.isfile(x)), None)
-    model_dir = os.path.join(workspace, "data", "models", kind_l)
+    model_dir = os.path.join(workspace, "apps", "media_studio", "models",
+                             kind_l)
+    _legacy_model_dir = os.path.join(workspace, "data", "models", kind_l)
+    if not (os.path.isdir(model_dir) and os.listdir(model_dir)) and \
+            os.path.isdir(_legacy_model_dir) and os.listdir(_legacy_model_dir):
+        model_dir = _legacy_model_dir
     return {
         "runner_script": script,
         "package_installed": importlib.util.find_spec(kind_l) is not None,
@@ -44,8 +53,8 @@ def _make(kind, clean_env, workspace, log):
             if log:
                 log("AUDIO", f"{kind} runner auto-configured from local "
                              f"script {script}")
-    model_dir = clean_env(f"{kind}_MODEL_DIR") or os.path.join(
-        workspace, "data", "models", kind.lower())
+    model_dir = clean_env(f"{kind}_MODEL_DIR") or \
+        detected_local_runner(kind, workspace)["model_dir"]
     if not cmd_tmpl:
         return None
     try:

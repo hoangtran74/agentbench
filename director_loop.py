@@ -74,6 +74,8 @@ class DirectorLoop:
         self.llm_complete = llm_complete
         self.web_research = web_research
         self.runs_dir = runs_dir or os.path.join(
+            self.workspace_dir, "apps", "_core", "data", "director-runs")
+        self.legacy_runs_dir = os.path.join(
             self.workspace_dir, "data", "director-runs")
         self.backup_root = backup_root or os.path.join(
             self.workspace_dir, ".logs", "director-backups")
@@ -84,11 +86,13 @@ class DirectorLoop:
 
     # -- persistence -------------------------------------------------
     def _load_runs(self):
-        try:
-            for fn in sorted(os.listdir(self.runs_dir)):
+        # Legacy data/director-runs first; project-folder runs win.
+        for _dir in (self.legacy_runs_dir, self.runs_dir):
+          try:
+            for fn in sorted(os.listdir(_dir)):
                 if fn.endswith(".json"):
                     try:
-                        with open(os.path.join(self.runs_dir, fn),
+                        with open(os.path.join(_dir, fn),
                                   encoding="utf-8") as f:
                             run = json.load(f)
                         if run.get("status") in ("running", "verifying"):
@@ -96,7 +100,7 @@ class DirectorLoop:
                         self.runs[run["id"]] = run
                     except Exception:
                         continue
-        except OSError:
+          except OSError:
             pass
 
     def _save(self, run):

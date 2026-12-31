@@ -1,0 +1,44 @@
+{
+  "id": "_core",
+  "name": "Agent Bench Core",
+  "kind": "core",
+  "description": "Core Chat/Director agents, shared tools and model profiles. Hidden from Apps; not a runnable app.",
+  "agents": [
+    {
+      "id": "default",
+      "file": "agents/default.json"
+    },
+    {
+      "id": "analyst",
+      "file": "agents/analyst.json"
+    },
+    {
+      "id": "reporter",
+      "file": "agents/reporter.json"
+    },
+    {
+      "id": "coder",
+      "file": "agents/coder.json"
+    },
+    {
+      "id": "director",
+      "file": "agents/director.json"
+    },
+    {
+      "id": "internet_access_agent",
+      "file": "agents/internet_access_agent.json"
+    }
+  ],
+  "tools": [
+    {
+      "name": "web_access",
+      "meta": "tools/web_access.json",
+      "code": "tools/web_access.py"
+    }
+  ],
+  "app": "apps/_core",
+  "data_dir": "apps/_core/data",
+  "shared_data_dir": "data",
+  "models_dir": "apps/_core/models",
+  "visibility": "hidden"
+}
