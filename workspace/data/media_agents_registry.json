@@ -1,7 +1,0 @@
-{
-  "registry": "media_agents",
-  "removed": true,
-  "reason": "Media agents/tools pruned 2026-12-18; Media Studio does image/video/audio/story.",
-  "agents": [],
-  "tools": []
-}
