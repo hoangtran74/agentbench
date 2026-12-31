@@ -217,12 +217,6 @@
         .session-menu button { background: transparent; border: none; color: #e6edf3; text-align: left; padding: 7px 10px; cursor: pointer; border-radius: 4px; font-size: 13px; }
         .session-menu button:hover { background: #30363d; }
         .session-menu button.danger { color: #f85149; }
-        /* Director chat: same left session list as Chat/Media Studio,
-           sized to its card instead of the full viewport. */
-        .dir-chat-layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 12px; align-items: start; }
-        .dir-session-sidebar { position: static; height: auto; max-height: 560px; margin-right: 0; }
-        .dir-session-sidebar .session-rows { max-height: 420px; }
-        @media (max-width: 680px) { .dir-chat-layout { grid-template-columns: 1fr; } }
         /* Session list: resizable divider, project-folder sections (tenth batch) */
         .dc-layout { grid-template-columns: var(--session-width, 252px) 6px minmax(0, 1fr) 14px var(--flow-width, 350px); }
         .session-resizer { width: 8px; cursor: col-resize; background: transparent; border: none; padding: 0; }
@@ -870,7 +864,7 @@ input,select,textarea{max-width:100%}
   #chat .flow-dash{grid-column:1;grid-row:3}
   #chat .dc-left>.card{overflow:visible}
   #chat #chatBox{max-height:72dvh}
-  .files-layout,.dir-chat-layout,.tw12-ide-grid{grid-template-columns:minmax(0,1fr)}
+  .files-layout,.tw12-ide-grid{grid-template-columns:minmax(0,1fr)}
   .tw12-apps-split,.apps-split{grid-template-columns:minmax(0,1fr)}
   .tw12-apps-divider,.apps-divider{display:none}
   .tw12-apps-right{order:-1;padding-left:0;max-height:none}
@@ -892,10 +886,10 @@ input,select,textarea{max-width:100%}
   .voice-avatar svg{height:190px}
 }
 /* All chat outputs (General, Director and every Media Studio mode,
-   which share #chatBox, plus Director chat/output): no height value
+   which share #chatBox, plus Director output): no height value
    at all. Each box expands with its response up to max-height only,
    then scrolls internally. */
-#chat #chatBox,#dirChatBox,#directorOut{max-height:72dvh;overflow-y:auto}
+#chat #chatBox,#directorOut{max-height:72dvh;overflow-y:auto}
 </style>
 </head>
 <body>
@@ -917,7 +911,7 @@ input,select,textarea{max-width:100%}
         <div id="chat" class="panel active" data-section="chat">
             <div class="dc-layout" id="dcLayout">
                 <aside class="session-sidebar" aria-label="Chat sessions">
-                    <div class="session-head"><h3 id="sessionListTitle">💬 General sessions</h3><span id="sessionCount"></span></div>
+                    <div class="session-head"><h3 id="sessionListTitle">💬 Chat sessions</h3><span id="sessionCount"></span></div>
                     <div class="session-tools">
                         <button type="button" class="primary" style="width:100%;" onclick="startNewChat()">➕ New chat</button>
                         <button type="button" class="secondary add-folder-btn" onclick="promptCreateChatFolder()">📁 Add project folder</button>
@@ -932,9 +926,9 @@ input,select,textarea{max-width:100%}
             <div class="card chat-card">
                 <div class="chat-topbar">
                     <div class="chat-agent-pick">
-                        <select id="chatAgentSelect" class="agent-pill" title="Auto-detect routes server-side; Director chats with the Director agent (research/troubleshoot/fix loop, owner-gated tools)">
+                        <select id="chatAgentSelect" class="agent-pill" onchange="onChatAgentChange()" title="One combined chat: Auto-detect routes server-side; Director answers in this same thread (research/troubleshoot/fix loop, owner-gated tools)">
                             <option value="auto" selected>● Auto agent selection</option>
-                            <option value="director">🎯 Director (chat agent)</option>
+                            <option value="director">🎯 Director</option>
                         </select>
                         <span class="route-line" id="lastRouteLine"></span>
                     </div>
@@ -948,6 +942,11 @@ input,select,textarea{max-width:100%}
                         </span>
                         <button type="button" class="secondary" onclick="clearChat()">Clear this session</button>
                     </div>
+                </div>
+                <div id="directorChatOptions" style="display:none; gap:14px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:13px; color:#8b949e;">
+                    <span>🎯 Director in this chat — say <b>research …</b>, <b>troubleshoot …</b>, <b>fix …</b> or <b>build …</b>; same session, same history as General.</span>
+                    <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
+                    <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
                 </div>
                 <div class="chat-mode-row">
                     <span class="chat-input-for">Chat input for:</span>
@@ -1376,40 +1375,11 @@ input,select,textarea{max-width:100%}
                     </div>
                 </aside>
             </div>
-            <!-- Combined Chat tab: General/Director chat above; Director
-                 tools and Agents live here as collapsibles (no separate tab). -->
+            <!-- One combined General + Director chat above; Director
+                 orchestrator/approvals and Agents are collapsibles here. -->
             <details class="combined-collapse" id="directorCollapse" ontoggle="onCombinedToggle(this)">
-                <summary>🎯 Director — research · troubleshoot · fix <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></summary>
+                <summary>🎯 Director tools — orchestrator · approvals <span class="nav-badge" id="directorPendingBadge" style="display:none;">0</span></summary>
         <div id="director" class="combined-inner">
-            <div class="card">
-                <h3>🧭 Director chat</h3>
-                <p style="color:#8b949e; font-size:14px;">Chat with the Director like a chat agent — multi-turn, remembers this session. Ask a question, or say <b>research …</b>, <b>troubleshoot …</b>, <b>fix …</b> (paste an error log) and it runs the research → reproduce → proposed diff → your Approve/Reject → backup → verify loop right in the conversation. <b>build an agent/app …</b> builds it. Owner token required for tools/code-running. A new session is created only when you send the first message.</p>
-                <div class="dir-chat-layout">
-                    <aside class="session-sidebar dir-session-sidebar" aria-label="Director sessions">
-                        <div class="session-head"><h3>🧭 Director sessions</h3><span id="dirChatSessionCount"></span></div>
-                        <div class="session-tools">
-                            <button type="button" class="primary" style="width:100%;" onclick="newDirectorChat()">➕ New chat</button>
-                            <input id="dirChatSessionSearch" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search sessions…" oninput="renderDirectorChatSessions()">
-                        </div>
-                        <div id="dirChatSessions" class="session-rows">Loading Director sessions…</div>
-                    </aside>
-                    <div style="min-width:0;">
-                        <div id="dirChatBox" style="border:1px solid #30363d; border-radius:8px; padding:10px; background:#0d1117;"></div>
-                        <div style="display:flex; gap:8px; margin-top:8px; align-items:flex-start;">
-                            <textarea id="dirChatInput" rows="2" style="margin:0; flex:1;" placeholder="Message the Director… e.g. fix: paste traceback, or research: how does X work?" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendDirectorChat();}"></textarea>
-                            <button type="button" class="primary" onclick="sendDirectorChat()">➤ Send</button>
-                        </div>
-                        <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:6px; font-size:13px; color:#8b949e;">
-                            <label>Target <select id="dirChatTarget" style="width:auto;"><option value="workspace" selected>Workspace</option><option value="repo">Agent Bench repo</option></select></label>
-                            <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="dirChatAutoApprove" style="width:auto; margin:0;"> Auto-apply fix without approval</label>
-                            <button type="button" class="secondary" id="dirChatVoiceToggle" onclick="toggleTTS()" title="When ON, the Director reads its replies aloud">🔇 Voice: OFF</button>
-                            <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="dirChatVoiceSelect" placeholder="Search country / voice…" aria-label="Search voice by country, language or voice name" title="Filter the voice list by country, language, locale, voice name, or male/female" style="width:150px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="dirChatVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span><select id="dirChatVoiceSelect" class="agent-voice-select" style="width:auto;" onchange="onAgentVoiceChange(this.value)" aria-label="Director speaking voice"></select>
-                            <span class="voice-status" id="dirChatVoiceStatus"></span>
-                            <span class="voice-coverage" style="font-size:12px;color:#8b949e"></span>
-                        </div>
-                    </div>
-                </div>
-            </div>
             <div class="card">
                 <h3>Director — Autonomous Task Orchestrator</h3>
                 <p style="color:#8b949e; font-size:14px;">Assign a goal. <b>Build</b> creates sub agents, tools and apps. <b>Research / Troubleshoot / Fix</b> works like Muse: live web research with sources + code search, reproduce the issue, hypothesis, proposed diff, your Approve / Reject (or auto-apply), backup before edits, verify with a real command, iterate on failure, rollback available. Paste an error log as the goal. Secrets/.env are never touched.</p>
@@ -2309,7 +2279,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
 
         function onCombinedToggle(el) {
             try { localStorage.setItem('agent-bench-' + el.id, el.open ? '1' : '0'); } catch (e) {}
-            if (el.open && el.id === 'directorCollapse') loadDirectorChatSessions();
+            if (el.open && el.id === 'directorCollapse') updateDirectorPendingBadge();
             if (el.open && el.id === 'agentsCollapse') loadAgents();
         }
         function restoreCombinedCollapses() {
@@ -2356,7 +2326,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     const b = document.querySelector(`.mode-btn[data-mode="${lastChat}"]`);
                     if (b) setMediaMode(lastChat, b);
                 }
-                loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility(); loadDirectorChatSessions(); restoreCombinedCollapses();
+                loadAgents(); loadVoiceProfiles(); renderFlow(); loadConsole(); loadSessions(); updateChatVisibility(); restoreCombinedCollapses();
             }
             if (id === 'media-studio') {
                 let last = 'image';
@@ -4015,7 +3985,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         function renderAgentVoiceControls() {
             vaEnsureVoicePick();
             const label = ttsEnabled ? '🔊 Voice: ON — reading replies' : '🔇 Enable voice — read replies to me';
-            ['chatVoiceToggle', 'dirVoiceToggle', 'dirChatVoiceToggle'].forEach(id => {
+            ['chatVoiceToggle', 'dirVoiceToggle'].forEach(id => {
                 const el = document.getElementById(id); if (el) el.innerText = label;
             });
             const vaToggle = document.getElementById('vaVoiceToggle');
@@ -4363,7 +4333,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
            field), unlock on the user's own pointer/keyboard focus,
            re-lock on blur when empty, carry a non-credential name,
            and any '@' value that appears without typing is cleared. */
-        document.querySelectorAll('.voice-country-search, #sessionSearch, #dirChatSessionSearch').forEach((inp, i) => {
+        document.querySelectorAll('.voice-country-search, #sessionSearch').forEach((inp, i) => {
             inp.setAttribute('autocomplete','off');
             inp.setAttribute('autocapitalize','off');
             inp.setAttribute('spellcheck','false');
@@ -5261,187 +5231,24 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                  <button type="button" class="secondary" onclick="pollDirectorLoop('${id}')">↻ Loop status</button>
                </div>`).join('');
         }
-        // --- Director chat agent (multi-turn; session created on first submit) ---
-        let dirChatSessionId = null;
-        let dirChatFresh = true;
-        let dirChatSessionsList = [];
-        function dirChatBubble(role, html) {
-            const box = document.getElementById('dirChatBox');
-            const row = document.createElement('div');
-            row.className = 'msg-row ' + (role === 'user' ? 'user' : 'agent');
-            const bubble = document.createElement('div');
-            bubble.className = 'bubble';
-            bubble.innerHTML = html;
-            row.appendChild(bubble);
-            box.appendChild(row);
-            box.scrollTop = box.scrollHeight;
-            return bubble;
+        // General + Director are ONE chat: the agent selector above
+        // routes a turn to the Director inside the same session/thread.
+        // Director target/auto-apply options show only for Director.
+        function onChatAgentChange() {
+            const sel = document.getElementById('chatAgentSelect');
+            const opts = document.getElementById('directorChatOptions');
+            if (opts) opts.style.display = (sel && sel.value === 'director') ? 'flex' : 'none';
+            try { localStorage.setItem('agent-bench-chat-agent', sel ? sel.value : 'auto'); } catch (e) {}
         }
-        function newDirectorChat() {
-            // No session is created here; it appears on first submit.
-            dirChatSessionId = null;
-            dirChatFresh = true;
-            document.getElementById('dirChatBox').innerHTML = '';
-            document.getElementById('dirChatInput').focus();
-            loadDirectorChatSessions();
-        }
-        function renderDirectorChatSessions() {
-            const host = document.getElementById('dirChatSessions');
-            if (!host) return;
-            const count = document.getElementById('dirChatSessionCount');
-            if (count) count.innerText = dirChatSessionsList.length
-                ? `${dirChatSessionsList.length} session${dirChatSessionsList.length > 1 ? 's' : ''}` : '';
-            const q = ((document.getElementById('dirChatSessionSearch') || {}).value || '').toLowerCase();
-            const list = dirChatSessionsList.filter(s =>
-                !q || (s.title || '').toLowerCase().includes(q));
-            host.innerHTML = list.length ? list.map(s => `
-                <div class="session-row ${s.id === dirChatSessionId ? 'active' : ''}" data-session-id="${s.id}"
-                     onclick="openDirectorChat('${s.id}')">
-                    <span class="session-title" title="${escapeHtml(s.title || 'Director chat')}">${s.id === dirChatSessionId ? '● ' : ''}${escapeHtml(s.title || 'Director chat')}</span>
-                    <button type="button" class="session-menu-btn" aria-label="Options for the Director session ${escapeHtml(s.title || 'Director chat')}" aria-haspopup="true" onclick="event.stopPropagation(); openDirectorSessionMenu(event, '${s.id}')">⋯</button>
-                </div>`).join('')
-                : '<div style="color:#8b949e; font-size:13px; padding:8px;">No Director sessions yet — send a message and it appears here.</div>';
-        }
-        async function loadDirectorChatSessions() {
-            const host = document.getElementById('dirChatSessions');
-            if (!host) return;
+        (function restoreChatAgent() {
             try {
-                const res = await fetch('/api/chat/sessions?mode=director');
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
-                dirChatSessionsList = data.sessions || [];
-                renderDirectorChatSessions();
-            } catch (e) {
-                host.innerHTML = `<div style="color:#f85149; font-size:13px; padding:8px;">Could not load Director sessions (${escapeHtml(e.message)}). <button type="button" class="secondary" onclick="loadDirectorChatSessions()">↻ Retry</button></div>`;
-            }
-        }
-        function closeDirectorSessionMenu() {
-            const m = document.getElementById('dirSessionMenu');
-            if (m) m.remove();
-        }
-        function openDirectorSessionMenu(ev, id) {
-            closeDirectorSessionMenu();
-            const menu = document.createElement('div');
-            menu.className = 'session-menu';
-            menu.id = 'dirSessionMenu';
-            menu.innerHTML = `<button type="button" onclick="renameDirectorSessionUI('${id}')">Rename</button>
-                <button type="button" class="danger" onclick="deleteDirectorSessionUI('${id}')">Delete</button>`;
-            document.body.appendChild(menu);
-            const r = ev.currentTarget.getBoundingClientRect();
-            menu.style.left = Math.min(r.left, window.innerWidth - 180) + 'px';
-            menu.style.top = Math.min(r.bottom + 4, window.innerHeight - 140) + 'px';
-            ev.stopPropagation();
-            setTimeout(() => document.addEventListener('click', closeDirectorSessionMenu, { once: true }), 0);
-        }
-        async function renameDirectorSessionUI(id) {
-            closeDirectorSessionMenu();
-            const sess = dirChatSessionsList.find(s => s.id === id);
-            const name = prompt('Rename session (clear it to reset to "New chat"):', sess ? (sess.title || '') : '');
-            if (name === null) return;  // empty = reset to New chat + unlock auto-title
-            const res = await fetch(`/api/chat/sessions/${encodeURIComponent(id)}/rename`,
-                { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ title: name.trim() }) });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || data.error) { alert(data.error || ('HTTP ' + res.status)); return; }
-            loadDirectorChatSessions();
-        }
-        async function deleteDirectorSessionUI(id) {
-            closeDirectorSessionMenu();
-            const sess = dirChatSessionsList.find(s => s.id === id);
-            if (!confirm(`Delete the Director session "${sess ? (sess.title || id) : id}"? This cannot be undone.`)) return;
-            const res = await fetch(`/api/chat/sessions/${encodeURIComponent(id)}?save_artifacts=false`,
-                { method: 'DELETE' });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || data.error) { alert(data.error || ('HTTP ' + res.status)); return; }
-            if (dirChatSessionId === id) {
-                // Deleting the open session lands on a fresh empty
-                // state; no replacement is created until a prompt is
-                // submitted.
-                dirChatSessionId = null;
-                dirChatFresh = true;
-                document.getElementById('dirChatBox').innerHTML = '';
-            }
-            loadDirectorChatSessions();
-        }
-        async function openDirectorChat(id) {
-            const res = await fetch('/api/chat/sessions/' + encodeURIComponent(id));
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || data.error) { alert(data.error || ('HTTP ' + res.status)); return; }
-            dirChatSessionId = id;
-            dirChatFresh = false;
-            document.getElementById('dirChatBox').innerHTML = '';
-            for (const m of (data.messages || [])) {
-                const isAssistant = (m.role === 'assistant' || m.role === 'agent');
-                if (isAssistant && !cleanStream(m.content || '').trim()
-                        && !directorLoopCardsHtml(m.content || '')) continue;
-                dirChatBubble(m.role, isAssistant
-                    ? renderMarkdown(cleanStream(m.content || '')) + directorLoopCardsHtml(m.content || '') + (cleanStream(m.content || '').trim() ? messageVoiceBarHtml(cleanStream(m.content || '')) : '')
-                    : renderMarkdown(m.content || ''));
-            }
-            loadDirectorChatSessions();
-        }
-        async function sendDirectorChat() {
-            const input = document.getElementById('dirChatInput');
-            const message = input.value.trim();
-            if (!message) return;
-            input.value = '';
-            dirChatBubble('user', renderMarkdown(message));
-            const bubble = dirChatBubble('assistant', DOTS_HTML);
-            let accumulated = '';
-            try {
-                const res = await ownerFetch('/api/director/chat', {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message,
-                        session_id: dirChatSessionId || '',
-                        fresh_session: dirChatFresh && !dirChatSessionId,
-                        auto_approve: document.getElementById('dirChatAutoApprove').checked,
-                        target: document.getElementById('dirChatTarget').value }) });
-                const assigned = res.headers.get('X-Chat-Session');
-                if (assigned) {
-                    dirChatSessionId = assigned; dirChatFresh = false;
-                    // The session was created on this submit and the
-                    // user message is already persisted: list it now,
-                    // titled from the prompt, not after a long stream.
-                    loadDirectorChatSessions();
-                }
-                if (!res.ok) {
-                    const data = await res.json().catch(() => ({}));
-                    bubble.innerHTML = renderMarkdown('⚠️ ' + (data.error || ('Director chat failed: HTTP ' + res.status + ' — owner token may be required (🔑 Owner).')));
-                    input.value = message;
-                    loadDirectorChatSessions();
-                    return;
-                }
-                const reader = res.body.getReader();
-                const decoder = new TextDecoder();
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    accumulated += decoder.decode(value, { stream: true });
-                    const display = cleanStream(accumulated);
-                    if (display.trim()) bubble.innerHTML = renderMarkdown(display) + directorLoopCardsHtml(accumulated) + DOTS_HTML;
-                    const box = document.getElementById('dirChatBox');
-                    box.scrollTop = box.scrollHeight;
-                }
-                const dirFinal = cleanStream(accumulated).trim();
-                const dirCards = directorLoopCardsHtml(accumulated);
-                if (!dirFinal && !dirCards) {
-                    // No final answer: nothing posted in chat; provider
-                    // switch/error detail is in Console (refreshed below).
-                    const row = bubble.closest ? bubble.closest('.msg-row') : null;
-                    if (row) row.remove(); else bubble.innerHTML = '';
-                    if (typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
-                } else {
-                    bubble.innerHTML = renderMarkdown(dirFinal) + dirCards + (dirFinal ? messageVoiceBarHtml(dirFinal) : '');
-                    if (dirFinal) speakText(dirFinal);
-                }
-                loadConsole();
-            } catch (err) {
-                bubble.innerHTML = renderMarkdown('**Stream error:** ' + err.message + ' — your draft was restored.');
-                input.value = message;
-            }
-            loadDirectorChatSessions();
-            renderFlow();
-        }
+                const v = localStorage.getItem('agent-bench-chat-agent');
+                const sel = document.getElementById('chatAgentSelect');
+                if (sel && (v === 'director' || v === 'auto')) sel.value = v;
+            } catch (e) {}
+            // DOM above this script is parsed; options row exists.
+            if (typeof onChatAgentChange === 'function') onChatAgentChange();
+        })();
         async function runDirector() {
             const goal = document.getElementById('directorGoal').value.trim();
             if (!goal) return;
@@ -5534,7 +5341,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (mode === 'image') { applyImageOptionsToControls(); syncProfileSheetCameraState(); }
             document.getElementById('audioPanel').style.display = mode === 'audio' ? 'block' : 'none';
             if (mode === 'audio') { loadVoiceProfiles(); refreshHostMicDevices(); }
-            const titles = { auto: '💬 General sessions', general: '💬 General sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
+            const titles = { auto: '💬 Chat sessions', general: '💬 Chat sessions', image: '🖼️ Image sessions', video: '🎬 Video sessions', audio: '🎙️ Audio sessions', story: '📖 Story sessions' };
             document.getElementById('sessionListTitle').innerText = titles[mode] || '💬 Sessions';
             const compLabel = document.getElementById('composerLabel');
             if (compLabel) compLabel.innerText = mode === 'general' ? '💬 General request — General' : '💬 General request — Auto-detect';
@@ -5835,7 +5642,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 profile_attrs: profileAttrs,
                 video_profile_sheet_ids: mode === 'video' ? pickedSheetIds : [],
                 video_voice_id: mode === 'video' && typeof videoVoicePick === 'function' ? videoVoicePick() : '',
-                lip_sync: true
+                lip_sync: true,
+                director_target: (document.getElementById('dirChatTarget') || {}).value || 'workspace',
+                director_auto_approve: !!((document.getElementById('dirChatAutoApprove') || {}).checked)
             }, agentBubble, () => {
                 if (mode === 'video' || mode === 'image') {
                     const badge = document.createElement('div');
@@ -7723,7 +7532,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const active = activeSessionByMode[mode];
             const list = chatSessions.filter(s => !q || sessionDisplayTitle(s).toLowerCase().includes(q));
             document.getElementById('sessionCount').innerText = chatSessions.length ? `${chatSessions.length} session${chatSessions.length > 1 ? 's' : ''}` : '';
-            const modeLabel = { general: 'General', image: 'Image', video: 'Video', audio: 'Audio', story: 'Story' }[mode] || 'General';
+            const modeLabel = { general: 'Chat', image: 'Image', video: 'Video', audio: 'Audio', story: 'Story' }[mode] || 'General';
             const modeEmoji = { general: '💬', image: '🖼️', video: '🎬', audio: '🎙️', story: '📖' }[mode] || '💬';
             document.getElementById('sessionListTitle').innerText = `${modeEmoji} ${modeLabel} sessions`;
             const folders = chatFolders.filter(f => f.mode === mode);
@@ -9999,7 +9808,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
 
         loadAgents();
-        loadDirectorChatSessions();
+        loadSessions();
         loadEngine();
         loadRefineStyles();
         applyDirectorOutputState();

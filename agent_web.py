@@ -1395,7 +1395,7 @@ BACKEND_STATES = {}  # app name -> {phase, port, exit_code, ...} per app
 # own mode -- a session_id from another mode is never written into. Sessions
 # persist in data/chat_sessions.json so they survive a server restart.
 # "push all update to repo include workspace" -- Hoang, 2026-12-06 22:13 EST.
-CHAT_SESSION_MODES = ("general", "image", "video", "audio", "story", "director")
+CHAT_SESSION_MODES = ("general", "image", "video", "audio", "story")  # Director shares "general": one combined chat
 CHAT_SESSIONS_FILE = "data/chat_sessions.json"
 CHAT_SESSIONS = {}  # id -> session dict
 CHAT_SESSIONS_LOCK = threading.Lock()
@@ -1407,7 +1407,7 @@ CHAT_UNASSIGNED_MESSAGES = []
 
 def _mode_for_media_mode(media_mode: str) -> str:
     m = (media_mode or "auto").lower()
-    return {"image": "image", "video": "video", "audio": "audio", "story": "story", "director": "director"}.get(m, "general")
+    return {"image": "image", "video": "video", "audio": "audio", "story": "story"}.get(m, "general")  # director -> general (combined)
 
 
 def _sessions_path() -> str:
@@ -1489,6 +1489,8 @@ def _load_chat_sessions():
                 if not isinstance(sess, dict) or not sess.get("id"):
                     continue
                 if sess.get("mode") not in CHAT_SESSION_MODES:
+                    # Legacy Director sessions merge into the one
+                    # combined General + Director chat.
                     sess["mode"] = "general"
                 sess.setdefault("title_locked", False)
                 sess.setdefault("folder_id", None)
@@ -1525,7 +1527,7 @@ def create_chat_session(mode: str, folder_id=None) -> dict:
     duplicating it — there is never more than one empty new session per
     mode per folder. The new session's section (mode) is recorded at
     creation and never changes."""
-    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    mode = mode if mode in CHAT_SESSION_MODES else "general"  # director -> general
     if folder_id:
         folder = _get_chat_folder(folder_id)
         if not folder:
@@ -1558,7 +1560,7 @@ def resolve_chat_session(mode: str, session_id: str = ""):
     """Resolve the session a send belongs to: the given session only if
     it is in this mode; otherwise the mode's most recent session, or a
     fresh one (reusing an empty one). Never writes into another mode."""
-    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    mode = mode if mode in CHAT_SESSION_MODES else "general"  # director -> general
     if session_id:
         sess = get_chat_session(session_id)
         if sess and sess.get("mode") == mode:
@@ -1774,7 +1776,7 @@ def resolve_media_session(mode: str, session_id: str = "",
     in this mode; a fresh one on first submit (folder pending applied);
     an unknown/stale id creates a new session instead of 404ing the
     follow-up. Never writes into another mode."""
-    mode = mode if mode in CHAT_SESSION_MODES else "general"
+    mode = mode if mode in CHAT_SESSION_MODES else "general"  # director -> general
     if session_id:
         sess = get_chat_session(session_id)
         if sess and sess.get("mode") == mode:
@@ -8974,6 +8976,8 @@ class ChatReq(BaseModel):
     # (Audio uses Speak with): profile id or server country voice.
     video_voice_id: str = ""
     lip_sync: bool = True  # Better lip sync, word-timed to cloned voice
+    director_target: str = "workspace"  # Director turn in the combined chat
+    director_auto_approve: bool = False
 
 
 class MediaRenameReq(BaseModel):
@@ -9654,7 +9658,11 @@ def api_chat(req: ChatReq, request: _Request):
             # Director loop (owner-gated tools), plain answers otherwise.
             yield from _director_chat_turn(
                 session_id, message, recent,
-                owner_ok=owner_token_ok(request), media_mode=mode,
+                owner_ok=owner_token_ok(request),
+                auto_approve=bool(req.director_auto_approve),
+                target=(req.director_target if req.director_target in
+                        ("workspace", "repo") else "workspace"),
+                media_mode=mode,
                 route_reason=route_reason)
             return
         if req.media_mode in ("image", "video"):
@@ -11048,6 +11056,8 @@ def api_chat_clear():
 @app.get("/api/chat/sessions")
 def api_list_chat_sessions(mode: str = ""):
     mode = (mode or "").lower()
+    if mode == "director":
+        mode = "general"  # combined chat: Director sessions are General
     with CHAT_SESSIONS_LOCK:
         # Sessions exist only once a prompt has been submitted: empty
         # legacy auto-created sessions are never listed.
@@ -12497,8 +12507,8 @@ def api_director_loop_action(run_id: str, action: str):
 
 # --- Director as a conversational chat agent --------------------------------
 # Hoang: "director also can be like chat agent". Multi-turn sessions
-# (mode "director" in the Chat tab Director collapsible; also selectable in the
-# main Chat tab), plain answers, research, troubleshoot/fix through the
+# (one combined General + Director chat in the Chat tab), plain
+# answers, research, troubleshoot/fix through the
 # existing Director loop with diff approval, Build via the Director guide.
 # Tools / code-running / loop are owner-gated; without the owner token the
 # Director still answers, with tools disabled and a plain note. Provider
@@ -12541,7 +12551,7 @@ def _director_chat_intent(message: str) -> str:
 
 def _director_chat_turn(session_id, message, history, owner_ok=True,
                         auto_approve=False, target="workspace",
-                        verify_command="", media_mode="director",
+                        verify_command="", media_mode="general",
                         route_reason="Director chat agent."):
     """Yield the Director's streamed reply and persist it in the session."""
     from thirteenth_video import director_goal_blocked, DIRECTOR_MEDIA_GUARD
@@ -12669,17 +12679,18 @@ def api_director_chat(req: DirectorChatReq):
                             status_code=400)
     if req.session_id:
         sess = get_chat_session(req.session_id)
-        if not sess or sess.get("mode") != "director":
+        if not sess or sess.get("mode") not in ("general", "director"):
             return JSONResponse(
-                {"error": "That Director chat session no longer exists — "
-                          "start a new Director chat."}, status_code=404)
+                {"error": "That chat session no longer exists — "
+                          "start a new chat."}, status_code=404)
     elif req.fresh_session:
-        sess = create_chat_session("director")
+        sess = create_chat_session("general")
     else:
-        sess = resolve_chat_session("director")
+        sess = resolve_chat_session("general")
     session_id = sess["id"]
     append_session_message(session_id, {
-        "role": "user", "content": message, "media_mode": "director"})
+        "role": "user", "content": message, "media_mode": "general",
+        "agent_id": "director"})
     sess = get_chat_session(session_id) or sess
     history = [{"role": m["role"], "content": m["content"]}
                for m in sess.get("messages", [])
@@ -12689,7 +12700,8 @@ def api_director_chat(req: DirectorChatReq):
         _director_chat_turn(session_id, message, history, owner_ok=True,
                             auto_approve=req.auto_approve,
                             target=req.target,
-                            verify_command=req.verify_command),
+                            verify_command=req.verify_command,
+                            media_mode="general"),
         media_type="text/event-stream",
         headers={"X-Routed-Agent": "director",
                  "X-Routed-Agent-Name": "Director",

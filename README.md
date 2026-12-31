@@ -782,22 +782,26 @@ no convert button. Owner-token gated like other workspace writes.
 
 ## Director chat agent
 
-The Director is also a chat agent. **Chat → 🎯 Director (collapsible) → 🧭 Director chat**
-is a multi-turn conversation (session list; a new session is created only
-when the first message is sent, and it persists across reloads). Ask plain
+General and Director are **one combined chat**: one session list, one
+composer, one thread. Pick **🎯 Director** in the Chat Agent selector
+(Auto-detect also routes research/troubleshoot/diagnose requests to the
+Director) and the Director answers in that same session — switching
+between Auto/General and Director never switches or resets the thread.
+Existing Director sessions merge into the Chat session list. Ask plain
 questions, or say **research …**, **troubleshoot …**, **fix …** (paste an
 error log) and the Director runs the loop below inside the conversation,
-showing the proposed diff with **Approve / Reject / Rollback** buttons.
-**build an agent/app …** builds/orchestrates. In the main **Chat** tab,
-pick **🧭 Director (chat agent)** in the Agent selector (Auto-detect also
-routes research/troubleshoot/diagnose requests to the Director). Tools,
-code search/running and applying fixes are owner-gated; without the owner
+showing the proposed diff with **Approve / Reject / Rollback** buttons;
+Target and Auto-apply options appear under the selector while Director
+is picked. **build an agent/app …** builds/orchestrates. The
+**🎯 Director tools** collapsible below the chat holds only the
+orchestrator, output, approvals and decisions. Tools, code
+search/running and applying fixes are owner-gated; without the owner
 token the Director still answers plain questions with tools disabled and
 says so. Provider failover/quota responses work as in Chat.
 
 ## Director research / troubleshoot / fix loop
 
-Chat → 🎯 Director (collapsible) → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or
+Chat → 🎯 Director tools (collapsible) → Mode: **🔧 Fix code issue**, **🩺 Troubleshoot**, or
 **🔎 Research** (Build keeps the original agent/app builder). Paste a goal
 or an error log. The Director then, with every step in the timeline and
 Console:
