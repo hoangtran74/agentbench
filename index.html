@@ -2471,7 +2471,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // generateYoutubePrompt() opens the popup form
             // prefilled per line item, headline as Topic.
             const _headlineBullets = (text.match(/<li><strong>[\s\S]*?<\/strong>[\s\S]*?<a [^>]*>[\s\S]*?<\/a>[\s\S]*?<\/li>/g) || []).length;
-            if (/Breaking News|Top Headlines/.test(raw || '') || _headlineBullets >= 2) {
+            if (/📰|Breaking News|Latest News|Top Headlines/.test(raw || '') || _headlineBullets >= 2) {
                 text = text.replace(/<li><strong>([\s\S]*?)<\/strong>([\s\S]*?)<\/li>/g,
                     (m, headline, rest) => {
                         const src = (rest.match(/<a [^>]*>([\s\S]*?)<\/a>/) || [])[1] || '';

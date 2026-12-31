@@ -826,7 +826,14 @@ accent locale. The switch is silent (status line only), loading
 the saved pick does not re-aim the voice, turning translation off
 does not move it back, and dictation language is untouched.
 
-Each headline in a Breaking News reply carries a
+Live news renders for any news ask — "breaking news", "world
+news", "tech/sports/business/local news", "news about <topic>",
+"latest headlines", "top stories", "what's happening in <place>"
+— fetched from live RSS at send time and rendered directly as
+professional bullets (bold headline, source name linked, never a
+full source URL, Published/Summary when the feed carries them);
+a failed fetch says so plainly and invents nothing. Each headline
+in a news reply carries a
 **🎬 Generate YouTube prompt** button (plus 📋 copy). Clicking it opens
 a popup form with a prefilled, editable input for every line item of
 the high-retention YouTube Shorts debate template — intro, target

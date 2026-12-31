@@ -41,6 +41,7 @@ def _sanitize_sys_path():
 _sanitize_sys_path()
 
 import re
+import html
 import json
 import glob
 import time
@@ -2393,10 +2394,21 @@ def _parse_rss(xml_text: str, source: str, limit: int = 10) -> list:
         title = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
         pub = (item.findtext("pubDate") or "").strip()
+        desc = (item.findtext("description") or "").strip()
+        if desc:
+            # RSS descriptions are often HTML (Google News wraps a
+            # link list); keep only readable summary text.
+            desc = html.unescape(re.sub(r"<[^>]+>", " ", desc))
+            desc = re.sub(r"\s+", " ", desc).strip()
+            if desc.lower() in title.lower() or len(desc) < 25:
+                desc = ""
+            elif len(desc) > 220:
+                desc = desc[:217].rstrip() + "…"
         if title and link:
             # Google News titles carry a " - Publisher" suffix; keep it --
             # it names the source, and the link is the exact article URL.
-            items.append({"title": title, "link": link, "source": source, "published": pub})
+            items.append({"title": title, "link": link, "source": source,
+                          "published": pub, "summary": desc})
         if len(items) >= limit:
             break
     return items
@@ -2450,55 +2462,98 @@ def fetch_url_text(url: str) -> dict:
         return {"error": f"Could not fetch that URL: {e}"}
 
 
+# Broad live-news intent: "breaking news" was the only phrasing that
+# rendered results because the old gate matched only breaking/latest
+# ... news, headlines, top N and "today's news" -- "world news",
+# "tech news", "news about AI" and "what's happening in Vietnam"
+# fell through to the model with no live fetch. Any news/headlines/
+# top-stories/current-events ask, and "what's happening ..." asks,
+# now fetch live RSS. Definitional questions ("what is news?") and
+# Director-type requests (checked by the caller first) never fetch.
 HEADLINE_RE = re.compile(
-    r"\b(headlines?|top\s+\d+|today'?s news|"
-    r"(?:latest|breaking)\s+(?:[\w'-]+\s+){0,3}news)\b", re.I)
+    r"\b(news|headlines?|top\s+stories|current\s+events|breaking)\b"
+    r"|\bwhat(?:'s|\s+is)\s+happening\b"
+    r"|\bwhat\s+happened\s+(today|in|at|around)\b"
+    r"|\blatest\s+(updates?|developments?)\s+(on|in|about)\b", re.I)
+_NEWS_DEFINITION_RE = re.compile(
+    r"^\s*(what\s+(is|does)|define|meaning\s+of|explain)\b[^.]{0,40}"
+    r"\b(news|headlines?)\b\s*(mean)?\s*\??\s*$", re.I)
+_NEWS_CATEGORY_TERMS = {
+    "tech": "technology", "technology": "technology",
+    "sports": "sports", "sport": "sports",
+    "business": "business", "world": "world",
+    "local": "local news", "politics": "politics",
+    "science": "science", "health": "health",
+    "entertainment": "entertainment", "finance": "finance",
+}
+
+
+def _clean_news_topic(topic: str) -> str:
+    topic = re.sub(r"\s+", " ", (topic or "")).strip("?.! ,")
+    topic = re.sub(r"^(the|a|an)\s+", "", topic, flags=re.I)
+    topic = re.sub(r"\s+(today|now|please|right now)$", "", topic, flags=re.I)
+    if topic.lower() in ("today", "now", "top headlines", "headlines",
+                         "breaking news", "latest news", "news", "stories"):
+        return ""
+    return _NEWS_CATEGORY_TERMS.get(topic.lower(), topic)
 
 
 def _news_topic_from_message(message: str) -> str:
-    """Topic a headline request asks about, '' for general top stories.
+    """Topic/category/place a news request asks about, '' = top stories.
 
-    "breaking news about AI" -> "AI"; "latest news on Ukraine" ->
-    "Ukraine"; "top 10 headlines" / "today's news" -> "".
+    "breaking news about AI" -> "AI"; "tech news" -> "technology";
+    "world news" -> "world"; "what's happening in Vietnam" ->
+    "Vietnam"; "top stories" / "today's news" -> "".
     """
     text = re.sub(r"\s+", " ", (message or "").strip()).strip("?.! ")
+    # "what's happening in/at/around <place>" / "what happened in <place>"
+    m = re.search(r"\bwhat(?:'s|\s+is)\s+happening\s+(?:in|at|around)\s+(.+)$",
+                  text, re.I) or re.search(
+        r"\bwhat\s+happened\s+(?:in|at|around)\s+(.+)$", text, re.I)
+    if m:
+        return _clean_news_topic(m.group(1))
+    if re.search(r"\bwhat(?:'s|\s+is)\s+happening\b", text, re.I):
+        return ""
+    # "<news/headlines/stories/updates> about|on|for|in <topic>"
     m = re.search(
-        r"\b(?:headlines?|breaking news|latest news|today'?s news|news)"
-        r"\s+(?:about|on|for|regarding|concerning|in)\s+(.+)$",
+        r"\b(?:headlines?|breaking news|latest news|today'?s news|news|"
+        r"top stories|stories|updates?|developments?)"
+        r"\s+(?:about|on|for|regarding|concerning|in|from)\s+(.+)$",
         text, re.I)
-    topic = m.group(1) if m else ""
-    if not topic:
-        # Leading topic: "latest AI news", "AI breaking news",
-        # "Ukraine headlines". Filler openers are not topics.
-        m = re.match(
-            r"^(?:what(?:'s| is) the\s+)?(?:latest|breaking|top\s+\d+)\s+"
-            r"(.+?)\s+(?:headlines?|news)$", text, re.I) or re.match(
-            r"^(.+?)\s+(?:breaking news|latest news|headlines?)$", text, re.I)
-        if m and not re.search(r"\b(news|headlines?)\b", m.group(1), re.I) \
-                and not re.match(r"(show|give|tell|list|get|fetch|what|"
-                                 r"please|the|today'?s|top|latest|breaking)\b",
-                                 m.group(1), re.I):
-            topic = m.group(1)
-    topic = re.sub(r"\s+(today|now|please)$", "", topic.strip("?.! "), flags=re.I)
-    if topic.lower() in ("today", "now", "the world", "world"):
-        topic = ""
-    return topic
+    if m:
+        return _clean_news_topic(m.group(1))
+    # Leading topic/category: "latest AI news", "tech news",
+    # "Ukraine headlines", "show me sports news".
+    m = re.match(
+        r"^(?:show|give|tell|list|get|fetch|find|bring)\s+(?:me\s+)?"
+        r"(?:the\s+)?(?:latest\s+|breaking\s+|top\s+\d+\s+)?"
+        r"(.+?)\s+(?:headlines?|news|top stories)$", text, re.I) or re.match(
+        r"^(?:what(?:'s| is) the\s+)?(?:latest|breaking|top\s+\d+)?\s*"
+        r"(.+?)\s+(?:breaking news|latest news|headlines?|news|top stories)$",
+        text, re.I)
+    if m and not re.search(r"\b(news|headlines?)\b", m.group(1), re.I) \
+            and not re.match(r"(show|give|tell|list|get|fetch|what|please|"
+                             r"the|today'?s|top|latest|breaking)\b",
+                             m.group(1), re.I):
+        return _clean_news_topic(m.group(1))
+    return ""
 
 
 def live_news_request(media_mode: str, message: str):
-    """RSS breaking-news gate for Chat.
+    """RSS live-news gate for Chat.
 
     Returns None when the turn must not fetch RSS, else the topic to
     pass to fetch_live_news ('' = top stories). Only the Chat
     Auto-detect / General pills qualify; image/video/audio/story and
-    director media turns never trigger a headline fetch.
+    director turns (caller-checked) never trigger a headline fetch.
     """
     if (media_mode or "auto").strip().lower() not in ("auto", "general", ""):
+        return None
+    if _NEWS_DEFINITION_RE.match(message or ""):
         return None
     if not HEADLINE_RE.search(message or ""):
         return None
     return _news_topic_from_message(message)
-
 
 URL_RE = re.compile(r"https?://\S+")
 
@@ -9800,12 +9855,21 @@ def api_chat(req: ChatReq, request: _Request):
                    else live_news_request(req.media_mode, message))
     if _news_topic is not None:
         news = fetch_live_news(topic=_news_topic, limit=10)
+        _news_agent = ("default" if (req.media_mode or "").strip().lower() == "general"
+                       else "reporter")
         if news["items"]:
-            # Professional bullet format: bold headline + short linked
-            # source name. The full article URL stays in the link target
-            # only -- never printed in the chat.
-            lines = ["**📰 Breaking News — "
-                     + (_news_topic or "Top Headlines") + "**\n"]
+            # Deterministic professional bullet render for EVERY news
+            # ask (not only "breaking news", and not only when no
+            # Engine key is configured): bold headline + short linked
+            # source name, Published/Summary when the feed carries
+            # them. The full article URL stays in the link target
+            # only -- never printed. Rendering directly (instead of
+            # handing headlines to the model to present) is what
+            # guarantees results + per-headline 🎬 buttons.
+            _label = _news_topic or "Top Headlines"
+            _breaking = bool(re.search(r"\bbreaking\b", message or "", re.I))
+            lines = [("**📰 Breaking News — " if _breaking
+                      else "**📰 Latest News — ") + _label + "**\n"]
             for it in news["items"]:
                 title = str(it.get("title") or "").strip()
                 src = (it.get("source") or "Source").replace("[", "").replace("]", "")
@@ -9818,50 +9882,42 @@ def api_chat(req: ChatReq, request: _Request):
                         src = _pub.strip().replace("[", "").replace("]", "")
                 link = (it.get("link") or "").strip()
                 cite = f"[{src}]({link})" if link.startswith(("http://", "https://")) and " " not in link and ")" not in link else src
-                lines.append(f"- **{title}** — {cite}")
+                bullet = f"- **{title}** — {cite}"
+                if it.get("published"):
+                    bullet += f" · Published: {it['published']}"
+                if it.get("summary"):
+                    bullet += f" · Summary: {it['summary']}"
+                lines.append(bullet)
             live_news_text = "\n".join(lines)
-            _news_agent = ("default" if (req.media_mode or "").strip().lower() == "general"
-                           else "reporter")
-            _provider, _m, _t, _u, _key = resolve_engine(get_agent(_news_agent))
-            if not _key and _provider != "ollama":
-                _news_target = translation_target(req)
-                if _news_target:
-                    # No key on the news agent's slot, but a failover
-                    # slot may still translate the fetched headlines;
-                    # only when that fails are they shown untranslated,
-                    # with the plain note translate_reply_text returns.
-                    live_news_text, _news_translated, _news_note = \
-                        translate_reply_text(live_news_text, _news_target,
-                                             agent_id=_news_agent)
-                    if not _news_translated:
-                        live_news_text += _news_note or (
-                            "\n\n🌐 Translation is on, but no Engine "
-                            "provider is configured to translate these "
-                            "headlines — add a provider key in Engine, "
-                            "then ask again.")
-                record_route(_news_agent, "Your message points to news and current events, so live RSS headlines handle it.", message, outcome="text")
-                append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
-                append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": _news_agent, "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
-                return StreamingResponse(iter([live_news_text]), media_type="text/event-stream",
-                                         headers={"X-Routed-Agent": _news_agent,
-                                                  "X-Routed-Agent-Name": get_agent(_news_agent)["name"],
-                                                  "X-Route-Reason": "Live headlines from RSS feeds.",
-                                                  "X-Chat-Session": session_id})
-            live_news_text = ("Live headlines fetched just now (use ONLY these; do not invent any "
-                              "headline). Present them professionally as a bullet list under a bold "
-                              "heading: each bullet is the bold headline followed by the source name "
-                              "as a Markdown link with its target exactly as given"
-                              + ("; the heading and headline text themselves are "
-                                 "translated into the selected translation "
-                                 "language (see the translation instruction "
-                                 "at the end)"
-                                 if translation_target(req) else
-                                 ", headline text exactly as given")
-                              + ". Never print a full source URL "
-                              "in the reply:\n" + live_news_text)
-        elif news["errors"]:
-            live_news_text = ("The live news fetch failed just now (" + "; ".join(news["errors"]) +
-                              "). Say so honestly and do not invent headlines.")
+        else:
+            # Honest failure: no invented headlines, detail in Console.
+            _detail = "; ".join(news["errors"]) or "feeds returned no headlines"
+            log_console("NEWS", f"Live news fetch failed for "
+                                f"{_news_topic or 'top headlines'}: {_detail}")
+            live_news_text = (
+                "I couldn't fetch live headlines"
+                + (f" about {_news_topic}" if _news_topic else "")
+                + " just now — the news feeds didn't return results. "
+                  "Please try again in a moment.")
+        _news_target = translation_target(req)
+        if _news_target:
+            live_news_text, _news_translated, _news_note = \
+                translate_reply_text(live_news_text, _news_target,
+                                     agent_id=_news_agent)
+            if not _news_translated and news["items"]:
+                live_news_text += _news_note or (
+                    "\n\n🌐 Translation is on, but no Engine "
+                    "provider is configured to translate these "
+                    "headlines — add a provider key in Engine, "
+                    "then ask again.")
+        record_route(_news_agent, "Your message points to news and current events, so live RSS headlines handle it.", message, outcome="text")
+        append_session_message(session_id, {"role": "user", "content": (message or "Top headlines"), "media_mode": mode})
+        append_session_message(session_id, {"role": "assistant", "content": live_news_text, "agent_id": _news_agent, "route_reason": "Live headlines from RSS feeds.", "media_mode": mode})
+        return StreamingResponse(iter([live_news_text]), media_type="text/event-stream",
+                                 headers={"X-Routed-Agent": _news_agent,
+                                          "X-Routed-Agent-Name": get_agent(_news_agent)["name"],
+                                          "X-Route-Reason": "Live headlines from RSS feeds.",
+                                          "X-Chat-Session": session_id})
     # Pasted URL: fetch and read it, with an honest failure note if it fails.
     url_text = ""
     _urls = [] if req.youtube_script else URL_RE.findall(message or "")
