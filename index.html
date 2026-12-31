@@ -201,7 +201,10 @@
         .session-row .session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
         .session-row .session-menu-btn { flex: none; background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px; }
         .session-row .session-menu-btn:hover { color: #e6edf3; }
-        .session-menu { position: fixed; z-index: 300; background: #161b22; border: 1px solid #30363d; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); padding: 4px; display: flex; flex-direction: column; min-width: 130px; }
+        /* Session settings (⋯) popup: above every other layer (media
+           viewer / delete modal 400, app viewer 200, lightbox 100) so it
+           never renders behind another element. */
+        .session-menu { position: fixed; z-index: 1000; background: #161b22; border: 1px solid #30363d; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); padding: 4px; display: flex; flex-direction: column; min-width: 130px; }
         .session-menu button { background: transparent; border: none; color: #e6edf3; text-align: left; padding: 7px 10px; cursor: pointer; border-radius: 4px; font-size: 13px; }
         .session-menu button:hover { background: #30363d; }
         .session-menu button.danger { color: #f85149; }
