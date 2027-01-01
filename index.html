@@ -25,13 +25,19 @@
         #chat[data-section="media-studio"] .combined-collapse{display:none}
         /* Video "Add an image profile" section: collapsible, collapsed
            by default (no open attribute); picked count stays in summary. */
-        .image-profile-collapse{border:1px solid #30363d;border-radius:10px;background:#0d1117}
-        .image-profile-collapse>summary{cursor:pointer;padding:10px 12px;font-size:13px;font-weight:600;list-style:none}
-        .image-profile-collapse>summary::-webkit-details-marker{display:none}
-        .image-profile-collapse>summary::before{content:"▸ "}
-        .image-profile-collapse[open]>summary::before{content:"▾ "}
-        .image-profile-collapse .image-profile-inner{padding:0 12px 12px}
-        #imageProfilePickedCount{color:#8b949e;font-weight:400}
+        /* Video panels (Video Options / Image Profile / Character
+           Voice): each collapsible, collapsed by default on first
+           load (no open attribute; a remembered toggle wins after
+           that); the header summary stays visible while collapsed. */
+        .image-profile-collapse,.video-panel-collapse{border:1px solid #30363d;border-radius:10px;background:#0d1117}
+        .image-profile-collapse>summary,.video-panel-collapse>summary{cursor:pointer;padding:10px 12px;font-size:13px;font-weight:600;list-style:none}
+        .image-profile-collapse>summary::-webkit-details-marker,.video-panel-collapse>summary::-webkit-details-marker{display:none}
+        .image-profile-collapse>summary::before,.video-panel-collapse>summary::before{content:"▸ "}
+        .image-profile-collapse[open]>summary::before,.video-panel-collapse[open]>summary::before{content:"▾ "}
+        .image-profile-collapse .image-profile-inner,.video-panel-collapse .video-panel-inner{padding:0 12px 12px}
+        #imageProfilePickedCount,#videoOptionsSummary,#characterVoiceSummary{color:#8b949e;font-weight:400}
+        #videoOptionsPanel{flex-direction:column;align-items:stretch}
+        .video-options-inner{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
 
         .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
         input, textarea, select { width: 100%; background: #0d1117; border: 1px solid #30363d; color: #e6edf3; padding: 8px 10px; border-radius: 6px; margin-top: 6px; margin-bottom: 12px; }
@@ -1030,7 +1036,9 @@ input,select,textarea{max-width:100%}
                 </div>
                 <div class="video-pointer" id="videoPointer">Creating a video? 🎬 <button type="button" class="link-btn" onclick="showTab('media-studio', document.querySelectorAll('nav button')[1]); setMediaMode('video')">Video in Media Studio</button> to set its length, quality, view type, camera angle, camera view and zoom.</div>
                 <div id="videoOptionsPanel" class="video-opts" style="display:none;">
-                    <span style="font-size:13px; font-weight:600;">🎬 Video options (Veo 3.1)</span>
+                    <details class="video-panel-collapse" id="videoOptionsCollapse">
+                      <summary>🎬 Video Options <span id="videoOptionsSummary">· Short 4s · Landscape 16:9 · Standard 720p</span></summary>
+                      <div class="video-panel-inner video-options-inner">
                     <div><label>Length</label>
                         <select id="videoLength" onchange="onVideoOptionsChange()">
                             <option value="short" selected>Short 4s</option>
@@ -1089,22 +1097,29 @@ input,select,textarea{max-width:100%}
                     <div><label>Zoom framing</label>
                         <span class="zoom-slider"><input type="range" id="videoZoomFraming" min="0.5" max="5" step="0.25" value="1" oninput="onVideoOptionsChange()" aria-label="Video zoom framing 0.5 to 5 times"><span id="videoZoomFramingVal">1x</span><span class="zoom-presets" role="group" aria-label="Video zoom framing presets"><button type="button" class="secondary zoom-preset" data-video-zoom-preset="0.5" onclick="setVideoZoomPreset(0.5)">0.5×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="1" onclick="setVideoZoomPreset(1)">1×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="2" onclick="setVideoZoomPreset(2)">2×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="3" onclick="setVideoZoomPreset(3)">3×</button><button type="button" class="secondary zoom-preset" data-video-zoom-preset="5" onclick="setVideoZoomPreset(5)">5×</button></span></span></div>
                     <span class="opts-badge" id="videoOptsBadge">Short 4s · Standard 720p · Landscape 16:9 · Auto angle · Auto view · Auto range · No zoom · 1x zoom framing</span>
+                      </div>
+                    </details>
                     <div class="sheet-picker" style="flex-basis:100%;">
                       <details class="image-profile-collapse" id="imageProfileCollapse">
-                        <summary>📋 Add an image profile (up to 6 character sheets) <span id="imageProfilePickedCount"></span></summary>
+                        <summary>📋 Image Profile — add an image profile (up to 6 character sheets) <span id="imageProfilePickedCount">· 0/6 added</span></summary>
                         <div class="image-profile-inner">
                           <div id="characterSheetList" style="font-size:13px; color:#8b949e;">Loading character sheets…</div>
                           <div id="characterSheetPicked"></div>
                           <div id="characterVoiceRow" style="margin-top:6px; font-size:13px; color:#8b949e;"></div>
                         </div>
                       </details>
-                      <div id="videoVoiceSection" style="margin-top:8px;">
+                      <details class="video-panel-collapse" id="characterVoiceCollapse" style="margin-top:8px;">
+                        <summary>🎙️ Character Voice <span id="characterVoiceSummary">· Sheet voice / no country voice</span></summary>
+                        <div class="video-panel-inner">
+                      <div id="videoVoiceSection">
                         <label for="videoVoiceSelect" style="font-size:13px; font-weight:600;">🎙️ Character voice · 🌍 Country language &amp; voice — Video</label>
                         <input type="search" class="voice-country-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-target="videoVoiceSelect" placeholder="Search country / voice…" aria-label="Search video voice by country, language or voice name" title="Filter by country, language, locale, voice name, or male/female" style="width:220px;max-width:100%;" oninput="onVoiceCountrySearch(this)" onsearch="onVoiceCountrySearch(this)"><span class="voice-search-status" data-target="videoVoiceSelect" role="status" style="font-size:12px;color:#8b949e"></span>
                         <select id="videoVoiceSelect" onchange="onVideoVoiceChange()" aria-label="Video country language and associated voice profile" style="max-width:100%;"></select>
                         <div style="font-size:12px; color:#8b949e; margin-top:4px;">One choice: pick a character voice profile/style OR a country language voice (male + female per country) — picking one replaces the other. A character sheet's mapped voice is included automatically and hides this selection.</div>
                       </div>
                       <div style="font-size:12px; color:#8b949e; margin-top:4px;">Attribute dialogue by voice name — Dudu: "…" Bubu: "…" — each line is cloned from that character's own profile sample. A sheet's voice is included automatically; no Character voice selection is needed when a sheet voice exists.</div>
+                        </div>
+                      </details>
                     </div>
                 </div>
                 <div id="audioPanel" class="audio-panel" style="display:none;">
@@ -6983,6 +6998,54 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             wrap.style.display = (box && box.children.length) ? '' : 'none';
         }
 
+        // Video panels: collapsible, collapsed by default on first
+        // load; once Hoang toggles one, that open/closed choice is
+        // remembered per device. Header summaries stay current
+        // while collapsed (incl. the YouTube draft preselect).
+        const VIDEO_PANEL_COLLAPSES = {
+            videoOptionsCollapse: 'agent-bench-video-options-panel-open',
+            imageProfileCollapse: 'agent-bench-image-profile-panel-open',
+            characterVoiceCollapse: 'agent-bench-character-voice-panel-open',
+        };
+        function initVideoPanelCollapses() {
+            for (const [id, key] of Object.entries(VIDEO_PANEL_COLLAPSES)) {
+                const el = document.getElementById(id);
+                if (!el || el.dataset.collapseInit) continue;
+                el.dataset.collapseInit = '1';
+                let remembered = null;
+                try { remembered = localStorage.getItem(key); } catch (e) {}
+                el.open = remembered === '1';  // absent/'0' = collapsed
+                el.addEventListener('toggle', () => {
+                    try { localStorage.setItem(key, el.open ? '1' : '0'); } catch (e) {}
+                });
+            }
+        }
+        function updateVideoOptionsSummary() {
+            const el = document.getElementById('videoOptionsSummary');
+            if (!el) return;
+            const secs = { short: 4, medium: 6, long: 8, xlong: 10 }[videoOptions.length] || 4;
+            const label = { short: 'Short', medium: 'Medium', long: 'Long', xlong: 'Extra long' }[videoOptions.length] || 'Short';
+            const view = { landscape: 'Landscape 16:9', portrait: 'Portrait 9:16' }[videoOptions.view] || 'Landscape 16:9';
+            const qual = { low: 'Low 360p', standard: 'Standard 720p', hd: 'HD 1080p', ultra: 'Ultra 4K' }[videoOptions.quality] || 'Standard 720p';
+            el.textContent = `· ${label} ${secs}s · ${view} · ${qual}`;
+        }
+        function updateCharacterVoiceSummary() {
+            const el = document.getElementById('characterVoiceSummary');
+            if (!el) return;
+            const picked = (typeof characterSheets !== 'undefined' && typeof pickedSheetIds !== 'undefined')
+                ? characterSheets.filter(sh => pickedSheetIds.map(String).includes(String(sh.id))) : [];
+            const mapped = picked.filter(sh => sh.voice_name || sh.audio_profile_id)
+                .map(sh => sh.voice_name || sh.audio_profile_name || 'mapped voice');
+            if (mapped.length) { el.textContent = `· ${mapped.join(', ')} (from sheet)`; return; }
+            const sel = document.getElementById('videoVoiceSelect');
+            const opt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+            const name = opt ? opt.textContent.trim() : '';
+            el.textContent = `· ${name || 'Sheet voice / no country voice'}`;
+        }
+        if (document.readyState === 'loading')
+            document.addEventListener('DOMContentLoaded', initVideoPanelCollapses);
+        else initVideoPanelCollapses();
+
         function onVideoOptionsChange() {
             videoOptions = {
                 length: document.getElementById('videoLength').value,
@@ -7003,6 +7066,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             try { localStorage.setItem('agent-bench-video-options', JSON.stringify(videoOptions)); } catch (e) {}
             lastVideoOptionsLabel = videoOptionsLabel(videoOptions);
             document.getElementById('videoOptsBadge').innerText = lastVideoOptionsLabel;
+            updateVideoOptionsSummary();
         }
 
         // --- Refine prompt ---
@@ -7330,7 +7394,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }).join('') + '</div><div style="font-size:12px;color:#8b949e;margin-top:4px;">Only sheets in the profile folder (Files → Images) are offered here — move a sheet into that folder to add it, out to remove it.</div>';
             const picked = characterSheets.filter(sh => pickedSheetIds.map(String).includes(String(sh.id)));
             const countEl = document.getElementById('imageProfilePickedCount');
-            if (countEl) countEl.textContent = picked.length ? `· ${picked.length}/6 added` : '';
+            if (countEl) countEl.textContent = `· ${picked.length}/6 added`;
             const chips = document.getElementById('characterSheetPicked');
             if (chips) chips.innerHTML = picked.map((sh, i) =>
               `<span class="sheet-chip">${i + 1}. ${escapeHtml(sh.name || '')}${sh.voice_name ? ' 🎙️ ' + escapeHtml(sh.voice_name) : ''} <button type="button" class="secondary" onclick="toggleCharacterSheet('${escapeHtml(String(sh.id))}', false)">✕</button></span>`).join('')
@@ -7351,6 +7415,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const sel = document.getElementById('videoVoiceSelect');
                 if (sel) sel.disabled = !!voices.length;
             }
+            updateCharacterVoiceSummary();
         }
         function toggleCharacterSheet(id, on) {
             pickedSheetIds = pickedSheetIds.map(String).filter(x => x !== String(id));
@@ -11892,6 +11957,7 @@ function onVideoVoiceChange() {
   if (!sel) return;
   try { localStorage.setItem('agent-bench-video-voice', sel.value); } catch (e) {}
   if (typeof vaApplyVoiceSearch === 'function') vaApplyVoiceSearch();
+  if (typeof updateCharacterVoiceSummary === 'function') updateCharacterVoiceSummary();
 }
 function tw12RenderVideoVoice() {
   const sel = tw12El('videoVoiceSelect');
@@ -11904,6 +11970,7 @@ function tw12RenderVideoVoice() {
   sel.value = valid ? pick : '';
   if (!valid) { try { localStorage.setItem('agent-bench-video-voice', ''); } catch (e) {} }
   if (typeof vaApplyVoiceSearch === 'function') vaApplyVoiceSearch();
+  if (typeof updateCharacterVoiceSummary === 'function') updateCharacterVoiceSummary();
 }
 function tw12RenderSpeakWith() {
   const sel = tw12El('speakWithSelect');

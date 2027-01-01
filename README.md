@@ -723,7 +723,11 @@ Navigation: **Chat** (Auto-detect · General only) · **Media Studio**
 (Image/Video/Audio/Story) · **Files** · **Apps** · **Director & Agents**
 (Director above Agents/Model Profiles/Custom Tools) · **Engine**. *(Superseded 2026-12-30: General Chat + Director combined in the Chat tab — Director mode in the Agent selector, Director tools and Agents as collapsibles under the same Chat tab; no separate Director & Agents tab.)*
 
-Video Creation takes up to 6 Image Profiles / Character Sheets; each
+In Media Studio → Video, the Video Options, Image Profile and
+Character Voice panels are each collapsible and collapsed by default
+on first load (header summaries show length/aspect/quality, picked
+sheet count and voice name; a toggled open/closed choice is
+remembered per device). Video Creation takes up to 6 Image Profiles / Character Sheets; each
 sheet's mapped voice profile is included automatically (no Character
 voice selection when a sheet voice exists, sheet voice wins server-side).
 Dialogue is attributed subject-aware and cloned per character from that
