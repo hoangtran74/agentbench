@@ -912,9 +912,12 @@ listed in tools and usable by Director/agents): any draft source
 to `<stem>-youtube.mp4` — H.264 + yuv420p + AAC + faststart,
 ffprobe/container verified so a renamed file cannot pass; an
 already-compliant MP4 is shown as the verified file itself. The
-converted file is then **shown before upload**: player preview,
-filename, size, duration, resolution, codecs, and open/download
-links, with ↻ Reconvert available; editing title/description
+Conversion progress (elapsed seconds) shows in the step-1
+panel itself, and the converted file is then **shown before
+upload** and scrolled into view: player preview, filename, size,
+duration, resolution, codecs, and open/download links, with
+↻ Reconvert available; reopening the form shows an existing
+verified `<stem>-youtube.mp4` immediately. editing title/description
 does not invalidate it, and a conversion failure is a plain
 error with no upload attempt. **Step 2 — ⬆ Upload to YouTube**
 enables only after sign-in and the converted file is shown, and

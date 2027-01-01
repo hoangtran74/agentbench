@@ -113,10 +113,22 @@ def run(path="", output_path="", **_kwargs):
                 "codecs": _probe(dest), "source": _rel(src),
                 "reused": True}
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    cmd = ["ffmpeg", "-y", "-i", src,
-           "-map", "0:v:0", "-map", "0:a?",
-           "-c:v", "libx264", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-movflags", "+faststart", dest]
+    # veryfast preset: default medium on a Docker CPU left
+    # Hoang watching "conversion started" with no file for
+    # minutes on a short clip. Even dimensions for yuv420p,
+    # silent AAC when the draft has no audio track.
+    has_audio = _probe(src).get("audio") is not None
+    cmd = ["ffmpeg", "-y", "-i", src]
+    if not has_audio:
+        cmd += ["-f", "lavfi", "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=44100"]
+    cmd += ["-map", "0:v:0",
+            "-map", "0:a:0" if has_audio else "1:a:0",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-preset", "veryfast",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-shortest",
+            "-movflags", "+faststart", dest]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True,
                            timeout=600)

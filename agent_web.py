@@ -127,7 +127,8 @@ _OWNER_GATED_EXACT = {
     "/api/files/save", "/api/files/rename", "/api/files/move",
     "/api/files/delete", "/api/files/folders", "/api/upload",
     "/api/agents", "/api/console/clear", "/api/videos/convert-portrait", "/api/videos/import",
-    "/api/youtube/upload", "/api/youtube/auth/start",
+    "/api/youtube/upload", "/api/youtube/convert",
+    "/api/youtube/auth/start",
     "/api/youtube/auth/complete", "/api/youtube/auth-status",
     "/api/youtube/client-secrets",
 }
@@ -12254,7 +12255,21 @@ def api_youtube_upload_info(video_path: str = ""):
         return JSONResponse({"error": full_or_err}, status_code=400)
     full = full_or_err
     prefill = _youtube_prefill(rel)
+    # Show an already-converted verified MP4 immediately on
+    # form open (Hoang: conversion started, no file shown --
+    # reopening must surface the finished file).
+    converted = None
+    if _mp4_is_compliant(full):
+        converted = _youtube_converted_info(rel, full, rel)
+    else:
+        cand_rel = os.path.splitext(rel)[0] + "-youtube.mp4"
+        cand = resolve_existing(cand_rel)
+        if cand and os.path.isfile(cand) and \
+                os.path.getmtime(cand) >= os.path.getmtime(full) and \
+                _mp4_is_compliant(cand):
+            converted = _youtube_converted_info(cand_rel, cand, rel)
     return {"channel_id": YOUTUBE_CHANNEL_ID,
+            "converted": converted,
             "video_path": rel,
             "video_name": os.path.basename(rel),
             "creds_state": _youtube_creds_state(),
