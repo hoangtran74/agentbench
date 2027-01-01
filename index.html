@@ -3145,7 +3145,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             draft.turns = turns;
             return draft;
         }
-        function youtubeDraftError(message, sessionId) {
+        function youtubeDraftError(message, sessionId, onRetry) {
             // Draft status/error lives in the new Video session
             // only -- never posted in the main General chat. If
             // Hoang has navigated away from that Video session,
@@ -3160,7 +3160,13 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const row = document.createElement('div');
             row.className = 'msg-row agent';
             row.innerHTML = '<div class="bubble"><span style="color:#f85149;">' +
-                escapeHtml(message) + '</span></div>';
+                escapeHtml(message) + '</span>' +
+                (onRetry ? ' <button type="button" class="yt-draft-retry">' +
+                    '↻ Retry draft script</button>' : '') + '</div>';
+            if (onRetry) {
+                const btn = row.querySelector('.yt-draft-retry');
+                if (btn) btn.onclick = () => { row.remove(); onRetry(); };
+            }
             box.appendChild(row);
             box.scrollTop = box.scrollHeight;
             updateChatVisibility();
@@ -3204,7 +3210,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             renderSessionList();
             updateChatVisibility();
         }
-        function youtubeDraftStatus(message, sessionId) {
+        let ytDraftScriptRunning = false;
+        function youtubeDraftStatus(message, sessionId, onCancel) {
             if (chatMediaMode !== 'video' ||
                     (sessionId && activeSessionByMode.video !== sessionId))
                 return null;
@@ -3213,13 +3220,20 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const row = document.createElement('div');
             row.className = 'msg-row agent';
             row.innerHTML = '<div class="bubble">' + hourglassHtml() +
-                ' ' + escapeHtml(message) + '</div>';
+                ' <span class="yt-draft-status-text">' +
+                escapeHtml(message) + '</span>' +
+                (onCancel ? ' <button type="button" class="yt-draft-cancel">' +
+                    '✕ Cancel</button>' : '') + '</div>';
+            if (onCancel) {
+                const btn = row.querySelector('.yt-draft-cancel');
+                if (btn) btn.onclick = () => onCancel();
+            }
             box.appendChild(row);
             box.scrollTop = box.scrollHeight;
             updateChatVisibility();
             return row;
         }
-        async function fetchYoutubeDraftScript(prompt) {
+        async function fetchYoutubeDraftScript(prompt, signal) {
             // Ephemeral draft script turn (youtube_script bypass):
             // fetched directly while Hoang is in the fresh Video
             // chat. It posts NOTHING in the main General chat --
@@ -3228,17 +3242,25 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // (detail goes to Console), and no JSON bubble/voice
             // reading appears anywhere. The draft post in the
             // Video chat below is what creates the Video session.
+            // Bounded: the server caps each provider (35s) and the
+            // whole turn (90s); the caller's AbortController is the
+            // client-side backstop so this can never hang forever.
             const headers = {'Content-Type': 'application/json'};
             try { const t = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : '';
                   if (t) headers['X-AgentBench-Owner-Token'] = t; } catch (e) {}
             const res = await fetch('/api/chat', {
-                method: 'POST', headers,
+                method: 'POST', headers, signal,
                 body: JSON.stringify({
                     agent_id: 'auto', message: prompt, media_mode: 'auto',
                     session_id: '', fresh_session: false,
                     youtube_script: true, ...translatePayload('auto')})});
-            if (!res.ok || !res.body)
-                throw new Error('script request failed (HTTP ' + res.status + ')');
+            if (!res.ok) {
+                let detail = '';
+                try { detail = (await res.json()).error || ''; } catch (e) {}
+                throw new Error(detail ||
+                    ('script request failed (HTTP ' + res.status + ')'));
+            }
+            if (!res.body) throw new Error('script request returned no body');
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let accumulated = '';
@@ -3344,27 +3366,71 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             // chat creates its session itself.
             preselectYoutubeDraftVideoOptions();
             redirectToFreshVideoChat();
+            await runYoutubeDraftScript(prompt, topic, source);
+        }
+        async function runYoutubeDraftScript(prompt, topic, source) {
+            // One script attempt in the fresh Video chat, with live
+            // elapsed time, Cancel, and a hard client deadline
+            // (105s backstop over the server's 90s overall budget).
+            // Failure/cancel/timeout leaves a plain error + Retry
+            // that re-submits the SAME built prompt in this same
+            // Video chat -- no duplicate session (the session is
+            // only created by the successful draft post) and no
+            // fake video.
+            if (ytDraftScriptRunning) return;
+            ytDraftScriptRunning = true;
+            const started = Date.now();
+            const controller = new AbortController();
+            let cancelled = false;
             const status = youtubeDraftStatus(
-                'Generating the draft script in this Video chat…');
+                'Writing the YouTube Shorts draft script — this new ' +
+                'Video chat is where the portrait draft video will ' +
+                'generate next… (0s)',
+                null, () => { cancelled = true; controller.abort(); });
+            const tick = setInterval(() => {
+                if (!status || !status.isConnected) return;
+                const el = status.querySelector('.yt-draft-status-text');
+                if (!el) return;
+                const secs = Math.round((Date.now() - started) / 1000);
+                el.textContent =
+                    'Writing the YouTube Shorts draft script — this ' +
+                    'new Video chat is where the portrait draft video ' +
+                    'will generate next… (' + secs + 's' +
+                    (secs >= 35 ? '; a slow provider is being ' +
+                        'switched or timed out' : '') + ')';
+            }, 1000);
+            const deadlineTimer = setTimeout(() => controller.abort(),
+                                             105000);
+            const retry = () => runYoutubeDraftScript(prompt, topic, source);
             let reply = '';
             try {
-                reply = await fetchYoutubeDraftScript(prompt);
+                reply = await fetchYoutubeDraftScript(
+                    prompt, controller.signal);
             } catch (e) {
+                clearInterval(tick); clearTimeout(deadlineTimer);
+                ytDraftScriptRunning = false;
                 if (status) status.remove();
-                youtubeDraftError('🎬 Draft video not started — ' + e.message +
-                    '. No Video session was created; submit again from the headline to retry.');
+                youtubeDraftError(cancelled
+                    ? '🎬 Draft script cancelled — nothing was ' +
+                      'generated and no Video session was created.'
+                    : '🎬 Draft video not started — ' + e.message +
+                      ' No Video session was created.',
+                    null, retry);
                 return;
             }
+            clearInterval(tick); clearTimeout(deadlineTimer);
             const draft = parseYoutubeDraftJson(reply);
             if (!draft) {
+                ytDraftScriptRunning = false;
                 if (status) status.remove();
-                youtubeDraftError('🎬 Draft video not started — the reply ' +
-                    'was not a usable draft script (scene_prompt + ' +
-                    'turns). No video session was created; edit the ' +
-                    'prompt form and submit again.');
+                youtubeDraftError('🎬 Draft video not started — the ' +
+                    'reply was not a usable draft script ' +
+                    '(scene_prompt + turns). No Video session was ' +
+                    'created.', null, retry);
                 return;
             }
             if (status) status.remove();
+            ytDraftScriptRunning = false;
             await startYoutubeDraftVideo(draft, topic, source);
         }
         document.addEventListener('keydown', e => {

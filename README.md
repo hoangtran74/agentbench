@@ -879,8 +879,16 @@ session itself (titled internally from the headline/Topic — the
 Topic is not reposted at the top of the Video-chat post; previous
 Video session untouched; narration length defaults to about
 24–30 words, breathing room) with the portrait 9:16, 10s, 360p draft preview
-generating there; manual option changes still work afterwards. An
-unusable script reply shows a plain error in the Video chat and
+generating there; manual option changes still work afterwards. The
+script turn is hard-bounded so it cannot hang on the status bubble:
+35s per provider with failover to the next configured provider and
+90s overall including translation (tunable via
+`AGENTBENCH_YT_SCRIPT_PROVIDER_TIMEOUT_SEC` /
+`AGENTBENCH_YT_SCRIPT_OVERALL_TIMEOUT_SEC`), live elapsed time and
+a **✕ Cancel** button in the Video chat, per-attempt detail in
+Console, and a plain error with **↻ Retry draft script** (same
+built prompt, same Video chat) on timeout/provider failure/no key.
+An unusable script reply shows a plain error in the Video chat and
 creates no session and no video. Headline buttons are detected
 structurally, so translated headlines keep them. An empty Topic
 is refused in the form instead of submitting.

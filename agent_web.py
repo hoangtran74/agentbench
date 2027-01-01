@@ -52,6 +52,7 @@ import atexit
 import base64
 import socket
 import threading
+import concurrent.futures
 import subprocess
 import httpx
 import xml.etree.ElementTree as ET
@@ -988,6 +989,22 @@ try:
 except ValueError:
     TOOL_TIMEOUT = 120  # seconds for custom tools
 MODEL_TIMEOUT = 120  # seconds per LLM API call
+# YouTube Shorts draft script turn bounds (Hoang, Dec 31: the status
+# hung with no way out). The script is a small JSON reply, so each
+# provider gets a short budget and the whole turn -- failover chain
+# plus the buffered translation pass -- has an overall deadline.
+# Without this, 120s per provider x up to 5 failover slots, then a
+# second full chain for translation, could sit on the status bubble
+# for many minutes with no error, cancel or retry.
+def _env_seconds(name, default, lo, hi):
+    try:
+        return max(lo, min(hi, float(os.environ.get(name, "") or default)))
+    except ValueError:
+        return float(default)
+YT_SCRIPT_PROVIDER_TIMEOUT = _env_seconds(
+    "AGENTBENCH_YT_SCRIPT_PROVIDER_TIMEOUT_SEC", 35, 5, 120)
+YT_SCRIPT_OVERALL_TIMEOUT = _env_seconds(
+    "AGENTBENCH_YT_SCRIPT_OVERALL_TIMEOUT_SEC", 90, 10, 300)
 
 # ---------------------------------------------------------------------------
 # CHAT MEDIA FEATURES (preview features, ported from the hosted preview)
@@ -2937,7 +2954,8 @@ def translation_direction(req) -> str:
 
 
 def _engine_text_once(system: str, user: str, agent_id: str = "default",
-                      max_tokens: int = 8192):
+                      max_tokens: int = 8192, call_timeout=None,
+                      deadline=None, label: str = "Engine text call"):
     """One non-streaming Engine text call with failover.
 
     Returns (text, error_kind): text '' on failure, error_kind ''
@@ -2945,7 +2963,12 @@ def _engine_text_once(system: str, user: str, agent_id: str = "default",
     and errors are Console-only, like every provider path. A
     per-engine Unset temperature stays unset (not sent); a set
     temperature is pinned to 0 for this deterministic call; Claude
-    never receives a temperature kwarg.
+    never receives a temperature kwarg. call_timeout bounds each
+    provider attempt and deadline (time.monotonic) bounds the whole
+    failover chain; an attempt that overruns is abandoned (its SDK
+    client timeout ends the thread) and classified unavailable, so
+    the next provider is tried instead of hanging. Attempts are
+    logged to Console when a deadline is set.
     """
     provider, model, temp, base_url, api_key = resolve_engine(
         get_agent(agent_id))
@@ -2960,6 +2983,12 @@ def _engine_text_once(system: str, user: str, agent_id: str = "default",
         return "", "no_key"
     tried = []
     for idx, cand in enumerate(candidates):
+        if deadline is not None and time.monotonic() >= deadline:
+            log_console("YOUTUBE" if label.startswith("YouTube") else "ENGINE",
+                        f"{label}: overall deadline reached before "
+                        f"trying more providers (tried: "
+                        f"{', '.join(tried) or 'none'}).")
+            return "", "timeout"
         prov, mdl = cand["provider"], cand["model"]
         b_url, key = cand["base_url"], cand["api_key"]
         c_temp = 0 if cand.get("temperature") is not None else None
@@ -2969,12 +2998,24 @@ def _engine_text_once(system: str, user: str, agent_id: str = "default",
                 ENGINE_CONFIG["models"].get(ENGINE_CONFIG["provider"], ""),
                 prov, mdl, "cooldown")
         tried.append(f"{PROVIDER_LABELS.get(prov, prov)} ({mdl})")
-        try:
+        _attempt_timeout = MODEL_TIMEOUT
+        if call_timeout:
+            _attempt_timeout = min(_attempt_timeout, float(call_timeout))
+        if deadline is not None:
+            _attempt_timeout = min(
+                _attempt_timeout, max(1.0, deadline - time.monotonic()))
+        _attempt_started = time.monotonic()
+        if deadline is not None:
+            log_console("YOUTUBE" if label.startswith("YouTube") else "ENGINE",
+                        f"{label}: trying {PROVIDER_LABELS.get(prov, prov)} "
+                        f"({mdl}), budget {_attempt_timeout:.0f}s.")
+        def _call_provider(prov=prov, mdl=mdl, b_url=b_url, key=key,
+                           c_temp=c_temp, _timeout=_attempt_timeout):
             if prov == "genai":
                 client = genai.Client(
                     api_key=key,
                     http_options={"api_version": "v1beta",
-                                  "timeout": MODEL_TIMEOUT * 1000})
+                                  "timeout": int(_timeout * 1000)})
                 cfg = {"system_instruction": system}
                 if c_temp is not None and "3.8" not in mdl:
                     cfg["temperature"] = c_temp
@@ -2986,7 +3027,7 @@ def _engine_text_once(system: str, user: str, agent_id: str = "default",
                     config=types.GenerateContentConfig(**cfg))
                 text = (resp.text or "").strip()
             elif prov in OPENAI_COMPAT_PROVIDERS:
-                client = _openai_compat_client(prov, key, b_url)
+                client = _openai_compat_client(prov, key, b_url, timeout=_timeout)
                 resp = client.chat.completions.create(
                     model=mdl, **_temperature_kwargs(c_temp),
                     messages=[{"role": "system", "content": system},
@@ -2994,7 +3035,7 @@ def _engine_text_once(system: str, user: str, agent_id: str = "default",
                 text = (resp.choices[0].message.content or "").strip()
             elif prov == "claude":
                 client = anthropic.Anthropic(api_key=key, base_url=b_url,
-                                             timeout=MODEL_TIMEOUT)
+                                             timeout=_timeout)
                 resp = client.messages.create(
                     model=mdl, max_tokens=max_tokens, system=system,
                     messages=[{"role": "user", "content": user}])
@@ -3004,11 +3045,44 @@ def _engine_text_once(system: str, user: str, agent_id: str = "default",
             else:
                 text = ""
             if not text:
-                raise RuntimeError("Empty response from engine.")
+                raise RuntimeError(
+                    "Empty response from engine (temporarily unavailable).")
+            return text
+        try:
+            if deadline is not None or call_timeout:
+                # Enforce the budget even if an SDK read hangs past
+                # its own client timeout: abandon the attempt and
+                # fail over. The abandoned thread ends at its SDK
+                # timeout; nothing it returns later is used.
+                _pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                try:
+                    _grace = min(2.0, max(0.2, _attempt_timeout * 0.1))
+                    text = _pool.submit(_call_provider).result(
+                        timeout=_attempt_timeout + _grace)
+                except concurrent.futures.TimeoutError:
+                    raise TimeoutError(
+                        f"{label} timed out after "
+                        f"{_attempt_timeout:.0f}s on "
+                        f"{PROVIDER_LABELS.get(prov, prov)} ({mdl})")
+                finally:
+                    _pool.shutdown(wait=False)
+            else:
+                text = _call_provider()
+            if deadline is not None:
+                log_console("YOUTUBE" if label.startswith("YouTube") else "ENGINE",
+                            f"{label}: {PROVIDER_LABELS.get(prov, prov)} "
+                            f"({mdl}) answered in "
+                            f"{time.monotonic() - _attempt_started:.1f}s.")
             if idx > 0 or prov != ENGINE_CONFIG["provider"]:
                 _keep_switched_provider_active(prov, mdl)
             return text, ""
         except Exception as e:
+            if deadline is not None:
+                log_console("YOUTUBE" if label.startswith("YouTube") else "ENGINE",
+                            _redact_secrets(
+                                f"{label}: {PROVIDER_LABELS.get(prov, prov)} "
+                                f"({mdl}) failed after "
+                                f"{time.monotonic() - _attempt_started:.1f}s: {e}"))
             kind = classify_provider_error(e)
             if kind in FAILOVER_KINDS and idx < len(candidates) - 1:
                 _mark_provider_cooldown(prov, kind)
@@ -3022,6 +3096,8 @@ def _engine_text_once(system: str, user: str, agent_id: str = "default",
                          + " → ".join(tried) + ".")
             log_console("ERROR", _redact_secrets(
                 f"Engine text call failed: {_msg}"))
+            if isinstance(e, TimeoutError) and deadline is not None:
+                return "", "timeout"
             return "", _kind or "error"
     return "", "error"
 
@@ -3035,7 +3111,8 @@ def _json_key_shape(value):
     return type(value).__name__
 
 
-def translate_reply_text(text: str, target, agent_id: str = "default"):
+def translate_reply_text(text: str, target, agent_id: str = "default",
+                         call_timeout=None, deadline=None):
     """Deterministic server-side translation of a finished reply.
 
     The system direction alone left localhost replies in English
@@ -3106,7 +3183,15 @@ def translate_reply_text(text: str, target, agent_id: str = "default"):
             "The previous output was not translated. Translate "
             f"this text into {language} now, every sentence:\n\n"
             + work)
-        out, err = _engine_text_once(system, user, agent_id=agent_id)
+        if deadline is not None and deadline - time.monotonic() < 5:
+            log_console("CHAT", "Reply translation skipped: no time "
+                        "left in the turn deadline; original kept.")
+            return text, False, ("" if is_json else note)
+        out, err = _engine_text_once(
+            system, user, agent_id=agent_id, call_timeout=call_timeout,
+            deadline=deadline,
+            label="YouTube draft script translation"
+            if deadline is not None else "Engine text call")
         if err or not out:
             log_console("CHAT", "Reply translation failed "
                         f"({err or 'empty'}); reply shown untranslated "
@@ -7768,13 +7853,13 @@ def _run_actual_video_job(job_id: str):
             f"Actual video failed for {job.get('preview_path')}: {e}"))
 
 
-def _openai_compat_client(provider, api_key, base_url):
+def _openai_compat_client(provider, api_key, base_url, timeout=None):
     """OpenAI-compatible chat client (OpenRouter / Custom / Ollama)."""
     url = (base_url or "").rstrip("/")
     if provider == "ollama" and url and not url.endswith("/v1"):
         url = f"{url}/v1"
     return OpenAI(api_key=api_key or "not-needed", base_url=url or None,
-                  timeout=MODEL_TIMEOUT)
+                  timeout=timeout or MODEL_TIMEOUT)
 
 
 def _engine_slots_status():
@@ -9900,6 +9985,88 @@ def index(code: str = "", state: str = "", error: str = ""):
         "Permissions-Policy": "microphone=(self), autoplay=(self)"})
 
 
+YOUTUBE_SCRIPT_SYSTEM = (
+    "YouTube draft script turn: reply with ONLY this JSON "
+    "object — no prose before or after, no Markdown fences, "
+    "no headlines list: {\"keyword\": \"...\", \"hook\": "
+    "\"first spoken line\", \"scene_prompt\": \"semi-realistic "
+    "background summarizing the debate prompt\", \"turns\": "
+    "[{\"speaker\": \"A\", \"text\": \"...\"}, {\"speaker\": "
+    "\"B\", \"text\": \"...\"}], \"script\": \"full "
+    "narration\", \"title\": \"viral debate question under 75 "
+    "characters ending with ? (curiosity gap, no clickbait "
+    "fluff)\", \"description\": \"1 to 2 sentences that "
+    "plainly say what the video is about, ending with "
+    "proper hashtags related to the video\"}. Do not use "
+    "tools, live search, or the Director for this turn; "
+    "use only the headline/topic given.")
+
+
+def _youtube_script_response(message: str, translate_target):
+    """Ephemeral YouTube draft script turn with hard bounds.
+
+    One non-streaming Engine call with failover: each provider gets
+    YT_SCRIPT_PROVIDER_TIMEOUT and the whole turn (translation
+    included) YT_SCRIPT_OVERALL_TIMEOUT, then a plain error the
+    Video chat shows with a Retry button -- never an infinite
+    status. Nothing is persisted in any chat session; per-attempt
+    detail goes to Console. The client parses the JSON and posts
+    the draft in the Video chat, creating that session itself.
+    """
+    started = time.monotonic()
+    deadline = started + YT_SCRIPT_OVERALL_TIMEOUT
+    log_console("YOUTUBE", "Draft script turn (ephemeral; nothing "
+                           "posted in main Chat, draft posts in "
+                           "the Video chat and creates its session); "
+                           f"budget {YT_SCRIPT_PROVIDER_TIMEOUT:.0f}s/"
+                           f"provider, {YT_SCRIPT_OVERALL_TIMEOUT:.0f}s "
+                           "overall.")
+    text, err = _engine_text_once(
+        YOUTUBE_SCRIPT_SYSTEM, message, agent_id="default",
+        max_tokens=2048, call_timeout=YT_SCRIPT_PROVIDER_TIMEOUT,
+        deadline=deadline, label="YouTube draft script")
+    if err or not (text or "").strip():
+        elapsed = time.monotonic() - started
+        if err == "no_key":
+            plain = ("No Engine provider is configured to write the "
+                     "draft script — add a provider key in Engine, "
+                     "then press Retry.")
+            status = 502
+        elif err == "timeout":
+            plain = (f"Writing the draft script timed out after "
+                     f"{elapsed:.0f}s (budget "
+                     f"{YT_SCRIPT_OVERALL_TIMEOUT:.0f}s; providers "
+                     "tried are in the Console log). Press Retry, "
+                     "or check Engine provider/model/key.")
+            status = 504
+        else:
+            plain = ("The Engine provider could not write the draft "
+                     f"script ({err or 'empty reply'}; detail in the "
+                     "Console log). Press Retry, or check Engine "
+                     "provider/model/key.")
+            status = 502
+        log_console("YOUTUBE", f"Draft script failed after "
+                               f"{elapsed:.1f}s: {err or 'empty'}")
+        return JSONResponse({"error": plain, "kind": err or "empty"},
+                            status_code=status)
+    if translate_target:
+        # Bounded by the same overall deadline; on timeout/failure
+        # the original JSON is kept (values untranslated) so the
+        # draft still generates instead of hanging.
+        text, _translated, _note = translate_reply_text(
+            text, translate_target, agent_id="default",
+            call_timeout=min(20.0, YT_SCRIPT_PROVIDER_TIMEOUT),
+            deadline=deadline)
+    log_console("YOUTUBE", f"Draft script written in "
+                           f"{time.monotonic() - started:.1f}s.")
+    return StreamingResponse(
+        iter([text]), media_type="text/event-stream",
+        headers={"X-Routed-Agent": "default",
+                 "X-Routed-Agent-Name": get_agent("default")["name"],
+                 "X-Route-Reason": "YouTube draft script turn.",
+                 "X-Chat-Session": ""})
+
+
 @app.post("/api/chat")
 def api_chat(req: ChatReq, request: _Request):
     # Attachments travel with the message: text files are inlined for the
@@ -10408,30 +10575,17 @@ def api_chat(req: ChatReq, request: _Request):
         extra_system = (live_news_text + "\n\n") + extra_system
     if url_text:
         extra_system = (url_text + "\n\n") + extra_system
-    if req.youtube_script:
-        # Internal structured format: the draft form no longer has a
-        # reply-format line item (Hoang removed it Dec 31), so the
-        # server supplies the exact structure the client parses.
-        extra_system = (
-            "YouTube draft script turn: reply with ONLY this JSON "
-            "object — no prose before or after, no Markdown fences, "
-            "no headlines list: {\"keyword\": \"...\", \"hook\": "
-            "\"first spoken line\", \"scene_prompt\": \"semi-realistic "
-            "background summarizing the debate prompt\", \"turns\": "
-            "[{\"speaker\": \"A\", \"text\": \"...\"}, {\"speaker\": "
-            "\"B\", \"text\": \"...\"}], \"script\": \"full "
-            "narration\", \"title\": \"viral debate question under 75 "
-            "characters ending with ? (curiosity gap, no clickbait "
-            "fluff)\", \"description\": \"1 to 2 sentences that "
-            "plainly say what the video is about, ending with "
-            "proper hashtags related to the video\"}. Do not use "
-            "tools, live search, or the Director for this turn; "
-            "use only the headline/topic given.\n\n") + extra_system
+    # youtube_script turns return via _youtube_script_response()
+    # below (bounded, failover, plain error) and never reach the
+    # streaming turn, so a slow/hanging provider cannot leave the
+    # Video-chat status spinning forever.
     # Translation direction goes LAST in the system prompt: buried
     # ahead of the fetched headlines it lost to their "exactly as
     # given" wording and replies stayed English. The deterministic
     # translate_reply_text() pass below still guarantees the text.
     _translate_target = translation_target(req)
+    if req.youtube_script:
+        return _youtube_script_response(message, _translate_target)
     _translate_dir = translation_direction(req)
     if _translate_dir:
         extra_system = (extra_system + "\n\n" + _translate_dir).strip()
