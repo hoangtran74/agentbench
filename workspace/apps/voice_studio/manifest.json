@@ -1,0 +1,14 @@
+{
+  "id": "voice_studio",
+  "name": "Voice Studio",
+  "kind": "builtin-fallback",
+  "description": "Audio fallback surface of the Media Studio capability (parent project: media_studio).",
+  "parent": "media_studio",
+  "agent_id": "",
+  "agent": "",
+  "tools": [],
+  "app": "apps/voice_studio",
+  "data_dir": "apps/voice_studio/data",
+  "models_dir": "apps/voice_studio/models",
+  "visibility": "media-studio-fallback"
+}

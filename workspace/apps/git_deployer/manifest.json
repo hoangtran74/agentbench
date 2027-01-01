@@ -1,0 +1,19 @@
+{
+  "id": "git_deployer",
+  "name": "Git Deployer",
+  "kind": "capability",
+  "description": "Clone, install, run and deploy git repository apps.",
+  "agent_id": "git_deployer_agent",
+  "agent": "agent.json",
+  "tools": [
+    {
+      "name": "git_deployer",
+      "meta": "tools/git_deployer.json",
+      "code": "tools/git_deployer.py"
+    }
+  ],
+  "app": "apps/git_deployer",
+  "data_dir": "apps/git_deployer/data",
+  "models_dir": "apps/git_deployer/models",
+  "visibility": "apps-and-agents"
+}

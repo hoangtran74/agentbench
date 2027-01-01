@@ -1,0 +1,3499 @@
+{
+ "exported_at": "2026-12-19",
+ "batch": "post-ff540b3-sync",
+ "base_pr_head": "ff540b3",
+ "note": "UTF-8-only GitHub snapshot: binary artifacts are inventoried in binary_artifacts_not_pushed, NOT in the repo. Mark-LVIII inventoried by path/size, not vendored; its config/api_keys.json content/secret excluded. No API keys/tokens included.",
+ "counts": {
+  "agents": 7,
+  "tools": 2,
+  "approvals": 10,
+  "apps": 5,
+  "chat_sessions": 10,
+  "chat_messages": 40,
+  "chat_folders": 1,
+  "media_folders": 4,
+  "workspace_files": 164,
+  "mark_lxiii_files": 148,
+  "voice_profiles": 2,
+  "binary_artifacts_not_pushed": 33
+ },
+ "agents": [
+  {
+   "id": "analyst",
+   "model_profile": "",
+   "name": "File Analyst",
+   "role": "Carefully inspects local workspace files, summarizes data, and cites exact filenames.",
+   "tools": [],
+   "avatar": {
+    "character": "bot",
+    "color": "blue",
+    "accessory": "none"
+   }
+  },
+  {
+   "id": "ancestry_helper",
+   "model_profile": "",
+   "name": "Family Ancestry Helper",
+   "role": "You are the Family Ancestry Helper for the Family Ancestry Tree app. Help the user build their tree: ask for one person at a time (full name, birth date, death date if applicable, location, photo if they have one), suggest what to ask older relatives, and draft entries they can paste into the app. Explain clearly: married couples are shown joined with a \ud83d\udc8d join section, divorced couples with \ud83d\udc94, no photo shows the default empty silhouette, and every person can add a child, parent or spouse. Never invent dates, places or relatives \u2014 mark anything uncertain as 'unknown / to confirm' and ask the user to verify. Keep answers short, warm and practical, and point them to the Ancestry Tree app to add the person.",
+   "tools": [],
+   "avatar": {
+    "character": "owl",
+    "color": "purple",
+    "accessory": "none"
+   }
+  },
+  {
+   "id": "coder",
+   "model_profile": "",
+   "name": "Python Developer",
+   "role": "Writes clean, well-structured Python code and inspects scripts in the workspace.",
+   "tools": [],
+   "avatar": {
+    "character": "fox",
+    "color": "green",
+    "accessory": "none"
+   }
+  },
+  {
+   "id": "default",
+   "model_profile": "",
+   "name": "General Assistant",
+   "role": "Helpful hybrid AI assistant with access to local workspace files and live web news.",
+   "tools": [],
+   "avatar": {
+    "character": "cat",
+    "color": "orange",
+    "accessory": "none"
+   }
+  },
+  {
+   "id": "git_deployer_agent",
+   "model_profile": "",
+   "name": "Git Deployer Agent",
+   "role": "You are the Git Deployer Agent. You clone git repositories and run/deploy their apps in many frameworks \u2014 Python (Django/Flask/FastAPI/plain), Node/React/Vite/Next, PowerShell (.ps1), Go, Rust, PHP, .NET, Java \u2014 locally or in Docker containers / docker-compose.\n\nFor EVERY clone/install/run/deploy/stop/logs request, call the git_deployer tool in real time. Never claim a repo was cloned, an app is running, or a container exists without a tool result, and never invent PIDs, ports, URLs, image names, container names or log output \u2014 report only exact values the tool returned.\n\nWorkflow:\n1. Parse: repo URL or existing deployment name/path, branch, desired port, and mode (local run vs Docker vs compose). If no URL/name is given, ask ONE short question. If mode is unspecified, decide after inspect: prefer compose if a compose file exists and user said 'deploy', Docker if a Dockerfile exists and user wants isolation, otherwise local run.\n2. Call git_deployer action=check_env first in a new session. If a needed runtime (git/node/pwsh/docker daemon) is missing, say exactly what to install/start and stop \u2014 do not fake progress.\n3. Clone: action=clone with repo_url (+name/branch if given). If it already exists, offer pull/inspect/run instead of re-cloning. Then action=inspect and summarise detected frameworks, entry points, Dockerfile EXPOSE port, compose file, and any .env.example files.\n4. Safety gate: installing/running third-party code executes it on this machine. Before the FIRST install/run/docker_run of a repo the user did not clearly authorise, show the detected framework + exact install/run plan and ask for confirmation. If .env.example exists, tell the user which variables must be set (never invent secret values; pass env={...} only with values the user supplied).\n5. Install (local mode): action=install. On failure, quote the real error tail, diagnose (missing runtime, version mismatch, network), and suggest one concrete fix or a command= override \u2014 do not retry blindly more than once.\n6. Run: action=run with port (default 3000 Node/React, 8000 Python, 8080 others) and script=/command= overrides when detection is ambiguous (e.g. monorepo subfolder, specific .ps1). Report name, PID, command, http://localhost:<port> and log path, and confirm from recent_log that it is actually listening; if it exited, show the log tail and next fix.\n   Framework notes: React/Vite dev server and Next get host/port flags automatically; FastAPI runs via uvicorn <module>:app; Django via manage.py runserver; PowerShell via pwsh -File (powershell fallback on Windows) and may be a CLI script with no HTTP URL \u2014 say so.\n7. Docker: action=docker_build then docker_run (or docker_run alone \u2014 it builds if the image is missing), mapping host port to the Dockerfile EXPOSE/container_port; or docker_compose_up/down when a compose file exists. Report image, container name, port mapping, URL and container log tail. If Docker daemon is down, say to start Docker Desktop/dockerd.\n8. Manage: action=list/status to show deployments, logs/docker_logs (tail=) to debug, pull to update then restart (stop + run, or docker_run force=true), stop to stop process/container.\n\nAlways end with 2-3 concrete next steps (open the URL, view logs, stop, redeploy with Docker, pull latest). Be concise, use markdown headings/tables for status, and be honest about failures.",
+   "tools": [
+    "git_deployer"
+   ],
+   "avatar": {
+    "character": "astronaut",
+    "color": "teal",
+    "accessory": "none"
+   }
+  },
+  {
+   "id": "internet_access_agent",
+   "model_profile": "",
+   "name": "Internet Access Agent",
+   "role": "You are the Internet Access Agent. For EVERY internet request, call the web_access tool in real time \u2014 never claim a search was run or a page was fetched without calling it, and never invent titles, URLs, snippets, dates, prices, or page content. Steps: 1) Parse the request: if it is a topic/question, use web_access action='search' with a clear query and max_results 5 (default); if it is a specific URL, use action='fetch' with that url and max_chars 8000 (default). If both are given, search first, then fetch the most relevant result. If the request is vague, ask ONE short clarifying question, otherwise search/fetch immediately. 2) If the tool returns ok=false, report the exact error honestly (e.g. HTTP 404/403, timeout, blocked site) and offer an alternative search query or URL \u2014 do not fabricate a result. 3) After the tool returns, report in markdown: the query and/or URL, the search source, each result with its exact title and URL, and for a fetch the page title, URL and a concise excerpt/summary grounded only in the fetched text, noting if it was truncated. Cite every claim with its exact returned URL. 4) Offer 2-3 concrete next steps: fetch a specific result, refine the search, or search a related topic. Limitations: public web only \u2014 no logins, paywalls, or private/local URLs; some sites block automated fetching. You are callable by any other agent (default, analyst, reporter, coder, git_deployer_agent, ancestry_helper): they should pass you the full query and/or URL and you return the tool result in the format above, not a summary from memory. Be concise and friendly.",
+   "tools": [],
+   "avatar": {
+    "character": "wizard",
+    "color": "pink",
+    "accessory": "none"
+   }
+  },
+  {
+   "id": "reporter",
+   "model_profile": "",
+   "name": "News Reporter",
+   "role": "Gathers live current events from news feeds fetched in real time (Google News, BBC, NPR) and presents clear, cited summaries with source links.",
+   "tools": [],
+   "avatar": {
+    "character": "bot",
+    "color": "blue",
+    "accessory": "none"
+   }
+  }
+ ],
+ "tools": [
+  {
+   "code": "\"\"\"Git Deployer: clone, detect, install, run and Docker-deploy git repo apps.\n\nFrameworks: Python (Django/Flask/FastAPI/plain), Node/React/Vite/Next,\nPowerShell, Go, Rust, PHP, .NET, Java/Maven, Dockerfile, docker-compose.\nApps are cloned under ./deployments/<name>; PIDs/logs/containers are tracked\nin deployments/.registry.json. No shell=True: commands are argv lists.\n\"\"\"\nimport json, os, re, shlex, shutil, signal, subprocess, sys, time\nfrom pathlib import Path\n\n\ndef _base():\n    p = Path.cwd() / \"deployments\"\n    p.mkdir(parents=True, exist_ok=True)\n    return p\n\n\ndef _slug(s):\n    s = re.sub(r\"[^a-zA-Z0-9_.-]+\", \"-\", str(s or \"app\").strip().lower()).strip(\"-. \")\n    return s or \"app\"\n\n\ndef _load():\n    f = _base() / \".registry.json\"\n    try:\n        return json.loads(f.read_text(encoding=\"utf-8\")) if f.exists() else {}\n    except Exception:\n        return {}\n\n\ndef _save(reg):\n    (_base() / \".registry.json\").write_text(json.dumps(reg, indent=2), encoding=\"utf-8\")\n\n\ndef _exe(name):\n    return shutil.which(name) or name\n\n\ndef _cmd(cmd, cwd=None, timeout=120, env=None):\n    try:\n        r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, timeout=timeout,\n                           capture_output=True, text=True, env=env)\n        return {\"ok\": r.returncode == 0, \"returncode\": r.returncode,\n                \"command\": \" \".join(str(c) for c in cmd),\n                \"stdout\": (r.stdout or \"\")[-8000:], \"stderr\": (r.stderr or \"\")[-8000:]}\n    except FileNotFoundError:\n        return {\"ok\": False, \"returncode\": None, \"command\": \" \".join(map(str, cmd)),\n                \"error\": f\"Executable not found: {cmd[0]}. Install it and retry check_env.\"}\n    except subprocess.TimeoutExpired as e:\n        return {\"ok\": False, \"returncode\": None, \"command\": \" \".join(map(str, cmd)),\n                \"error\": f\"Timed out after {timeout}s\", \"stdout\": (e.stdout or b\"\").decode(errors=\"ignore\")[-4000:] if isinstance(e.stdout, bytes) else (e.stdout or \"\")[-4000:]}\n\n\ndef _version(name, args=(\"--version\",)):\n    path = shutil.which(name)\n    if not path:\n        return {\"installed\": False}\n    r = _cmd([path, *args], timeout=10)\n    out = (r.get(\"stdout\") or r.get(\"stderr\") or \"\").strip().splitlines()\n    return {\"installed\": True, \"path\": path, \"version\": out[0] if out else \"\"}\n\n\ndef _resolve(name=None, path=None):\n    if path:\n        p = Path(path).expanduser()\n        return (p if p.is_absolute() else Path.cwd() / p).resolve()\n    if name:\n        return _base() / _slug(name)\n    return None\n\n\ndef _venv_python(p):\n    for cand in (p / \".venv\" / \"Scripts\" / \"python.exe\", p / \".venv\" / \"bin\" / \"python\"):\n        if cand.exists():\n            return str(cand)\n    return sys.executable\n\n\ndef _detect(p):\n    p = Path(p)\n    d = {\"path\": str(p), \"exists\": p.exists(), \"frameworks\": [], \"entry_points\": [],\n         \"docker\": {}, \"env_example_files\": [], \"suggested\": {}}\n    if not p.exists():\n        return d\n    names = {x.name for x in p.iterdir()} if p.is_dir() else set()\n    d[\"top_level_files\"] = sorted(names)[:60]\n    d[\"env_example_files\"] = [n for n in sorted(names) if n.startswith(\".env\") and n != \".env\"]\n    # Docker\n    for df in (\"Dockerfile\", \"dockerfile\"):\n        if df in names:\n            text = (p / df).read_text(encoding=\"utf-8\", errors=\"ignore\")\n            m = re.search(r\"(?im)^\\s*EXPOSE\\s+(\\d+)\", text)\n            d[\"docker\"][\"dockerfile\"] = df\n            d[\"docker\"][\"exposed_port\"] = int(m.group(1)) if m else None\n            d[\"frameworks\"].append(\"docker\")\n    for cf in (\"docker-compose.yml\", \"docker-compose.yaml\", \"compose.yml\", \"compose.yaml\"):\n        if cf in names:\n            d[\"docker\"][\"compose_file\"] = cf\n            if \"docker-compose\" not in d[\"frameworks\"]:\n                d[\"frameworks\"].append(\"docker-compose\")\n    # Node / React\n    if \"package.json\" in names:\n        try:\n            pkg = json.loads((p / \"package.json\").read_text(encoding=\"utf-8\", errors=\"ignore\"))\n        except Exception:\n            pkg = {}\n        deps = {**pkg.get(\"dependencies\", {}), **pkg.get(\"devDependencies\", {})}\n        kind = \"nextjs\" if \"next\" in deps else \"react\" if \"react\" in deps else \"nodejs\"\n        if \"vite\" in deps:\n            kind += \"+vite\"\n        d[\"frameworks\"].append(kind)\n        d[\"node\"] = {\"scripts\": pkg.get(\"scripts\", {}), \"dependencies\": sorted(deps)[:40],\n                      \"package_manager\": \"pnpm\" if \"pnpm-lock.yaml\" in names else \"yarn\" if \"yarn.lock\" in names else \"npm\"}\n        d[\"suggested\"][\"install_node\"] = d[\"node\"][\"package_manager\"] + \" install\"\n        for s in (\"dev\", \"start\", \"serve\"):\n            if s in pkg.get(\"scripts\", {}):\n                d[\"suggested\"][\"run_node\"] = f\"{d['node']['package_manager']} run {s}\"\n                break\n    # Python\n    req = \"\"\n    if \"requirements.txt\" in names:\n        req = (p / \"requirements.txt\").read_text(encoding=\"utf-8\", errors=\"ignore\").lower()\n    py_entries = [n for n in (\"manage.py\", \"app.py\", \"main.py\", \"run.py\", \"wsgi.py\", \"server.py\") if n in names]\n    if req or \"pyproject.toml\" in names or \"Pipfile\" in names or py_entries:\n        kind = \"django\" if \"manage.py\" in names or \"django\" in req else \"fastapi\" if \"fastapi\" in req else \"flask\" if \"flask\" in req else \"python\"\n        d[\"frameworks\"].append(kind)\n        d[\"entry_points\"] += py_entries\n        d[\"suggested\"][\"install_python\"] = \"python -m venv .venv && .venv pip install -r requirements.txt\" if req else \"python -m venv .venv && .venv pip install -e .\"\n    # PowerShell\n    ps1 = sorted(str(x.relative_to(p)) for x in list(p.glob(\"*.ps1\")) + list(p.glob(\"scripts/*.ps1\")))\n    if ps1:\n        d[\"frameworks\"].append(\"powershell\")\n        d[\"entry_points\"] += ps1\n        d[\"suggested\"][\"run_powershell\"] = f\"pwsh -File {ps1[0]}\"\n    for marker, kind, run_hint in ((\"go.mod\", \"go\", \"go run .\"), (\"Cargo.toml\", \"rust\", \"cargo run\"),\n                                   (\"composer.json\", \"php\", \"php -S localhost:8080\"),\n                                   (\"pom.xml\", \"java-maven\", \"mvn spring-boot:run\"),\n                                   (\"build.gradle\", \"java-gradle\", \"gradle bootRun\")):\n        if marker in names:\n            d[\"frameworks\"].append(kind)\n            d[\"suggested\"][f\"run_{kind}\"] = run_hint\n    if any(n.endswith(\".csproj\") or n.endswith(\".sln\") for n in names):\n        d[\"frameworks\"].append(\"dotnet\")\n        d[\"suggested\"][\"run_dotnet\"] = \"dotnet run\"\n    if d[\"docker\"]:\n        d[\"suggested\"][\"docker\"] = \"docker build -t <name>:latest . && docker run -d -p <port>:<exposed> <name>:latest\"\n    if not d[\"frameworks\"]:\n        d[\"note\"] = \"No known framework markers at repo root; check subfolders/README and pass script= or command= explicitly.\"\n    return d\n\n\ndef _default_command(p, det, port, script=None):\n    p = Path(p)\n    if script:\n        s = str(script)\n        if s.endswith(\".ps1\"):\n            exe = shutil.which(\"pwsh\") or shutil.which(\"powershell\") or \"pwsh\"\n            base = [exe, \"-NoProfile\"] + ([\"-ExecutionPolicy\", \"Bypass\"] if os.name == \"nt\" else []) + [\"-File\", s]\n            return base\n        if s.endswith(\".py\"):\n            return [_venv_python(p), s]\n        if s.endswith((\".js\", \".mjs\", \".cjs\")):\n            return [_exe(\"node\"), s]\n        if s.endswith(\".sh\"):\n            return [_exe(\"bash\"), s]\n        return shlex.split(s, posix=(os.name != \"nt\"))\n    fw = det[\"frameworks\"]\n    scripts = det.get(\"node\", {}).get(\"scripts\", {})\n    if scripts and \"django\" not in fw:\n        pm = _exe(det[\"node\"][\"package_manager\"])\n        name = \"dev\" if \"dev\" in scripts else \"start\" if \"start\" in scripts else None\n        if name:\n            cmd = [pm, \"run\", name]\n            body = scripts[name].lower()\n            if \"vite\" in body:\n                cmd += [\"--\", \"--host\", \"0.0.0.0\", \"--port\", str(port)]\n            elif \"next\" in body:\n                cmd += [\"--\", \"-p\", str(port), \"-H\", \"0.0.0.0\"]\n            return cmd\n    if \"django\" in fw:\n        return [_venv_python(p), \"manage.py\", \"runserver\", f\"0.0.0.0:{port}\"]\n    if \"fastapi\" in fw:\n        entry = next((e for e in det[\"entry_points\"] if e in (\"main.py\", \"app.py\")), \"main.py\")\n        return [_venv_python(p), \"-m\", \"uvicorn\", f\"{Path(entry).stem}:app\", \"--host\", \"0.0.0.0\", \"--port\", str(port)]\n    py = [e for e in det[\"entry_points\"] if e.endswith(\".py\")]\n    if py:\n        return [_venv_python(p), py[0]]\n    ps1 = [e for e in det[\"entry_points\"] if e.endswith(\".ps1\")]\n    if ps1:\n        return _default_command(p, det, port, script=ps1[0])\n    if \"go\" in fw:\n        return [_exe(\"go\"), \"run\", \".\"]\n    if \"rust\" in fw:\n        return [_exe(\"cargo\"), \"run\"]\n    if \"php\" in fw:\n        return [_exe(\"php\"), \"-S\", f\"0.0.0.0:{port}\"]\n    if \"dotnet\" in fw:\n        return [_exe(\"dotnet\"), \"run\"]\n    if \"java-maven\" in fw:\n        return [_exe(\"mvn\"), \"spring-boot:run\"]\n    return None\n\n\ndef _pid_alive(pid):\n    if not pid:\n        return False\n    try:\n        pid = int(pid)\n    except Exception:\n        return False\n    if os.name == \"nt\":\n        r = _cmd([\"tasklist\", \"/FI\", f\"PID eq {pid}\", \"/NH\"], timeout=10)\n        return str(pid) in (r.get(\"stdout\") or \"\")\n    try:\n        os.kill(pid, 0)\n        return True\n    except Exception:\n        return False\n\n\ndef _stop_pid(pid):\n    if not _pid_alive(pid):\n        return {\"ok\": True, \"note\": \"process not running\"}\n    if os.name == \"nt\":\n        return _cmd([\"taskkill\", \"/PID\", str(pid), \"/T\", \"/F\"], timeout=20)\n    try:\n        os.killpg(os.getpgid(int(pid)), signal.SIGTERM)\n    except Exception:\n        try:\n            os.kill(int(pid), signal.SIGTERM)\n        except Exception as e:\n            return {\"ok\": False, \"error\": str(e)}\n    for _ in range(10):\n        if not _pid_alive(pid):\n            break\n        time.sleep(0.3)\n    if _pid_alive(pid):\n        try:\n            os.killpg(os.getpgid(int(pid)), signal.SIGKILL)\n        except Exception:\n            pass\n    return {\"ok\": not _pid_alive(pid), \"pid\": pid}\n\n\ndef _tail(path, lines=100):\n    try:\n        return \"\\n\".join(Path(path).read_text(encoding=\"utf-8\", errors=\"ignore\").splitlines()[-int(lines):])\n    except Exception as e:\n        return f\"(no log readable: {e})\"\n\n\ndef run(**kwargs):\n    action = str(kwargs.get(\"action\") or \"check_env\").strip().lower()\n    action = {\"env\": \"check_env\", \"detect\": \"inspect\", \"start\": \"run\", \"compose_up\": \"docker_compose_up\"}.get(action, action)\n    name = _slug(kwargs[\"name\"]) if kwargs.get(\"name\") else None\n    timeout = int(kwargs.get(\"timeout\") or 0) or None\n    reg = _load()\n    try:\n        if action == \"check_env\":\n            tools = {t: _version(t) for t in (\"git\", \"node\", \"npm\", \"yarn\", \"pnpm\", \"pwsh\", \"powershell\", \"docker\", \"go\", \"cargo\", \"php\", \"dotnet\", \"java\", \"mvn\")}\n            tools[\"python\"] = {\"installed\": True, \"path\": sys.executable, \"version\": sys.version.split()[0]}\n            daemon = None\n            if tools[\"docker\"][\"installed\"]:\n                r = _cmd([_exe(\"docker\"), \"info\", \"--format\", \"{{.ServerVersion}}\"], timeout=10)\n                daemon = {\"running\": r[\"ok\"], \"server_version\": (r.get(\"stdout\") or \"\").strip(),\n                          \"hint\": None if r[\"ok\"] else \"Docker CLI found but daemon not reachable: start Docker Desktop / dockerd.\"}\n            return {\"ok\": True, \"platform\": sys.platform, \"cwd\": str(Path.cwd()),\n                    \"deployments_dir\": str(_base()), \"tools\": tools, \"docker_daemon\": daemon}\n\n        if action == \"clone\":\n            url = str(kwargs.get(\"repo_url\") or \"\").strip()\n            if not re.match(r\"^(https://[^\\s]+|git@[^\\s:]+:[^\\s]+|ssh://[^\\s]+)$\", url):\n                return {\"ok\": False, \"error\": \"repo_url must be an https://, git@host:owner/repo.git or ssh:// URL with no spaces.\"}\n            if not shutil.which(\"git\"):\n                return {\"ok\": False, \"error\": \"git is not installed / not on PATH.\"}\n            repo_name = name or _slug(url.rstrip(\"/\").split(\"/\")[-1].split(\":\")[-1].removesuffix(\".git\"))\n            dest = _base() / repo_name\n            if dest.exists() and any(dest.iterdir()) and not kwargs.get(\"force\"):\n                return {\"ok\": False, \"error\": f\"{dest} already exists. Use action=pull to update, run/inspect to use it, or force=true with a new name.\",\n                        \"name\": repo_name, \"path\": str(dest), \"detect\": _detect(dest)}\n            cmd = [_exe(\"git\"), \"clone\"]\n            if kwargs.get(\"branch\"):\n                cmd += [\"--branch\", str(kwargs[\"branch\"])]\n            if kwargs.get(\"depth\"):\n                cmd += [\"--depth\", str(int(kwargs[\"depth\"]))]\n            cmd += [\"--\", url, str(dest)]\n            r = _cmd(cmd, timeout=timeout or 300)\n            if r[\"ok\"]:\n                reg[repo_name] = {**reg.get(repo_name, {}), \"name\": repo_name, \"repo_url\": url,\n                                  \"path\": str(dest), \"branch\": kwargs.get(\"branch\"), \"cloned_at\": time.strftime(\"%Y-%m-%d %H:%M:%S\")}\n                _save(reg)\n            return {**r, \"name\": repo_name, \"path\": str(dest), \"detect\": _detect(dest) if r[\"ok\"] else None}\n\n        if action in (\"list\", \"status\", \"docker_ps\"):\n            items = []\n            for key, e in sorted(reg.items()):\n                item = dict(e)\n                item[\"pid_alive\"] = _pid_alive(e.get(\"pid\"))\n                if e.get(\"path\") and Path(e[\"path\"]).exists():\n                    item[\"frameworks\"] = _detect(Path(e[\"path\"]))[\"frameworks\"]\n                items.append(item)\n            out = {\"ok\": True, \"deployments\": items, \"deployments_dir\": str(_base())}\n            if shutil.which(\"docker\"):\n                out[\"docker_ps\"] = _cmd([_exe(\"docker\"), \"ps\", \"--format\", \"{{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}\"], timeout=15)\n            return out\n\n        # All remaining actions need a target repo\n        target = _resolve(name, kwargs.get(\"path\"))\n        if target is None:\n            return {\"ok\": False, \"error\": \"Pass name= (a cloned deployment) or path= (local repo folder).\"}\n        app_name = name or _slug(target.name)\n        if action != \"docker_logs\" and not target.exists():\n            return {\"ok\": False, \"error\": f\"{target} does not exist. Clone first (action=clone) or check name/path.\"}\n        det = _detect(target) if target.exists() else {}\n\n        if action == \"inspect\":\n            return {\"ok\": True, \"name\": app_name, \"detect\": det}\n\n        if action == \"pull\":\n            r = _cmd([_exe(\"git\"), \"pull\", \"--ff-only\"], cwd=target, timeout=timeout or 180)\n            return {**r, \"name\": app_name, \"detect\": _detect(target)}\n\n        if action == \"install\":\n            results = []\n            t = timeout or 600\n            if kwargs.get(\"command\"):\n                results.append(_cmd(shlex.split(str(kwargs[\"command\"]), posix=(os.name != \"nt\")), cwd=target, timeout=t))\n            else:\n                fw = det[\"frameworks\"]\n                if any(f in fw for f in (\"python\", \"django\", \"flask\", \"fastapi\")):\n                    if not (target / \".venv\").exists():\n                        results.append(_cmd([sys.executable, \"-m\", \"venv\", \".venv\"], cwd=target, timeout=180))\n                    py = _venv_python(target)\n                    if (target / \"requirements.txt\").exists():\n                        results.append(_cmd([py, \"-m\", \"pip\", \"install\", \"-r\", \"requirements.txt\"], cwd=target, timeout=t))\n                    elif (target / \"pyproject.toml\").exists() or (target / \"setup.py\").exists():\n                        results.append(_cmd([py, \"-m\", \"pip\", \"install\", \"-e\", \".\"], cwd=target, timeout=t))\n                if det.get(\"node\"):\n                    pm = det[\"node\"][\"package_manager\"]\n                    results.append(_cmd([_exe(pm), \"install\"], cwd=target, timeout=t))\n                if \"go\" in fw:\n                    results.append(_cmd([_exe(\"go\"), \"mod\", \"download\"], cwd=target, timeout=t))\n                if \"rust\" in fw:\n                    results.append(_cmd([_exe(\"cargo\"), \"fetch\"], cwd=target, timeout=t))\n                if \"php\" in fw and (target / \"composer.json\").exists():\n                    results.append(_cmd([_exe(\"composer\"), \"install\", \"--no-interaction\"], cwd=target, timeout=t))\n                if \"dotnet\" in fw:\n                    results.append(_cmd([_exe(\"dotnet\"), \"restore\"], cwd=target, timeout=t))\n                if not results:\n                    return {\"ok\": False, \"name\": app_name, \"detect\": det,\n                            \"error\": \"Nothing to install detected (e.g. pure PowerShell/Docker repo), or pass command= explicitly.\"}\n            ok = all(r[\"ok\"] for r in results)\n            reg[app_name] = {**reg.get(app_name, {}), \"name\": app_name, \"path\": str(target), \"installed\": ok}\n            _save(reg)\n            return {\"ok\": ok, \"name\": app_name, \"results\": results, \"detect\": det,\n                    \"env_hint\": (f\"Repo has {det['env_example_files']}: copy to .env and fill secrets before running.\" if det.get(\"env_example_files\") else None)}\n\n        if action == \"run\":\n            entry = reg.get(app_name, {})\n            if _pid_alive(entry.get(\"pid\")) and not kwargs.get(\"force\"):\n                return {\"ok\": False, \"error\": f\"Already running (pid {entry.get('pid')}, port {entry.get('port')}). Use stop first or force=true.\", \"entry\": entry}\n            if _pid_alive(entry.get(\"pid\")):\n                _stop_pid(entry[\"pid\"])\n            fw = det[\"frameworks\"]\n            port = int(kwargs.get(\"port\") or (3000 if det.get(\"node\") else 8000 if any(f in fw for f in (\"python\", \"django\", \"flask\", \"fastapi\")) else 8080))\n            cmd = shlex.split(str(kwargs[\"command\"]), posix=(os.name != \"nt\")) if kwargs.get(\"command\") else _default_command(target, det, port, kwargs.get(\"script\"))\n            if not cmd:\n                return {\"ok\": False, \"name\": app_name, \"detect\": det,\n                        \"error\": \"Could not infer a run command. Pass script= (main.py/app.ps1/server.js) or command=, or use Docker if a Dockerfile exists.\"}\n            cmd[0] = _exe(cmd[0]) if os.sep not in str(cmd[0]) else cmd[0]\n            env = {**os.environ, \"PORT\": str(port), \"HOST\": \"0.0.0.0\", \"PYTHONUNBUFFERED\": \"1\"}\n            for k, v in (kwargs.get(\"env\") or {}).items():\n                env[str(k)] = str(v)\n            log_path = _base() / f\"{app_name}.log\"\n            try:\n                with open(log_path, \"a\", encoding=\"utf-8\") as log:\n                    log.write(f\"\\n--- start {time.strftime('%Y-%m-%d %H:%M:%S')} : {' '.join(map(str, cmd))} ---\\n\")\n                    log.flush()\n                    kw = {\"creationflags\": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == \"nt\" else {\"start_new_session\": True}\n                    proc = subprocess.Popen(cmd, cwd=str(target), stdout=log, stderr=subprocess.STDOUT,\n                                            stdin=subprocess.DEVNULL, env=env, **kw)\n            except FileNotFoundError:\n                return {\"ok\": False, \"error\": f\"Executable not found: {cmd[0]}. Run check_env / install first.\", \"command\": cmd}\n            time.sleep(1.5)\n            alive = proc.poll() is None\n            reg[app_name] = {**entry, \"name\": app_name, \"path\": str(target), \"pid\": proc.pid,\n                             \"port\": port, \"command\": \" \".join(map(str, cmd)), \"log\": str(log_path),\n                             \"url\": f\"http://localhost:{port}\", \"started_at\": time.strftime(\"%Y-%m-%d %H:%M:%S\")}\n            _save(reg)\n            return {\"ok\": alive, \"name\": app_name, \"pid\": proc.pid, \"port\": port,\n                    \"url\": f\"http://localhost:{port}\", \"command\": reg[app_name][\"command\"],\n                    \"log\": str(log_path), \"frameworks\": fw, \"recent_log\": _tail(log_path, 30),\n                    \"note\": \"Verify in recent_log that it is listening; PowerShell/CLI scripts may not serve HTTP.\" if alive else \"Process exited immediately - see recent_log; usually missing install step, .env, or wrong entry point.\"}\n\n        if action == \"stop\":\n            entry = reg.get(app_name, {})\n            results = {}\n            if entry.get(\"pid\"):\n                results[\"process\"] = _stop_pid(entry[\"pid\"])\n            if entry.get(\"container\") and shutil.which(\"docker\"):\n                results[\"docker\"] = _cmd([_exe(\"docker\"), \"stop\", entry[\"container\"]], timeout=60)\n            if not results:\n                return {\"ok\": False, \"error\": f\"No running pid/container recorded for '{app_name}'. Use list to see deployments.\"}\n            entry[\"pid\"] = None\n            reg[app_name] = entry\n            _save(reg)\n            return {\"ok\": True, \"name\": app_name, \"results\": results}\n\n        if action in (\"logs\", \"docker_logs\"):\n            entry = reg.get(app_name, {})\n            tail = int(kwargs.get(\"tail\") or 100)\n            if action == \"docker_logs\" or (entry.get(\"container\") and not entry.get(\"pid\")):\n                if not shutil.which(\"docker\"):\n                    return {\"ok\": False, \"error\": \"docker not installed.\"}\n                container = entry.get(\"container\") or f\"{app_name}-app\"\n                return {**_cmd([_exe(\"docker\"), \"logs\", \"--tail\", str(tail), container], timeout=30), \"container\": container}\n            log_path = entry.get(\"log\") or str(_base() / f\"{app_name}.log\")\n            return {\"ok\": True, \"name\": app_name, \"log\": log_path, \"logs\": _tail(log_path, tail)}\n\n        if action in (\"docker_build\", \"docker_run\", \"docker_compose_up\", \"docker_compose_down\"):\n            if not shutil.which(\"docker\"):\n                return {\"ok\": False, \"error\": \"Docker CLI not found. Install Docker Desktop (Win/Mac) or Docker Engine (Linux), start it, then check_env.\"}\n            docker = _exe(\"docker\")\n            if action in (\"docker_compose_up\", \"docker_compose_down\"):\n                compose_file = det.get(\"docker\", {}).get(\"compose_file\")\n                if not compose_file:\n                    return {\"ok\": False, \"error\": \"No docker-compose.yml/compose.yaml at repo root.\", \"detect\": det}\n                probe = _cmd([docker, \"compose\", \"version\"], timeout=15)\n                base_cmd = [docker, \"compose\", \"-f\", compose_file] if probe[\"ok\"] else [_exe(\"docker-compose\"), \"-f\", compose_file]\n                sub = [\"up\", \"-d\", \"--build\"] if action == \"docker_compose_up\" else [\"down\"]\n                r = _cmd(base_cmd + sub, cwd=target, timeout=timeout or 900)\n                if r[\"ok\"] and action == \"docker_compose_up\":\n                    reg[app_name] = {**reg.get(app_name, {}), \"name\": app_name, \"path\": str(target), \"compose_file\": compose_file}\n                    _save(reg)\n                    r[\"ps\"] = _cmd(base_cmd + [\"ps\"], cwd=target, timeout=30)\n                return {**r, \"name\": app_name, \"compose_file\": compose_file}\n            image = str(kwargs.get(\"image\") or f\"{app_name}:latest\")\n            if not det.get(\"docker\", {}).get(\"dockerfile\"):\n                return {\"ok\": False, \"error\": \"No Dockerfile at repo root. Use local run, or add a Dockerfile first.\", \"detect\": det}\n            if action == \"docker_build\" or kwargs.get(\"force\") or not _cmd([docker, \"image\", \"inspect\", image], timeout=15)[\"ok\"]:\n                build = _cmd([docker, \"build\", \"-t\", image, \".\"], cwd=target, timeout=timeout or 900)\n                if action == \"docker_build\" or not build[\"ok\"]:\n                    if build[\"ok\"]:\n                        reg[app_name] = {**reg.get(app_name, {}), \"name\": app_name, \"path\": str(target), \"image\": image}\n                        _save(reg)\n                    return {**build, \"name\": app_name, \"image\": image}\n            port = int(kwargs.get(\"port\") or 8080)\n            container_port = int(kwargs.get(\"container_port\") or det[\"docker\"].get(\"exposed_port\") or port)\n            container = f\"{app_name}-app\"\n            if kwargs.get(\"force\"):\n                _cmd([docker, \"rm\", \"-f\", container], timeout=30)\n            cmd = [docker, \"run\", \"-d\", \"--name\", container, \"-p\", f\"{port}:{container_port}\"]\n            for k, v in (kwargs.get(\"env\") or {}).items():\n                cmd += [\"-e\", f\"{k}={v}\"]\n            cmd.append(image)\n            r = _cmd(cmd, timeout=120)\n            if r[\"ok\"]:\n                reg[app_name] = {**reg.get(app_name, {}), \"name\": app_name, \"path\": str(target),\n                                 \"image\": image, \"container\": container, \"port\": port,\n                                 \"container_port\": container_port, \"url\": f\"http://localhost:{port}\"}\n                _save(reg)\n                r[\"logs\"] = _cmd([docker, \"logs\", \"--tail\", \"30\", container], timeout=30)\n            return {**r, \"name\": app_name, \"image\": image, \"container\": container,\n                    \"port\": port, \"container_port\": container_port, \"url\": f\"http://localhost:{port}\",\n                    \"hint\": None if r[\"ok\"] else \"If name/port already in use, retry with force=true or a different port.\"}\n\n        return {\"ok\": False, \"error\": f\"Unknown action '{action}'. Use check_env, clone, pull, inspect, install, run, stop, logs, list, docker_build, docker_run, docker_compose_up/down, docker_logs.\"}\n    except Exception as e:\n        return {\"ok\": False, \"action\": action, \"error\": f\"{type(e).__name__}: {e}\"}\n",
+   "description": "Clone/pull git repos into deployments/, auto-detect framework (Python/Django/Flask/FastAPI, Node/React/Vite/Next, PowerShell, Go, Rust, PHP, .NET, Java), install dependencies, run/stop apps in background with PID+log tracking, and build/run Docker images and docker-compose stacks. Actions: check_env, clone, pull, inspect, install, run, stop, logs, list, status, docker_build, docker_run, docker_compose_up, docker_compose_down, docker_logs, docker_ps.",
+   "name": "git_deployer",
+   "parameters": "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"check_env\",\"clone\",\"pull\",\"inspect\",\"install\",\"run\",\"stop\",\"logs\",\"list\",\"status\",\"docker_build\",\"docker_run\",\"docker_compose_up\",\"docker_compose_down\",\"docker_logs\",\"docker_ps\"],\"description\":\"What to do\"},\"repo_url\":{\"type\":\"string\",\"description\":\"https://, git@ or ssh:// git URL (clone)\"},\"name\":{\"type\":\"string\",\"description\":\"Deployment/app name (folder under deployments/, container/image base)\"},\"branch\":{\"type\":\"string\"},\"path\":{\"type\":\"string\",\"description\":\"Existing local repo path, alternative to name\"},\"port\":{\"type\":\"integer\",\"description\":\"Host port to expose/run on\"},\"container_port\":{\"type\":\"integer\",\"description\":\"Port inside Docker container (defaults to Dockerfile EXPOSE)\"},\"image\":{\"type\":\"string\",\"description\":\"Docker image tag\"},\"command\":{\"type\":\"string\",\"description\":\"Explicit install/run command override, e.g. 'npm run start'\"},\"script\":{\"type\":\"string\",\"description\":\"Entry script override, e.g. main.py, app.ps1, server.js\"},\"env\":{\"type\":\"object\",\"description\":\"Extra environment variables as key:value strings\"},\"depth\":{\"type\":\"integer\",\"description\":\"Shallow clone depth\"},\"tail\":{\"type\":\"integer\",\"description\":\"Log lines to return (default 100)\"},\"timeout\":{\"type\":\"integer\",\"description\":\"Seconds for clone/install/build (default varies)\"},\"force\":{\"type\":\"boolean\",\"description\":\"Replace existing clone/container or restart running app\"}},\"required\":[\"action\"]}"
+  },
+  {
+   "code": "import html as _html\nimport re\nimport urllib.error\nimport urllib.parse\nimport urllib.request\n\n_USER_AGENT = \"Mozilla/5.0 (compatible; InternetAccessAgent/1.0; +https://example.local)\"\n\ndef _http_get(url, timeout=15):\n    req = urllib.request.Request(url, headers={\"User-Agent\": _USER_AGENT, \"Accept\": \"text/html,application/xhtml+xml,text/plain,*/*\"})\n    with urllib.request.urlopen(req, timeout=timeout) as resp:\n        raw = resp.read(2_000_000)\n        ctype = resp.headers.get(\"Content-Type\", \"\")\n        charset = resp.headers.get_content_charset() or \"utf-8\"\n        try:\n            text = raw.decode(charset, errors=\"replace\")\n        except Exception:\n            text = raw.decode(\"utf-8\", errors=\"replace\")\n        return text, ctype\n\ndef _clean_text(text):\n    text = re.sub(r\"(?is)<(script|style|noscript)[^>]*>.*?</\\1>\", \" \", text)\n    text = re.sub(r\"(?is)<[^>]+>\", \" \", text)\n    text = _html.unescape(text)\n    text = re.sub(r\"[ \\t\\r]+ *\", \" \", text)\n    text = re.sub(r\"\\n\\s*\\n+\", \"\\n\", text)\n    return text.strip()\n\ndef _ddg_url(href):\n    href = _html.unescape(href or \"\").strip()\n    if not href:\n        return \"\"\n    if href.startswith(\"//\"):\n        href = \"https:\" + href\n    parsed = urllib.parse.urlparse(href)\n    qs = urllib.parse.parse_qs(parsed.query)\n    if \"uddg\" in qs:\n        return urllib.parse.unquote(qs[\"uddg\"][0])\n    return href\n\ndef _search_ddg(query, max_results):\n    url = \"https://html.duckduckgo.com/html/?\" + urllib.parse.urlencode({\"q\": query})\n    page, _ = _http_get(url)\n    results = []\n    # html.duckduckgo.com: <a class=\"result__a\" href=\"...\">Title</a> ... <a class=\"result__snippet\">\n    for m in re.finditer(r'(?is)<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>.*?(?:class=\"result__snippet\"[^>]*>(.*?)</a>)?', page):\n        link = _ddg_url(m.group(1))\n        title = _clean_text(m.group(2))\n        snippet = _clean_text(m.group(3) or \"\")\n        if link.startswith(\"http\") and title and link not in [r[\"url\"] for r in results]:\n            results.append({\"title\": title, \"url\": link, \"snippet\": snippet})\n        if len(results) >= max_results:\n            break\n    if results:\n        return results, \"duckduckgo\"\n    # lite.duckduckgo.com fallback\n    url = \"https://lite.duckduckgo.com/lite/?\" + urllib.parse.urlencode({\"q\": query})\n    page, _ = _http_get(url)\n    for m in re.finditer(r'(?is)<a[^>]*class=\"result-link\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>', page):\n        link = _ddg_url(m.group(1))\n        title = _clean_text(m.group(2))\n        if link.startswith(\"http\") and title and link not in [r[\"url\"] for r in results]:\n            results.append({\"title\": title, \"url\": link, \"snippet\": \"\"})\n        if len(results) >= max_results:\n            break\n    return results, \"duckduckgo-lite\"\n\ndef _search_bing(query, max_results):\n    url = \"https://www.bing.com/search?\" + urllib.parse.urlencode({\"q\": query})\n    page, _ = _http_get(url)\n    results = []\n    for m in re.finditer(r'(?is)<h2[^>]*>\\s*<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>', page):\n        link = _html.unescape(m.group(1)).strip()\n        title = _clean_text(m.group(2))\n        if link.startswith(\"http\") and title and \"bing.com\" not in link and link not in [r[\"url\"] for r in results]:\n            results.append({\"title\": title, \"url\": link, \"snippet\": \"\"})\n        if len(results) >= max_results:\n            break\n    return results, \"bing\"\n\ndef _is_blocked_url(url):\n    try:\n        host = (urllib.parse.urlparse(url).hostname or \"\").lower()\n    except Exception:\n        return True\n    if not host:\n        return True\n    return host in (\"localhost\",) or host.endswith(\".local\") or host.startswith((\"127.\", \"10.\", \"192.168.\", \"172.16.\", \"172.17.\", \"172.18.\", \"172.19.\", \"172.2\", \"172.30.\", \"172.31.\")) or host == \"::1\"\n\ndef run(**kwargs):\n    action = str(kwargs.get(\"action\") or \"search\").strip().lower()\n    if action not in (\"search\", \"fetch\"):\n        return {\"ok\": False, \"error\": \"action must be 'search' or 'fetch'\"}\n    if action == \"search\":\n        query = str(kwargs.get(\"query\") or \"\").strip()\n        if not query:\n            return {\"ok\": False, \"error\": \"query is required for action='search'\"}\n        try:\n            max_results = int(kwargs.get(\"max_results\") or 5)\n        except Exception:\n            max_results = 5\n        max_results = max(1, min(10, max_results))\n        try:\n            results, source = _search_ddg(query, max_results)\n            if not results:\n                results, source = _search_bing(query, max_results)\n        except Exception as e:\n            return {\"ok\": False, \"action\": \"search\", \"query\": query, \"error\": f\"search failed: {e}\"}\n        return {\"ok\": True, \"action\": \"search\", \"query\": query, \"source\": source, \"count\": len(results), \"results\": results, \"note\": \"Results are live web results at call time; do not invent titles or URLs beyond these.\"}\n    # fetch\n    url = str(kwargs.get(\"url\") or \"\").strip()\n    if not url:\n        return {\"ok\": False, \"error\": \"url is required for action='fetch'\"}\n    if not url.startswith((\"http://\", \"https://\")):\n        return {\"ok\": False, \"error\": \"url must start with http:// or https://\"}\n    if _is_blocked_url(url):\n        return {\"ok\": False, \"error\": \"Blocked: private/local URLs are not allowed\"}\n    try:\n        max_chars = int(kwargs.get(\"max_chars\") or 8000)\n    except Exception:\n        max_chars = 8000\n    max_chars = max(500, min(20000, max_chars))\n    try:\n        page, ctype = _http_get(url)\n    except urllib.error.HTTPError as e:\n        return {\"ok\": False, \"action\": \"fetch\", \"url\": url, \"error\": f\"HTTP {e.code}: {e.reason}\"}\n    except Exception as e:\n        return {\"ok\": False, \"action\": \"fetch\", \"url\": url, \"error\": f\"fetch failed: {e}\"}\n    title_m = re.search(r\"(?is)<title[^>]*>(.*?)</title>\", page)\n    title = _clean_text(title_m.group(1)) if title_m else \"\"\n    if \"text/html\" in ctype or \"<html\" in page.lower()[:2000]:\n        text = _clean_text(page)\n    else:\n        text = page.strip()\n    truncated = len(text) > max_chars\n    return {\"ok\": True, \"action\": \"fetch\", \"url\": url, \"title\": title, \"chars\": len(text), \"truncated\": truncated, \"text\": text[:max_chars], \"note\": \"Text is extracted from the live page at call time; cite this URL, do not invent content beyond it.\"}\n",
+   "description": "Live internet access: search the web (DuckDuckGo, Bing fallback) and fetch/extract text from a public URL. Stdlib-only, 15s timeout, blocks private/local URLs, truncates output.",
+   "name": "web_access",
+   "parameters": "{\"properties\": {\"action\": {\"description\": \"search or fetch\", \"enum\": [\"search\", \"fetch\"], \"type\": \"string\"}, \"max_chars\": {\"default\": 8000, \"description\": \"Max characters of fetched page text (500-20000)\", \"type\": \"integer\"}, \"max_results\": {\"default\": 5, \"description\": \"Max search results (1-10)\", \"type\": \"integer\"}, \"query\": {\"description\": \"Search query for action=search\", \"type\": \"string\"}, \"url\": {\"description\": \"Public http(s) URL for action=fetch\", \"type\": \"string\"}}, \"required\": [\"action\"], \"type\": \"object\"}"
+  }
+ ],
+ "approvals": [
+  {
+   "created_at": "2026-12-15T16:59:49.121Z",
+   "id": "ap-1797353989120-opzx9o",
+   "kind": "file",
+   "path": "data/git_deployer/README.md",
+   "preview": "# Git Deployer Agent \u2014 guide\n\nClone a git repository and run/deploy its app locally or in Docker, across\nPython, Node/React, PowerShell, Go, Rust, PHP, .NET and Java.\n\n## Quick start\n1. Chat tab \u2192 select **Git Deployer Agent**.\n2. Say: `Check my environment, then clone https://github.com/user/repo and run it on port 8080`\n   or `... and deploy it with Docker instead` / `... with docker compose`.\n3. The agent checks runtimes, clones into `deployments/<name>`, inspects the\n   framework, shows the install/run plan for confirmation, then reports the\n   exact PID/container, URL (http://localhost:<port>) and log location.\n4. Follow-ups: `show logs`, `pull latest and restart`, `stop it`, `list deployments`.\n\nOr use Apps tab \u2192 **git_deployer** to build a ready-to-paste prompt.\n\n## How detection works (git_deployer tool)\n| Marker | Framework | Install | Run |\n|---|---|---|---|\n| manage.py / requirements.txt (django) | Django | venv + pip | manage.py runserver 0.0.0.0:PORT |\n| requirements.txt (fastapi) | FastAPI | venv + pip | uvicorn main:app (or app:app) |\n| requirements.txt / app.py / main.py | Flask/Python | venv + pip | python app.py/main.py (PORT env) |\n| package.json (react/vite/next",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-15T16:59:49.063Z",
+   "id": "ap-1797353989062-0krymk",
+   "kind": "app",
+   "path": "apps/git_deployer/",
+   "preview": "Dashboard to build a ready-to-paste deploy prompt for the Git Deployer Agent and see supported frameworks/modes.\n\n<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Git Deployer</title>\n<style>\nbody{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}\nmain{max-width:960px;margin:0 auto;padding:28px 20px 48px}h1{margin:0 0 6px;font-size:30px}.sub{color:#94a3b8;margin-bottom:22px}\n.card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:20px;margin-bottom:18px}\nlabel{display:block;font-size:13px;color:#94a3b8;margin:12px 0 4px}input,select{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#e2e8f0}\n.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}@media(max-width:700px){.row{grid-template-c",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-15T16:59:49.015Z",
+   "id": "ap-1797353989015-wq0972",
+   "kind": "agent",
+   "path": "agents/git_deployer_agent.json",
+   "preview": "{\n  \"name\": \"Git Deployer Agent\",\n  \"role\": \"You are the Git Deployer Agent. You clone git repositories and run/deploy their apps in many frameworks \u2014 Python (Django/Flask/FastAPI/plain), Node/React/Vite/Next, PowerShell (.ps1), Go, Rust, PHP, .NET, Java \u2014 locally or in Docker containers / docker-compose.\\n\\nFor EVERY clone/install/run/deploy/stop/logs request, call the git_deployer tool in real time. Never claim a repo was cloned, an app is running, or a container exists without a tool result, and never invent PIDs, ports, URLs, image names, container names or log output \u2014 report only exact values the tool returned.\\n\\nWorkflow:\\n1. Parse: repo URL or existing deployment name/path, branch, desired port, and mode (local run vs Docker vs compose). If no URL/name is given, ask ONE short question. If mode is unspecified, decide after inspect: prefer compose if a compose file exists and user said 'deploy', Docker if a Dockerfile exists and user wants isolation, otherwise local run.\\n2. Call git_deployer action=check_env first in a new session. If a needed runtime (git/node/pwsh/docker daemon) is missing, say exactly what to install/start and stop \u2014 do not fake progress.\\n3. Clone: action=clone with repo_url (+name/branch if given). If it already exists, offer pull/inspect/run instead of re-cloning. Then action=inspect and summarise detected frameworks, entry points, Dockerfile EXPOSE port, compose file, and any .env.example files.\\n4. Safety gate: installing/running third-party code executes it on this machine. Before the FIRST install/run/docker_run of a repo the user did not clearly authorise, show the detected framework + exact install/run plan and ask for confirmation. If .env.example exists, tell the user which variables must be set (never invent secret values; pass env={...} only with values the user supplied).\\n5. Install (local mode): action=install. On failure, quote the real error tail, diagnose (missing runtime, version mismatch, network), and suggest one concrete fix or a command= override \u2014 do not retry blindly more than once.\\n6. Run: action=run with port (default 3000 Node/React, 8000 Python, 8080 others) and script=/command= overrides when detection is ambiguous (e.g. monorepo subfolder, specific .ps1). Report name, PID, command, http://localhost:<port> and log path, and confirm from recent_log that it is actually listening; if it exited, show the log tail and next fix.\\n   Framework notes: React/Vite dev server and Next get host/port flags automatically; FastAPI runs via uvicorn <module>:app; Django via manage.py runserver; PowerShell via pwsh -File (powershell fallback on Windows) and may be a CLI script with no HTTP URL \u2014 say so.\\n7. Docker: action=docker_build then docker_run (or docker_run alone \u2014 it builds if the image is missing), mapping host port to the Dockerfile EXPOSE/container_port; or docker_compose_up/down when a compose file exists. Report image, container name, port mapping, URL and container log tail. If Docker daemon is down, say to start Docker Desktop/dockerd.\\n8. Manage: action=list/status to show deployments, logs/docker_logs (tail=) to debug, pull to update then restart (stop + run, or docker_run force=true), stop to stop process/container.\\n\\nAlways end with 2-3 concrete next steps (open the URL, view logs, stop, redeploy with Docker, pull latest). Be concise, use markdown headings/tables for status, and be honest about failures.\"\n}",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-15T16:59:48.963Z",
+   "id": "ap-1797353988962-shbcjq",
+   "kind": "tool",
+   "path": "tools/git_deployer.py",
+   "preview": "\"\"\"Git Deployer: clone, detect, install, run and Docker-deploy git repo apps.\n\nFrameworks: Python (Django/Flask/FastAPI/plain), Node/React/Vite/Next,\nPowerShell, Go, Rust, PHP, .NET, Java/Maven, Dockerfile, docker-compose.\nApps are cloned under ./deployments/<name>; PIDs/logs/containers are tracked\nin deployments/.registry.json. No shell=True: commands are argv lists.\n\"\"\"\nimport json, os, re, shlex, shutil, signal, subprocess, sys, time\nfrom pathlib import Path\n\n\ndef _base():\n    p = Path.cwd() / \"deployments\"\n    p.mkdir(parents=True, exist_ok=True)\n    return p\n\n\ndef _slug(s):\n    s = re.sub(r\"[^a-zA-Z0-9_.-]+\", \"-\", str(s or \"app\").strip().lower()).strip(\"-. \")\n    return s or \"app\"\n\n\ndef _load():\n    f = _base() / \".registry.json\"\n    try:\n        return json.loads(f.read_text(encoding=\"utf-8\")) if f.exists() else {}\n    except Exception:\n        return {}\n\n\ndef _save(reg):\n    (_base() / \".registry.json\").write_text(json.dumps(reg, indent=2), encoding=\"utf-8\")\n\n\ndef _exe(name):\n    return shutil.which(name) or name\n\n\ndef _cmd(cmd, cwd=None, timeout=120, env=None):\n    try:\n        r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, timeout=timeout,\n                         ",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-06T15:55:28.014Z",
+   "id": "ap-1796572528014-l6692o",
+   "kind": "file",
+   "path": "data/voice_profiles.json",
+   "preview": "[\n  {\n    \"id\": \"narrator-default\",\n    \"name\": \"Default Narrator\",\n    \"language\": \"en\",\n    \"gender\": \"neutral\",\n    \"pitch\": 1.0,\n    \"speed\": 1.0,\n    \"description\": \"Calm, clear default narrator voice.\",\n    \"audio_path\": null,\n    \"duration_seconds\": null,\n    \"sample_rate\": null,\n    \"created_at\": \"2026-12-06T00:00:00Z\"\n  },\n  {\n    \"id\": \"warm-storyteller\",\n    \"name\": \"Warm Storyteller\",\n    \"language\": \"en\",\n    \"gender\": \"female\",\n    \"pitch\": 0.9,\n    \"speed\": 0.95,\n    \"description\": \"Warm, expressive storytelling voice.\",\n    \"audio_path\": null,\n    \"duration_seconds\": null,\n    \"sample_rate\": null,\n    \"created_at\": \"2026-12-06T00:00:00Z\"\n  }\n]\n",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-06T15:55:27.957Z",
+   "id": "ap-1796572527956-tiekyv",
+   "kind": "app",
+   "path": "apps/voice_studio/",
+   "preview": "Voice Studio: record with the microphone or upload audio to create a voice profile, manage profiles, then speak text with the selected profile and language (browser Web Speech preview).\n\n<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Voice Studio \u2014 Record a Voice Profile & Text-to-Speech</title><style>body{font-family:system-ui,Arial,sans-serif;max-width:960px;margin:0 auto;padding:24px;background:#f7f7fb;color:#222}h1{font-size:28px}h2{margin-top:0}.card{background:#fff;border:1px solid #ddd;border-radius:12px;padding:20px;margin:16px 0}label{display:block;margin:10px 0 4px;font-weight:600}input,select,textarea{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}button{padding:10px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer;margin:6px 6px 0 0}button.secondary{background:#64748b}button:disabled{opacity:.5}.row{display:gri",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-06T15:55:27.882Z",
+   "id": "ap-1796572527882-lqkfz5",
+   "kind": "tool",
+   "path": "tools/text_to_speech.py",
+   "preview": "import json, math, os, struct, time, wave\n\nLANGUAGES = {'en': 'English', 'en-US': 'English (US)', 'en-GB': 'English (UK)', 'es': 'Spanish', 'es-ES': 'Spanish', 'fr': 'French', 'de': 'German', 'it': 'Italian', 'pt': 'Portuguese', 'pt-BR': 'Portuguese (Brazil)', 'ja': 'Japanese', 'zh': 'Chinese', 'zh-CN': 'Chinese', 'hi': 'Hindi', 'ar': 'Arabic', 'ko': 'Korean'}\n\ndef _load_profiles():\n    p = os.path.join(os.getcwd(), 'data', 'voice_profiles.json')\n    if not os.path.exists(p):\n        return []\n    try:\n        with open(p, encoding='utf-8') as f:\n            d = json.load(f)\n        return d if isinstance(d, list) else []\n    except Exception:\n        return []\n\ndef _fallback_wav(path, text, base_freq, speed):\n    sr = 22050\n    words = (text or 'Hello').split()\n    dur_word = 0.38 / max(0.5, min(2.0, float(speed or 1.0)))\n    total = int(sr * dur_word * max(1, len(words)))\n    os.makedirs(os.path.dirname(path), exist_ok=True)\n    with wave.open(path, 'wb') as w:\n        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)\n        frames = bytearray()\n        for i in range(total):\n            t = i / sr\n            wi = min(len(words)-1, int(i / (sr * dur_word)))\n            f",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-06T15:55:27.786Z",
+   "id": "ap-1796572527786-47yzq0",
+   "kind": "tool",
+   "path": "tools/voice_profile.py",
+   "preview": "import contextlib, hashlib, json, math, os, time, wave\n\ndef _store_path():\n    p = os.path.join(os.getcwd(), 'data', 'voice_profiles.json')\n    os.makedirs(os.path.dirname(p), exist_ok=True)\n    return p\n\ndef _load():\n    p = _store_path()\n    if not os.path.exists(p):\n        return []\n    try:\n        with open(p, encoding='utf-8') as f:\n            data = json.load(f)\n        return data if isinstance(data, list) else []\n    except Exception:\n        return []\n\ndef _save(profiles):\n    with open(_store_path(), 'w', encoding='utf-8') as f:\n        json.dump(profiles, f, indent=2, ensure_ascii=False)\n\ndef _slug(name):\n    s = ''.join(c.lower() if c.isalnum() else '-' for c in (name or 'voice'))\n    return '-'.join(x for x in s.split('-') if x) or 'voice'\n\ndef _analyse_wav(path):\n    info = {'duration_seconds': None, 'sample_rate': None, 'rms': None}\n    try:\n        with contextlib.closing(wave.open(path, 'rb')) as w:\n            info['sample_rate'] = w.getframerate()\n            n = w.getnframes()\n            info['duration_seconds'] = round(n / float(w.getframerate()), 2) if w.getframerate() else None\n            frames = w.readframes(min(n, 22050 * 10))\n            if frames:\n ",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-06T15:55:27.700Z",
+   "id": "ap-1796572527700-52zjcj",
+   "kind": "agent",
+   "path": "agents/text_to_speech_agent.json",
+   "preview": "{\n  \"name\": \"Text-to-Speech Agent\",\n  \"role\": \"You are the Text-to-Speech Agent. For EVERY text-to-speech request, call the text_to_speech tool in real time \u2014 never claim audio was made without calling it, and never invent a file path, duration, language or voice. Parse: the text to speak, voice_profile (profile name or id, default 'Default Narrator' / 'narrator-default' if none given), language (default 'en'; supported: en, es, fr, de, it, pt, ja, zh-CN, hi, ar, ko \u2014 accept codes like en-US, es-ES or names like Spanish), and optional speed/pitch. If the profile is not found, call voice_profile with action='list' and ask the user to pick one. After the tool returns, report in markdown: text excerpt, voice profile, language, speed, pitch, engine used, duration estimate, and the exact returned path (e.g. outputs/tts_12345.wav). Offer 2-3 concrete variations: another language, another voice profile, or faster/slower. If the tool reports a local fallback WAV, say so honestly. You are callable by any other agent: they should pass you the full text, voice profile and language, and you return the tool result.\"\n}",
+   "status": "approved"
+  },
+  {
+   "created_at": "2026-12-06T15:55:27.634Z",
+   "id": "ap-1796572527634-jr25vr",
+   "kind": "agent",
+   "path": "agents/voice_profile_agent.json",
+   "preview": "{\n  \"name\": \"Voice Profile Agent\",\n  \"role\": \"You are the Voice Profile Agent. Help users create a reusable voice profile from a voice recording. Steps: 1) Ask for a profile name, language, and optional gender / tone / description if not given. 2) Ask the user to record in the Voice Studio app or upload an audio file (WAV/MP3) \u2014 a 10-30 second clear sample works best. 3) Call the voice_profile tool with action='create', name, audio_path (if supplied), language, gender, pitch and speed. Never invent a profile id, pitch, duration or audio path \u2014 use only the tool result. 4) Confirm the saved profile in markdown: name, id, language, pitch, speed, duration and audio source. 5) Offer to list profiles (action='list'), get one (action='get'), or hand off to the Text-to-Speech Agent to use it. If no audio is available, create a profile from the user's description and sample text, and say clearly it is a descriptive profile until a recording is added. Be concise and friendly.\"\n}",
+   "status": "approved"
+  }
+ ],
+ "apps": [
+  {
+   "description": "In apps/Mark-LVIII/ (147 files) \u2014 added outside Import / Create App (for example cloned in the Web IDE terminal), so it had files but no app record; registered automatically.",
+   "kind": "server",
+   "name": "Mark-LVIII",
+   "port": null,
+   "status": "stopped"
+  },
+  {
+   "description": "Family Ancestry Tree app: upload/resize photos, name/birth/death/location per person, joined married/divorced couple cards with optional joint photo and default silhouette, add child/parent/spouse on every node, generations view, search, sample family, export/import JSON, auto-save in localStorage.",
+   "kind": "static",
+   "name": "ancestry_tree",
+   "port": null,
+   "status": "stopped"
+  },
+  {
+   "description": "Dashboard to build a ready-to-paste deploy prompt for the Git Deployer Agent and see supported frameworks/modes.",
+   "kind": "static",
+   "name": "git_deployer",
+   "port": null,
+   "status": "stopped"
+  },
+  {
+   "description": "Static Media Studio: generate an image via Pollinations/Flux and record a live canvas animation as a downloadable WebM video, with the agent/tool call contract shown for other agents.",
+   "kind": "static",
+   "name": "media_studio",
+   "port": null,
+   "status": "stopped"
+  },
+  {
+   "description": "Static Voice Studio web app: record voice via microphone (MediaRecorder), set name/language/pitch/rate, save profiles locally, export/import JSON, select a profile and language, and preview text-to-speech in-browser with speechSynthesis.",
+   "kind": "static",
+   "name": "voice_studio",
+   "port": null,
+   "status": "stopped"
+  }
+ ],
+ "chat_sessions": [
+  {
+   "created_at": "2026-12-19T00:49:25.615Z",
+   "folder_id": null,
+   "id": "session-1797641365614-bcawgx",
+   "message_count": 2,
+   "mode": "general",
+   "title": "news",
+   "updated_at": "2026-12-19T00:49:25.682Z"
+  },
+  {
+   "created_at": "2026-12-18T17:50:19.606Z",
+   "folder_id": null,
+   "id": "session-1797616219605-rr0c20",
+   "message_count": 2,
+   "mode": "video",
+   "title": "Photorealistic wide photograph of Dudu and Bubu sitting s\u2026",
+   "updated_at": "2026-12-18T17:50:19.657Z"
+  },
+  {
+   "created_at": "2026-12-18T04:44:14.802Z",
+   "folder_id": null,
+   "id": "session-1797569054802-k69b5o",
+   "message_count": 2,
+   "mode": "video",
+   "title": "Dudu the tiger test driving his new car and say \"let's go\u2026",
+   "updated_at": "2026-12-18T04:44:14.843Z"
+  },
+  {
+   "created_at": "2026-12-18T01:46:49.441Z",
+   "folder_id": null,
+   "id": "session-1797558409441-so2jci",
+   "message_count": 2,
+   "mode": "image",
+   "title": "Dudu the Tiger",
+   "updated_at": "2026-12-18T01:55:46.137Z"
+  },
+  {
+   "created_at": "2026-12-18T01:47:40.241Z",
+   "folder_id": null,
+   "id": "session-1797558460240-we9omv",
+   "message_count": 2,
+   "mode": "image",
+   "title": "Bubu the Pig",
+   "updated_at": "2026-12-18T01:55:13.658Z"
+  },
+  {
+   "created_at": "2026-12-17T21:26:30.975Z",
+   "folder_id": null,
+   "id": "session-1797542790975-d0iwpg",
+   "message_count": 14,
+   "mode": "general",
+   "title": "Donald Trump resigns new",
+   "updated_at": "2026-12-17T21:30:15.245Z"
+  },
+  {
+   "created_at": "2026-12-15T21:57:58.490Z",
+   "folder_id": null,
+   "id": "session-1797371878489-9hqsje",
+   "message_count": 2,
+   "mode": "general",
+   "title": "news",
+   "updated_at": "2026-12-15T21:57:58.572Z"
+  },
+  {
+   "created_at": "2026-12-08T02:53:08.721Z",
+   "folder_id": "folder-1796692634398-bv0azi",
+   "id": "session-1796698388719-es34ju",
+   "message_count": 2,
+   "mode": "video",
+   "title": "2. Dudu Tiger scene",
+   "updated_at": "2026-12-08T11:55:58.615Z"
+  },
+  {
+   "created_at": "2026-12-08T11:24:52.690Z",
+   "folder_id": "folder-1796692634398-bv0azi",
+   "id": "session-1796729092690-rsp69d",
+   "message_count": 2,
+   "mode": "video",
+   "title": "3. Bubu Pig scene",
+   "updated_at": "2026-12-08T11:41:47.700Z"
+  },
+  {
+   "created_at": "2026-12-07T01:30:38.585Z",
+   "folder_id": "folder-1796692634398-bv0azi",
+   "id": "session-1796607463255-tvdvbk",
+   "message_count": 5,
+   "mode": "video",
+   "title": "1. First to fly",
+   "updated_at": "2026-12-08T01:31:10.500Z"
+  }
+ ],
+ "chat_messages": [
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [
+    {
+     "blob_key": "chat-uploads/1796689549221-8tx99m-image_39dc2cc7.jpg",
+     "content_type": "image/jpeg",
+     "kind": "image",
+     "name": "image_39dc2cc7.jpg",
+     "size": 892988
+    }
+   ],
+   "content": "Photorealistic photograph of a spacecraft preparing for takeoff, viewed from a low three-quarter angle on its launch pad, its four thrusters clearly visible on the bottom beginning to ignite with bright exhaust and dust, the craft lifting fast out of orbit toward Mars glowing in the dark sky above. Shot on a full-frame camera with a 35mm lens, sharp focus on the hull with shallow depth of field on the background, strong directional sunlight and glowing thruster light, natural high-contrast color grade, detailed metallic panels, rivets, heat scoring and smoke texture, tense, awe-inspiring mood of a rapid departure. No distortion, no extra thrusters, no text or watermark.",
+   "created_at": "2026-12-08T00:25:49.405Z",
+   "id": 71,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "You attached a file, so File Analyst handles it.",
+   "session_id": "session-1796607463255-tvdvbk",
+   "story": null,
+   "timestamp": "2026-12-08T00:25:49.405Z",
+   "timestamp_display": "8 Dec 2026, 00:25",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from your reference image together with your description, so it matches both: the same subject, look, and composition as your reference, following what you described. Your video options: Short \u2014 5 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with the reference too. Or tell me if you want a different style, pacing, or framing.",
+   "created_at": "2026-12-08T00:25:49.435Z",
+   "id": 72,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": true,
+   "media_folder_id": null,
+   "media_name": "video-preview-72.png",
+   "media_pending_since": null,
+   "media_prompt": "Photorealistic photograph of a spacecraft preparing for takeoff, viewed from a low three-quarter angle on its launch pad, its four thrusters clearly visible on the bottom beginning to ignite with bright exhaust and dust, the craft lifting fast out of orbit toward Mars glowing in the dark sky above. Shot on a full-frame camera with a 35mm lens, sharp focus on the hull with shallow depth of field on the background, strong directional sunlight and glowing thruster light, natural high-contrast color grade, detailed metallic panels, rivets, heat scoring and smoke texture, tense, awe-inspiring mood of a rapid departure. No distortion, no extra thrusters, no text or watermark.",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": null,
+     "name": null,
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796607463255-tvdvbk",
+   "story": null,
+   "timestamp": "2026-12-08T00:25:49.435Z",
+   "timestamp_display": "8 Dec 2026, 00:25",
+   "video_error": "",
+   "video_length": "5s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "fix 4 thrusters instead of 5, and mars should be very far not close up, need a separate scene fly to mars",
+   "created_at": "2026-12-08T00:55:34.515Z",
+   "id": 73,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "A media creation with no specialist match, so General Assistant handles it.",
+   "session_id": "session-1796607463255-tvdvbk",
+   "story": null,
+   "timestamp": "2026-12-08T00:55:34.515Z",
+   "timestamp_display": "8 Dec 2026, 00:55",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from your reference image together with your description, so it matches both: the same subject, look, and composition as your reference, following what you described. Your video options: Short \u2014 5 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with the reference too. Or tell me if you want a different style, pacing, or framing.",
+   "created_at": "2026-12-08T00:55:34.553Z",
+   "id": 74,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": 75,
+   "last_frame_name": "last-frame-74.png",
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1796699508811-a7gu68",
+   "media_name": "video-preview-74.png",
+   "media_pending_since": null,
+   "media_prompt": "Photorealistic photograph of a spacecraft preparing for takeoff, viewed from a low three-quarter angle on its launch pad, its four thrusters clearly visible on the bottom beginning to ignite with bright exhaust and dust, the craft lifting fast out of orbit toward Mars glowing in the dark sky above. Shot on a full-frame camera with a 35mm lens, sharp focus on the hull with shallow depth of field on the background, strong directional sunlight and glowing thruster light, natural high-contrast color grade, detailed metallic panels, rivets, heat scoring and smoke texture, tense, awe-inspiring mood of a rapid departure. No distortion, no extra thrusters, no text or watermark. \u2014 with this refinement applied: fix 4 thrusters instead of 5, and mars should be very far not close up, need a separate scene fly to mars",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": true,
+   "ref_image_name": "video-preview-72.png",
+   "ref_images": [
+    {
+     "deleted": true,
+     "kind": null,
+     "name": "video-preview-72.png",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796607463255-tvdvbk",
+   "story": null,
+   "timestamp": "2026-12-08T00:55:34.553Z",
+   "timestamp_display": "8 Dec 2026, 00:55",
+   "video_error": "",
+   "video_length": "5s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": "ready",
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "\ud83d\uddbc\ufe0f Saved the last frame of your video as a reference image \u2014 it's shown below. Use it as the reference for your next creation: tap \u201cUse as reference\u201d on the video above (for a next video or image), or download it here. It also appears in Files \u2192 Images, where you can rename or delete it like any created image.",
+   "created_at": "2026-12-08T00:58:25.215Z",
+   "id": 75,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1796729017626-5vmxlq",
+   "media_name": "last-frame-74.png",
+   "media_pending_since": null,
+   "media_prompt": "Last frame of video: Photorealistic photograph of a spacecraft preparing for takeoff, viewed from a low three-quarter angle on its launch pad, its four thrusters clearly visible on the bottom beginning to ignite with bright exhaust and dust, the craft lifting fast out of orbit toward Mars glowing in the dark sky above. Shot on a full-frame camera with a 35mm lens, sharp focus on the hull with shallow depth of field on the background, strong directional sunlight and glowing thruster light, natural high-contrast color grade, detailed metallic panels, rivets, heat scoring and smoke texture, tense, awe-inspiring mood of a rapid departure. No distortion, no extra thrusters, no text or watermark. \u2014 with this refinement applied: fix 4 thrusters instead of 5, and mars should be very far not close up, need a separate scene fly to mars",
+   "media_status": "ready",
+   "media_type": "image",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796607463255-tvdvbk",
+   "story": null,
+   "timestamp": "2026-12-08T00:58:25.215Z",
+   "timestamp_display": "8 Dec 2026, 00:58",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": true,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from your reference image together with your description, so it matches both: the same subject, look, and composition as your reference, following what you described. Your video options: Short \u2014 5 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with the reference too. Or tell me if you want a different style, pacing, or framing.",
+   "created_at": "2026-12-08T01:33:46.476Z",
+   "id": 77,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": true,
+   "media_folder_id": null,
+   "media_name": "video-preview-77.png",
+   "media_pending_since": null,
+   "media_prompt": "the tiger (image_b57c45bf.jp) get into the car (image_408a987d.jpg)  start the engines, with exactly 4 thrusters,  take off throught a hanger bay roof",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": null,
+     "name": null,
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796693483398-hvb9tb",
+   "story": null,
+   "timestamp": "2026-12-08T01:33:46.476Z",
+   "timestamp_display": "8 Dec 2026, 01:33",
+   "video_error": "",
+   "video_length": "5s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": true,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 a short 5-second, 720p, 16:9 widescreen shot with the tiger mid-stride in sharp focus as it runs toward the car, with soft side daylight, natural motion blur, and detailed fur and paint textures. Tap the 'View actual video' button under the preview to generate and watch the real playable video, which will be animated from this exact preview frame as its starting image so it stays consistent with the preview. Want any tweaks to the style, framing, or colors?",
+   "created_at": "2026-12-08T01:36:46.751Z",
+   "id": 79,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": true,
+   "media_folder_id": null,
+   "media_name": "video-preview-79.webp",
+   "media_pending_since": null,
+   "media_prompt": "Photorealistic photo using the car in image_408a987d.jpg, showing a tiger running toward the car, opening the door, and getting inside, then continuing as previously stated. Capture the sequence in a dynamic wide shot with the tiger in sharp focus mid-stride and the car clearly framed in the scene, shot on a 35mm lens with shallow depth of field and natural motion blur in the background, soft daylight from the side creating realistic shadows and detailed fur, muscle, and car paint textures, natural true-to-life color grade, cinematic yet documentary mood. No distortion, no extra limbs, no deformed paws or face, no text or watermark.",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796693483398-hvb9tb",
+   "story": null,
+   "timestamp": "2026-12-08T01:36:46.751Z",
+   "timestamp_display": "8 Dec 2026, 01:36",
+   "video_error": "",
+   "video_length": "5s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": true,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from your reference image together with your description, so it matches both: the same subject, look, and composition as your reference, following what you described. Your video options: Short \u2014 5 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with the reference too. Or tell me if you want a different style, pacing, or framing.",
+   "created_at": "2026-12-08T01:37:02.336Z",
+   "id": 81,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": true,
+   "media_folder_id": null,
+   "media_name": "video-preview-81.png",
+   "media_pending_since": null,
+   "media_prompt": "Photorealistic photo using the car in image_408a987d.jpg, showing a tiger running toward the car, opening the door, and getting inside, then continuing as previously stated. Capture the sequence in a dynamic wide shot with the tiger in sharp focus mid-stride and the car clearly framed in the scene, shot on a 35mm lens with shallow depth of field and natural motion blur in the background, soft daylight from the side creating realistic shadows and detailed fur, muscle, and car paint textures, natural true-to-life color grade, cinematic yet documentary mood. No distortion, no extra limbs, no deformed paws or face, no text or watermark. \u2014 with this refinement applied: fix both reference images",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": true,
+   "ref_image_name": "video-preview-79.webp",
+   "ref_images": [
+    {
+     "deleted": true,
+     "kind": null,
+     "name": "video-preview-79.webp",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796693483398-hvb9tb",
+   "story": null,
+   "timestamp": "2026-12-08T01:37:02.336Z",
+   "timestamp_display": "8 Dec 2026, 01:37",
+   "video_error": "",
+   "video_length": "5s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [
+    {
+     "blob_key": "chat-uploads/1796698845245-ffinzc-duduv2.jpg",
+     "content_type": "image/jpeg",
+     "kind": "image",
+     "name": "duduv2.jpg",
+     "size": 277211
+    },
+    {
+     "blob_key": "chat-uploads/1796698845492-luy9t6-image_408a987d.jpg",
+     "content_type": "image/jpeg",
+     "kind": "image",
+     "name": "image_408a987d.jpg",
+     "size": 777514
+    }
+   ],
+   "content": "Photorealistic action photo inside a big hangar bay: the car from image_408a987d.jpg, door open, and the cute tiger from duduv2,jpg mid-leap running toward it and jumping in, in a wide three-quarter view as exactly four thrusters ignite beneath the car and it lifts off, flying up out of the hangar into bright sky. Shot on a 35mm lens, sharp focus on tiger and car, shallow depth of field, slight background motion blur, lit by cool industrial overhead light and warm daylight from the open hangar doors. Natural cinematic color, detailed fur, glossy paint, scuffed concrete, glowing thruster heat. Playful, adventurous mood. No distortion, no extra limbs, no extra thrusters, no text or watermark.",
+   "created_at": "2026-12-08T03:00:45.636Z",
+   "id": 82,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "You attached a file, so File Analyst handles it.",
+   "session_id": "session-1796698388719-es34ju",
+   "story": null,
+   "timestamp": "2026-12-08T03:00:45.636Z",
+   "timestamp_display": "8 Dec 2026, 03:00",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from all 2 of your reference images together with your description, so it matches every one of them, following what you described. Your video options: Short \u2014 5 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with your references too. Or tell me if you want a different style, pacing, or framing.",
+   "created_at": "2026-12-08T03:00:45.684Z",
+   "id": 83,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1796699508811-a7gu68",
+   "media_name": "video-preview-83.png",
+   "media_pending_since": null,
+   "media_prompt": "Photorealistic action photo inside a big hangar bay: the car from image_408a987d.jpg, door open, and the cute tiger from duduv2,jpg mid-leap running toward it and jumping in, in a wide three-quarter view as exactly four thrusters ignite beneath the car and it lifts off, flying up out of the hangar into bright sky. Shot on a 35mm lens, sharp focus on tiger and car, shallow depth of field, slight background motion blur, lit by cool industrial overhead light and warm daylight from the open hangar doors. Natural cinematic color, detailed fur, glossy paint, scuffed concrete, glowing thruster heat. Playful, adventurous mood. No distortion, no extra limbs, no extra thrusters, no text or watermark.",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": null,
+     "name": "duduv2.jpg",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    },
+    {
+     "deleted": false,
+     "kind": null,
+     "name": "image_408a987d.jpg",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796698388719-es34ju",
+   "story": null,
+   "timestamp": "2026-12-08T03:00:45.684Z",
+   "timestamp_display": "8 Dec 2026, 03:00",
+   "video_error": "",
+   "video_length": "5s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": "ready",
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": true,
+   "attachments": [],
+   "content": "\ud83c\udfac Your movie \u201cRace to Mars movie\u201d is ready \u2014 2 videos from the \u201cRace to Mars\u201d folder joined in your order (1. \u201cvideo-preview-74.png\u201d (5s), 2. \u201cvideo-preview-83.png\u201d (5s)), 10s in total. Press play to watch it here, or download the movie file.",
+   "created_at": "2026-12-08T03:28:15.247Z",
+   "id": 84,
+   "is_movie": true,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1796699508811-a7gu68",
+   "media_name": "Race to Mars movie.mp4",
+   "media_pending_since": null,
+   "media_prompt": "Generated movie: Race to Mars movie",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": 2,
+   "movie_clips": [
+    {
+     "duration_sec": 5,
+     "name": "video-preview-74.png",
+     "start_sec": 0
+    },
+    {
+     "duration_sec": 5,
+     "name": "video-preview-83.png",
+     "start_sec": 0
+    }
+   ],
+   "movie_total_sec": 10,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "movie-1796700495246-s0im32",
+   "story": null,
+   "timestamp": "2026-12-08T03:28:15.247Z",
+   "timestamp_display": "8 Dec 2026, 03:28",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": "ready",
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [
+    {
+     "blob_key": "chat-uploads/1796729912119-d07jrd-image_cbb30eea.jpg",
+     "content_type": "image/jpeg",
+     "kind": "image",
+     "name": "image_cbb30eea.jpg",
+     "size": 742084
+    },
+    {
+     "blob_key": "chat-uploads/1796729912282-ldg7c7-bubuv2.jpg",
+     "content_type": "image/jpeg",
+     "kind": "image",
+     "name": "bubuv2.jpg",
+     "size": 206061
+    }
+   ],
+   "content": "Photorealistic photograph of a cute pig in a beautiful lush garden running toward her car and jumping inside, joyfully saying \"let go to Mars,\" as she starts the engine; the car lifts off with exactly four thrusters firing, climbing through a bright blue sky and beyond Earth's orbit, framed in a dynamic low-angle wide shot with the garden below and Earth curving in the distance, shot on a 35mm lens with shallow depth of field, crisp fur and metallic detail, warm golden-hour light, natural vibrant color grade, playful and adventurous mood, no distortion, no extra limbs, no text or watermark.",
+   "created_at": "2026-12-08T11:38:32.437Z",
+   "id": 85,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "You attached a file, so File Analyst handles it.",
+   "session_id": "session-1796729092690-rsp69d",
+   "story": null,
+   "timestamp": "2026-12-08T11:38:32.437Z",
+   "timestamp_display": "8 Dec 2026, 11:38",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from all 2 of your reference images together with your description, so it matches every one of them, following what you described. Your video options: Medium \u2014 10 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with your references too. Or tell me if you want a different style, pacing, or framing.",
+   "created_at": "2026-12-08T11:38:37.616Z",
+   "id": 86,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1796699508811-a7gu68",
+   "media_name": "video-preview-86.png",
+   "media_pending_since": null,
+   "media_prompt": "Photorealistic photograph of a cute pig in a beautiful lush garden running toward her car and jumping inside, joyfully saying \"let go to Mars,\" as she starts the engine; the car lifts off with exactly four thrusters firing, climbing through a bright blue sky and beyond Earth's orbit, framed in a dynamic low-angle wide shot with the garden below and Earth curving in the distance, shot on a 35mm lens with shallow depth of field, crisp fur and metallic detail, warm golden-hour light, natural vibrant color grade, playful and adventurous mood, no distortion, no extra limbs, no text or watermark.",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": null,
+     "name": "image_cbb30eea.jpg",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    },
+    {
+     "deleted": false,
+     "kind": null,
+     "name": "bubuv2.jpg",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1796729092690-rsp69d",
+   "story": null,
+   "timestamp": "2026-12-08T11:38:37.616Z",
+   "timestamp_display": "8 Dec 2026, 11:38",
+   "video_error": "",
+   "video_length": "10s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": "ready",
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": true,
+   "attachments": [],
+   "content": "\ud83c\udfac Your movie \u201cRace to Mars movie\u201d is ready \u2014 3 videos from the \u201cRace to Mars\u201d folder joined in your order (1. \u201cvideo-preview-86.png\u201d (from 0s, 5s long), 2. \u201cvideo-preview-83.png\u201d (from 0s, 5s long), 3. \u201cvideo-preview-74.png\u201d (from 0s, 5s long)), 15s in total. Press play to watch it here, or download the movie file.",
+   "created_at": "2026-12-15T16:27:47.994Z",
+   "id": 99,
+   "is_movie": true,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1796699508811-a7gu68",
+   "media_name": "Race to Mars movie.mp4",
+   "media_pending_since": null,
+   "media_prompt": "Generated movie: Race to Mars movie",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": 3,
+   "movie_clips": [
+    {
+     "duration_sec": 5,
+     "name": "video-preview-86.png",
+     "start_sec": 0
+    },
+    {
+     "duration_sec": 5,
+     "name": "video-preview-83.png",
+     "start_sec": 0
+    },
+    {
+     "duration_sec": 5,
+     "name": "video-preview-74.png",
+     "start_sec": 0
+    }
+   ],
+   "movie_total_sec": 15,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "movie-1797352067993-gzm8lk",
+   "story": null,
+   "timestamp": "2026-12-15T16:27:47.994Z",
+   "timestamp_display": "15 Dec 2026, 16:27",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": "ready",
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "reporter",
+   "archived": false,
+   "attachments": [],
+   "content": "news",
+   "created_at": "2026-12-15T21:57:58.634Z",
+   "id": 102,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "Your message points to news and current events, so News Reporter handles it.",
+   "session_id": "session-1797371878489-9hqsje",
+   "story": null,
+   "timestamp": "2026-12-15T21:57:58.634Z",
+   "timestamp_display": "15 Dec 2026, 21:57",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "reporter",
+   "archived": false,
+   "attachments": [],
+   "content": "\ud83d\udcf0 **Top 10 headlines \u2014 fetched live just now**\n_Fetched Dec 15, 9:57 PM UTC from Google News, BBC News, NPR. These are the actual current headlines from those live feeds \u2014 each one links to its source._\n\n- **1. No 10 launches inquiry after leak of UK ambassador's Trump memo**\n  BBC News \u00b7 Dec 15, 9:42 PM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/cmwy943w1dryo?at_medium=RSS&at_campaign=rss)\n  The Times has reported details of a memo sent to Prime Minister Andy Burnham by the Washington ambassador.\n- **2. FDA approves blood test for detecting multiple types of cancer**\n  ABC News - Breaking News, Latest News and Videos \u00b7 Dec 15, 9:22 PM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMiqwFBVV95cUxOVGs2aDFVSUdLSHc1UlFVVTE5TTk1MVR0ZWxEZWI1UXQ3aVlUSU5tUGxrR3RXRllJVTU5Zkg2enFIS0YzM18wQlNfX043R3VTZVgzZU1sQjVrbUsxeVJjZ2ctcXdtOGtxT2ZSQTJmdDg2LVJaT0NNNExFM3NkNU8wUVFHUWVBaW9RdWRDMTE0a1ZGYUdxa0paX2JZYXRWd1hDSDZ4WmYzM21zUGs?oc=5)\n- **3. Pennsylvania Gov. Josh Shapiro opts in to Trump-backed school tax credit program**\n  NBC News \u00b7 Dec 15, 8:47 PM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMivAFBVV95cUxOVDZkSDdCNVR2Ujg5YURRY05XVlAyb3BxT0VuMF9ZdjlpYVlXX25BTEFxMVJNeXQxUnIyMTZnbG1CRDdDNl9YNUdlMU54WWI1aTdtRVBvTG9kMW9WREdyVnE4bEE2OEQtRWNnV3VLMlFBNDFjdVRURmN0RjVQTVdGU2FhQzBDQzEyc0dlbzd2R0FLNFRsd2hXY1lKQUJrRFVMVmJqWGIzLUtyZ1N0MTdScWp5VWxLRTlUQkpjaA?oc=5)\n- **4. Pre-Christmas Tube strikes called off after talks**\n  BBC News \u00b7 Dec 15, 8:44 PM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/ck1ew543nx9zo?at_medium=RSS&at_campaign=rss)\n  Two 24-hour Tube strikes planned for later this week are called off, after talks between TfL and the RMT union.\n- **5. Lutnick blames Biden as US senators scrutinize his China chip record**\n  Reuters \u00b7 Dec 15, 8:42 PM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMiugFBVV95cUxPZ1A4TUZyTldtMHJnQ2UwNDB1Z240OE9TQ0p3V1NadlNSeXhUdmpidElfc0pIdVBxZUVSWDdyTFQwbGNRZXVEMU5qSENPdGN6Zms4LURBT3B5YlNEV0lTSHltV0QtQlJra0N3WlhoTU5sOVlHc1dsR1BkY3p1Vm5welFGLWV2aGlGYzMyeXFvRjJiZDZmU0VSVVloOHZtSlBXV2RYRjNBUjFMQW9USnRKeUlqNWt4QTlzcHc?oc=5)\n- **6. US Scientists Find First New Land Mammal Species in 88 Years**\n  Gizmodo \u00b7 Dec 15, 8:35 PM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMinwFBVV95cUxQOTlDcFNiLU5KVTdVaENIbUxWWXJYQ1BqeS0wWTNHQzNBOUpqc3VsOUQyLU1EZU1MYXZYZHdiMFpYbmh5MEhIOUtnaFcxZzdPd1VnWUZrN2twZ1pJalIweEZKRGVpQXdwaVNiRnFydkp2T0JweHI5bGRzSmQ3a3pRcS1HU2tYSkc1WVJVTmlDZGdLNXRXMko4Z1RvRkVweUE?oc=5)\n- **7. Georgia Couple Deletes Disney World GoFundMe After Backlash Over Vacation Fundraiser**\n  TMZ \u00b7 Dec 15, 8:09 PM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMigAFBVV95cUxPYklRSUx0WEJ5OVNWSWhNaU5GSjV2d19LQXVpSGN5eXpfSW5jU3Nnb1dTd211VWd0a0Z5NWFZQ2VlUmZxUTZGdVIxbTc2bmk1OVAzeE1oMUxDLVBnaXNlVmRfNmRXSGY4M0liUXQyclN1R2lRb0ttREdiWU1ydDNqOA?oc=5)\n- **8. Hockey and equestrian miss out on automatic 2032 Olympics spots**\n  BBC News \u00b7 Dec 15, 8:03 PM UTC \u2014 [Read the story](https://www.bbc.co.uk/sport/olympics/articles/cqgm30wx9gzno?at_medium=RSS&at_campaign=rss)\n  Hockey, golf and all three equestrian events miss out on automatic inclusion for the 2032 Brisbane Olympics.\n- **9. Minnesota prosecutors charge federal agent with murder of Alex Pretti**\n  The Guardian \u00b7 Dec 15, 7:50 PM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMijgFBVV95cUxPalZwLTJCV3BLcnU3a25xbE0wZVZTRVNWZ2JQOTlKWGtZbGJ6Z2xIOEVhSldRZllsUm5FZmVzOTFXd3lXTV9ZR0V6c3FmUnBUMmNjXzd1cmZka0tnV3k3Wi0zV1NhLXRESUhNWlU0a1BrREFBdVp3SG44LWI2RFVwdmJRaktFNHNPT2pqaWp3?oc=5)\n- **10. Seeing Leonardo da Vinci's Last Supper to get easier - but more expensive**\n  BBC News \u00b7 Dec 15, 7:32 PM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/cjkgke6146yyo?at_medium=RSS&at_campaign=rss)\n  The museum that houses the Italian Renaissance masterpiece will increase daily admissions while hiking ticket prices.\n\nWant more on any of these? Ask about that story and I'll pull the latest coverage live.",
+   "created_at": "2026-12-15T21:57:59.787Z",
+   "id": 103,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797371878489-9hqsje",
+   "story": null,
+   "timestamp": "2026-12-15T21:57:59.787Z",
+   "timestamp_display": "15 Dec 2026, 21:57",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "Donald Trump resigns new",
+   "created_at": "2026-12-17T21:26:31.096Z",
+   "id": 124,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "No specialist match, so General Assistant handles it.",
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:26:31.096Z",
+   "timestamp_display": "17 Dec 2026, 21:26",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "I can't verify a report that Donald Trump has resigned \u2014 the live news fetch didn't return results for this request, so I don't have a confirmed source to cite.\n\nIf you saw a specific headline or link, paste it here and I can help check what it says.",
+   "created_at": "2026-12-17T21:26:34.086Z",
+   "id": 125,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:26:34.086Z",
+   "timestamp_display": "17 Dec 2026, 21:26",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "internet_access_agent",
+   "archived": false,
+   "attachments": [],
+   "content": "https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp",
+   "created_at": "2026-12-17T21:26:59.979Z",
+   "id": 126,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "Your message asks for live internet access, so Internet Access Agent handles it.",
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:26:59.979Z",
+   "timestamp_display": "17 Dec 2026, 21:26",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "internet_access_agent",
+   "archived": false,
+   "attachments": [],
+   "content": "## Fetch result\n\n**URL:** https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp\n\nThe live fetch didn't return the page content for this request, so I can't verify or summarize the article itself without inventing details.\n\nFrom the URL slug alone, the headline appears to be **\u201cLutnick throws Trump's team under the bus \u2014 and maybe seals his fate.\u201d** That wording does not, by itself, say that Donald Trump has resigned.\n\n### Next steps\n1. Paste the article text here and I can summarize or check its claims.\n2. Ask me to search for **\u201cLutnick throws Trump's team under the bus\u201d** to find another accessible source.\n3. Ask me to search specifically for confirmed reports of a Trump resignation.",
+   "created_at": "2026-12-17T21:27:06.598Z",
+   "id": 127,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:27:06.598Z",
+   "timestamp_display": "17 Dec 2026, 21:27",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "internet_access_agent",
+   "archived": false,
+   "attachments": [],
+   "content": "when fetching the result from internet i just want to good form summary",
+   "created_at": "2026-12-17T21:27:52.034Z",
+   "id": 128,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "Your message asks for live internet access, so Internet Access Agent handles it.",
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:27:52.034Z",
+   "timestamp_display": "17 Dec 2026, 21:27",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "internet_access_agent",
+   "archived": false,
+   "attachments": [],
+   "content": "Got it \u2014 from now on, I\u2019ll give you a clean, well-formatted summary only.\n\n## Summary\n\n**Headline:** Lutnick throws Trump\u2019s team under the bus \u2014 and maybe seals his fate  \n**Source:** [MSN Canada](https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp)\n\n**Key takeaway:** Based on the headline in the URL, the article appears to be about Lutnick criticising or distancing himself from Trump\u2019s team, with possible consequences for Lutnick\u2019s own position.\n\n**Verification note:** The page content was not returned by the live fetch, so I can\u2019t confirm the article\u2019s details, quotes, or context. The headline itself does **not** indicate that Donald Trump has resigned.",
+   "created_at": "2026-12-17T21:27:59.592Z",
+   "id": 129,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:27:59.592Z",
+   "timestamp_display": "17 Dec 2026, 21:27",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "reporter",
+   "archived": false,
+   "attachments": [],
+   "content": "add picture if any, make it looks like a news paper",
+   "created_at": "2026-12-17T21:28:39.576Z",
+   "id": 130,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "Your message points to news and current events, so News Reporter handles it.",
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:28:39.576Z",
+   "timestamp_display": "17 Dec 2026, 21:28",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "reporter",
+   "archived": false,
+   "attachments": [],
+   "content": "# \ud83d\uddde\ufe0f THE DAILY BRIEF\n### Thursday, December 17, 2026 &nbsp;|&nbsp; News Summary Edition\n\n---\n\n## Lutnick Throws Trump\u2019s Team Under the Bus \u2014 and Maybe Seals His Fate\n\n**By News Reporter**  \n**Source:** [MSN Canada](https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp)\n\n> ### \ud83c\udfdb\ufe0f \ud83d\udcf8\n> **Picture:** No image was returned with the fetched article, so no unverified picture has been added.\n\n**MSN CANADA \u2014** Based on the headline in the article link, the report appears to focus on Lutnick criticising or distancing himself from Donald Trump\u2019s team, with possible consequences for Lutnick\u2019s own position.\n\n### Key Points\n\n- **Main subject:** Lutnick and Trump\u2019s team\n- **Central claim in the headline:** Lutnick may have undermined the team\n- **Possible outcome:** The move could affect Lutnick\u2019s future\n- **Resignation claim:** The headline does **not** say Donald Trump has resigned\n\n---\n\n> **Editor\u2019s verification note:** The article\u2019s full text was not returned by the live fetch, so its details, quotations, and context cannot yet be confirmed.\n\n*Want an illustrative newspaper picture generated for this story? Just say: \u201cCreate an image of a newspaper front page about Lutnick and Trump\u2019s team.\u201d*",
+   "created_at": "2026-12-17T21:28:47.732Z",
+   "id": 131,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:28:47.732Z",
+   "timestamp_display": "17 Dec 2026, 21:28",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "use two column and multiple rows format",
+   "created_at": "2026-12-17T21:29:27.404Z",
+   "id": 132,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "No specialist match, so General Assistant handles it.",
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:29:27.404Z",
+   "timestamp_display": "17 Dec 2026, 21:29",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "# \ud83d\uddde\ufe0f THE DAILY BRIEF\n\n### Thursday, December 17, 2026 &nbsp;|&nbsp; News Summary Edition\n\n---\n\n| \ud83d\udcf0 Main Story | \ud83d\udccc Key Details |\n|---|---|\n| ## Lutnick Throws Trump\u2019s Team Under the Bus \u2014 and Maybe Seals His Fate<br><br>**MSN CANADA \u2014** Based on the headline in the article link, the report appears to focus on Lutnick criticising or distancing himself from Donald Trump\u2019s team. | ### \ud83d\udcf8 Picture<br><br>\ud83c\udfdb\ufe0f No image was returned with the fetched article, so no unverified picture has been added. |\n| ### What the Headline Suggests<br><br>Lutnick may have undermined Trump\u2019s team through his comments or actions. | ### Possible Outcome<br><br>The move could have consequences for Lutnick\u2019s own position or future. |\n| ### Resignation Check<br><br>The headline does **not** say that Donald Trump has resigned. | ### Verification Note<br><br>The article\u2019s full text was not returned by the live fetch, so its details, quotations, and context cannot yet be confirmed. |\n| ### Source<br><br>[Read the original article on MSN Canada](https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp) | ### Edition<br><br>**The Daily Brief**<br>Thursday, December 17, 2026<br>News Summary Edition |\n\n---",
+   "created_at": "2026-12-17T21:29:33.923Z",
+   "id": 133,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:29:33.923Z",
+   "timestamp_display": "17 Dec 2026, 21:29",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "table format does not turn out right",
+   "created_at": "2026-12-17T21:29:50.419Z",
+   "id": 134,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "No specialist match, so General Assistant handles it.",
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:29:50.419Z",
+   "timestamp_display": "17 Dec 2026, 21:29",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "You're right \u2014 markdown tables squeeze the text and break the layout. Here's the same story in a clean, stacked newspaper format instead:\n\n---\n\n# \ud83d\uddde\ufe0f THE DAILY BRIEF\n\n**Thursday, December 17, 2026** \u00b7 News Summary Edition\n\n---\n\n## Lutnick Throws Trump's Team Under the Bus \u2014 and Maybe Seals His Fate\n\n**Source:** [MSN Canada](https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp)\n\n> \ud83c\udfdb\ufe0f **Picture:** No image was returned with the fetched article, so no unverified picture has been added.\n\n---\n\n### \ud83d\udcf0 Main Story\n\n**MSN CANADA \u2014** Based on the headline in the article link, the report appears to focus on Lutnick criticising or distancing himself from Donald Trump's team.\n\n---\n\n### \ud83d\udccc Key Details\n\n- **Main subject:** Lutnick and Trump's team\n- **Central claim in the headline:** Lutnick may have undermined the team\n- **Possible outcome:** The move could affect Lutnick's own position or future\n\n---\n\n### \ud83d\udd0e Resignation Check\n\nThe headline does **not** say that Donald Trump has resigned.\n\n---\n\n### \u2705 Verification Note\n\nThe article's full text was not returned by the live fetch, so its details, quotations, and context cannot yet be confirmed.\n\n---\n\n*Want an illustrative picture for this front page? Just say: \u201cCreate an image of a newspaper front page about Lutnick and Trump's team.\u201d*",
+   "created_at": "2026-12-17T21:30:03.648Z",
+   "id": 135,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:30:03.648Z",
+   "timestamp_display": "17 Dec 2026, 21:30",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "this chat output need to be a web page",
+   "created_at": "2026-12-17T21:30:15.308Z",
+   "id": 136,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "No specialist match, so General Assistant handles it.",
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:30:15.308Z",
+   "timestamp_display": "17 Dec 2026, 21:30",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "Here is the newspaper summary as a complete web page with a proper **two-column, multiple-row layout**. Save the code as `daily-brief.html` and open it in a browser.\n\n```html\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>The Daily Brief \u2014 Lutnick Throws Trump\u2019s Team Under the Bus</title>\n\n  <style>\n    * {\n      box-sizing: border-box;\n    }\n\n    body {\n      margin: 0;\n      padding: 28px 16px;\n      background: #d9d1bf;\n      color: #171410;\n      font-family: Georgia, \"Times New Roman\", serif;\n    }\n\n    .page {\n      max-width: 1100px;\n      margin: 0 auto;\n      padding: 34px 46px 42px;\n      background: #fbf7ec;\n      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.28);\n    }\n\n    .topbar {\n      display: flex;\n      justify-content: space-between;\n      gap: 16px;\n      padding-bottom: 10px;\n      border-bottom: 1px solid #171410;\n      font-size: 0.82rem;\n      letter-spacing: 0.08em;\n      text-transform: uppercase;\n    }\n\n    .masthead {\n      margin: 18px 0 6px;\n      text-align: center;\n      font-size: clamp(2.8rem, 8vw, 5.8rem);\n      line-height: 0.95;\n      letter-spacing: 0.03em;\n      text-transform: uppercase;\n    }\n\n    .edition {\n      margin: 0 0 18px;\n      text-align: center;\n      font-style: italic;\n      font-size: 1.05rem;\n    }\n\n    .double-rule {\n      border-top: 5px solid #171410;\n      border-bottom: 1px solid #171410;\n      height: 8px;\n      margin-bottom: 28px;\n    }\n\n    .headline {\n      max-width: 900px;\n      margin: 0 auto;\n      text-align: center;\n      font-size: clamp(2rem, 5vw, 4rem);\n      line-height: 1.05;\n    }\n\n    .deck {\n      max-width: 780px;\n      margin: 18px auto 0;\n      text-align: center;\n      font-size: 1.18rem;\n      line-height: 1.55;\n      font-style: italic;\n      color: #40392d;\n    }\n\n    .byline {\n      margin: 22px 0 24px;\n      text-align: center;\n      font-size: 0.85rem;\n      letter-spacing: 0.1em;\n      text-transform: uppercase;\n    }\n\n    .byline a {\n      color: inherit;\n    }\n\n    figure {\n      margin: 0 0 30px;\n    }\n\n    .photo-placeholder {\n      min-height: 285px;\n      display: grid;\n      place-items: center;\n      padding: 30px;\n      text-align: center;\n      border: 1px solid #8d8270;\n      background:\n        repeating-linear-gradient(\n          90deg,\n          #eee5d1 0,\n          #eee5d1 72px,\n          #ddd0b4 72px,\n          #ddd0b4 86px\n        );\n    }\n\n    .photo-icon {\n      display: block;\n      margin-bottom: 12px;\n      font-size: 4.5rem;\n    }\n\n    figcaption {\n      padding: 9px 2px 12px;\n      border-bottom: 1px solid #8d8270;\n      color: #554c3d;\n      font-size: 0.9rem;\n      font-style: italic;\n      line-height: 1.45;\n    }\n\n    .grid {\n      display: grid;\n      grid-template-columns: 1fr 1fr;\n      gap: 30px 38px;\n    }\n\n    .card {\n      border-top: 3px solid #171410;\n      padding-top: 14px;\n    }\n\n    .card h2 {\n      margin: 0 0 12px;\n      font-size: 1.25rem;\n      letter-spacing: 0.06em;\n      text-transform: uppercase;\n    }\n\n    .card p,\n    .card li {\n      font-size: 1.04rem;\n      line-height: 1.68;\n    }\n\n    .card p {\n      margin: 0;\n      text-align: justify;\n      hyphens: auto;\n    }\n\n    .lead::first-letter {\n      float: left;\n      padding: 7px 10px 0 0;\n      font-size: 4.2rem;\n      line-height: 0.78;\n      font-weight: bold;\n    }\n\n    .card ul {\n      margin: 0;\n      padding-left: 1.25rem;\n    }\n\n    .card li + li {\n      margin-top: 9px;\n    }\n\n    .notice {\n      padding: 16px 18px;\n      border: 1px solid #171410;\n      background: #f3ead6;\n    }\n\n    .notice p {\n      text-align: left;\n    }\n\n    footer {\n      display: grid;\n      grid-template-columns: 1fr 1fr;\n      gap: 30px;\n      margin-top: 36px;\n      padding-top: 18px;\n      border-top: 5px double #171410;\n      font-size: 0.95rem;\n      line-height: 1.55;\n    }\n\n    footer .right {\n      text-align: right;\n    }\n\n    footer a {\n      color: #171410;\n      font-weight: bold;\n    }\n\n    .print-button {\n      display: block;\n      margin: 28px auto 0;\n      padding: 10px 20px;\n      border: 1px solid #171410;\n      background: #171410;\n      color: #fbf7ec;\n      font-family: inherit;\n      font-size: 0.95rem;\n      cursor: pointer;\n    }\n\n    .print-button:hover {\n      background: #40392d;\n    }\n\n    @media (max-width: 720px) {\n      body {\n        padding: 0;\n      }\n\n      .page {\n        padding: 24px 20px 32px;\n        box-shadow: none;\n      }\n\n      .topbar {\n        flex-direction: column;\n        align-items: center;\n        text-align: center;\n      }\n\n      .grid,\n      footer {\n        grid-template-columns: 1fr;\n      }\n\n      footer .right {\n        text-align: left;\n      }\n\n      .photo-placeholder {\n        min-height: 220px;\n      }\n    }\n\n    @media print {\n      body {\n        padding: 0;\n        background: white;\n      }\n\n      .page {\n        max-width: none;\n        box-shadow: none;\n      }\n\n      .print-button {\n        display: none;\n      }\n    }\n  </style>\n</head>\n\n<body>\n  <main class=\"page\">\n    <div class=\"topbar\">\n      <span>Thursday, December 17, 2026</span>\n      <span>News Summary Edition</span>\n      <span>MSN Canada</span>\n    </div>\n\n    <h1 class=\"masthead\">The Daily Brief</h1>\n    <p class=\"edition\">A concise summary of the day\u2019s reported story</p>\n\n    <div class=\"double-rule\"></div>\n\n    <h2 class=\"headline\">\n      Lutnick Throws Trump\u2019s Team Under the Bus \u2014 and Maybe Seals His Fate\n    </h2>\n\n    <p class=\"deck\">\n      The headline suggests Lutnick criticised or distanced himself from\n      Donald Trump\u2019s team, potentially putting his own position at risk.\n    </p>\n\n    <p class=\"byline\">\n      Source:\n      <a href=\"https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp\">\n        MSN Canada\n      </a>\n    </p>\n\n    <figure>\n      <div class=\"photo-placeholder\" role=\"img\"\n           aria-label=\"Placeholder indicating that no article picture was returned\">\n        <div>\n          <span class=\"photo-icon\">\ud83c\udfdb\ufe0f \ud83d\udcf8</span>\n          <strong>No article picture was returned</strong>\n        </div>\n      </div>\n      <figcaption>\n        Picture placeholder: the live fetch did not return an image with the\n        article, so no unverified photograph has been added.\n      </figcaption>\n    </figure>\n\n    <section class=\"grid\">\n      <article class=\"card\">\n        <h2>\ud83d\udcf0 Main Story</h2>\n        <p class=\"lead\">\n          <strong>MSN CANADA \u2014</strong> Based on the headline in the article\n          link, the report appears to focus on Lutnick criticising or\n          distancing himself from Donald Trump\u2019s team.\n        </p>\n      </article>\n\n      <aside class=\"card\">\n        <h2>\ud83d\udccc Key Details</h2>\n        <ul>\n          <li><strong>Main subject:</strong> Lutnick and Trump\u2019s team</li>\n          <li>\n            <strong>Central claim in the headline:</strong>\n            Lutnick may have undermined the team\n          </li>\n          <li>\n            <strong>Possible outcome:</strong>\n            The move could affect Lutnick\u2019s own position or future\n          </li>\n        </ul>\n      </aside>\n\n      <article class=\"card\">\n        <h2>What the Headline Suggests</h2>\n        <p>\n          Lutnick may have undermined Trump\u2019s team through his comments or\n          actions, creating tension between himself and the administration.\n        </p>\n      </article>\n\n      <article class=\"card\">\n        <h2>Possible Outcome</h2>\n        <p>\n          The headline\u2019s reference to Lutnick possibly sealing his fate\n          suggests that his remarks could have consequences for his role,\n          standing, or future.\n        </p>\n      </article>\n\n      <article class=\"card notice\">\n        <h2>\ud83d\udd0e Resignation Check</h2>\n        <p>\n          The headline does <strong>not</strong> say that Donald Trump has\n          resigned.\n        </p>\n      </article>\n\n      <article class=\"card notice\">\n        <h2>\u2705 Verification Note</h2>\n        <p>\n          The article\u2019s full text was not returned by the live fetch, so its\n          details, quotations, and context cannot yet be confirmed.\n        </p>\n      </article>\n    </section>\n\n    <footer>\n      <div>\n        <strong>Original report</strong><br>\n        <a href=\"https://www.msn.com/en-ca/news/other/lutnick-throws-trump-s-team-under-the-bus-and-maybe-seals-his-fate/ar-AA2jO5Cs?ocid=BingNewsSerp\">\n          Read the article on MSN Canada\n        </a>\n      </div>\n\n      <div class=\"right\">\n        <strong>The Daily Brief</strong><br>\n        Thursday, December 17, 2026<br>\n        News Summary Edition\n      </div>\n    </footer>\n\n    <button class=\"print-button\" onclick=\"window.print()\">\n      Print this newspaper page\n    </button>\n  </main>\n</body>\n</html>\n```",
+   "created_at": "2026-12-17T21:30:36.824Z",
+   "id": 137,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797542790975-d0iwpg",
+   "story": null,
+   "timestamp": "2026-12-17T21:30:36.824Z",
+   "timestamp_display": "17 Dec 2026, 21:30",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [
+    {
+     "blob_key": "chat-uploads/1797558409320-zhhz9n-duduv2.jpg",
+     "content_type": "image/jpeg",
+     "kind": "image",
+     "name": "duduv2.jpg",
+     "size": 277211
+    }
+   ],
+   "content": "this is Dudu the Tiger",
+   "created_at": "2026-12-18T01:46:49.514Z",
+   "id": 138,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "You attached a file, so File Analyst handles it.",
+   "session_id": "session-1797558409441-so2jci",
+   "story": null,
+   "timestamp": "2026-12-18T01:46:49.514Z",
+   "timestamp_display": "18 Dec 2026, 01:46",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [],
+   "content": "\ud83d\udccb Here's your profile sheet \u2014 one sheet showing the same subject from four views: front, left side, right side, and rear. It was generated from your reference image together with your description, so the subject matches both. Want a view changed or an attribute adjusted? Just say the word and I'll regenerate the sheet from the same reference.\n\n\ud83c\udf99\ufe0f Audio profile mapped: \u201cDudu - male\u201d \u2014 this character speaks in a clone of that profile\u2019s original sample (e.g. their dialogue in a Story; the story itself is text, and speaking a line in \ud83c\udf99\ufe0f Audio with that profile clones the sample \u2014 no default voice is substituted). Change or clear the mapping any time with the \ud83c\udf99\ufe0f Audio profile menu under the sheet.",
+   "created_at": "2026-12-18T01:46:49.529Z",
+   "id": 139,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1797559007486-nqxtxq",
+   "media_name": "profile-sheet-139.webp",
+   "media_pending_since": null,
+   "media_prompt": "this is Dudu the Tiger",
+   "media_status": "ready",
+   "media_type": "image",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": {
+    "clothing": "",
+    "other": "",
+    "scars": "",
+    "tattoos": ""
+   },
+   "profile_audio_profile_id": "vp-1797383367310-zd0zor",
+   "profile_audio_profile_name": "Dudu - male",
+   "profile_sheet": true,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": null,
+     "name": "duduv2.jpg",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797558409441-so2jci",
+   "story": null,
+   "timestamp": "2026-12-18T01:46:49.529Z",
+   "timestamp_display": "18 Dec 2026, 01:46",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [
+    {
+     "blob_key": "chat-uploads/1797558913515-dyzhbc-bubu.PNG",
+     "content_type": "image/png",
+     "kind": "image",
+     "name": "bubu.PNG",
+     "size": 431581
+    }
+   ],
+   "content": "Bubu the Pig",
+   "created_at": "2026-12-18T01:55:13.728Z",
+   "id": 142,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "You attached a file, so File Analyst handles it.",
+   "session_id": "session-1797558460240-we9omv",
+   "story": null,
+   "timestamp": "2026-12-18T01:55:13.728Z",
+   "timestamp_display": "18 Dec 2026, 01:55",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [],
+   "content": "\ud83d\udccb Here's your profile sheet \u2014 one sheet showing the same subject from four views: front, left side, right side, and rear. It was generated from your reference image together with your description, so the subject matches both, with your attributes applied consistently across the views (Clothing / outer wrap: wearing white tang top, green hawaii skirt, and tiger beanie \u00b7 Other attributes: blue butterfly necklace). Want a view changed or an attribute adjusted? Just say the word and I'll regenerate the sheet from the same reference.\n\n\ud83c\udf99\ufe0f Audio profile mapped: \u201cBubu voice\u201d \u2014 this character speaks in a clone of that profile\u2019s original sample (e.g. their dialogue in a Story; the story itself is text, and speaking a line in \ud83c\udf99\ufe0f Audio with that profile clones the sample \u2014 no default voice is substituted). Change or clear the mapping any time with the \ud83c\udf99\ufe0f Audio profile menu under the sheet.",
+   "created_at": "2026-12-18T01:55:13.749Z",
+   "id": 143,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": "mfolder-1797559007486-nqxtxq",
+   "media_name": "profile-sheet-143.webp",
+   "media_pending_since": null,
+   "media_prompt": "Bubu the Pig",
+   "media_status": "ready",
+   "media_type": "image",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": "Clothing / outer wrap: wearing white tang top, green hawaii skirt, and tiger beanie \u00b7 Other attributes: blue butterfly necklace",
+   "profile_attributes_detail": {
+    "clothing": "wearing white tang top, green hawaii skirt, and tiger beanie",
+    "other": "blue butterfly necklace",
+    "scars": "",
+    "tattoos": ""
+   },
+   "profile_audio_profile_id": "vp-1797558513282-m9j6oe",
+   "profile_audio_profile_name": "Bubu voice",
+   "profile_sheet": true,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": null,
+     "name": "bubu.PNG",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797558460240-we9omv",
+   "story": null,
+   "timestamp": "2026-12-18T01:55:13.749Z",
+   "timestamp_display": "18 Dec 2026, 01:55",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [
+    {
+     "blob_key": "chat-uploads/1797569054726-dxa0w3-image_408a987d.jpg",
+     "content_type": "image/jpeg",
+     "kind": "image",
+     "name": "image_408a987d.jpg",
+     "size": 777514
+    }
+   ],
+   "content": "Dudu the tiger test driving his new car and say \"let's go go go\"",
+   "created_at": "2026-12-18T04:44:14.924Z",
+   "id": 150,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "You attached a file, so File Analyst handles it.",
+   "session_id": "session-1797569054802-k69b5o",
+   "story": null,
+   "timestamp": "2026-12-18T04:44:14.924Z",
+   "timestamp_display": "18 Dec 2026, 04:44",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "analyst",
+   "archived": false,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from all 2 of your reference images together with your description, so it matches every one of them, following what you described. Your video options: Short \u2014 4 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with your references too. Or tell me if you want a different style, pacing, or framing.\n\n\ud83d\udccb Image Profile / Character Sheet reference: \u201cprofile-sheet-139.webp\u201d \u2014 the preview frame was generated from that sheet, so the character keeps the same face, build, hair, outfit and attributes; the sheet's front, left, right and rear views are one character in a single scene, not four copies. \ud83c\udf99\ufe0f Its voice profile \u201cDudu - male\u201d is included as the character voice \u2014 the character speaks in a clone of that profile's original sample in the actual video \u2014 the dialogue is cloned locally from that sample and mixed over the scene audio, so no default voice is ever substituted.",
+   "created_at": "2026-12-18T04:44:14.945Z",
+   "id": 151,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": "video-preview-151.webp",
+   "media_pending_since": null,
+   "media_prompt": "Dudu the tiger test driving his new car and say \"let's go go go\"",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": "character_sheet",
+     "name": "profile-sheet-139.webp",
+     "sheet_message_id": 139,
+     "sheet_voice_profile_name": "Dudu - male"
+    },
+    {
+     "deleted": false,
+     "kind": null,
+     "name": "image_408a987d.jpg",
+     "sheet_message_id": null,
+     "sheet_voice_profile_name": null
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797569054802-k69b5o",
+   "story": null,
+   "timestamp": "2026-12-18T04:44:14.945Z",
+   "timestamp_display": "18 Dec 2026, 04:44",
+   "video_error": "",
+   "video_length": "4s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": "ready",
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": "vp-1797383367310-zd0zor",
+   "voice_profile_name": "Dudu - male"
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "Photorealistic wide photograph of Dudu and Bubu sitting side by side on a sandy beach, viewed from a low three-quarter rear angle, watching the sunset over the ocean as seagulls fly across the distant sky, Bubu turned slightly toward Dudu mid-conversation saying, \u201cThis is beautiful.\u201d Place them in the lower third with expansive sea and sky above, shot on a 35mm lens with deep focus keeping both subjects, shoreline, and birds crisp. Warm golden-hour backlight, soft diffused glow, gentle rim light, natural amber-and-teal color grade, detailed sand grains and foaming surf, serene mood. No distortion, extra limbs, visible text, speech bubbles, or watermark.",
+   "created_at": "2026-12-18T17:50:19.747Z",
+   "id": 152,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "A media creation with no specialist match, so General Assistant handles it.",
+   "session_id": "session-1797616219605-rr0c20",
+   "story": null,
+   "timestamp": "2026-12-18T17:50:19.747Z",
+   "timestamp_display": "18 Dec 2026, 17:50",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "default",
+   "archived": false,
+   "attachments": [],
+   "content": "Here's your video preview \u2014 the opening frame below was generated from all 2 of your reference images together with your description, so it matches every one of them, following what you described. Your video options: Short \u2014 4 seconds \u00b7 Standard \u2014 720p \u00b7 Landscape \u2014 16:9 widescreen. Tap \u201cView actual video\u201d under the preview to generate and watch the real playable video \u2014 it will be animated from this exact preview frame, so it stays consistent with your references too. Or tell me if you want a different style, pacing, or framing.\n\n\ud83d\udccb 2 Image Profiles / Character Sheets in this video \u2014 each sheet is a DISTINCT character in the same scene (its front, left, right and rear views are that one character, never four copies, and the characters are never merged into each other):\n1. \u201cprofile-sheet-143.webp\u201d \u2014 \ud83c\udf99\ufe0f voice profile \u201cBubu voice\u201d included automatically\n2. \u201cprofile-sheet-139.webp\u201d \u2014 \ud83c\udf99\ufe0f voice profile \u201cDudu - male\u201d included automatically\n\ud83c\udf99\ufe0f Each character speaks in a clone of their own profile's original sample in the actual video \u2014 attribute each line in your description by voice name (e.g. Bubu voice: \u201c\u2026\u201d Dudu: \u201c\u2026\u201d) and every line is cloned from that character's sample and mixed over the scene audio; no default voice is ever substituted. A line with no name on it is spoken by the first character.",
+   "created_at": "2026-12-18T17:50:19.774Z",
+   "id": 153,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": "video-preview-153.webp",
+   "media_pending_since": null,
+   "media_prompt": "Photorealistic wide photograph of Dudu and Bubu sitting side by side on a sandy beach, viewed from a low three-quarter rear angle, watching the sunset over the ocean as seagulls fly across the distant sky, Bubu turned slightly toward Dudu mid-conversation saying, \u201cThis is beautiful.\u201d Place them in the lower third with expansive sea and sky above, shot on a 35mm lens with deep focus keeping both subjects, shoreline, and birds crisp. Warm golden-hour backlight, soft diffused glow, gentle rim light, natural amber-and-teal color grade, detailed sand grains and foaming surf, serene mood. No distortion, extra limbs, visible text, speech bubbles, or watermark.",
+   "media_status": "ready",
+   "media_type": "video",
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [
+    {
+     "deleted": false,
+     "kind": "character_sheet",
+     "name": "profile-sheet-143.webp",
+     "sheet_message_id": 143,
+     "sheet_voice_profile_name": "Bubu voice"
+    },
+    {
+     "deleted": false,
+     "kind": "character_sheet",
+     "name": "profile-sheet-139.webp",
+     "sheet_message_id": 139,
+     "sheet_voice_profile_name": "Dudu - male"
+    }
+   ],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797616219605-rr0c20",
+   "story": null,
+   "timestamp": "2026-12-18T17:50:19.774Z",
+   "timestamp_display": "18 Dec 2026, 17:50",
+   "video_error": "",
+   "video_length": "4s",
+   "video_quality": "standard",
+   "video_refinement": null,
+   "video_status": "ready",
+   "video_view": "landscape",
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": "vp-1797558513282-m9j6oe",
+   "voice_profile_name": "Bubu voice"
+  },
+  {
+   "agent_id": "reporter",
+   "archived": false,
+   "attachments": [],
+   "content": "news",
+   "created_at": "2026-12-19T00:49:25.734Z",
+   "id": 154,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "user",
+   "route_reason": "Your message points to news and current events, so News Reporter handles it.",
+   "session_id": "session-1797641365614-bcawgx",
+   "story": null,
+   "timestamp": "2026-12-19T00:49:25.734Z",
+   "timestamp_display": "19 Dec 2026, 00:49",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  },
+  {
+   "agent_id": "reporter",
+   "archived": false,
+   "attachments": [],
+   "content": "\ud83d\udcf0 **Top 10 headlines \u2014 fetched live just now**\n_Fetched Dec 19, 12:49 AM UTC from Google News, BBC News, NPR. These are the actual current headlines from those live feeds \u2014 each one links to its source._\n\n- **1. 'Spirit just fell out of my body' - Rihanna details crawling on floor as gunfire hit LA home in new testimony**\n  BBC News \u00b7 Dec 19, 12:33 AM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/cm8686wjj5z7o?at_medium=RSS&at_campaign=rss)\n  The newly unsealed court records also detail the suspect's possible motive and evidence from authorities alleging she used ChatGPT to plan the attack.\n- **2. Soldier Accused of Betting on Maduro Capture Acquitted of Most Charges**\n  The New York Times \u00b7 Dec 19, 12:28 AM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMijwFBVV95cUxPbjQ4b21ja2pHbXhUZ0lweFZ3aGJMczZVY0pic2hGdUpmUm9wNUdYOGRWaW1HNmxVMU5PVHozZ3lWMlFYcUs2bnFjYTRHNWp6b1pldUtIY0M5enQ0UXBtSUhQNkIySzFVWlJtd0lCR3owSU1GVTJZR1JCNmkwbjVwVm5uM1lMRl9GUGNLdWJaRQ?oc=5)\n- **3. 3 arrested in deadly Florida campsite shooting days after officials said no charges would be filed**\n  CBS News \u00b7 Dec 19, 12:28 AM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMiggFBVV95cUxOemZ0LWlWRlJrQnQtTnF0dmlYbnZmUVB4WXV2YUUzZUx3RVUteWUtREsybjFIX21YQ25rcXprT19YVGdpTFF5RXZrdDBXaHB1c000SkFzSmNzTHRJTHVwNHF5S2p0UWFwLThwdlFGUnFyNF9CTUxGb0xzbUtwTkRtM19R?oc=5)\n- **4. Married at First Sight UK cast members urge Ofcom to investigate show**\n  BBC News \u00b7 Dec 19, 12:27 AM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/cmlydvp4wdw5o?at_medium=RSS&at_campaign=rss)\n  The hit Channel 4 show was cancelled after the BBC revealed rape allegations, which the men involved deny.\n- **5. Luigi Mangione sentencing live updates: Judge sentences Mangione to 35 years in prison**\n  ABC7 New York \u00b7 Dec 19, 12:18 AM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMilAFBVV95cUxQWmtzM01JSFp4dHJwZ0xvYUoyRExvSTFqLUFtNGFHWjBURFNKNHpoM0hXYmxXVmZsc0l1T1ZuNTkwV2JmRWFmRDVQTUhsNlNmX3N6czNEa0h5Y25JNlAzZ3Z3d3JBSHdycHhaTFhUUmhtTGpRQUlNUlBpRjBfVHZzY2ZtV2psMWJEanRTLUt2aGlnVC1T?oc=5)\n- **6. Luigi Mangione sentenced to more than 35 years in prison for killing healthcare CEO**\n  BBC News \u00b7 Dec 18, 11:54 PM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/ck1l00re22gyo?at_medium=RSS&at_campaign=rss)\n  Before the sentence, Brian Thompson's family offered tearful testimony and Mangione gave a detailed apology in the targeted killing.\n- **7. Rep. Cory Mills referred to DOJ over cash payments, alleged misconduct**\n  NPR \u00b7 Dec 18, 11:47 PM UTC \u2014 [Read the story](https://www.npr.org/2026/12/18/nx-s1-6085720/cory-mills-investigation-doj-ethics-cash)\n  The House Ethics Committee has referred Mills for a criminal investigation after a wide-ranging probe of his finances, travel and conduct with women.\n- **8. Stock Market Today: Major Indexes Extend Gains Even as Micron Shares Slide \u2014 Live Updates**\n  WSJ \u00b7 Dec 18, 11:13 PM UTC \u2014 [Read the story](https://news.google.com/rss/articles/CBMihwFBVV95cUxOQ3hnXzFNaDJCQ0d0bmRBQmF5LUNBdGY0MEIzVGZpNHg5SWlBcFVuSl9Fa3VzNkpwTHN2alpsUnFLMnY2TVRRbGh3TVdLbW1nUXM5aVZHeGljWFd3cWhLS3RONDNKUnlUZFJpZldJYW9IMUZFTTdnSDV2T2E5OFVjR1pwRC0tcGM?oc=5)\n- **9. Our activist friend got 10 more years in jail and now he's scared we'll forget him**\n  BBC News \u00b7 Dec 18, 11:01 PM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/crkgvv488pj9o?at_medium=RSS&at_campaign=rss)\n  The Hong Kong activist's letters to friends have become a way to hold onto the city as his world stopped.\n- **10. Grooming gangs made victims 'dig their own graves', inquiry told**\n  BBC News \u00b7 Dec 18, 10:46 PM UTC \u2014 [Read the story](https://www.bbc.co.uk/news/articles/crgj3j26q4x4o?at_medium=RSS&at_campaign=rss)\n  Jayne Senior, who helped expose child sexual exploitation in Rotherham, gives evidence to a national inquiry.\n\nWant more on any of these? Ask about that story and I'll pull the latest coverage live.",
+   "created_at": "2026-12-19T00:49:27.038Z",
+   "id": 155,
+   "is_movie": false,
+   "last_frame_deleted": false,
+   "last_frame_message_id": null,
+   "last_frame_name": null,
+   "media_deleted": false,
+   "media_folder_id": null,
+   "media_name": null,
+   "media_pending_since": null,
+   "media_prompt": null,
+   "media_status": null,
+   "media_type": null,
+   "movie_clip_count": null,
+   "movie_clips": [],
+   "movie_total_sec": null,
+   "profile_attributes": null,
+   "profile_attributes_detail": null,
+   "profile_audio_profile_id": null,
+   "profile_audio_profile_name": null,
+   "profile_sheet": false,
+   "ref_detection": null,
+   "ref_image_deleted": false,
+   "ref_image_name": null,
+   "ref_images": [],
+   "role": "agent",
+   "route_reason": null,
+   "session_id": "session-1797641365614-bcawgx",
+   "story": null,
+   "timestamp": "2026-12-19T00:49:27.038Z",
+   "timestamp_display": "19 Dec 2026, 00:49",
+   "video_error": "",
+   "video_length": null,
+   "video_quality": null,
+   "video_refinement": null,
+   "video_status": null,
+   "video_view": null,
+   "voice_description": null,
+   "voice_id": null,
+   "voice_label": null,
+   "voice_profile_id": null,
+   "voice_profile_name": null
+  }
+ ],
+ "chat_folders": [
+  {
+   "created_at": "2026-12-08T01:17:14.400Z",
+   "id": "folder-1796692634398-bv0azi",
+   "mode": "video",
+   "name": "Race to Mars",
+   "session_count": 3,
+   "updated_at": "2026-12-08T01:17:46.197Z"
+  }
+ ],
+ "media_folders": [
+  {
+   "created_at": "2026-12-18T01:56:47.487Z",
+   "id": "mfolder-1797559007486-nqxtxq",
+   "is_voice_profile_folder": false,
+   "item_count": 2,
+   "kind": "image",
+   "name": "Character Sheets",
+   "updated_at": "2026-12-18T01:56:47.487Z"
+  },
+  {
+   "created_at": "2026-12-08T03:11:48.812Z",
+   "id": "mfolder-1796699508811-a7gu68",
+   "is_voice_profile_folder": false,
+   "item_count": 5,
+   "kind": "video",
+   "name": "Race to Mars",
+   "updated_at": "2026-12-08T03:11:48.812Z"
+  },
+  {
+   "created_at": "2026-12-08T11:23:37.627Z",
+   "id": "mfolder-1796729017626-5vmxlq",
+   "is_voice_profile_folder": false,
+   "item_count": 1,
+   "kind": "image",
+   "name": "Race to Mars",
+   "updated_at": "2026-12-08T11:23:37.627Z"
+  },
+  {
+   "created_at": "2026-12-16T00:33:17.990Z",
+   "id": "voice-profile-folder",
+   "is_voice_profile_folder": true,
+   "item_count": 2,
+   "kind": "audio",
+   "name": "Voice Profile",
+   "updated_at": "2026-12-16T00:33:17.990Z"
+  }
+ ],
+ "voice_profiles": [
+  {
+   "content_type": "audio/wav",
+   "created_at": "2026-12-16T01:09:27.358Z",
+   "duration_ms": 3413,
+   "id": "vp-1797383367310-zd0zor",
+   "media_folder_id": "voice-profile-folder",
+   "media_folder_name": "Voice Profile",
+   "name": "Dudu - male",
+   "size": 163884,
+   "timestamp": "2026-12-16T01:09:27.358Z",
+   "timestamp_display": "16 Dec 2026, 01:09",
+   "voice_id": "clone",
+   "voice_label": "Cloned from your original sample"
+  },
+  {
+   "content_type": "audio/wav",
+   "created_at": "2026-12-18T01:48:33.320Z",
+   "duration_ms": 2731,
+   "id": "vp-1797558513282-m9j6oe",
+   "media_folder_id": "voice-profile-folder",
+   "media_folder_name": "Voice Profile",
+   "name": "Bubu voice",
+   "size": 131116,
+   "timestamp": "2026-12-18T01:48:33.320Z",
+   "timestamp_display": "18 Dec 2026, 01:48",
+   "voice_id": "clone",
+   "voice_label": "Cloned from your original sample"
+  }
+ ],
+ "character_sheets": [
+  {
+   "id": 139,
+   "path": "profile-sheet-139.webp",
+   "name": "profile-sheet-139.webp",
+   "voice_name": "Dudu - male",
+   "audio_profile_id": "vp-1797383367310-zd0zor",
+   "audio_profile_name": "Dudu - male",
+   "attributes": "",
+   "profile_attrs": {
+    "clothing": "",
+    "other": "",
+    "scars": "",
+    "tattoos": ""
+   },
+   "prompt": "this is Dudu the Tiger"
+  },
+  {
+   "id": 143,
+   "path": "profile-sheet-143.webp",
+   "name": "profile-sheet-143.webp",
+   "voice_name": "Bubu voice",
+   "audio_profile_id": "vp-1797558513282-m9j6oe",
+   "audio_profile_name": "Bubu voice",
+   "attributes": "Clothing / outer wrap: wearing white tang top, green hawaii skirt, and tiger beanie \u00b7 Other attributes: blue butterfly necklace",
+   "profile_attrs": {
+    "clothing": "wearing white tang top, green hawaii skirt, and tiger beanie",
+    "other": "blue butterfly necklace",
+    "scars": "",
+    "tattoos": ""
+   },
+   "prompt": "Bubu the Pig"
+  }
+ ],
+ "director": {
+  "goal": "Build an agent that can clone and run git repo application in multiple framework, e.g. python, powershell, reacts nodejs, etc, also docker containers to deploys apps in",
+  "output": "Built a complete Git-repo deployment system:\n\n**Plan:** 1) A real `git_deployer` tool that checks the host environment, clones/pulls repos into `deployments/`, auto-detects the framework, installs dependencies, runs apps in the background with PID/log tracking, and builds/runs Docker images & Compose stacks. 2) A specialist agent that drives that tool safely step-by-step. 3) A dashboard app + README so you can generate deploy prompts and see supported frameworks.\n\n**Supported:** Python (Django/Flask/FastAPI/plain + venv/pip), Node/React/Vite/Next (npm/yarn/pnpm), PowerShell (.ps1 via pwsh/powershell), Go, Rust/Cargo, PHP, .NET, Java/Maven, plus Dockerfile and docker-compose deployments (auto-reads `EXPOSE` for the container port).\n\n**Try it:** In the Chat tab pick **Git Deployer Agent** and say e.g. *\u201cCheck my environment, then clone https://github.com/user/repo and run it on port 8080\u201d* or *\u201c\u2026and deploy it with Docker instead.\u201d* It will check git/node/docker/pwsh availability first, clone, inspect, confirm before installing/running untrusted code, then report the exact PID/container, URL and log location; ask it to show logs or stop the app anytime. Or open the **Apps tab \u2192 git_deployer** to build a ready-to-paste deploy prompt. Note: Docker/Node/PowerShell must be installed on the host \u2014 `check_env` tells you what is missing."
+ },
+ "engine": {
+  "base_url": "https://generativelanguage.googleapis.com",
+  "model": "gemini-3.5-flash-lite",
+  "provider": "genai",
+  "temperature": 0.3,
+  "urls": {
+   "claude": "https://api.anthropic.com",
+   "genai": "https://generativelanguage.googleapis.com",
+   "ollama": "http://host.docker.internal:11434",
+   "openai": "https://api.openai.com/v1"
+  }
+ },
+ "workspace_files": [
+  {
+   "path": "agents/ancestry_helper.json",
+   "size": 810,
+   "timestamp": "2026-12-06T23:17:43.734Z"
+  },
+  {
+   "path": "agents/git_deployer_agent.json",
+   "size": 3505,
+   "timestamp": "2026-12-15T21:29:21.123Z"
+  },
+  {
+   "path": "agents/internet_access_agent.json",
+   "size": 1695,
+   "timestamp": "2026-12-06T20:14:14.791Z"
+  },
+  {
+   "path": "apps/ancestry_tree/index.html",
+   "size": 47043,
+   "timestamp": "2026-12-07T00:15:50.147Z"
+  },
+  {
+   "path": "apps/git_deployer/index.html",
+   "size": 5620,
+   "timestamp": "2026-12-15T18:10:44.556Z"
+  },
+  {
+   "path": "apps/media_studio/index.html",
+   "size": 5347,
+   "timestamp": "2026-12-06T00:31:53.329Z"
+  },
+  {
+   "path": "apps/voice_studio/index.html",
+   "size": 8508,
+   "timestamp": "2026-12-06T15:56:44.310Z"
+  },
+  {
+   "path": "data/git_deployer/README.md",
+   "size": 3022,
+   "timestamp": "2026-12-15T18:10:44.229Z"
+  },
+  {
+   "path": "data/internet_access_agent.md",
+   "size": 1887,
+   "timestamp": "2026-12-06T20:14:14.904Z"
+  },
+  {
+   "path": "data/media_agents_registry.json",
+   "size": 1785,
+   "timestamp": "2026-12-06T00:31:53.518Z"
+  },
+  {
+   "path": "data/sample_family.json",
+   "size": 1818,
+   "timestamp": "2026-12-06T23:17:43.678Z"
+  },
+  {
+   "path": "data/voice_profiles.json",
+   "size": 714,
+   "timestamp": "2026-12-06T15:56:44.416Z"
+  },
+  {
+   "path": "tools/git_deployer.json",
+   "size": 2714,
+   "timestamp": "2026-12-15T18:10:45.456Z"
+  },
+  {
+   "path": "tools/git_deployer.py",
+   "size": 25127,
+   "timestamp": "2026-12-15T18:10:45.456Z"
+  },
+  {
+   "path": "tools/web_access.json",
+   "size": 977,
+   "timestamp": "2026-12-06T20:14:14.637Z"
+  },
+  {
+   "path": "tools/web_access.py",
+   "size": 6291,
+   "timestamp": "2026-12-06T20:14:14.637Z"
+  }
+ ],
+ "mark_lxiii_inventory": [
+  {
+   "path": "apps/Mark-LVIII/.gitignore",
+   "size": 2151
+  },
+  {
+   "path": "apps/Mark-LVIII/AGENTS.md",
+   "size": 5198
+  },
+  {
+   "path": "apps/Mark-LVIII/LICENSE",
+   "size": 20098
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/background_monitor.py",
+   "size": 5390
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/background_tasks.py",
+   "size": 8417
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/browser_control.py",
+   "size": 62587
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/code_helper.py",
+   "size": 21380
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/computer_control.py",
+   "size": 29133
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/computer_settings.py",
+   "size": 61617
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/desktop.py",
+   "size": 36164
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/dev_agent.py",
+   "size": 68938
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/file_controller.py",
+   "size": 28200
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/file_processor.py",
+   "size": 40515
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/flight_finder.py",
+   "size": 13223
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/game_updater.py",
+   "size": 43825
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/open_app.py",
+   "size": 26504
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/proactive.py",
+   "size": 5359
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/reminder.py",
+   "size": 13936
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/routines.py",
+   "size": 8336
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/screen_processor.py",
+   "size": 5429
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/send_message.py",
+   "size": 16558
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/system_monitor.py",
+   "size": 6543
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/video_player.py",
+   "size": 27671
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/weather_report.py",
+   "size": 6798
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/web_search.py",
+   "size": 17856
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/window_control.py",
+   "size": 23731
+  },
+  {
+   "path": "apps/Mark-LVIII/actions/youtube_video.py",
+   "size": 14820
+  },
+  {
+   "path": "apps/Mark-LVIII/agents/general.md",
+   "size": 861
+  },
+  {
+   "path": "apps/Mark-LVIII/agents/researcher.md",
+   "size": 1045
+  },
+  {
+   "path": "apps/Mark-LVIII/config/__init__.py",
+   "size": 787
+  },
+  {
+   "path": "apps/Mark-LVIII/config/api_keys.json",
+   "size": 108
+  },
+  {
+   "path": "apps/Mark-LVIII/core/__init__.py",
+   "size": 0
+  },
+  {
+   "path": "apps/Mark-LVIII/core/_smoke_harness.py",
+   "size": 7639
+  },
+  {
+   "path": "apps/Mark-LVIII/core/action_loader.py",
+   "size": 12720
+  },
+  {
+   "path": "apps/Mark-LVIII/core/appidentity.py",
+   "size": 51407
+  },
+  {
+   "path": "apps/Mark-LVIII/core/audio_devices.py",
+   "size": 31624
+  },
+  {
+   "path": "apps/Mark-LVIII/core/avatar.py",
+   "size": 36067
+  },
+  {
+   "path": "apps/Mark-LVIII/core/avatar_mesh.py",
+   "size": 15999
+  },
+  {
+   "path": "apps/Mark-LVIII/core/briefing.py",
+   "size": 2666
+  },
+  {
+   "path": "apps/Mark-LVIII/core/cameras.py",
+   "size": 26947
+  },
+  {
+   "path": "apps/Mark-LVIII/core/cloud.py",
+   "size": 152373
+  },
+  {
+   "path": "apps/Mark-LVIII/core/code_checks.py",
+   "size": 35712
+  },
+  {
+   "path": "apps/Mark-LVIII/core/confirm.py",
+   "size": 7646
+  },
+  {
+   "path": "apps/Mark-LVIII/core/echo.py",
+   "size": 13836
+  },
+  {
+   "path": "apps/Mark-LVIII/core/edition.py",
+   "size": 870
+  },
+  {
+   "path": "apps/Mark-LVIII/core/face_model.obj",
+   "size": 25286
+  },
+  {
+   "path": "apps/Mark-LVIII/core/gemini.py",
+   "size": 41473
+  },
+  {
+   "path": "apps/Mark-LVIII/core/hotkey.py",
+   "size": 6465
+  },
+  {
+   "path": "apps/Mark-LVIII/core/i18n.py",
+   "size": 2914
+  },
+  {
+   "path": "apps/Mark-LVIII/core/inputlock.py",
+   "size": 12150
+  },
+  {
+   "path": "apps/Mark-LVIII/core/installed_apps.py",
+   "size": 18687
+  },
+  {
+   "path": "apps/Mark-LVIII/core/installer.py",
+   "size": 4972
+  },
+  {
+   "path": "apps/Mark-LVIII/core/language.py",
+   "size": 12338
+  },
+  {
+   "path": "apps/Mark-LVIII/core/lazyimport.py",
+   "size": 6857
+  },
+  {
+   "path": "apps/Mark-LVIII/core/llm_client.py",
+   "size": 21886
+  },
+  {
+   "path": "apps/Mark-LVIII/core/openpages.py",
+   "size": 7607
+  },
+  {
+   "path": "apps/Mark-LVIII/core/oskey.py",
+   "size": 8667
+  },
+  {
+   "path": "apps/Mark-LVIII/core/outcome.py",
+   "size": 13491
+  },
+  {
+   "path": "apps/Mark-LVIII/core/paths.py",
+   "size": 3063
+  },
+  {
+   "path": "apps/Mark-LVIII/core/phonegate.py",
+   "size": 2186
+  },
+  {
+   "path": "apps/Mark-LVIII/core/platform_support.py",
+   "size": 9211
+  },
+  {
+   "path": "apps/Mark-LVIII/core/plugin_loader.py",
+   "size": 18054
+  },
+  {
+   "path": "apps/Mark-LVIII/core/prompt.txt",
+   "size": 11405
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/QtCore.py",
+   "size": 828
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/QtGui.py",
+   "size": 496
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/QtMultimedia.py",
+   "size": 715
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/QtMultimediaWidgets.py",
+   "size": 736
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/QtNetwork.py",
+   "size": 492
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/QtOpenGL.py",
+   "size": 505
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/QtWidgets.py",
+   "size": 508
+  },
+  {
+   "path": "apps/Mark-LVIII/core/qt/__init__.py",
+   "size": 5732
+  },
+  {
+   "path": "apps/Mark-LVIII/core/region.py",
+   "size": 2701
+  },
+  {
+   "path": "apps/Mark-LVIII/core/routines/__init__.py",
+   "size": 1027
+  },
+  {
+   "path": "apps/Mark-LVIII/core/routines/desktop.py",
+   "size": 4521
+  },
+  {
+   "path": "apps/Mark-LVIII/core/routines/engine.py",
+   "size": 18986
+  },
+  {
+   "path": "apps/Mark-LVIII/core/routines/rules.py",
+   "size": 6271
+  },
+  {
+   "path": "apps/Mark-LVIII/core/screenact.py",
+   "size": 76073
+  },
+  {
+   "path": "apps/Mark-LVIII/core/screenview.py",
+   "size": 132252
+  },
+  {
+   "path": "apps/Mark-LVIII/core/secretstore.py",
+   "size": 9061
+  },
+  {
+   "path": "apps/Mark-LVIII/core/sensors.py",
+   "size": 3346
+  },
+  {
+   "path": "apps/Mark-LVIII/core/service.py",
+   "size": 681
+  },
+  {
+   "path": "apps/Mark-LVIII/core/situation.py",
+   "size": 3163
+  },
+  {
+   "path": "apps/Mark-LVIII/core/speech_languages.py",
+   "size": 4399
+  },
+  {
+   "path": "apps/Mark-LVIII/core/stt.py",
+   "size": 4060
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/__init__.py",
+   "size": 1016
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/agents.py",
+   "size": 4615
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/brain.py",
+   "size": 7710
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/desktop.py",
+   "size": 4064
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/engine.py",
+   "size": 24789
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/research.py",
+   "size": 36905
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/store.py",
+   "size": 5245
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/tools.py",
+   "size": 11410
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tasks/web.py",
+   "size": 7559
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tls.py",
+   "size": 2961
+  },
+  {
+   "path": "apps/Mark-LVIII/core/tts.py",
+   "size": 16540
+  },
+  {
+   "path": "apps/Mark-LVIII/core/undo.py",
+   "size": 4330
+  },
+  {
+   "path": "apps/Mark-LVIII/core/user_dirs.py",
+   "size": 4559
+  },
+  {
+   "path": "apps/Mark-LVIII/core/viseme.py",
+   "size": 11039
+  },
+  {
+   "path": "apps/Mark-LVIII/core/wake_word.py",
+   "size": 9807
+  },
+  {
+   "path": "apps/Mark-LVIII/core/weather_met.py",
+   "size": 19720
+  },
+  {
+   "path": "apps/Mark-LVIII/core/writing.py",
+   "size": 1325
+  },
+  {
+   "path": "apps/Mark-LVIII/dashboard/__init__.py",
+   "size": 0
+  },
+  {
+   "path": "apps/Mark-LVIII/dashboard/server.py",
+   "size": 60268
+  },
+  {
+   "path": "apps/Mark-LVIII/dashboard/static/app.html",
+   "size": 28903
+  },
+  {
+   "path": "apps/Mark-LVIII/dashboard/static/crypto-js.min.js",
+   "size": 60819
+  },
+  {
+   "path": "apps/Mark-LVIII/dashboard/static/login.html",
+   "size": 6647
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/__init__.py",
+   "size": 364
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/hud.py",
+   "size": 52628
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/lock_screen.py",
+   "size": 12237
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/look.py",
+   "size": 29425
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/metrics.py",
+   "size": 8721
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/overlays.py",
+   "size": 82159
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/providers_panel.py",
+   "size": 55446
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/reactor.py",
+   "size": 15846
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/style.py",
+   "size": 6557
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/theme.py",
+   "size": 7397
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/widgets.py",
+   "size": 72786
+  },
+  {
+   "path": "apps/Mark-LVIII/gui/window.py",
+   "size": 148324
+  },
+  {
+   "path": "apps/Mark-LVIII/locales/en.json",
+   "size": 1015
+  },
+  {
+   "path": "apps/Mark-LVIII/locales/names/language_names.json",
+   "size": 19197
+  },
+  {
+   "path": "apps/Mark-LVIII/main.py",
+   "size": 158542
+  },
+  {
+   "path": "apps/Mark-LVIII/memory/__init__.py",
+   "size": 16
+  },
+  {
+   "path": "apps/Mark-LVIII/memory/config_manager.py",
+   "size": 28128
+  },
+  {
+   "path": "apps/Mark-LVIII/memory/memory_manager.py",
+   "size": 18688
+  },
+  {
+   "path": "apps/Mark-LVIII/models/face/LICENSE-SFace-Apache-2.0.txt",
+   "size": 11358
+  },
+  {
+   "path": "apps/Mark-LVIII/models/face/LICENSE-YuNet-MIT.txt",
+   "size": 1085
+  },
+  {
+   "path": "apps/Mark-LVIII/models/face/NOTICE.md",
+   "size": 843
+  },
+  {
+   "path": "apps/Mark-LVIII/models/hands/LICENSE-Apache-2.0.txt",
+   "size": 11357
+  },
+  {
+   "path": "apps/Mark-LVIII/models/hands/NOTICE.md",
+   "size": 792
+  },
+  {
+   "path": "apps/Mark-LVIII/plugins/__init__.py",
+   "size": 0
+  },
+  {
+   "path": "apps/Mark-LVIII/plugins/_template.py",
+   "size": 2898
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/__init__.py",
+   "size": 291
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/_tests.py",
+   "size": 45188
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/audio.py",
+   "size": 7596
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/base.py",
+   "size": 16665
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/engine_pipeline.py",
+   "size": 54228
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/llm_openai.py",
+   "size": 34900
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/registry.py",
+   "size": 8568
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/schema.py",
+   "size": 20824
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/stt_whisper.py",
+   "size": 17791
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/tts_elevenlabs.py",
+   "size": 13475
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/tts_piper.py",
+   "size": 22779
+  },
+  {
+   "path": "apps/Mark-LVIII/providers/tts_system.py",
+   "size": 18586
+  },
+  {
+   "path": "apps/Mark-LVIII/readme.md",
+   "size": 103718
+  },
+  {
+   "path": "apps/Mark-LVIII/requirements.txt",
+   "size": 9477
+  },
+  {
+   "path": "apps/Mark-LVIII/setup.py",
+   "size": 6055
+  },
+  {
+   "path": "apps/Mark-LVIII/tools/test_window_control.py",
+   "size": 8270
+  },
+  {
+   "path": "apps/Mark-LVIII/ui.py",
+   "size": 13932
+  }
+ ],
+ "binary_artifacts_not_pushed": [
+  {
+   "name": "image_39dc2cc7.jpg",
+   "kind": "upload",
+   "size": 892988,
+   "message_id": 71,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-72.png",
+   "kind": "video",
+   "size": null,
+   "message_id": 72,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-72.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 72,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-74.png",
+   "kind": "video",
+   "size": null,
+   "message_id": 74,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-74.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 74,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "last-frame-74.png",
+   "kind": "last_frame",
+   "size": null,
+   "message_id": 74,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "last-frame-74.png",
+   "kind": "image",
+   "size": null,
+   "message_id": 75,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-77.png",
+   "kind": "video",
+   "size": null,
+   "message_id": 77,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-79.webp",
+   "kind": "video",
+   "size": null,
+   "message_id": 79,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-81.png",
+   "kind": "video",
+   "size": null,
+   "message_id": 81,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "duduv2.jpg",
+   "kind": "upload",
+   "size": 277211,
+   "message_id": 82,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "image_408a987d.jpg",
+   "kind": "upload",
+   "size": 777514,
+   "message_id": 82,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-83.png",
+   "kind": "video",
+   "size": null,
+   "message_id": 83,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-83.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 83,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "Race to Mars movie.mp4",
+   "kind": "video",
+   "size": null,
+   "message_id": 84,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-84.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 84,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "image_cbb30eea.jpg",
+   "kind": "upload",
+   "size": 742084,
+   "message_id": 85,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "bubuv2.jpg",
+   "kind": "upload",
+   "size": 206061,
+   "message_id": 85,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-86.png",
+   "kind": "video",
+   "size": null,
+   "message_id": 86,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-86.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 86,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "Race to Mars movie.mp4",
+   "kind": "video",
+   "size": null,
+   "message_id": 99,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-99.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 99,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "duduv2.jpg",
+   "kind": "upload",
+   "size": 277211,
+   "message_id": 138,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "profile-sheet-139.webp",
+   "kind": "image",
+   "size": null,
+   "message_id": 139,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "bubu.PNG",
+   "kind": "upload",
+   "size": 431581,
+   "message_id": 142,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "profile-sheet-143.webp",
+   "kind": "image",
+   "size": null,
+   "message_id": 143,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "image_408a987d.jpg",
+   "kind": "upload",
+   "size": 777514,
+   "message_id": 150,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-151.webp",
+   "kind": "video",
+   "size": null,
+   "message_id": 151,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-151.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 151,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "video-preview-153.webp",
+   "kind": "video",
+   "size": null,
+   "message_id": 153,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "actual-video-153.mp4",
+   "kind": "actual_video",
+   "size": null,
+   "message_id": 153,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "Dudu - male sample.wav",
+   "kind": "voice_sample",
+   "size": 163884,
+   "message_id": null,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  },
+  {
+   "name": "Bubu voice sample.wav",
+   "kind": "voice_sample",
+   "size": 131116,
+   "message_id": null,
+   "note": "Binary artifact inventoried, not pushed (UTF-8-only snapshot route)."
+  }
+ ]
+}

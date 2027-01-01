@@ -1,0 +1,23 @@
+{
+  "id": "media_studio",
+  "name": "Media Studio",
+  "kind": "builtin-fallback",
+  "description": "Built-in Image/Video/Audio/Story capability; media_studio and voice_studio app pages are local fallbacks, not separate applications. Local voice model caches live in models/zipvoice and models/maya1.",
+  "agent_id": "",
+  "agent": "",
+  "tools": [
+    {
+      "name": "mp4_converter",
+      "meta": "tools/mp4_converter.json",
+      "code": "tools/mp4_converter.py"
+    }
+  ],
+  "app": "apps/media_studio",
+  "fallback_apps": [
+    "apps/media_studio",
+    "apps/voice_studio"
+  ],
+  "data_dir": "apps/media_studio/data",
+  "models_dir": "apps/media_studio/models",
+  "visibility": "media-studio-fallback"
+}
