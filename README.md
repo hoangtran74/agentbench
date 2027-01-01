@@ -1022,7 +1022,12 @@ below it. Avatar controls include Talk, Greet, Pause/Resume, Stop and Voice.
 
 **Voice enable:** the **🔇/🔊 Voice** toggle in Chat (incl. the Director collapsible)
 makes the agent read its replies aloud; the choice and the speaking voice
-persist across reloads. The default is a **real server country voice** —
+persist across reloads. Auto read-aloud is only for a normal main-Chat
+reply: Media Studio generation and the YouTube Shorts draft flow (script
+turn, status/error, Video-session creation, script JSON, completion
+notices) never trigger the agent/avatar voice automatically, in main
+Chat or anywhere else — 🔊 Read to me on a message still reads it when
+pressed. The default is a **real server country voice** —
 a named neural voice for your browser locale when one exists exactly,
 otherwise en-US — never the browser/device language voice. The selector
 groups, in order: **🌐 Real server country voices — exact accent** (every

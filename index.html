@@ -3346,7 +3346,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const input = modeInputEl('video');
             if (!input) return;
             input.value = prompt;
-            try { await sendChat('video', {session_title: topic,
+            try { await sendChat('video', {suppressVoice: true,
+                        session_title: topic,
                         youtube_draft: {title: draft.title || '',
                             description: draft.description || '',
                             keyword: draft.keyword || '',
@@ -5391,6 +5392,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         function speakText(raw, opts) {
             opts = opts || {};
+            if (opts.suppressVoice) return;
             if (!ttsEnabled && !opts.force) return;
             const clean = cleanForSpeech(raw);
             if (!clean) return;
@@ -5564,6 +5566,23 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
         }
 
+        function shouldAutoReadReply(url, payload, opts) {
+            // Auto read-aloud is ONLY for a normal main-Chat reply
+            // the user asked for (combined General/Director, incl.
+            // the Director tools stream). Media generation and the
+            // YouTube Shorts draft flow must never trigger the
+            // agent/avatar voice automatically -- not the script
+            // turn, status/error, Video-session creation, script
+            // JSON, or generation-completion text -- in main Chat
+            // or anywhere else. Manual 🔊 Read to me still works.
+            if (opts && opts.suppressVoice) return false;
+            if (payload && (payload.youtube_script ||
+                    (payload.youtube_draft &&
+                     Object.keys(payload.youtube_draft).length)))
+                return false;
+            const mode = payload && payload.media_mode;
+            return !mode || mode === 'auto' || mode === 'general';
+        }
         async function streamIntoElement(url, payload, targetEl, onComplete, opts) {
             // Image/video generation passes an hourglass placeholder: it
             // must stay (spin/pulse) for the whole generation, not be
@@ -5619,10 +5638,14 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     if (typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
                 } else {
                     targetEl.innerHTML = renderMarkdown(cleanFinal, {news: _streamNews}) + cardsHtml + (cleanFinal ? messageVoiceBarHtml(cleanFinal) : '');
-                    // Avatar reads only the final answer.
-                    if (typeof vaExpression==='function') vaExpression(vaExpressionFor(cleanFinal));
-                    if (cleanFinal) speakText(cleanFinal);
-                    if (!ttsEnabled && typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
+                    // Avatar reads only a normal main-Chat final
+                    // answer. A media/YouTube-draft completion is
+                    // silent: no speech call, no avatar expression,
+                    // even after returning to main Chat.
+                    const autoRead = shouldAutoReadReply(url, payload, opts);
+                    if (autoRead && typeof vaExpression==='function') vaExpression(vaExpressionFor(cleanFinal));
+                    if (autoRead && cleanFinal) speakText(cleanFinal);
+                    if ((!ttsEnabled || !autoRead) && typeof vaSetState==='function' && vaState==='thinking') vaSetState('idle');
                 }
                 if (onComplete) onComplete(accumulated);
                 loadConsole();
@@ -7143,8 +7166,15 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             const agent_id = 'auto';  // one combined chat: server auto-routes General vs Director
             if (!message && !modeFiles(mode).length) return '';
-            if (typeof stopSpeaking === 'function') stopSpeaking();
-            if (typeof vaSetState === 'function') { vaExpression('neutral'); vaCaption(message); vaSetState('thinking'); }
+            // Only a normal main-Chat send barges in on / drives
+            // the avatar. A media or YouTube-draft send neither
+            // interrupts a main-Chat reading nor sets the avatar
+            // thinking/caption, and its completion never speaks
+            // (shouldAutoReadReply in streamIntoElement).
+            const suppressVoice = !!(opts && opts.suppressVoice) ||
+                !['auto', 'general'].includes(mode);
+            if (!suppressVoice && typeof stopSpeaking === 'function') stopSpeaking();
+            if (!suppressVoice && typeof vaSetState === 'function') { vaExpression('neutral'); vaCaption(message); vaSetState('thinking'); }
             lastChatMessage = message;
             if (mode === 'video') {
                 // This clip's own stored meta, bound to its preview
@@ -7258,9 +7288,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (mode === 'image') { loadCharacterSheets(); }
                 if ((mode === 'image' || mode === 'video') && typeof tw12LoadStorySources === 'function') { tw12StoryLoaded = false; tw12LoadStorySources(true); }
                 if (['image', 'video'].includes(mode)) pinGenerationRestore(mode, 'done', '');
-            }, ['image', 'video'].includes(mode)
+            }, { suppressVoice,
+                 ...(['image', 'video'].includes(mode)
                 ? { placeholderHtml: hourglassHtml() + ' Generating your ' + (mode === 'video' ? 'video preview frame' : 'image') + '…' }
-                : undefined);
+                : {}) });
             updateChatVisibility();
             return replyText;
         }
