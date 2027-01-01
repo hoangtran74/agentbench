@@ -822,7 +822,9 @@ li.sub-bullet{margin-left:22px;list-style-type:circle;font-size:.95em}
 .yt-template-bar label{font-size:13px;font-weight:600}
 .yt-template-bar select,.yt-template-bar input{background:#0d1117;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:7px 9px;font:inherit;font-size:13px}
 .yt-template-note{font-size:12px;color:#8b949e;padding:6px 16px 0}
-.yt-upload-video{width:100%;max-height:320px;background:#000;border-radius:8px}
+.yt-upload-video{display:block;width:auto;max-width:100%;max-height:180px;margin:0 auto;background:#000;border-radius:8px}
+.yt-prompt-fields{flex:1;min-height:0}
+.yt-upload-field input,.yt-upload-field textarea,.yt-upload-field select{display:block}
 .yt-upload-field label{display:block;font-size:13px;font-weight:600;margin-bottom:5px;color:#e6edf3}
 .yt-upload-field input,.yt-upload-field textarea,.yt-upload-field select{width:100%;box-sizing:border-box;background:#0d1117;border:1px solid #30363d;border-radius:8px;color:#e6edf3;padding:8px 10px;font:inherit;font-size:13px}
 .yt-upload-row{display:flex;gap:12px;flex-wrap:wrap}.yt-upload-row>*{flex:1 1 160px}
@@ -1870,6 +1872,7 @@ input,select,textarea{max-width:100%}
                         </details>
                     </div>
                     <video class="yt-upload-video" id="ytUploadVideo" controls playsinline preload="metadata"></video>
+                    <div id="ytUploadFileName" style="font-size:12px;opacity:.75;text-align:center"></div>
                     <div class="yt-upload-field"><label for="ytUploadTitleInput">Title</label>
                         <input id="ytUploadTitleInput" maxlength="100"></div>
                     <div class="yt-upload-field"><label for="ytUploadDescription">Description (hashtags auto-filled)</label>
@@ -5830,9 +5833,25 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             const submit = document.getElementById('ytUploadSubmit');
             if (!panel) return;
             ytUploadState.authState = data.state || '';
-            panel.innerHTML = (data.signed_in ? '' :
-                '<span class="error">⚠️ </span>') +
-                escapeHtml(data.message || '');
+            // One auth line only: polling re-renders the same
+            // message, and the status line below must not repeat
+            // "Google authenticated" a second time.
+            const authMsg = data.message || '';
+            if (ytUploadState.lastAuthMsg !== authMsg) {
+                ytUploadState.lastAuthMsg = authMsg;
+                panel.innerHTML = (data.signed_in ? '' :
+                    '<span class="error">⚠️ </span>') +
+                    escapeHtml(authMsg);
+            }
+            const testingNote =
+                document.getElementById('ytUploadTestingNote');
+            if (testingNote)
+                testingNote.style.display = data.signed_in ? 'none' : '';
+            const statusEl = document.getElementById('ytUploadStatus');
+            if (data.signed_in && statusEl &&
+                    /Google authenticated|Signed in/i.test(
+                        statusEl.textContent || ''))
+                statusEl.textContent = '';
             signIn.style.display = data.signed_in ? 'none' : '';
             signIn.textContent = data.state === 'channel_mismatch'
                 ? '🔐 Sign in with Google again (choose your channel)'
@@ -5954,7 +5973,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         async function openYoutubeUploadForm(previewPath, videoPath) {
             if (ytUploadState.authTimer) clearInterval(ytUploadState.authTimer);
-            ytUploadState = {previewPath, videoPath, busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null};
+            ytUploadState = {previewPath, videoPath, busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null, lastAuthMsg: ''};
+            document.getElementById('ytUploadFileName').textContent = '';
             document.getElementById('ytUploadAuthStatus').textContent =
                 'Checking Google sign-in…';
             document.getElementById('ytUploadSignIn').style.display = 'none';
@@ -5979,6 +5999,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 const data = await res.json();
                 if (!res.ok || data.error)
                     throw new Error(data.error || ('HTTP ' + res.status));
+                // Server resolves preview still -> actual clip;
+                // show/upload that file, never the preview image.
+                if (data.video_path) {
+                    ytUploadState.videoPath = data.video_path;
+                    document.getElementById('ytUploadVideo').src =
+                        '/api/preview/' + encPath(data.video_path);
+                    document.getElementById('ytUploadFileName')
+                        .textContent = 'Draft video: ' +
+                        (data.video_name ||
+                         data.video_path.split('/').pop());
+                }
                 document.getElementById('ytUploadChannel').textContent =
                     data.channel_id || 'UC31NPJPYJQ4_X7FtQB9aVog';
                 document.getElementById('ytUploadTitleInput').value =
@@ -6022,12 +6053,31 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             }
             ytUploadState.busy = true;
             submit.disabled = true;
-            status.innerHTML = hourglassHtml() +
-                ' Uploading to YouTube… keep this open.';
             const headers = {'Content-Type': 'application/json'};
             try { const t = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : '';
                   if (t) headers['X-AgentBench-Owner-Token'] = t; } catch (e) {}
             try {
+                // Explicit actual-MP4 conversion before upload:
+                // only the converted MP4 is ever sent.
+                status.innerHTML = hourglassHtml() +
+                    ' Converting to actual MP4 (H.264/AAC)…';
+                const cres = await fetch('/api/youtube/convert', {
+                    method: 'POST', headers,
+                    body: JSON.stringify({
+                        video_path: ytUploadState.videoPath})});
+                const cdata = await cres.json();
+                if (!cres.ok || cdata.error)
+                    throw new Error(cdata.error ||
+                        ('MP4 conversion failed (HTTP ' +
+                         cres.status + ')'));
+                ytUploadState.videoPath = cdata.video_path;
+                document.getElementById('ytUploadFileName')
+                    .textContent = 'Converted MP4: ' +
+                    cdata.video_name + ' (' +
+                    Math.max(1, Math.round(cdata.size / 1024)) +
+                    ' KB)';
+                status.innerHTML = hourglassHtml() +
+                    ' Uploading converted MP4 to YouTube… keep this open.';
                 const res = await fetch('/api/youtube/upload', {
                     method: 'POST', headers,
                     body: JSON.stringify({

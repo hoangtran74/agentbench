@@ -3911,6 +3911,10 @@ def package_tool_path(name: str):
                 path = os.path.join(p["dir"], t["code"])
                 if os.path.isfile(path):
                     return path
+    for path in sorted(glob.glob(os.path.join(
+            APPS_DIR, "*", "tools", name + ".py"))):
+        if os.path.isfile(path):
+            return path
     return None
 
 
@@ -8278,6 +8282,34 @@ def load_dynamic_tools() -> dict:
             except Exception as e:
                 log_console("PACKAGES",
                             f"Skipped package tool {t['name']}: {e}")
+    # Project tools folders scan: a tool dropped under
+    # apps/<project>/tools/ registers even when a populated
+    # localhost manifest predates it (mp4_converter, Hoang Dec 31).
+    for jp in sorted(glob.glob(os.path.join(
+            APPS_DIR, "*", "tools", "*.json"))):
+        name = os.path.basename(jp)[:-5]
+        if name in tools or name in BUILTIN_TOOL_NAMES or \
+                not TOOL_NAME_RE.match(name):
+            continue
+        if not os.path.isfile(os.path.join(os.path.dirname(jp),
+                                           name + ".py")):
+            continue
+        try:
+            with open(jp, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if meta.get("removed"):
+                continue
+            params = meta.get("parameters") or {
+                "type": "object", "properties": {}}
+            params.setdefault("type", "object")
+            params.setdefault("properties", {})
+            tools[name] = {
+                "description": meta.get("description", name),
+                "parameters": params,
+                "package": os.path.basename(
+                    os.path.dirname(os.path.dirname(jp)))}
+        except Exception as e:
+            log_console("TOOLS", f"Skipped invalid tool {name}: {e}")
     return tools
 
 
@@ -12020,6 +12052,137 @@ def _youtube_oauth_callback_page(result):
             "catch(e){}},4000)</script></body></html>")
 
 
+def _youtube_resolve_actual_video(path):
+    """Resolve an upload target to the ACTUAL generated video file.
+
+    Hoang's screenshot showed the form trying to upload
+    video-preview-255.webp -- the preview still, not the clip.
+    A preview image path resolves through clip meta sidecars
+    (meta.preview_path) to that clip's video file; a video file
+    under data/videos passes through. Returns (rel, full) or
+    (None, plain_error)."""
+    raw = (path or "").strip().replace("\\", "/")
+    full = resolve_existing(raw)
+    if full and os.path.isfile(full):
+        rel = rel_of(full).replace("\\", "/")
+        if rel.startswith("data/videos/") and \
+                rel.lower().endswith((".mp4", ".webm", ".mov", ".m4v")):
+            return rel, full
+    # Preview still (or any non-video path): find the clip whose
+    # meta names this preview, newest first.
+    videos_dir = safe_path("data/videos")
+    candidates = []
+    if os.path.isdir(videos_dir):
+        for root, _dirs, files in os.walk(videos_dir):
+            for name in files:
+                if not name.endswith(".meta.json"):
+                    continue
+                meta_path = os.path.join(root, name)
+                meta = _youtube_read_json(meta_path)
+                if str(meta.get("preview_path") or "").replace(
+                        "\\", "/") != raw:
+                    continue
+                video_rel = str(meta.get("video_path") or "").replace(
+                    "\\", "/")
+                video_full = resolve_existing(video_rel) \
+                    if video_rel else None
+                if not video_full or not os.path.isfile(video_full):
+                    video_full = meta_path[:-len(".meta.json")]
+                    video_rel = rel_of(video_full).replace("\\", "/")
+                if os.path.isfile(video_full) and \
+                        video_rel.startswith("data/videos/"):
+                    candidates.append(
+                        (os.path.getmtime(video_full),
+                         video_rel, video_full))
+    if candidates:
+        candidates.sort(reverse=True)
+        return candidates[0][1], candidates[0][2]
+    return None, ("That is the preview image, not the generated "
+                  "video, and no finished clip was found for it. "
+                  "Generate the actual video first (View actual "
+                  "video), then upload from its player. Nothing "
+                  "was uploaded.")
+
+
+def _youtube_ensure_mp4(rel, full):
+    """Explicit actual-MP4 conversion step before upload (Hoang),
+    via the registered mp4_converter tool
+    (apps/media_studio/tools/mp4_converter.py).
+
+    Every draft source (webp-resolved clip/webm/mov/mp4, H.264 or
+    not) converts beside the original -- original unchanged -- to
+    <stem>-youtube.mp4: H.264 + yuv420p + AAC + faststart,
+    ffprobe/container verified so a renamed file cannot pass.
+    Only that converted MP4 uploads. Returns (rel, full) or
+    (None, plain_error); conversion failure = no upload attempt."""
+    if rel.lower().endswith("-youtube.mp4") and \
+            _mp4_is_compliant(full):
+        return rel, full
+    tool_path = package_tool_path("mp4_converter")
+    if not tool_path:
+        return None, ("mp4_converter tool is missing "
+                      "(apps/media_studio/tools/mp4_converter.py), "
+                      "so the draft cannot be converted to an "
+                      "actual MP4. Nothing was uploaded.")
+    try:
+        r = subprocess.run(
+            [sys.executable, "-c", TOOL_RUNNER, tool_path,
+             json.dumps({"path": rel})],
+            cwd=IMAGES_DIR, env=sandbox_env(), capture_output=True,
+            text=True, timeout=660)
+        out = json.loads((r.stdout or "").strip().splitlines()[-1]) \
+            if (r.stdout or "").strip() else {}
+    except Exception as e:
+        log_console("YOUTUBE", _redact_secrets(
+            f"mp4_converter tool failed for {rel}: {e}"))
+        return None, (f"MP4 conversion failed: {e}. "
+                      "Nothing was uploaded.")
+    if r.returncode != 0 or not out.get("ok"):
+        detail = _redact_secrets(str(
+            out.get("error") or (r.stderr or "")[-300:]))
+        log_console("YOUTUBE",
+                    f"mp4_converter failed for {rel}: {detail}")
+        return None, ("Could not convert the draft to an actual "
+                      f"MP4: {detail} Nothing was uploaded.")
+    dest_rel = str(out.get("path") or "").replace("\\", "/")
+    dest = resolve_existing(dest_rel)
+    if not dest or not _mp4_is_compliant(dest):
+        return None, ("Converted file did not pass actual-MP4 "
+                      "verification (H.264/yuv420p/AAC/faststart). "
+                      "Nothing was uploaded.")
+    log_console("YOUTUBE",
+                f"mp4_converter: {rel} -> {dest_rel} "
+                f"({out.get('size')} bytes) for upload")
+    return dest_rel, dest
+
+
+def _youtube_api_error(e):
+    """Real YouTube API error reason (HttpError content JSON:
+    error.message + errors[].reason), redacted, for form+Console
+    instead of a generic refusal."""
+    detail = ""
+    content = getattr(e, "content", None)
+    if content:
+        try:
+            if isinstance(content, bytes):
+                content = content.decode("utf-8", "replace")
+            err = (json.loads(content) or {}).get("error") or {}
+            reasons = [str(x.get("reason") or "")
+                       for x in err.get("errors") or []
+                       if isinstance(x, dict) and x.get("reason")]
+            detail = str(err.get("message") or "")
+            if reasons:
+                detail = (detail + " (" + ", ".join(reasons) + ")"
+                          ).strip()
+            if err.get("code"):
+                detail = f"HTTP {err['code']}: {detail}".strip()
+        except Exception:
+            detail = ""
+    if not detail:
+        detail = str(e)
+    return _redact_secrets(detail)[:400]
+
+
 def _youtube_insert(client, full_path, body):
     """Resumable upload; returns the inserted video resource.
     Stub clients in verification expose videos().insert().execute()
@@ -12052,15 +12215,43 @@ class YoutubeUploadReq(BaseModel):
 
 @app.get("/api/youtube/upload-info")
 def api_youtube_upload_info(video_path: str = ""):
-    full = resolve_existing(video_path or "")
-    if not full or not os.path.isfile(full):
-        return JSONResponse({"error": "Generated draft video not found."},
-                            status_code=404)
-    prefill = _youtube_prefill(rel_of(full))
+    # Resolve preview still -> actual clip; the form always shows
+    # and uploads the generated video file, never the preview.
+    rel, full_or_err = _youtube_resolve_actual_video(video_path)
+    if rel is None:
+        return JSONResponse({"error": full_or_err}, status_code=400)
+    full = full_or_err
+    prefill = _youtube_prefill(rel)
     return {"channel_id": YOUTUBE_CHANNEL_ID,
-            "video_path": rel_of(full),
+            "video_path": rel,
+            "video_name": os.path.basename(rel),
             "creds_state": _youtube_creds_state(),
             **prefill}
+
+
+class YoutubeConvertReq(BaseModel):
+    video_path: str = ""
+
+
+@app.post("/api/youtube/convert")
+def api_youtube_convert(req: YoutubeConvertReq):
+    """Explicit MP4 conversion step before upload (owner-gated):
+    resolves preview still -> actual clip, runs the mp4_converter
+    tool, returns converted filename+size for the form. Upload
+    re-runs/reuses this and only ever sends the converted MP4."""
+    rel, full_or_err = _youtube_resolve_actual_video(req.video_path)
+    if rel is None:
+        return JSONResponse({"error": full_or_err}, status_code=400)
+    conv_rel, conv_or_err = _youtube_ensure_mp4(rel, full_or_err)
+    if conv_rel is None:
+        return JSONResponse({"error": conv_or_err}, status_code=400)
+    return {"status": "converted", "source_path": rel,
+            "video_path": conv_rel,
+            "video_name": os.path.basename(conv_rel),
+            "size": os.path.getsize(conv_or_err),
+            "message": f"✅ Converted to actual MP4: "
+                       f"{os.path.basename(conv_rel)} "
+                       f"({os.path.getsize(conv_or_err)} bytes)"}
 
 
 @app.get("/api/youtube/auth-status")
@@ -12163,17 +12354,18 @@ def api_youtube_upload(req: YoutubeUploadReq):
     """Upload ONE generated draft MP4 to Hoang's channel, only on
     explicit form submit. Owner-gated (middleware). Verifies the
     signed-in account is on the target channel before uploading."""
-    rel = (req.video_path or "").strip()
-    full = resolve_existing(rel)
-    if not full or not os.path.isfile(full):
-        return JSONResponse({"error": "Generated draft video not found."},
-                            status_code=404)
-    rel = rel_of(full)
-    if not rel.lower().endswith(".mp4") or \
-            not rel.replace("\\", "/").startswith("data/videos/"):
-        return JSONResponse(
-            {"error": "Only a generated draft MP4 in data/videos can "
-                      "be uploaded from here."}, status_code=400)
+    # Actual generated video only: a preview still resolves to its
+    # clip; webm/other containers convert to MP4 below. Never
+    # upload the preview image.
+    rel, full_or_err = _youtube_resolve_actual_video(req.video_path)
+    if rel is None:
+        return JSONResponse({"error": full_or_err}, status_code=400)
+    full = full_or_err
+    orig_rel, orig_full = rel, full
+    rel, full_or_err = _youtube_ensure_mp4(rel, full)
+    if rel is None:
+        return JSONResponse({"error": full_or_err}, status_code=400)
+    full = full_or_err
     size = os.path.getsize(full)
     if size <= 0:
         return JSONResponse({"error": "Draft video file is empty."},
@@ -12225,13 +12417,13 @@ def api_youtube_upload(req: YoutubeUploadReq):
                              "creds_state": state,
                              "needs_signin": True}, status_code=409)
     with _YT_UPLOAD_LOCKS_GUARD:
-        lock = _YT_UPLOAD_LOCKS.setdefault(rel, threading.Lock())
+        lock = _YT_UPLOAD_LOCKS.setdefault(orig_rel, threading.Lock())
     if not lock.acquire(blocking=False):
         return JSONResponse(
             {"error": "An upload of this draft is already running."},
             status_code=409)
     try:
-        meta = _video_meta_record(rel)
+        meta = _video_meta_record(orig_rel) or _video_meta_record(rel)
         existing = meta.get("youtube_upload") or {}
         if existing.get("video_id") and not req.confirm_duplicate:
             return JSONResponse(
@@ -12249,11 +12441,12 @@ def api_youtube_upload(req: YoutubeUploadReq):
                 {"error": str(e), "needs_signin": True},
                 status_code=401)
         except Exception as e:
-            log_console("YOUTUBE", _redact_secrets(
-                f"Upload sign-in/channel check failed: {e}"))
+            detail = _youtube_api_error(e)
+            log_console("YOUTUBE",
+                        f"Upload sign-in/channel check failed: {detail}")
             return JSONResponse(
                 {"error": "YouTube sign-in/channel check failed: " +
-                          _redact_secrets(str(e))[:300]},
+                          detail},
                 status_code=502)
         if YOUTUBE_CHANNEL_ID not in mine:
             log_console("YOUTUBE",
@@ -12278,11 +12471,14 @@ def api_youtube_upload(req: YoutubeUploadReq):
         try:
             res = _youtube_insert(client, full, body)
         except Exception as e:
-            log_console("YOUTUBE", _redact_secrets(
-                f"Upload failed for {rel}: {e}"))
+            # Real API reason in form + Console, never a generic
+            # "refused to start the upload".
+            detail = _youtube_api_error(e)
+            log_console("YOUTUBE",
+                        f"Upload failed for {rel}: {detail}")
             return JSONResponse(
-                {"error": "YouTube upload failed: " +
-                          _redact_secrets(str(e))[:300]},
+                {"error": "YouTube upload failed: " + detail +
+                          " Nothing was uploaded."},
                 status_code=502)
         video_id = str((res or {}).get("id") or "")
         if not video_id:
@@ -12298,7 +12494,8 @@ def api_youtube_upload(req: YoutubeUploadReq):
                       timespec="seconds")}
         meta["youtube_upload"] = record
         try:
-            with open(full + ".meta.json", "w", encoding="utf-8") as f:
+            with open(orig_full + ".meta.json", "w",
+                      encoding="utf-8") as f:
                 json.dump(meta, f, indent=2)
         except Exception as e:
             log_console("YOUTUBE",
@@ -14128,23 +14325,29 @@ def _ffprobe_dimensions(full: str):
 def _ffprobe_codecs(full: str) -> dict:
     try:
         r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                            "stream=codec_type,codec_name", "-of", "json", full],
+                            "stream=codec_type,codec_name,pix_fmt",
+                            "-of", "json", full],
                            capture_output=True, text=True, timeout=30)
         streams = json.loads(r.stdout or "{}").get("streams") or []
     except Exception:
         streams = []
     return {"video": next((s.get("codec_name") for s in streams
                            if s.get("codec_type") == "video"), None),
+            "pix_fmt": next((s.get("pix_fmt") for s in streams
+                             if s.get("codec_type") == "video"), None),
             "audio": next((s.get("codec_name") for s in streams
                            if s.get("codec_type") == "audio"), None)}
 
 def _mp4_is_compliant(full: str) -> bool:
-    """Actual MP4: .mp4 container, H.264 video, AAC (or no) audio, moov
-    before mdat (faststart). Used to verify Convert-to-portrait output."""
+    """Actual MP4: .mp4 container, H.264/yuv420p video, AAC (or no)
+    audio, moov before mdat (faststart) -- ffprobe/container
+    verified, so a renamed webm/image cannot pass. Used to verify
+    Convert-to-portrait and pre-upload conversion output."""
     if not full.lower().endswith(".mp4"):
         return False
     codecs = _ffprobe_codecs(full)
-    if codecs["video"] != "h264" or codecs["audio"] not in (None, "aac"):
+    if codecs["video"] != "h264" or codecs.get("pix_fmt") != "yuv420p" \
+            or codecs["audio"] not in (None, "aac"):
         return False
     try:
         with open(full, "rb") as f:

@@ -902,7 +902,18 @@ prefilled, and the description auto-filled with its hashtags
 checkbox — unchecked uploads Private, checked uploads Public, and
 the Privacy select mirrors the checkbox so they never contradict,
 Unlisted still pickable from the select — plus category, tags and a
-made-for-kids declaration). Nothing uploads until **⬆ Upload to
+made-for-kids declaration). The form always shows/uploads the
+actual generated video, never its preview still (a preview path
+resolves through clip metadata to the clip). Pressing Upload
+first runs the explicit MP4 conversion step via the registered
+**mp4_converter** tool (`apps/media_studio/tools/`, listed in
+tools and usable by Director/agents): any draft source
+(webm/mov/mp4) converts beside the original (original unchanged)
+to `<stem>-youtube.mp4` — H.264 + yuv420p + AAC + faststart,
+ffprobe/container verified so a renamed file cannot pass — the
+form shows converting/converted filename+size, only the converted
+MP4 uploads, and a conversion failure is a plain error with no
+upload attempt. Nothing uploads until **⬆ Upload to
 YouTube** is pressed in that form (owner token required); the
 signed-in account is verified to be on that channel first, and a
 mismatch uploads nothing. Google authentication happens in the
