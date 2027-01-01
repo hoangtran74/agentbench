@@ -11847,6 +11847,17 @@ def _youtube_oauth_start(request):
     if kind is None:
         return None, _youtube_auth_status()
     origin = str(request.base_url).rstrip("/")
+    # Pin loopback origins to the canonical localhost:8000: if the
+    # form was opened through another local port/proxy (Hoang's
+    # sign-in landed on localhost:8765, where nothing handled the
+    # code), Google must still return to Agent Bench on 8000. A
+    # Desktop-app client accepts any loopback port, so this is
+    # always valid for it; a Web-app client registers the 8000
+    # callback. Non-loopback (hosted) origins keep their own.
+    from urllib.parse import urlparse as _urlparse
+    if (_urlparse(origin).hostname or "") in (
+            "localhost", "127.0.0.1", "::1"):
+        origin = "http://localhost:8000"
     redirect_uri = origin + ("/" if kind == "installed"
                              else "/api/youtube/oauth/callback")
     verifier = _secrets.token_urlsafe(64)
@@ -11875,9 +11886,16 @@ def _youtube_oauth_start(request):
             "state": state, "redirect_uri": redirect_uri,
             "client_type": kind,
             "message": "Google sign-in opened in a new tab — choose "
-                       f"channel {YOUTUBE_CHANNEL_ID}. This form "
-                       "keeps your title/description/hashtags and "
-                       "enables Upload once sign-in verifies."}, None
+                       f"channel {YOUTUBE_CHANNEL_ID}. Google "
+                       f"returns to {redirect_uri}. If the tab "
+                       "instead lands on another port or a page "
+                       "that does not load, copy the full URL "
+                       "from its address bar and paste it into "
+                       "the paste-back field below right away — "
+                       "the code expires within minutes and works "
+                       "only once. This form keeps your "
+                       "title/description/hashtags and enables "
+                       "Upload once sign-in verifies."}, None
 
 
 def _youtube_exchange_code(code, pending, cfg):

@@ -924,10 +924,15 @@ server-side in `.agentbench/youtube/` beside the Engine config
 `client_secrets.json` is missing the form offers an upload for it
 (Google Cloud Console → YouTube Data API v3 → Credentials → OAuth
 client ID → Desktop app → download JSON). A Desktop-app client
-returns sign-in to `http://localhost:8000/` automatically; a
+returns sign-in to `http://localhost:8000/` automatically (loopback
+origins are pinned to port 8000, so opening the form through
+another local port cannot strand the redirect there); a
 Web-app client needs `http://localhost:8000/api/youtube/oauth/callback`
-registered as an authorized redirect URI, and the form also has a
-paste-back field for the redirect URL/code. On first start after
+registered as an authorized redirect URI. If the sign-in tab
+instead lands on another port or a page that does not load, the
+form's paste-back field (opened automatically after Sign in)
+accepts the full redirect URL copied from the address bar — paste
+it right away, the code expires within minutes and is single-use. On first start after
 this update, a leftover `apps/youtube_ai_console/` folder has its
 real `client_secrets.json`/`token.json` migrated into
 `.agentbench/youtube/` and is then deleted. A successful upload records the video id/link on the clip,

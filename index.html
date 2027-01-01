@@ -1860,9 +1860,10 @@ input,select,textarea{max-width:100%}
                                 <input type="file" id="ytUploadSecretsFile" accept=".json,application/json" style="display:none" onchange="uploadYoutubeClientSecrets(this)"></label>
                         </div>
                         <details id="ytUploadPasteBack" style="display:none;margin-top:8px">
-                            <summary style="cursor:pointer;font-size:13px">Sign-in tab did not come back? Paste the redirect URL / code</summary>
+                            <summary style="cursor:pointer;font-size:13px">📋 Sign-in tab landed on another port / did not come back? Paste the full redirect URL here</summary>
+                            <div style="font-size:12px;opacity:.85;margin-top:4px">Google should return to <b>http://localhost:8000/</b>. If the tab instead lands elsewhere (for example another localhost port) or a page that does not load, copy the <b>full URL from its address bar</b> and paste it below <b>right away</b> — the code expires within minutes and works only once.</div>
                             <div style="display:flex;gap:8px;margin-top:6px">
-                                <input id="ytUploadPasteCode" placeholder="Paste full redirect URL or code" style="flex:1">
+                                <input id="ytUploadPasteCode" placeholder="Paste full redirect URL (http://localhost:…/?state=…&amp;code=…)" style="flex:1">
                                 <button type="button" class="secondary" onclick="completeYoutubeSignIn()">Complete sign-in</button>
                             </div>
                             <div style="font-size:12px;opacity:.75;margin-top:4px">Desktop-app OAuth client: Google returns to http://localhost:8000/ automatically. Web-app client: register http://localhost:8000/api/youtube/oauth/callback as an authorized redirect URI in Google Cloud Console.</div>
@@ -5885,8 +5886,10 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 window.open(data.auth_url, '_blank', 'noopener');
                 panel.textContent = data.message ||
                     'Google sign-in opened in a new tab…';
-                document.getElementById('ytUploadPasteBack')
-                    .style.display = '';
+                const pasteBack =
+                    document.getElementById('ytUploadPasteBack');
+                pasteBack.style.display = '';
+                pasteBack.open = true;
                 if (ytUploadState.authTimer)
                     clearInterval(ytUploadState.authTimer);
                 let tries = 0;
