@@ -888,8 +888,9 @@ script turn is hard-bounded so it cannot hang on the status bubble:
 a **✕ Cancel** button in the Video chat, per-attempt detail in
 Console, and a plain error with **↻ Retry draft script** (same
 built prompt, same Video chat) on timeout/provider failure/no key.
-An unusable script reply shows a plain error in the Video chat and
-creates no session and no video. Headline buttons are detected
+A prose/non-JSON script reply auto-retries once with a lean repair
+prompt inside the same deadline; still unusable shows a plain error
+in the Video chat and creates no session and no video. Headline buttons are detected
 structurally, so translated headlines keep them. An empty Topic
 is refused in the form instead of submitting.
 

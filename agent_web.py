@@ -10002,6 +10002,35 @@ YOUTUBE_SCRIPT_SYSTEM = (
     "use only the headline/topic given.")
 
 
+def _usable_youtube_script(text: str) -> bool:
+    """True when a script reply parses to scene + dialogue, the
+    same bar the client applies. A plain-text/prose reply (the
+    preview failure mode: raw-JSON ask through plain inference
+    failing every time) is caught here so it can auto-retry once
+    instead of leaving the Video-chat status hung."""
+    raw = (text or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return False
+    try:
+        draft = json.loads(raw[start:end + 1])
+    except Exception:
+        return False
+    if not isinstance(draft, dict):
+        return False
+    scene = str(draft.get("scene_prompt") or draft.get("scene")
+                or draft.get("visual_summary") or "").strip()
+    if not scene:
+        return False
+    turns = draft.get("turns")
+    has_turns = isinstance(turns, list) and any(
+        str(t.get("text") if isinstance(t, dict) else t or "").strip()
+        for t in turns)
+    return bool(has_turns or str(draft.get("script") or "").strip())
+
+
 def _youtube_script_response(message: str, translate_target):
     """Ephemeral YouTube draft script turn with hard bounds.
 
@@ -10049,6 +10078,40 @@ def _youtube_script_response(message: str, translate_target):
                                f"{elapsed:.1f}s: {err or 'empty'}")
         return JSONResponse({"error": plain, "kind": err or "empty"},
                             status_code=status)
+    if not _usable_youtube_script(text):
+        # One auto-retry with a lean repair instruction inside the
+        # same deadline: a prose/non-JSON reply must not hang or
+        # dead-end the draft (preview root cause, Dec 31).
+        log_console("YOUTUBE", "Draft script reply was not usable "
+                               "JSON (scene_prompt + turns); one "
+                               "auto-retry with a lean repair prompt.")
+        if deadline - time.monotonic() > min(
+                2.0, YT_SCRIPT_OVERALL_TIMEOUT * 0.05):
+            retry_text, retry_err = _engine_text_once(
+                YOUTUBE_SCRIPT_SYSTEM + " Your previous reply was "
+                "not usable JSON. Reply with ONLY the JSON object "
+                "now — first character { and last character }.",
+                message, agent_id="default", max_tokens=2048,
+                call_timeout=YT_SCRIPT_PROVIDER_TIMEOUT,
+                deadline=deadline,
+                label="YouTube draft script retry")
+            if not retry_err and _usable_youtube_script(retry_text):
+                text = retry_text
+            else:
+                log_console("YOUTUBE", "Draft script auto-retry "
+                                       f"also unusable ({retry_err or 'bad JSON'}).")
+                return JSONResponse(
+                    {"error": "The Engine reply was not a usable "
+                              "draft script (scene_prompt + turns) "
+                              "even after one auto-retry. Press "
+                              "Retry, or check Engine provider/model.",
+                     "kind": "bad_json"}, status_code=502)
+        else:
+            return JSONResponse(
+                {"error": "The Engine reply was not a usable draft "
+                          "script (scene_prompt + turns) and no time "
+                          "was left to auto-retry. Press Retry.",
+                 "kind": "bad_json"}, status_code=502)
     if translate_target:
         # Bounded by the same overall deadline; on timeout/failure
         # the original JSON is kept (values untranslated) so the
