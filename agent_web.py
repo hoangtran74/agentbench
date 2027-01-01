@@ -12114,9 +12114,10 @@ def _youtube_ensure_mp4(rel, full):
     <stem>-youtube.mp4: H.264 + yuv420p + AAC + faststart,
     ffprobe/container verified so a renamed file cannot pass.
     Only that converted MP4 uploads. Returns (rel, full) or
-    (None, plain_error); conversion failure = no upload attempt."""
-    if rel.lower().endswith("-youtube.mp4") and \
-            _mp4_is_compliant(full):
+    (None, plain_error); conversion failure = no upload attempt.
+    A source that is already a compliant MP4 is shown as the
+    converted/verified file itself (no needless re-encode)."""
+    if _mp4_is_compliant(full):
         return rel, full
     tool_path = package_tool_path("mp4_converter")
     if not tool_path:
@@ -12202,8 +12203,39 @@ def _youtube_insert(client, full_path, body):
     return response
 
 
+def _youtube_converted_info(rel, full, source_rel=""):
+    """Converted-file facts the form shows BEFORE upload (Hoang:
+    show converter file before upload): player/download paths,
+    filename, size, duration, resolution and codecs, all probed
+    from the exact file that will upload."""
+    dims = _ffprobe_dimensions(full) or {}
+    codecs = _ffprobe_codecs(full)
+    return {"status": "converted",
+            "source_path": source_rel or rel,
+            "video_path": rel,
+            "converted_path": rel,
+            "video_name": os.path.basename(rel),
+            "size": os.path.getsize(full),
+            "duration": _ffprobe_duration(full),
+            "width": dims.get("width"),
+            "height": dims.get("height"),
+            "video_codec": codecs.get("video"),
+            "audio_codec": codecs.get("audio"),
+            "pix_fmt": codecs.get("pix_fmt"),
+            "verified_mp4": _mp4_is_compliant(full),
+            "already_compliant": rel == (source_rel or rel),
+            "preview_url": "/api/preview/" + rel,
+            "download_url": "/api/download/" + rel,
+            "message": "✅ Converted MP4 ready — check it below, "
+                       "then press ⬆ Upload to YouTube. "
+                       "Nothing has uploaded yet."}
+
+
 class YoutubeUploadReq(BaseModel):
     video_path: str
+    # Two-step flow: the exact converted file shown in the form.
+    converted_path: str = ""
+    source_path: str = ""
     title: str = ""
     description: str = ""
     privacy: str = "private"  # private | unlisted | public
@@ -12235,23 +12267,18 @@ class YoutubeConvertReq(BaseModel):
 
 @app.post("/api/youtube/convert")
 def api_youtube_convert(req: YoutubeConvertReq):
-    """Explicit MP4 conversion step before upload (owner-gated):
-    resolves preview still -> actual clip, runs the mp4_converter
-    tool, returns converted filename+size for the form. Upload
-    re-runs/reuses this and only ever sends the converted MP4."""
+    """Step 1 of the two-step upload (owner-gated): resolves
+    preview still -> actual clip, runs the mp4_converter tool
+    (or verifies an already-compliant MP4), and returns the
+    converted file's player/download/info so the form SHOWS it
+    before upload. Nothing uploads here."""
     rel, full_or_err = _youtube_resolve_actual_video(req.video_path)
     if rel is None:
         return JSONResponse({"error": full_or_err}, status_code=400)
     conv_rel, conv_or_err = _youtube_ensure_mp4(rel, full_or_err)
     if conv_rel is None:
         return JSONResponse({"error": conv_or_err}, status_code=400)
-    return {"status": "converted", "source_path": rel,
-            "video_path": conv_rel,
-            "video_name": os.path.basename(conv_rel),
-            "size": os.path.getsize(conv_or_err),
-            "message": f"✅ Converted to actual MP4: "
-                       f"{os.path.basename(conv_rel)} "
-                       f"({os.path.getsize(conv_or_err)} bytes)"}
+    return _youtube_converted_info(conv_rel, conv_or_err, rel)
 
 
 @app.get("/api/youtube/auth-status")
@@ -12354,18 +12381,35 @@ def api_youtube_upload(req: YoutubeUploadReq):
     """Upload ONE generated draft MP4 to Hoang's channel, only on
     explicit form submit. Owner-gated (middleware). Verifies the
     signed-in account is on the target channel before uploading."""
-    # Actual generated video only: a preview still resolves to its
-    # clip; webm/other containers convert to MP4 below. Never
-    # upload the preview image.
-    rel, full_or_err = _youtube_resolve_actual_video(req.video_path)
+    # Step 2 only: upload exactly the converted MP4 the form
+    # showed in step 1. No converted file shown -> convert first;
+    # never silently convert-and-upload in one press, and never
+    # upload the preview image or a non-MP4.
+    shown = (req.converted_path or "").strip().replace("\\", "/")
+    if not shown:
+        return JSONResponse(
+            {"error": "Convert to MP4 first (step 1) and check "
+                      "the converted file shown, then press "
+                      "⬆ Upload to YouTube. Nothing was uploaded.",
+             "needs_convert": True}, status_code=409)
+    rel, full_or_err = _youtube_resolve_actual_video(shown)
     if rel is None:
         return JSONResponse({"error": full_or_err}, status_code=400)
     full = full_or_err
+    if rel != shown or not _mp4_is_compliant(full):
+        return JSONResponse(
+            {"error": "The shown converted file is not a verified "
+                      "actual MP4 (H.264/yuv420p/AAC/faststart). "
+                      "Press Convert to MP4 again. Nothing was "
+                      "uploaded.", "needs_convert": True},
+            status_code=409)
+    # Source clip carries the upload record / duplicate guard.
     orig_rel, orig_full = rel, full
-    rel, full_or_err = _youtube_ensure_mp4(rel, full)
-    if rel is None:
-        return JSONResponse({"error": full_or_err}, status_code=400)
-    full = full_or_err
+    if (req.source_path or "").strip():
+        s_rel, s_full = _youtube_resolve_actual_video(
+            req.source_path)
+        if s_rel is not None:
+            orig_rel, orig_full = s_rel, s_full
     size = os.path.getsize(full)
     if size <= 0:
         return JSONResponse({"error": "Draft video file is empty."},

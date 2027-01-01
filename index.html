@@ -1843,7 +1843,7 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-head">
                     <div>
                         <h3 id="ytUploadTitle">⬆ Upload to YouTube</h3>
-                        <div class="yt-prompt-sub">Channel <b id="ytUploadChannel">UC31NPJPYJQ4_X7FtQB9aVog</b> — title, description and hashtags are auto-filled from the draft script. Nothing uploads until you press Upload.</div>
+                        <div class="yt-prompt-sub">Channel <b id="ytUploadChannel">UC31NPJPYJQ4_X7FtQB9aVog</b> — title, description and hashtags are auto-filled from the draft script. Step 1 convert and check the file, step 2 upload that exact file.</div>
                     </div>
                     <button type="button" class="secondary yt-prompt-close" onclick="closeYoutubeUploadForm()" aria-label="Close YouTube upload form">✕</button>
                 </div>
@@ -1873,6 +1873,21 @@ input,select,textarea{max-width:100%}
                     </div>
                     <video class="yt-upload-video" id="ytUploadVideo" controls playsinline preload="metadata"></video>
                     <div id="ytUploadFileName" style="font-size:12px;opacity:.75;text-align:center"></div>
+                    <div class="yt-upload-field" id="ytUploadConvertPanel" style="border:1px solid var(--border,#ccc);border-radius:8px;padding:10px">
+                        <div style="font-weight:600">Step 1 — Convert to MP4</div>
+                        <div style="font-size:12px;opacity:.85;margin:4px 0">Convert first and check the converted file shown here. Nothing uploads until step 2.</div>
+                        <button type="button" class="secondary" id="ytUploadConvert" onclick="convertYoutubeDraft()">🎞 Convert to MP4</button>
+                        <div id="ytUploadConverted" style="display:none;margin-top:10px">
+                            <div style="font-weight:600">✅ Converted file (this exact file uploads)</div>
+                            <video class="yt-upload-video" id="ytUploadConvertedVideo" controls playsinline preload="metadata" style="margin-top:6px"></video>
+                            <div id="ytUploadConvertedInfo" style="font-size:13px;margin-top:6px"></div>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                                <a class="secondary" id="ytUploadConvertedOpen" href="#" target="_blank" rel="noopener">↗ Open converted MP4</a>
+                                <a class="secondary" id="ytUploadConvertedDownload" href="#" download>⬇ Download converted MP4</a>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="font-weight:600">Step 2 — Upload to YouTube</div>
                     <div class="yt-upload-field"><label for="ytUploadTitleInput">Title</label>
                         <input id="ytUploadTitleInput" maxlength="100"></div>
                     <div class="yt-upload-field"><label for="ytUploadDescription">Description (hashtags auto-filled)</label>
@@ -5784,7 +5799,17 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 <button type="button" class="secondary" onclick="openYoutubeUploadForm('${escapeHtml(previewPath)}', '${escapeHtml(videoPath)}')">⬆ Upload again…</button>`;
             return `<button type="button" class="secondary" onclick="openYoutubeUploadForm('${escapeHtml(previewPath)}', '${escapeHtml(videoPath)}')">⬆ Upload to YouTube</button>`;
         }
-        let ytUploadState = {previewPath: '', videoPath: '', busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null};
+        let ytUploadState = {previewPath: '', videoPath: '', sourcePath: '', convertedPath: '', signedIn: false, busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null};
+        function updateYoutubeUploadButtons() {
+            // Two explicit steps: Upload (step 2) enables only
+            // after sign-in AND the converted file is shown.
+            const submit = document.getElementById('ytUploadSubmit');
+            const convert = document.getElementById('ytUploadConvert');
+            if (convert) convert.disabled = ytUploadState.busy ||
+                !ytUploadState.sourcePath;
+            if (submit) submit.disabled = ytUploadState.busy ||
+                !ytUploadState.signedIn || !ytUploadState.convertedPath;
+        }
         function syncYoutubeUploadPrivacy(source) {
             // "Go public" checkbox is primary; the Privacy select
             // mirrors it so the two can never contradict. Unlisted
@@ -5815,6 +5840,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             if (m) m.classList.remove('open');
             const v = document.getElementById('ytUploadVideo');
             if (v) { try { v.pause(); } catch (e) {} }
+            const cv = document.getElementById('ytUploadConvertedVideo');
+            if (cv) { try { cv.pause(); } catch (e) {} }
         }
         function youtubeOwnerHeaders(extra) {
             const headers = Object.assign({}, extra || {});
@@ -5862,8 +5889,8 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 signIn.style.display = 'none';
             paste.style.display = ytUploadState.pendingAuth &&
                 !data.signed_in ? '' : 'none';
-            if (!ytUploadState.busy)
-                submit.disabled = !data.signed_in;
+            ytUploadState.signedIn = !!data.signed_in;
+            updateYoutubeUploadButtons();
             if (data.signed_in && ytUploadState.authTimer) {
                 clearInterval(ytUploadState.authTimer);
                 ytUploadState.authTimer = null;
@@ -5973,8 +6000,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
         }
         async function openYoutubeUploadForm(previewPath, videoPath) {
             if (ytUploadState.authTimer) clearInterval(ytUploadState.authTimer);
-            ytUploadState = {previewPath, videoPath, busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null, lastAuthMsg: ''};
+            ytUploadState = {previewPath, videoPath, sourcePath: '', convertedPath: '', signedIn: false, busy: false, authState: '', pendingAuth: false, pendingState: '', authTimer: null, lastAuthMsg: ''};
             document.getElementById('ytUploadFileName').textContent = '';
+            document.getElementById('ytUploadConverted').style.display = 'none';
+            document.getElementById('ytUploadConvertedVideo').removeAttribute('src');
+            document.getElementById('ytUploadConvertedInfo').textContent = '';
+            document.getElementById('ytUploadConvert').textContent = '🎞 Convert to MP4';
             document.getElementById('ytUploadAuthStatus').textContent =
                 'Checking Google sign-in…';
             document.getElementById('ytUploadSignIn').style.display = 'none';
@@ -6003,6 +6034,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 // show/upload that file, never the preview image.
                 if (data.video_path) {
                     ytUploadState.videoPath = data.video_path;
+                    ytUploadState.sourcePath = data.video_path;
                     document.getElementById('ytUploadVideo').src =
                         '/api/preview/' + encPath(data.video_path);
                     document.getElementById('ytUploadFileName')
@@ -6028,10 +6060,12 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         escapeHtml(data.youtube_upload.url || '') +
                         '</a> — uploading again asks first.';
                 } else {
-                    status.textContent = 'Hashtags auto-filled in ' +
-                        'the description. Uploads Private unless ' +
-                        'you tick 🌐 Go public.';
+                    status.textContent = 'Step 1: press 🎞 Convert ' +
+                        'to MP4 and check the converted file shown. ' +
+                        'Then step 2 uploads that exact file ' +
+                        '(Private unless you tick 🌐 Go public).';
                 }
+                updateYoutubeUploadButtons();
                 // Google authentication first, in this form:
                 // Upload stays disabled until sign-in + channel
                 // verification pass. Filled fields are preserved.
@@ -6042,46 +6076,104 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 submit.disabled = true;
             }
         }
+        async function convertYoutubeDraft() {
+            // Step 1: convert, then SHOW the converted file
+            // (player + filename/size/duration/resolution/codecs
+            // + open/download). No upload happens here.
+            if (ytUploadState.busy || !ytUploadState.sourcePath)
+                return;
+            const status = document.getElementById('ytUploadStatus');
+            ytUploadState.busy = true;
+            updateYoutubeUploadButtons();
+            status.innerHTML = hourglassHtml() +
+                ' Converting to actual MP4 (H.264/AAC)…';
+            try {
+                const res = await fetch('/api/youtube/convert', {
+                    method: 'POST',
+                    headers: youtubeOwnerHeaders(
+                        {'Content-Type': 'application/json'}),
+                    body: JSON.stringify({
+                        video_path: ytUploadState.sourcePath})});
+                const data = await res.json();
+                if (!res.ok || data.error)
+                    throw new Error(data.error ||
+                        ('MP4 conversion failed (HTTP ' +
+                         res.status + ')'));
+                ytUploadState.convertedPath =
+                    data.converted_path || data.video_path;
+                const enc = encPath(ytUploadState.convertedPath);
+                const player =
+                    document.getElementById('ytUploadConvertedVideo');
+                player.src = '/api/preview/' + enc;
+                const open =
+                    document.getElementById('ytUploadConvertedOpen');
+                open.href = '/api/preview/' + enc;
+                const dl = document.getElementById(
+                    'ytUploadConvertedDownload');
+                dl.href = '/api/download/' + enc;
+                dl.setAttribute('download', data.video_name || '');
+                const kb = Math.max(1, Math.round(
+                    (data.size || 0) / 1024));
+                const dur = data.duration
+                    ? Number(data.duration).toFixed(1) + 's' : '?s';
+                const resText = (data.width && data.height)
+                    ? data.width + '×' + data.height : 'resolution ?';
+                const codecs = [data.video_codec, data.audio_codec]
+                    .filter(Boolean).join(' / ') || 'H.264 / AAC';
+                document.getElementById('ytUploadConvertedInfo')
+                    .textContent = (data.already_compliant
+                        ? 'Already a verified MP4: ' : 'Converted: ') +
+                    data.video_name + ' · ' + kb + ' KB · ' + dur +
+                    ' · ' + resText + ' · ' + codecs +
+                    (data.pix_fmt ? ' · ' + data.pix_fmt : '');
+                document.getElementById('ytUploadConverted')
+                    .style.display = '';
+                document.getElementById('ytUploadConvert')
+                    .textContent = '↻ Reconvert to MP4';
+                status.textContent = data.message ||
+                    '✅ Converted MP4 shown above — nothing has ' +
+                    'uploaded yet. Press ⬆ Upload to YouTube ' +
+                    '(step 2) to upload this exact file.';
+            } catch (e) {
+                status.innerHTML = '<span class="error">' +
+                    escapeHtml(e.message) + '</span>';
+            } finally {
+                ytUploadState.busy = false;
+                updateYoutubeUploadButtons();
+            }
+        }
         async function submitYoutubeUpload(confirmDuplicate) {
             if (ytUploadState.busy) return;
             const status = document.getElementById('ytUploadStatus');
             const submit = document.getElementById('ytUploadSubmit');
             const title = document.getElementById('ytUploadTitleInput').value.trim();
+            if (!ytUploadState.convertedPath) {
+                status.innerHTML = '<span class="error">Step 1 ' +
+                    'first: press 🎞 Convert to MP4 and check the ' +
+                    'converted file shown.</span>';
+                return;
+            }
             if (!title) {
                 status.innerHTML = '<span class="error">Title is required.</span>';
                 return;
             }
             ytUploadState.busy = true;
-            submit.disabled = true;
-            const headers = {'Content-Type': 'application/json'};
-            try { const t = (typeof tw12OwnerToken === 'function') ? tw12OwnerToken() : '';
-                  if (t) headers['X-AgentBench-Owner-Token'] = t; } catch (e) {}
+            updateYoutubeUploadButtons();
+            const headers = youtubeOwnerHeaders(
+                {'Content-Type': 'application/json'});
             try {
-                // Explicit actual-MP4 conversion before upload:
-                // only the converted MP4 is ever sent.
+                // Step 2: upload exactly the shown converted file.
                 status.innerHTML = hourglassHtml() +
-                    ' Converting to actual MP4 (H.264/AAC)…';
-                const cres = await fetch('/api/youtube/convert', {
-                    method: 'POST', headers,
-                    body: JSON.stringify({
-                        video_path: ytUploadState.videoPath})});
-                const cdata = await cres.json();
-                if (!cres.ok || cdata.error)
-                    throw new Error(cdata.error ||
-                        ('MP4 conversion failed (HTTP ' +
-                         cres.status + ')'));
-                ytUploadState.videoPath = cdata.video_path;
-                document.getElementById('ytUploadFileName')
-                    .textContent = 'Converted MP4: ' +
-                    cdata.video_name + ' (' +
-                    Math.max(1, Math.round(cdata.size / 1024)) +
-                    ' KB)';
-                status.innerHTML = hourglassHtml() +
-                    ' Uploading converted MP4 to YouTube… keep this open.';
+                    ' Uploading shown converted MP4 (' +
+                    escapeHtml(ytUploadState.convertedPath
+                        .split('/').pop()) +
+                    ') to YouTube… keep this open.';
                 const res = await fetch('/api/youtube/upload', {
                     method: 'POST', headers,
                     body: JSON.stringify({
-                        video_path: ytUploadState.videoPath, title,
+                        video_path: ytUploadState.convertedPath,
+                        converted_path: ytUploadState.convertedPath,
+                        source_path: ytUploadState.sourcePath, title,
                         description: document.getElementById('ytUploadDescription').value,
                         privacy: youtubeUploadPrivacy(),
                         category_id: document.getElementById('ytUploadCategory').value,
@@ -6093,7 +6185,7 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                 if (res.status === 409 && data.already_uploaded &&
                         !confirmDuplicate) {
                     ytUploadState.busy = false;
-                    submit.disabled = false;
+                    updateYoutubeUploadButtons();
                     if (confirm('This draft was already uploaded:\n' +
                             (data.youtube_upload.url || '') +
                             '\n\nUpload another copy?'))
@@ -6123,9 +6215,9 @@ AGENTBENCH_OWNER_TOKEN=</pre>
             } catch (e) {
                 status.innerHTML = '<span class="error">' +
                     escapeHtml(e.message) + '</span>';
-                submit.disabled = false;
             } finally {
                 ytUploadState.busy = false;
+                updateYoutubeUploadButtons();
             }
         }
         function actualVideoPlayerHtml(previewPath, videoPath) {

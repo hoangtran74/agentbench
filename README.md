@@ -904,17 +904,23 @@ the Privacy select mirrors the checkbox so they never contradict,
 Unlisted still pickable from the select — plus category, tags and a
 made-for-kids declaration). The form always shows/uploads the
 actual generated video, never its preview still (a preview path
-resolves through clip metadata to the clip). Pressing Upload
-first runs the explicit MP4 conversion step via the registered
-**mp4_converter** tool (`apps/media_studio/tools/`, listed in
-tools and usable by Director/agents): any draft source
+resolves through clip metadata to the clip). Upload is two
+explicit steps. **Step 1 — 🎞 Convert to MP4** runs the
+registered **mp4_converter** tool (`apps/media_studio/tools/`,
+listed in tools and usable by Director/agents): any draft source
 (webm/mov/mp4) converts beside the original (original unchanged)
 to `<stem>-youtube.mp4` — H.264 + yuv420p + AAC + faststart,
-ffprobe/container verified so a renamed file cannot pass — the
-form shows converting/converted filename+size, only the converted
-MP4 uploads, and a conversion failure is a plain error with no
-upload attempt. Nothing uploads until **⬆ Upload to
-YouTube** is pressed in that form (owner token required); the
+ffprobe/container verified so a renamed file cannot pass; an
+already-compliant MP4 is shown as the verified file itself. The
+converted file is then **shown before upload**: player preview,
+filename, size, duration, resolution, codecs, and open/download
+links, with ↻ Reconvert available; editing title/description
+does not invalidate it, and a conversion failure is a plain
+error with no upload attempt. **Step 2 — ⬆ Upload to YouTube**
+enables only after sign-in and the converted file is shown, and
+uploads exactly that shown file (the server refuses an upload
+with no shown converted MP4). Nothing auto-uploads after
+conversion (owner token required); the
 signed-in account is verified to be on that channel first, and a
 mismatch uploads nothing. Google authentication happens in the
 form itself: it checks sign-in status on open, and if the token is
