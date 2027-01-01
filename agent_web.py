@@ -12126,32 +12126,86 @@ def _youtube_ensure_mp4(rel, full):
                       "(apps/media_studio/tools/mp4_converter.py), "
                       "so the draft cannot be converted to an "
                       "actual MP4. Nothing was uploaded.")
+    # cwd must exist or subprocess dies with a generic
+    # FileNotFoundError that hides the real conversion cause.
+    run_cwd = IMAGES_DIR if os.path.isdir(IMAGES_DIR) \
+        else WORKSPACE_DIR
     try:
         r = subprocess.run(
             [sys.executable, "-c", TOOL_RUNNER, tool_path,
              json.dumps({"path": rel})],
-            cwd=IMAGES_DIR, env=sandbox_env(), capture_output=True,
+            cwd=run_cwd, env=sandbox_env(), capture_output=True,
             text=True, timeout=660)
+    except subprocess.TimeoutExpired:
+        detail = ("mp4_converter tool timed out after 660s "
+                  f"converting {rel}; no converted file was "
+                  "saved. Check Console, then press Convert "
+                  "again.")
+        log_console("YOUTUBE", detail)
+        return None, detail + " Nothing was uploaded."
+    except Exception as e:
+        detail = _redact_secrets(
+            f"mp4_converter tool could not start for {rel}: "
+            f"{type(e).__name__}: {e}")
+        log_console("YOUTUBE", detail)
+        return None, detail + " Nothing was uploaded."
+    try:
         out = json.loads((r.stdout or "").strip().splitlines()[-1]) \
             if (r.stdout or "").strip() else {}
-    except Exception as e:
-        log_console("YOUTUBE", _redact_secrets(
-            f"mp4_converter tool failed for {rel}: {e}"))
-        return None, (f"MP4 conversion failed: {e}. "
-                      "Nothing was uploaded.")
+        if not isinstance(out, dict):
+            out = {}
+    except Exception:
+        out = {}
     if r.returncode != 0 or not out.get("ok"):
-        detail = _redact_secrets(str(
-            out.get("error") or (r.stderr or "")[-300:]))
+        # Exact cause, never generic: tool error + ffmpeg exit
+        # code + stderr tail + source facts, form and Console.
+        detail = _redact_secrets(str(out.get("error") or "").strip())
+        if not detail:
+            detail = _redact_secrets(
+                "mp4_converter returned no result "
+                f"(tool exit {r.returncode}) for {rel}: "
+                + ((r.stderr or "").strip()[-1200:]
+                   or (r.stdout or "").strip()[-600:]
+                   or "no output"))
+        extras = []
+        if out.get("exit_code") is not None:
+            extras.append(f"ffmpeg exit {out['exit_code']}")
+        src_facts = out.get("source") or {}
+        if isinstance(src_facts, dict) and src_facts.get("name"):
+            extras.append(
+                "source {name} {w}x{h} {v}/{a}".format(
+                    name=src_facts.get("name"),
+                    w=src_facts.get("width"),
+                    h=src_facts.get("height"),
+                    v=src_facts.get("video_codec"),
+                    a=src_facts.get("audio_codec")))
+        stderr_tail = _redact_secrets(
+            str(out.get("stderr_tail") or "").strip())
         log_console("YOUTUBE",
-                    f"mp4_converter failed for {rel}: {detail}")
-        return None, ("Could not convert the draft to an actual "
-                      f"MP4: {detail} Nothing was uploaded.")
+                    f"mp4_converter failed for {rel}: {detail}"
+                    + (f" [{'; '.join(extras)}]" if extras else "")
+                    + (f"\nffmpeg stderr tail:\n{stderr_tail}"
+                       if stderr_tail else ""))
+        message = ("Could not convert the draft to an actual "
+                   f"MP4. Cause: {detail}")
+        if extras:
+            message += " (" + "; ".join(extras) + ")"
+        if stderr_tail and stderr_tail not in detail:
+            message += f"\nffmpeg: {stderr_tail[-600:]}"
+        return None, message + "\nNothing was uploaded."
     dest_rel = str(out.get("path") or "").replace("\\", "/")
     dest = resolve_existing(dest_rel)
     if not dest or not _mp4_is_compliant(dest):
-        return None, ("Converted file did not pass actual-MP4 "
-                      "verification (H.264/yuv420p/AAC/faststart). "
-                      "Nothing was uploaded.")
+        codecs = _ffprobe_codecs(dest) if dest else {}
+        detail = (f"Converted file {dest_rel or '(no path)'} did "
+                  "not pass actual-MP4 verification "
+                  "(H.264/yuv420p/AAC/faststart): probed "
+                  f"video={codecs.get('video')!r} "
+                  f"pix_fmt={codecs.get('pix_fmt')!r} "
+                  f"audio={codecs.get('audio')!r}, "
+                  f"exists={bool(dest and os.path.isfile(dest))}.")
+        log_console("YOUTUBE", detail)
+        return None, detail + " Nothing was uploaded."
     log_console("YOUTUBE",
                 f"mp4_converter: {rel} -> {dest_rel} "
                 f"({out.get('size')} bytes) for upload")

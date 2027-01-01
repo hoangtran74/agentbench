@@ -6167,11 +6167,21 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                         {'Content-Type': 'application/json'}),
                     body: JSON.stringify({
                         video_path: ytUploadState.sourcePath})});
-                const data = await res.json().catch(() => ({}));
+                const rawBody = await res.text().catch(() => '');
+                let data = {};
+                try { data = JSON.parse(rawBody || '{}'); }
+                catch (e) { data = {}; }
                 if (!res.ok || data.error)
+                    // Exact server cause (ffmpeg exit/stderr,
+                    // missing tool, owner token, path) -- never
+                    // a generic "Something went wrong".
                     throw new Error(data.error ||
                         ('MP4 conversion failed (HTTP ' +
-                         res.status + ')'));
+                         res.status + ')' +
+                         (rawBody.trim()
+                             ? ': ' + rawBody.trim().slice(-600)
+                             : ' with no error detail from the ' +
+                               'server -- check Console.')));
                 if (!(data.converted_path || data.video_path))
                     throw new Error('Conversion finished but the ' +
                         'server returned no converted file. ' +
@@ -6182,13 +6192,24 @@ AGENTBENCH_OWNER_TOKEN=</pre>
                     'has uploaded yet. Press ⬆ Upload to ' +
                     'YouTube (step 2) to upload this exact file.';
             } catch (e) {
-                const msg = '⚠️ ' + e.message +
+                const msg = '⚠️ No converted file was saved. ' +
+                    'Cause: ' + e.message +
                     ' Nothing was uploaded.';
                 if (cstatus) cstatus.innerHTML =
-                    '<span class="error">' + escapeHtml(msg) +
-                    '</span> Press 🎞 Convert to MP4 to retry.';
-                status.innerHTML = '<span class="error">' +
+                    '<span class="error" style="white-space:' +
+                    'pre-wrap;word-break:break-word;">' +
+                    escapeHtml(msg) +
+                    '</span> Fix the cause above, then press ' +
+                    '🎞 Convert to MP4 to retry.';
+                status.innerHTML = '<span class="error" ' +
+                    'style="white-space:pre-wrap;">' +
                     escapeHtml(msg) + '</span>';
+                try {
+                    document.getElementById(
+                        'ytUploadConvertPanel')
+                        .scrollIntoView({block: 'center',
+                            behavior: 'smooth'});
+                } catch (err) {}
             } finally {
                 clearInterval(timer);
                 ytUploadState.busy = false;

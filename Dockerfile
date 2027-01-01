@@ -48,7 +48,10 @@ RUN apt-get update \
       libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
       libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
       libxcb-xinerama0 libportaudio2 python3-tk \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && ffmpeg -version >/dev/null \
+ && ffprobe -version >/dev/null \
+ && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264
 
 # Dependencies first so this layer is cached unless requirements change.
 COPY requirements.txt ./

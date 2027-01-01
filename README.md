@@ -918,8 +918,13 @@ upload** and scrolled into view: player preview, filename, size,
 duration, resolution, codecs, and open/download links, with
 ↻ Reconvert available; reopening the form shows an existing
 verified `<stem>-youtube.mp4` immediately. editing title/description
-does not invalidate it, and a conversion failure is a plain
-error with no upload attempt. **Step 2 — ⬆ Upload to YouTube**
+does not invalidate it, and a conversion failure shows the exact
+cause in the step-1 box and Console (missing ffmpeg/ffprobe by
+name, source file/codecs, ffmpeg exit code and stderr tail,
+timeout, unwritable output folder, or which verification check
+failed — never a generic "Something went wrong"), with no
+partial file kept and no upload attempt. The Docker image
+installs ffmpeg/ffprobe and the build asserts libx264 exists. **Step 2 — ⬆ Upload to YouTube**
 enables only after sign-in and the converted file is shown, and
 uploads exactly that shown file (the server refuses an upload
 with no shown converted MP4). Nothing auto-uploads after
