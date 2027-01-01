@@ -909,7 +909,16 @@ mismatch uploads nothing. Google authentication happens in the
 form itself: it checks sign-in status on open, and if the token is
 missing/expired/revoked it shows **🔐 Sign in with Google** there
 (new tab; the filled title/description/hashtags/privacy stay
-as-is, Upload enables once the channel verifies). Auth files live
+as-is, Upload enables once the channel verifies). The form notes
+that Google's “app currently being tested / only continue if you
+know the developer” warning is expected for your own OAuth app in
+Testing mode — click Continue (the developer is you), choose the
+channel account, and allow YouTube upload; a blocked account must
+be added under Google Cloud Console → APIs & Services → OAuth
+consent screen → Test users, publishing the app (Testing → In
+production) removes the testing warning long-term (an
+unverified-app warning may remain until Google verification), and
+Testing-mode refresh tokens expire after 7 days. Auth files live
 server-side in `.agentbench/youtube/` beside the Engine config
 (gitignored, 0600, never shown/logged/committed); if
 `client_secrets.json` is missing the form offers an upload for it

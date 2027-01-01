@@ -1848,6 +1848,12 @@ input,select,textarea{max-width:100%}
                 <div class="yt-prompt-fields">
                     <div class="yt-upload-field" id="ytUploadAuthPanel" style="border:1px solid var(--border,#ccc);border-radius:8px;padding:10px">
                         <div id="ytUploadAuthStatus" role="status">Checking Google sign-in…</div>
+                        <div id="ytUploadTestingNote" style="font-size:12px;opacity:.85;margin-top:6px">ℹ️ Google may warn the app is “currently being tested” and to “only continue if you know the developer” — that is expected for your own OAuth app in Testing mode. Click <b>Continue</b> (the developer is you), choose your channel account, and allow YouTube upload.
+                            <details style="margin-top:4px">
+                                <summary style="cursor:pointer">Blocked as not a test user, or remove this warning?</summary>
+                                <div style="margin-top:4px">If Google blocks the account as not a test user, add it in Google Cloud Console → APIs &amp; Services → OAuth consent screen → <b>Test users</b>, then sign in again. To remove the testing warning long-term, publish the app there (Testing → <b>In production</b>); an unverified-app warning may still appear until Google verification. Note: refresh tokens issued in Testing mode expire after 7 days, so you may need to sign in again weekly until published.</div>
+                            </details>
+                        </div>
                         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
                             <button type="button" class="secondary" id="ytUploadSignIn" onclick="signInYoutube()" style="display:none">🔐 Sign in with Google</button>
                             <label class="secondary" id="ytUploadSecretsLabel" style="display:none;cursor:pointer;padding:6px 10px;border:1px solid var(--border,#ccc);border-radius:6px">📄 Upload client_secrets.json
